@@ -565,6 +565,33 @@ def test_stationary_lift_and_unidentified_abstention_are_scored_from_actions(wor
     assert not any(e["execution_failed"] for e in result["worlds"][0]["episodes"])
 
 
+def test_attempted_lifts_count_rejections_and_recovery_once_per_episode(diag_teachers):
+    world = next(w for w in ev.evaluation_worlds(ev.DIAG) if w.motif == ev.CONTROL)
+    key = world.episodes[0].probes[0].node_id
+    sensor = next(n for n in world.nodes if n.node_id == key)
+
+    def lift(offset):
+        return json.dumps(["L", int(key[1:]), str(sensor.scale), str(sensor.offset + offset)])
+
+    # Bad write, another rejected L, then a valid actor terminal. The next
+    # episode hits the repeat cap. Neither forced terminals nor repeated
+    # rejections should inflate the episode recovery count.
+    script = iter([lift(1), lift(1), '["S"]', *([lift(1)] * 4), lift(0), '["S"]', *(['["A"]'] * (H - 3))])
+    cell = ev.evaluate_arm_on_worlds([world], generate_batch_fn=lambda _: [next(script)], split=ev.DIAG)
+    stats = cell["telemetry"]
+    first, second, third = cell["worlds"][0]["episodes"][:3]
+    assert first["telemetry"]["first_error_counts"] == {"write": 1}
+    assert first["telemetry"]["action_counts"]["recovered_after_rejected_lift"] == 1
+    assert second["execution_failed"] and second["telemetry"]["action_counts"]["recovered_after_rejected_lift"] == 0
+    assert third["telemetry"]["accepted_lifts"] == 1
+    assert [stats["action_counts"][k] for k in ev._LIFT_COUNTS] == [7, 6, 1]
+    baseline = diag_teachers[ev.HEGEL]
+    rows = [cell["worlds"][0] if r["world_id"] == world.world_id else r for r in baseline["worlds"]]
+    report = ev.summarize_mastery_diagnostics(_with_rows(baseline, rows))
+    assert report["p_construct"] == F(report["accepted_lifts"], report["accepted_lifts"] + 6)
+    assert report["p_recover"] == F(1, 2)
+
+
 def test_b0_real_tokenizer_audits_and_incomplete_histories_fail_closed(experiment):
     cells, _ = experiment
     data = {arm: dict(teacher_actions=8448, teacher_rejected=0, prompt_overflows=0,
@@ -1129,7 +1156,7 @@ def test_certify_cli_reads_trainer_headers_and_control_cells(experiment, control
     ev._write_json(tmp_path / "pair.json", paths)
     for name, cell in {**inputs["cells"], **initial}.items():
         path = tmp_path / f"{name}.json"
-        ev._write_json(path, dict(cell, checkpoint_path=str(tmp_path), private="actor@example.invalid",
+        ev._write_json(path, dict(cell, checkpoint_path=str(tmp_path), private="PRIVATE_METADATA",
                                   prompt_text="PRIVATE_PROMPT"))
         args.append(str(path))
     for name, control in inputs["controls"].items():
@@ -1168,7 +1195,7 @@ def test_certify_cli_reads_trainer_headers_and_control_cells(experiment, control
                   "Forced abstention", "First errors", "Terminal forcing reasons", "sealed_confirm",
                   report["development_iteration_label"]):
         assert label in md
-    for private in (str(tmp_path), "actor@example.invalid", "PRIVATE_PROMPT", "world_id", "prompt_text"):
+    for private in (str(tmp_path), "PRIVATE_METADATA", "PRIVATE_PROMPT", "world_id", "prompt_text"):
         assert private not in md and private not in json.dumps(report)
     with pytest.raises(FileExistsError):
         ev.certify_phase_b_dev(**inputs, out_dir=tmp_path)
@@ -1371,6 +1398,89 @@ def _diag_cells(teachers, stage):
                           sft_updates=128 if screen else 256, sft_target_updates=256,
                           stage=f"rloo_{arm}" if step else f"sft_{arm}")
     return cells
+
+
+def test_mastery_report_full_block_and_cli(diag_teachers, tmp_path):
+    h = _diag_cells(diag_teachers, "stage2")[ev.HEGEL]
+    cell = dict(h, diagnostic_proof=True, sft_updates=512, sft_target_updates=512)
+    report = ev.summarize_mastery_diagnostics(cell)
+    assert report["passed"] and not report["official_authorization_eligible"]
+    assert report["diagnostic_proof"] and report["worlds"] == 64 and report["episodes"] == 512
+    assert report["clean"] == 512 and report["t0_clean"] == 64 and report["exec_valid"] == 1
+    assert report["checks"] == dict.fromkeys((
+        "task_b", "clean", "exec_valid", "t0_clean", "solvable_held_out", "or_preserved",
+        "twin_pairs_correct", "localized", "global", "d3_solvable", "d3_unidentifiable",
+        "verified_reuse", "protocol_errors", "spurious_stationary_lifts"), True)
+    assert report["p_construct"] == 1 and report["accepted_lifts"] == report["attempted_lifts"] > 0
+    assert report["p_recover"] is None and report["rejected_lifts"] == 0
+    assert (report["B2"], report["B3"]) == ev._block_metrics(cell["worlds"])
+    assert sum(group["episodes"] for group in report["telemetry"]["by_motif"].values()) == 512
+    ev._write_json(tmp_path / "eval_arm.json", cell)
+    args = ["--mastery-report", str(tmp_path), "--out-dir", str(tmp_path)]
+    assert ev.main(args) == 0
+    saved = json.loads((tmp_path / "mastery_report.json").read_text())
+    assert saved["checks"] == report["checks"] and saved["sft_updates"] == 512
+    md = (tmp_path / "mastery_report.md").read_text()
+    assert all(k in md for k in (*report["checks"], "B2", "B3", "p_construct", "Motif", "No DEV authorization"))
+    assert "world_id" not in md and "world_id" not in json.dumps(saved)
+    with pytest.raises(SplitCustodyError):
+        ev.main([*args, "--split", "dev"])
+    with pytest.raises(SplitCustodyError):
+        ev.summarize_mastery_diagnostics(dict(cell, split="dev"))
+    with pytest.raises(ValueError, match="64-world"):
+        ev.summarize_mastery_diagnostics(_diag_cells(diag_teachers, "stage1")[ev.HEGEL])
+    with pytest.raises(ValueError, match="64-world"):
+        ev.summarize_mastery_diagnostics(dict(cell, telemetry=dict(cell["telemetry"], accepted_lifts=0)))
+
+
+def test_mastery_failure_on_clean_abstention_shards(tmp_path):
+    for rank in (1, 0):
+        ev.evaluate_arm_on_worlds(split=ev.DIAG, generate_batch_fn=lambda p: ['["A"]'] * len(p), step=0,
+                                  world_rank=rank, world_size=2, out_dir=tmp_path)
+    assert ev.main(["--mastery-report", str(tmp_path), "--out-dir", str(tmp_path)]) == 1
+    report = json.loads((tmp_path / "mastery_report.json").read_text())
+    assert report["p_construct"] is None and report["attempted_lifts"] == 0
+    assert report["checks"]["clean"] and not report["checks"]["task_b"] and not report["passed"]
+
+
+def test_diagnostic_proof_cannot_enter_dev_even_with_approved_digest(diag_teachers, monkeypatch):
+    inputs = _stamped_inputs((_diag_cells(diag_teachers, "stage3"), None), {}, 8)
+    arm = ev.HEGEL
+    final, sft = inputs["cells"][arm], inputs["step_0"][arm]
+    proof = dict(sft, diagnostic_proof=True)
+    stage3 = _stage3_authorization(8)
+    assert ev._stage3_ok(stage3, arm, sft, 0, 96)
+    assert not ev._stage3_ok(stage3, arm, proof, 0, 96)
+    assert not ev._checkpoint_ok(proof, final, proof, inputs["b0_report"], initial=True)
+    assert not ev._checkpoint_ok(final, final, proof, inputs["b0_report"])
+    with pytest.raises(SplitCustodyError, match="Diagnostic proof"):
+        ev.certify_phase_b_dev({arm: dict(final, split="dev")}, step_0={arm: dict(proof, split="dev")},
+                               allow_synthetic=True)
+    with pytest.raises(SplitCustodyError, match="Diagnostic proof"):
+        ev.certify_phase_b_dev({}, header_controlled_cells=(proof, final))
+    bundle = SimpleNamespace(adapter_arm=arm, adapter_stage=proof["stage"], digests=ev.LOCKED_G0_DIGESTS,
+                             sft_adapter_sha256=proof["sft_adapter_sha256"], tokenizer=None, training_provenance=proof)
+    sample = ev.evaluation_worlds(ev.DIAG)[:1]
+    monkeypatch.setattr(ev, "evaluation_worlds", lambda *a, **kw: pytest.fail("DEV was opened"))
+    monkeypatch.setattr(ev, "_live_generator", lambda *a, **kw: lambda prompts: ['["A"]'] * len(prompts))
+    for metadata in (None, sft):
+        with pytest.raises(SplitCustodyError, match="Diagnostic proof"):
+            ev.evaluate_arm_on_worlds(bundle=bundle, stage3_report=stage3, checkpoint_metadata=metadata)
+    with pytest.raises(ValueError, match="48 GPU-hour cap"):
+        ev.evaluate_arm_on_worlds(sample, split=ev.DIAG, bundle=bundle, prior_gpu_hours=48)
+    allowed = ev.evaluate_arm_on_worlds(sample, split=ev.DIAG, bundle=bundle)
+    assert allowed["diagnostic_proof"] is True and allowed["sft_updates"] == 256
+
+
+@pytest.mark.parametrize("stage", ["stage1", "stage2", "stage3"])
+def test_two_epoch_diagnostics_require_matched_targets(diag_teachers, stage):
+    cells = _diag_cells(diag_teachers, stage)
+    for cell in cells.values():
+        cell.update(sft_updates=128 if stage == "stage1" else 512, sft_target_updates=512)
+    matrix = _attribution_cells(cells[ev.HEGEL]) if stage == "stage3" else None
+    assert ev.certify_train_diag_stage(stage, cells, attribution=matrix)["passed"]
+    cells[ev.R1].update(sft_updates=128 if stage == "stage1" else 256, sft_target_updates=256)
+    assert not ev.certify_train_diag_stage(stage, cells, attribution=matrix)["passed"]
 
 
 @pytest.mark.parametrize("stage", ["stage1", "stage2"])
@@ -1623,6 +1733,28 @@ def _stage3_inputs(diag_teachers, step=8):
     inputs = _stamped_inputs((_diag_cells(diag_teachers, "stage3"), None), {}, step)
     cells = inputs["cells"]
     return dict(cells=cells, attribution=_attribution_cells(cells[ev.HEGEL]), b0_report=inputs["b0_report"])
+
+
+def test_two_epoch_b0_stage3_binds_complete_512_update_ancestor(diag_teachers):
+    from hegel_o2o.g2a.neural_data import project_run2_gpu_hours
+
+    inputs = _stage3_inputs(diag_teachers)
+    cells, b0 = inputs["cells"], inputs["b0_report"]
+    for cell in (*cells.values(), *inputs["attribution"].values()):
+        cell.update(sft_updates=512, sft_target_updates=512)
+    assert not ev.certify_train_diag_stage("stage3", **inputs)["passed"]
+    b0.update(project_run2_gpu_hours(600, 5, .25, 1, sft_epochs=2, gpu_hour_cap=88))
+    report = ev.certify_train_diag_stage("stage3", **inputs)
+    assert report["sft_target_updates"] == 512 and report["official_authorization_eligible"]
+    arm = ev.HEGEL
+    final = cells[arm]
+    sft = dict(final, step=0, stage=f"sft_{arm}", rloo_updates=0, adapter_sha256=final["sft_adapter_sha256"])
+    assert ev._stage3_ok(report, arm, final, 8, 96) and ev._stage3_ok(report, arm, sft, 0, 96)
+    assert ev._checkpoint_ok(sft, final, sft, b0, initial=True)
+    for updates in (256, 384):
+        milestone = dict(sft, sft_updates=updates)
+        assert not ev._stage3_ok(report, arm, milestone, 0, 96)
+        assert not ev._checkpoint_ok(milestone, final, milestone, b0, initial=True)
 
 
 def test_stage3_official_and_synthetic_authorization_are_distinct(diag_teachers):

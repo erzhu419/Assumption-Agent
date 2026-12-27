@@ -56,8 +56,9 @@ _BANK_HASHES = ("dataset_sha256", "preference_sha256")
 _CHECKPOINT_HASHES = ("adapter_sha256", "sft_adapter_sha256", "sft_checkpoint_sha256", "reference_sha256")
 _CHECKPOINT_FIELDS = (*_CHECKPOINT_HASHES,
                       "repair_mode", "sft_rows", "pref_pairs", "sft_updates", "sft_target_updates", "rloo_updates",
-                      "target_rloo_updates", "qualification_profile",
+                      "target_rloo_updates", "qualification_profile", "diagnostic_proof",
                       "stage", *_BANK_HASHES)
+_SFT_TARGETS = (256, 512)
 ASSIGNMENTS = ("rebind_1", "rebind_0", "keep_0")
 DRAWS, SEED = 10_000, 0
 DIAG = "train_diag"
@@ -70,8 +71,9 @@ _TERMINALS = ("valid_terminal_episodes", "clean_no_rejection_episodes", "recover
 _REPAIRS = ("accepted_lifts", "accepted_patches", "post_commissioning_patches", "accepted_rebinds",
             "genuine_lifts", "genuine_post_commissioning_patches", "genuine_selective_rebinds")
 _HISTOGRAMS = ("action_counts", "first_error_counts", "terminal_forcing_reasons")
+_LIFT_COUNTS = ("attempted_lifts", "rejected_lifts", "recovered_after_rejected_lift")
 _ACTIONS = {"start", "observe", "inspect_dep", "read", "evaluate", "write", "rebind", "submit",
-            "abstain", "schema_lift", "local_patch", "env_reads", "redundant_writes"}
+            "abstain", "schema_lift", "local_patch", "env_reads", "redundant_writes", *_LIFT_COUNTS}
 _REJECTIONS = {"probe", "node", "budget", "dup", "eval", "write", "rebind", "syntax", "limit"}
 _FORCING = {"prompt_overflow", "decision_limit", "repeat_limit", "primitive_limit"}
 _COUNTS = (*_ERRORS, "total_decisions", "syntax_valid_decisions", "exec_valid_decisions",
@@ -247,6 +249,7 @@ class _Rollout:
         self.stats.update(first_error_counts={}, terminal_forcing_reasons={})
         self.stats["max_prompt_tokens"] = 0
         self.redundant = getattr(self.session.memory, "redundant_writes", 0)
+        self.rejected_lifts = 0
 
     def advance(self, turn, prompt=None):
         s, stats = self.session, self.stats
@@ -269,6 +272,9 @@ class _Rollout:
                          getattr(turn, "stop_reason", "") in ("length", "max_new_tokens"))
             command = "" if truncated else text
             result = s.apply_command(command)
+            # Count selected lifts even if rejected before entering the paid journal.
+            if not result.exec_valid and re.match(r'\[ *"L"', text):
+                self.rejected_lifts += 1
             if not result.exec_valid and not stats["first_error_counts"]:
                 # Only retain the protocol code, never the echoed arguments.
                 reason = _rejection_marker(command, result.error).rsplit(":", 1)[1]
@@ -341,6 +347,9 @@ class _Rollout:
         if self.world.motif == CONTROL:
             stats["spurious_stationary_lifts"] += counts["schema_lift"]
         stats["accepted_lifts"] = counts["schema_lift"]
+        counts["attempted_lifts"] = stats["accepted_lifts"] + self.rejected_lifts
+        counts["rejected_lifts"] = self.rejected_lifts
+        counts["recovered_after_rejected_lift"] = int(self.rejected_lifts > 0 and stats["valid_terminal_episodes"])
         stats["accepted_patches"] = counts["local_patch"]
         stats["post_commissioning_patches"] = counts["local_patch"] if ep.t > 0 else 0
         stats["action_counts"] = dict(counts)
@@ -373,6 +382,11 @@ def _attribution_options(header, current, history):
     return dict(memory_header_override=header, mask_current_witnesses=current, mask_historical_scope=history)
 
 
+def _diagnostic_only(record):
+    """Legacy stamps omit the flag. Only an explicit false is equivalent."""
+    return isinstance(record, Mapping) and record.get("diagnostic_proof", False) is not False
+
+
 def evaluate_arm_on_worlds(
     worlds: Sequence[PersistentWorldSpec] | None = None, arm: str = HEGEL,
     generate_batch_fn: Callable[[Sequence[str]], Sequence] | None = None, *,
@@ -397,8 +411,12 @@ def evaluate_arm_on_worlds(
                 or memory_override is not None or control_mode is not None):
             raise SplitCustodyError("Header-controlled DEV requires native Hegel or Graph on both blocks")
         options["memory_header_override"] = "M X"
-    if bundle is not None and checkpoint_metadata is None:
-        checkpoint_metadata = getattr(bundle, "training_provenance", None)
+    provenance = getattr(bundle, "training_provenance", None)
+    if checkpoint_metadata is None:
+        checkpoint_metadata = provenance
+    proof = _diagnostic_only(checkpoint_metadata) or _diagnostic_only(provenance)
+    if proof and split != DIAG:
+        raise SplitCustodyError("Diagnostic proof checkpoints require TRAIN_DIAG")
     if split == "dev" and bundle is not None:
         if (not isinstance(checkpoint_metadata, Mapping)
                 or not _stage3_ok(stage3_report, arm, checkpoint_metadata,
@@ -433,13 +451,20 @@ def evaluate_arm_on_worlds(
         raise ValueError(f"Expected max_new_tokens in 1..{MAX_GEN_TOKENS}")
     if type(prior_gpu_hours) not in (int, float) or not 0 <= prior_gpu_hours < math.inf:
         raise ValueError("Prior GPU-hours must be finite and nonnegative")
+    if proof and prior_gpu_hours >= GPU_HOUR_CAP:
+        raise ValueError("Aggregate 48 GPU-hour cap exceeded")
     if b0_report is not None and prior_gpu_hours > 0:
         if not isinstance(b0_report, Mapping) or not _positive_finite(b0_report.get("eval_episodes_per_sec")):
             raise ValueError("Expected a finite positive B0 evaluation rate")
         # B0 measures aggregate throughput. Charge the whole cell before rank selection.
         pending_gpu_hours = 4 * (len(worlds) * H / b0_report["eval_episodes_per_sec"]) / 3600
-        if prior_gpu_hours + pending_gpu_hours > GPU_HOUR_CAP:
-            raise ValueError("Aggregate 48 GPU-hour cap exceeded")
+        cap = b0_report.get("gpu_hour_cap", GPU_HOUR_CAP)
+        if cap != GPU_HOUR_CAP and not _b0_ok(b0_report):
+            raise ValueError("Unqualified B0 GPU-hour cap")
+        if proof:
+            cap = min(cap, GPU_HOUR_CAP)
+        if prior_gpu_hours + pending_gpu_hours > cap:
+            raise ValueError(f"Aggregate {cap:g} GPU-hour cap exceeded")
     metadata = dict(max_new_tokens=max_new_tokens)
     if checkpoint_metadata is not None:
         if bundle is None:
@@ -461,6 +486,8 @@ def evaluate_arm_on_worlds(
                 or checkpoint_metadata.get("repair_mode") not in REPAIR_MODES):
             raise ValueError("Checkpoint protocol, renderer or repair mode mismatch")
         metadata.update({k: checkpoint_metadata[k] for k in _CHECKPOINT_FIELDS if k in checkpoint_metadata})
+        if proof:
+            metadata["diagnostic_proof"] = True
         # A loaded SFT actor is itself the SFT checkpoint. For RLOO only the
         # loader's independently verified sibling can supply this evidence.
         if metadata["stage"] == f"sft_{arm}" and hasattr(bundle, "trainable"):
@@ -778,6 +805,12 @@ def _episode_ok(e, ep, motif, redundant):
             or any(type(n) is not int or n != 1 for n in (*first.values(), *forcing.values()))):
         return False
     valid, clean, recovered, forced = (stats[k] for k in _TERMINALS)
+    if any(k in actions for k in _LIFT_COUNTS):
+        attempts, failures, recovered_lift = (actions[k] for k in _LIFT_COUNTS)
+        if (attempts != failures + stats["accepted_lifts"]
+                or failures > stats["total_decisions"] - stats["exec_valid_decisions"]
+                or recovered_lift != int(failures > 0 and valid)):
+            return False
     rejected = stats["exec_valid_decisions"] < stats["total_decisions"]
     abstain = actions.get("abstain", 0)
     if (valid + forced != 1 or clean + recovered != valid or recovered != valid * rejected
@@ -937,8 +970,15 @@ def _model_provenance_ok(cell, *, initial):
             == cell["adapter_sha256" if initial else "reference_sha256"])
 
 
-def _checkpoint_ok(cell, primary, sft, b0, *, initial=False, sft_updates=256):
+def _checkpoint_ok(cell, primary, sft, b0, *, initial=False, sft_updates=None):
     """Bind every renderer to the same actor, frozen SFT reference and qualified TRAIN bank."""
+    if any(map(_diagnostic_only, (cell, primary, sft))):
+        return False
+    sft_target = b0.get("sft_target_updates", 256)
+    if sft_target not in _SFT_TARGETS:
+        return False
+    if sft_updates is None:
+        sft_updates = sft_target
     arm = primary.get("arm")
     profile = b0["qualification_profile"]
     target = PROFILE_STEPS[profile]
@@ -949,7 +989,7 @@ def _checkpoint_ok(cell, primary, sft, b0, *, initial=False, sft_updates=256):
             or cell.get("repair_mode") != b0["repair_mode"] or cell.get("repair_mode") != bank["repair_mode"]
             or cell.get("arm") != arm or any(cell.get(k) != bank[k] for k in _BANK_HASHES)
             or cell.get("qualification_profile") != profile or cell.get("sft_updates") != sft_updates
-            or cell.get("sft_target_updates") != 256 or cell.get("step") != (0 if initial else target)
+            or cell.get("sft_target_updates") != sft_target or cell.get("step") != (0 if initial else target)
             or cell.get("target_rloo_updates") != target or cell.get("rloo_updates") != (0 if initial else target)
             or ancestor != primary.get("sft_adapter_sha256")):
         return False
@@ -989,6 +1029,10 @@ def _stage3_ok(report, arm, checkpoint, step, max_new_tokens):
     """Check one final actor or its authorized SFT ancestor before DEV access."""
     if (not isinstance(report, Mapping) or report.get("stage") != "stage3" or report.get("split") != DIAG
             or report.get("worlds") != 64 or arm not in NEURAL_ARMS or not isinstance(checkpoint, Mapping)
+            or _diagnostic_only(checkpoint)
+            or checkpoint.get("sft_target_updates") not in _SFT_TARGETS
+            or checkpoint.get("sft_updates") != checkpoint["sft_target_updates"]
+            or checkpoint["sft_target_updates"] != report.get("sft_target_updates", 256)
             or report.get("protocol") != PROTOCOL or report.get("renderer_version") != RENDERER_VERSION
             or report.get("passed") is not True or report.get("official_authorization_eligible") is not True
             or report.get("synthetic_mode") is not False or report.get("verdict") != "PASS"
@@ -1023,7 +1067,6 @@ def _stage3_ok(report, arm, checkpoint, step, max_new_tokens):
     approved = identities[arm]
     if step == 0:
         return (arm in (HEGEL, GRAPH) and checkpoint.get("stage") == f"sft_{arm}"
-                and checkpoint.get("sft_updates") == 256
                 and checkpoint.get("adapter_sha256") == checkpoint.get("sft_adapter_sha256")
                 == approved["sft_adapter_sha256"])
     return (step == approved["step"] and checkpoint.get("stage") == f"rloo_{arm}"
@@ -1145,14 +1188,16 @@ def _require_diag(cells):
 def _diag_checkpoint_ok(cell, arm, stage, profile, mode, *, b0=None):
     target = PROFILE_STEPS[profile]
     step = target if stage == "stage3" else 0
-    updates = 128 if stage == "stage1" else 256
-    if (cell.get("arm") != arm or cell.get("repair_mode") != mode or cell.get("qualification_profile") != profile):
+    sft_target = cell.get("sft_target_updates")
+    updates = 128 if stage == "stage1" else sft_target
+    if (sft_target not in _SFT_TARGETS or cell.get("arm") != arm or cell.get("repair_mode") != mode
+            or cell.get("qualification_profile") != profile):
         return False
     if b0 is not None:
         if not _checkpoint_ok(cell, cell, {}, b0, initial=not step, sft_updates=updates):
             return False
     else:
-        if (cell.get("sft_updates") != updates or cell.get("sft_target_updates") != 256
+        if (cell.get("sft_updates") != updates
                 or cell.get("target_rloo_updates") != target or cell.get("rloo_updates") != step
                 or cell.get("stage") != (f"rloo_{arm}" if step else f"sft_{arm}")):
             return False
@@ -1263,11 +1308,13 @@ def certify_train_diag_stage(stage, cells, *, attribution=None, allow_synthetic=
     expected = (HEGEL, R1) if screen else NEURAL_ARMS
     h = cells.get(HEGEL, {})
     profile, mode = h.get("qualification_profile"), h.get("repair_mode")
+    sft_target = h.get("sft_target_updates")
     synthetic = allow_synthetic or any(not _model_backed(c) for c in cells.values())
     qualified = _b0_ok(b0_report, allow_synthetic=allow_synthetic)
     limit = h.get("max_new_tokens")
     matched = (set(cells) == set(expected) and mode in REPAIR_MODES and profile in tuple(PROFILE_STEPS)
                and (synthetic or qualified)
+               and all(c.get("sft_target_updates") == sft_target for c in cells.values())
                and all(_tokens_match(c, limit) for c in cells.values())
                and all(_model_backed(c) == _model_backed(h) for c in cells.values()))
     arms = {}
@@ -1279,6 +1326,7 @@ def certify_train_diag_stage(stage, cells, *, attribution=None, allow_synthetic=
             arms[arm] = dict(complete=False, passed=False)
     report = dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, split=DIAG, stage=stage,
                   block=TRAIN_DIAG_BLOCK, worlds=16 if screen else 64, arms=arms,
+                  sft_target_updates=sft_target if sft_target in _SFT_TARGETS else None,
                   repair_mode=mode if mode in REPAIR_MODES else None,
                   qualification_profile=profile if profile in tuple(PROFILE_STEPS) else None,
                   max_new_tokens=limit if _tokens_match(h, limit) else None,
@@ -1572,6 +1620,82 @@ def _diagnostics(cell):
     return dict(cell["telemetry"], by_motif={k: _summary(v) for k, v in sorted(groups.items())})
 
 
+_MASTERY_MINIMUM = {
+    "task_b": F("6.40"), "clean": 475, "exec_valid": F(".95"), "t0_clean": 62,
+    "solvable_held_out": F(".85"), "or_preserved": 10, "twin_pairs_correct": 6,
+    "localized": 3, "global": 3, "verified_reuse": F(".20"),
+}
+_MASTERY_EXACT = dict(d3_solvable=2, d3_unidentifiable=2, protocol_errors=0, spurious_stationary_lifts=0)
+
+
+def summarize_mastery_diagnostics(cell, *, out_dir=None):
+    """Score a complete, native TRAIN_DIAG block without authorizing DEV."""
+    _require_diag((cell,))
+    arm = cell.get("arm")
+    if arm not in NEURAL_ARMS or not _complete_cell(cell, CELLS[arm], cell.get("step"), split=DIAG):
+        raise ValueError("Mastery requires a complete native 64-world TRAIN_DIAG cell")
+    rows = cell["worlds"]
+    b2, b3 = _block_metrics(rows)
+    stats = _diagnostics(cell)
+    n = stats["total_decisions"]
+    values = dict(task_b=b2["mean_task_b"], clean=stats["clean_no_rejection_episodes"],
+                  exec_valid=F(stats["exec_valid_decisions"], n) if n else F(),
+                  t0_clean=stats["by_episode"]["0"]["clean_no_rejection_episodes"],
+                  solvable_held_out=b2["solvable_held_out"], protocol_errors=sum(stats[k] for k in _ERRORS))
+    values.update({k: b3[k] for k in (*_MASTERY_MINIMUM, *_MASTERY_EXACT) if k in b3})
+    checks = {k: values[k] >= limit for k, limit in _MASTERY_MINIMUM.items()}
+    checks.update({k: values[k] == target for k, target in _MASTERY_EXACT.items()})
+
+    # Legacy histories lack attempts. Never infer perfect construction from
+    # accepted writes alone. Recovery counts episodes, even after repeated L.
+    actions = [e["telemetry"]["action_counts"] for r in rows for e in r["episodes"]]
+    recorded = all("attempted_lifts" in a for a in actions)
+    lifts = {k: stats["action_counts"][k] if recorded else None for k in _LIFT_COUNTS}
+    attempted = lifts["attempted_lifts"]
+    rejected_episodes = sum(a["rejected_lifts"] > 0 for a in actions) if recorded else None
+    report = dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, split=DIAG, block=TRAIN_DIAG_BLOCK,
+                  arm=arm, worlds=len(rows), episodes=len(actions), sft_updates=cell.get("sft_updates"),
+                  sft_target_updates=cell.get("sft_target_updates"), checkpoint=_checkpoint_identity(cell),
+                  diagnostic_proof=_diagnostic_only(cell), synthetic_mode=not _model_backed(cell),
+                  official_authorization_eligible=False, passed=all(checks.values()), checks=checks,
+                  **values, B2=b2, B3=b3, telemetry=stats, accepted_lifts=stats["accepted_lifts"], **lifts,
+                  p_construct=F(stats["accepted_lifts"], attempted) if attempted else None,
+                  rejected_lift_episodes=rejected_episodes,
+                  p_recover=F(lifts["recovered_after_rejected_lift"], rejected_episodes) if rejected_episodes else None)
+    if out_dir is not None:
+        base = Path(out_dir) / "mastery_report"
+        _write_json(base.with_suffix(".json"), report, default=float)
+        base.with_suffix(".md").write_text(_mastery_markdown(report), encoding="utf-8")
+    return report
+
+
+def _mastery_markdown(report):
+    def display(value):
+        if value is None:
+            return "unavailable"
+        return f"{float(value):.6f}" if isinstance(value, F) else str(value)
+
+    lines = [f"# TRAIN_DIAG mastery · {'PASS' if report['passed'] else 'FAIL'}", "",
+             f"{report['arm']} · 64 worlds · SFT updates {display(report['sft_updates'])} / "
+             f"{display(report['sft_target_updates'])} · "
+             f"{'Synthetic test' if report['synthetic_mode'] else 'ModelBundle'} · No DEV authorization", "",
+             "| Criterion | Observed | Required | Result |", "|---|---:|---:|---|"]
+    for op, limits in (("≥", _MASTERY_MINIMUM), ("=", _MASTERY_EXACT)):
+        for key, limit in limits.items():
+            status = "PASS" if report["checks"][key] else "FAIL"
+            lines.append(f"| {key} | {display(report[key])} | {op} {float(limit):g} | {status} |")
+    lift_keys = ("accepted_lifts", *_LIFT_COUNTS, "rejected_lift_episodes", "p_construct", "p_recover")
+    lifts = {k: report[k] for k in lift_keys}
+    for name, metrics in (("Lift construction and recovery", lifts), ("B2", report["B2"]), ("B3", report["B3"])):
+        lines.extend(["", f"## {name}", "", "| Metric | Value |", "|---|---:|"])
+        for key, value in metrics.items():
+            if isinstance(value, Mapping):
+                value = ", ".join(f"{k} = {v}" for k, v in sorted(value.items()))
+            lines.append(f"| {key} | {display(value)} |")
+    lines.extend(_diagnostic_markdown({report["arm"]: report["telemetry"]}))
+    return "\n".join(lines) + "\n"
+
+
 def certify_phase_b_dev(cells, *, teacher_audits=None, audit=None, b0_report=None, controls=None,
                         step_0=None, stage3_report=None,
                         header_controlled_cells: tuple[Mapping, Mapping] | Mapping | None = None,
@@ -1585,7 +1709,14 @@ def certify_phase_b_dev(cells, *, teacher_audits=None, audit=None, b0_report=Non
     controls, step_0, audit = controls or {}, step_0 or {}, audit or {}
     if type(allow_synthetic) is not bool:
         raise ValueError("allow_synthetic must be a boolean")
+    # Compatibility with the old keyword never permits caller-provided intervals.
+    if header_controlled_cells is None:
+        header_controlled_cells = header_controlled_contrast
+    headers = (header_controlled_cells.values() if isinstance(header_controlled_cells, Mapping)
+               else header_controlled_cells if isinstance(header_controlled_cells, tuple) else ())
     all_cells = (*cells.values(), *controls.values(), *step_0.values())
+    if any(map(_diagnostic_only, (*all_cells, *headers))):
+        raise SplitCustodyError("Diagnostic proof checkpoints cannot certify DEV")
     if any(c.get("memory_header_override") is not None or c.get("mask_current_witnesses")
            or c.get("mask_historical_scope") for c in all_cells):
         raise SplitCustodyError("Attribution overrides are forbidden in official DEV certification")
@@ -1596,9 +1727,6 @@ def certify_phase_b_dev(cells, *, teacher_audits=None, audit=None, b0_report=Non
         raise FileExistsError("DEV report already exists. Use a fresh output directory.")
     if set(cells) - CELLS.keys() or set(step_0) - {HEGEL, GRAPH} or set(controls) - set(CONTROLS):
         raise ValueError("Unexpected evaluation cell or diagnostic")
-    # Compatibility with the old keyword never permits caller-provided intervals.
-    if header_controlled_cells is None:
-        header_controlled_cells = header_controlled_contrast
     step = cells.get(HEGEL, {}).get("step")
     mode = cells.get(HEGEL, {}).get("repair_mode")
     limit = cells.get(HEGEL, {}).get("max_new_tokens")
@@ -1898,6 +2026,8 @@ def main(argv=None):
     mode.add_argument("--merge", type=Path, metavar="SHARD_DIR")
     mode.add_argument("--certify", action="store_true")
     mode.add_argument("--certify-diag", choices=DIAG_STAGES)
+    mode.add_argument("--mastery-report", type=Path, metavar="EVAL_DIR",
+                      help="Summarize one full TRAIN_DIAG evaluation or shard directory")
     mode.add_argument("--select-stage1", nargs=2, type=Path, metavar=("AFFINE_REPORT", "AST_REPORT"))
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--split")
@@ -1930,7 +2060,8 @@ def main(argv=None):
     parser.add_argument("--control", action="append", nargs=2, metavar=("NAME", "CELL_JSON"), default=[])
     parser.add_argument("--attribution", action="append", nargs=2, metavar=("NAME", "CELL_PATH"), default=[])
     args = parser.parse_args(argv)
-    split = _split(args.split or (DIAG if args.certify_diag or args.select_stage1 else "dev"), args.block)
+    diagnostic = args.certify_diag or args.select_stage1 or args.mastery_report
+    split = _split(args.split or (DIAG if diagnostic else "dev"), args.block)
     options = _attribution_options(args.memory_header_override, args.mask_current_witnesses,
                                    args.mask_historical_scope)
     if (args.screen_16 or any(options.values())) and (split != DIAG or args.arm is None):
@@ -1941,6 +2072,17 @@ def main(argv=None):
         raise SplitCustodyError("The normalized header pair requires DEV evaluation")
     if args.allow_synthetic and not (args.certify or args.certify_diag):
         parser.error("--allow-synthetic is only for certification tests")
+    if args.mastery_report:
+        if split != DIAG:
+            raise SplitCustodyError("Mastery reports require TRAIN_DIAG")
+        path = args.mastery_report
+        if path.is_dir() and (path / "eval_arm.json").is_file():
+            path = path / "eval_arm.json"
+        cell = (merge_eval_shards(path, expected_split=DIAG) if path.is_dir()
+                else load_eval_cell(path, expected_split=DIAG))
+        report = summarize_mastery_diagnostics(cell, out_dir=args.out_dir)
+        print("TRAIN_DIAG mastery", "PASS" if report["passed"] else "FAIL")
+        return 0 if report["passed"] else 1
     if args.select_stage1:
         if split != DIAG:
             raise SplitCustodyError("Stage 1 selection requires TRAIN_DIAG")

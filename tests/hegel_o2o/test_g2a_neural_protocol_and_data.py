@@ -1095,24 +1095,75 @@ def dataset(request):
     return build_g2a_training_datasets(request.param, train_blocks=1)
 
 
+def test_eight_block_mastery_bank():
+    bank = build_g2a_training_datasets("hegel_o2o", repair_mode="ast", alt_view_fraction=0)
+    verify_dataset_provenance(bank, arm="hegel_o2o", repair_mode="ast")
+    assert bank.audit["span_coverage"] == dict(
+        complete_or_rebind_spans=64, total_or_rebind_worlds=64,
+        complete_or_keep_spans=32, total_or_keep_worlds=32,
+        complete_second_shock_spans=64, total_second_shock_worlds=64)
+    assert bank.audit["unique_preference_pairs"] == len({
+        (p.prompt_text, p.chosen, p.rejected) for p in bank.preference_pairs}) == 128
+    assert Counter(p.category for p in bank.preference_pairs) == dict(
+        localized=16, global_reversal=24, or_rebind=16, or_redundant_rebind=24,
+        twins=16, continuation=16, d3=8, d3_solvable=8)
+    commissioning = [r for r in bank.sft_rows if r.bank == "A"]
+    assert len({(r.world_id, r.prompt_text) for r in commissioning}) == 2853
+    assert sum(json.loads(r.action_text)[0] == "L" for r in commissioning) == 112
+    assert sum(json.loads(r.action_text)[0] == "O" and " clamp=" in r.prompt_text
+               and f" clamp={json.loads(r.action_text)[2]} " not in r.prompt_text
+               for r in commissioning) == 112
+    for verb, expected in (("L", 464), ("P", 64), ("R", 128)):
+        exposure = Counter(r.prompt_text for r in bank.sft_rows
+                           if r.bank == "B" and json.loads(r.action_text)[0] == verb)
+        assert len(exposure) == expected and max(exposure.values()) - min(exposure.values()) <= 1
+    for audit in (bank.audit, bank.audit["sft"]):
+        assert audit["prefix_conflicts"] == audit["illegal_actions"] == 0
+        assert audit["prompt_overflows"] == audit["truncations"] == 0
+
+
+@pytest.mark.parametrize("mode", REPAIR_MODES)
+def test_clamped_teacher_abstains_after_spending_lift_allowance(worlds, mode):
+    world = next(w for w in worlds if w.motif == "true_identifiability" and w.solvable)
+    session = G2aNeuralSession(world, "hegel_o2o")
+    teacher = ArmTeacher(session.arm, mode)
+    session.open_episode()
+    for verb in "VOO":
+        cmd = json.loads(teacher(session))
+        assert cmd[0] == verb
+        _apply(session, *cmd)
+    cmd = json.loads(teacher(session))
+    assert cmd[0] == "L"
+    result = session.apply_command(_cmd("L", cmd[1], "0"))
+    assert result.error == "Rejected write" and session.reply.spendable == 0
+    assert teacher(session) == '["A"]'
+    _apply(session, "A")
+
+
 def test_balanced_datasets_and_round_trip(tmp_path, dataset):
     arm = dataset.arm
     tag, opposite = {"hegel_o2o": ("H", "G"), "graph_cache": ("G", "H"),
                      "flat_rl": ("F", None), "r1_tool": ("R", None)}[arm]
     rows, pairs = dataset.sft_rows, dataset.preference_pairs
-    assert len(rows) == 8192 and len(pairs) == 128
+    assert len(rows) == 8192 and len(pairs) == dataset.audit["unique_preference_pairs"] == 16
+    assert dataset.audit["span_coverage"] == dict(
+        complete_or_rebind_spans=8, total_or_rebind_worlds=8,
+        complete_or_keep_spans=4, total_or_keep_worlds=4,
+        complete_second_shock_spans=8, total_second_shock_worlds=8)
     assert Counter(r.bank for r in rows) == dict(A=3072, B=4096, C=1024)
     assert all(r.t == 0 for r in rows if r.bank == "A")
     assert all(r.t > 0 for r in rows if r.bank == "B")
     verbs = Counter(json.loads(r.action_text)[0] for r in rows if r.bank == "B")
-    assert sum(verbs.pop(k, 0) for k in "IVOE") == 384 + 384 + 768 + 768
-    assert verbs == dict(L=512, P=128, R=128, S=912, A=112)
+    assert sum(verbs.pop(k, 0) for k in "IVOE") == 320 + 320 + 640 + 640
+    assert verbs == dict(L=768, P=192, R=384, S=720, A=112)
     recoveries = [r for r in rows if r.bank == "C"]
     assert Counter(r.corruption for r in recoveries) == dict(
-        budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
+        lift_write=192, write=64, redundant_rebind=192, rebind=128,
+        budget=128, probe=128, node=96, redundant=96)
     assert all(r.corrupted_text and r.corrupted_text != r.action_text for r in recoveries)
     assert Counter(p.category for p in pairs) == dict(
-        localized=32, global_reversal=32, or_rebind=24, twins=16, continuation=16, d3=8)
+        localized=2, global_reversal=3, or_rebind=2, or_redundant_rebind=3,
+        twins=2, continuation=2, d3=1, d3_solvable=1)
     assert sum(r.is_alt_view for r in rows) == (819 if opposite else 0)
     assert dataset.provenance["alt_view_fraction"] == (.1 if opposite else 0.0)
     for row in rows:
@@ -1147,8 +1198,8 @@ def test_balanced_datasets_and_round_trip(tmp_path, dataset):
         assert dataset.preference_sha256 == again.preference_sha256
 
 
-def test_scaled_ast_recovery_replays_paid_prefix_and_binds_repair_mode(tmp_path, worlds):
-    arm = "hegel_o2o"
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_scaled_ast_recovery_replays_paid_prefix_and_binds_repair_mode(tmp_path, worlds, arm):
     config = dict(arm=arm, expected_train_blocks=1, expected_sft_rows=256, expected_pref_pairs=4)
     dataset = build_g2a_training_datasets(arm, train_blocks=1, sft_rows=256, pref_pairs=4,
                                           repair_mode="ast", seed=17)
@@ -1168,13 +1219,17 @@ def test_scaled_ast_recovery_replays_paid_prefix_and_binds_repair_mode(tmp_path,
     with pytest.raises(ValueError, match="repair_mode"):
         load_g2a_dataset(path)
 
-    _replay_recoveries(worlds, ArmTeacher(arm, "ast"), [r for r in dataset.sft_rows if r.bank == "C"])
+    recoveries = [r for r in dataset.sft_rows if r.bank == "C"]
+    assert {r.corruption for r in recoveries} >= {"lift_write", "redundant_rebind"}
+    _replay_recoveries(worlds, ArmTeacher(arm, "ast"), recoveries)
     verify_prefix_consistency(dataset.sft_rows)
 
 
-def test_redundant_recoveries_are_paid_reinspections(dataset, worlds):
+def test_paid_recoveries_replay_and_finish_cleanly(dataset, worlds):
     rows = [r for r in dataset.sft_rows if r.corruption == "redundant"]
-    assert len(rows) == 128
+    assert len(rows) == 96
+    for kind in ("lift_write", "redundant_rebind"):
+        rows.extend([r for r in dataset.sft_rows if r.corruption == kind][:12])
     _replay_recoveries(worlds, ArmTeacher(dataset.arm), rows)
     assert dataset.audit["sft"]["examples"] == 8192
     assert dataset.audit["sft"]["prefix_conflicts"] == 0
@@ -1195,8 +1250,19 @@ def _replay_recoveries(worlds, teacher, rows):
         result = branch.apply_command(row.corrupted_text)
         assert not result.truncated and branch.ep is not None
         assert render_prompt(root) != render_prompt(branch)
-        redundant = row.corruption == "redundant"
-        if redundant:
+        redundant = row.corruption in ("redundant", "redundant_rebind")
+        if row.corruption == "redundant_rebind":
+            assert mask.accepts(row.corrupted_text)
+            op, key, clause = json.loads(row.corrupted_text)
+            k = f"n{key:02d}"
+            view = visible_memory(root)
+            assert op == "R" and len(view.lookup(k).support_clauses) > 1
+            assert clause == view.rebindings.get(k, view.reads[k].active_clause_idx)
+            assert root.reply.spendable >= REBIND + PROBE + PATCH + VERIFY
+            assert result.exec_valid and not branch.had_rejection
+            assert root.reply.remaining - branch.reply.remaining == REBIND
+            assert not branch.memory.evaluations
+        elif redundant:
             assert mask.accepts(row.corrupted_text)
             op, key = json.loads(row.corrupted_text)
             assert op == "I" and f"n{key:02d}" in root.memory.inspected
@@ -1209,6 +1275,10 @@ def _replay_recoveries(worlds, teacher, rows):
             assert branch.memory.evidence[-1] in root.memory.evidence
         else:
             assert not result.exec_valid and branch.had_rejection
+            if row.corruption == "lift_write":
+                assert result.error == "Rejected write" and mask.accepts(row.corrupted_text)
+                assert json.loads(teacher(root))[0] == json.loads(row.corrupted_text)[0] == "L"
+                assert root.reply.remaining - branch.reply.remaining == LIFT + VERIFY
         override = branch.alternate_arm if row.is_alt_view else None
         assert row.prompt_text == render_prompt(branch, memory_override=override)
         assert row.corrupted_text != row.action_text == teacher(branch)
@@ -1235,7 +1305,8 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
         assert not branch.illegal_actions and not branch.truncations
         return sum(x.task_b for x in branch.world_scores[root.ep.t:])
 
-    assert len(pairs) == 128 and sum(p.category == "continuation" for p in pairs) == 16
+    assert len(pairs) == len({(p.prompt_text, p.chosen, p.rejected) for p in pairs}) == 16
+    assert {p.category for p in pairs} >= {"d3_solvable", "or_redundant_rebind"}
     for w in worlds:
         s = G2aNeuralSession(w, arm)
         for t in range(H):
@@ -1252,6 +1323,12 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
                 sequence += json.loads(chosen)[0] if covered else "-"
                 for pair in pending.pop((w.world_id, t, prompt), ()):
                     assert pair.chosen == chosen
+                    if pair.category == "d3_solvable":
+                        assert t == 0 and w.solvable and pair.rejected == '["A"]'
+                        assert json.loads(chosen)[0] == "O" and F(json.loads(chosen)[2]) != s.ep.clamp
+                    if pair.category == "or_redundant_rebind":
+                        op, key, clause = json.loads(pair.rejected)
+                        assert op == "R" and json.loads(chosen) == ["R", key, 1 - clause]
                     assert suffix(s, chosen) > suffix(s, pair.rejected), pair
                 _apply(s, *json.loads(chosen))
             if t:
@@ -1259,6 +1336,46 @@ def test_all_design_b_pairs_have_strict_exact_continuation_returns(worlds, datas
     assert not pending
     for transition in ("EO", "OS", "OL", "OEOP", "OEOL", "VR", "LS", "PS", "VOA"):
         assert any(transition in sequence for sequence in sequences), transition
+
+
+def _assert_balanced_prefixes(schedule, repair_mode):
+    """Check the restored paid decisions independently of host stratum labels."""
+    shocks, d3, monitors = [], [], []
+    for p in schedule:
+        if p.category not in ("second_shock", "d3_or_stopping", "or_preservation"):
+            continue
+        session = p.restore()
+        cmd = json.loads(ArmTeacher(p.arm, repair_mode)(session))
+        if p.category == "second_shock":
+            assert p.t == p.world.reversal_at
+            local = bool(p.world.episodes[p.t].exceptions)
+            shocks.append(("localized" if local else "global", cmd[0]))
+            if cmd[0] in ("E", "O"):
+                assert F(cmd[2]) == session.ep.query + 1
+        elif p.category == "d3_or_stopping":
+            assert p.world.motif == "true_identifiability" and session.ep.clamp is not None
+            d3.append((p.world.solvable, cmd[0]))
+            if cmd[0] == "O":
+                assert F(cmd[2]) != session.ep.clamp
+        else:
+            assert p.t == p.world.shift_at
+            assignment = _or_assignment(p.world)
+            previous = json.loads(p.commands[-1])[0]
+            if cmd[0] == "E":
+                assert previous == "R"
+            if assignment == "keep_0":
+                assert previous == "V" and cmd[0] in ("P", "L", "S")
+            else:
+                assert cmd[0] in ("R", "E")
+            monitors.append((assignment, cmd[0] == "E"))
+    rounds = len(schedule) // 6
+    assert shocks == [
+        ("global", "E"), ("localized", "E"), ("global", "L"), ("localized", "P"),
+        ("global", "O"), ("localized", "O"), ("global", "L"), ("localized", "P"),
+    ][:rounds]
+    assert d3 == [(True, "O"), (False, "A"), (True, "L"), (False, "A")] * (rounds // 4)
+    assert [kind for kind, _ in monitors] == (["rebind_0", "rebind_1", "keep_0"] * 3)[:rounds]
+    assert all(any(post for _, post in monitors[i:i + 4]) for i in range(0, rounds, 4))
 
 
 def test_full_train_prefix_schedules_match_every_parent_across_arms():
@@ -1272,6 +1389,7 @@ def test_full_train_prefix_schedules_match_every_parent_across_arms():
         for seed, count in ((0, 48), (0, 24), (1, 48)):
             schedule = stratified_rloo_prefix_schedule(bank, count, seed=seed)
             assert tuple(p.category for p in schedule) == RLOO_PREFIX_FAMILIES * (count // 6)
+            _assert_balanced_prefixes(schedule, "affine")
             parents = tuple(p.world.world_id for p in schedule)
             assert parents == plans.setdefault((seed, count), parents)
             assert len({(p.category, p.world.world_id) for p in schedule}) == count
@@ -1309,6 +1427,7 @@ def test_critical_prefix_replay_restores_live_sibling_states():
     assert any(p.t == 0 and p.category == "d3_or_stopping" for p in bank)
     for total in (48, 24):
         schedule = stratified_rloo_prefix_schedule(bank, total, seed=4)
+        _assert_balanced_prefixes(schedule, "ast")
         assert schedule == stratified_rloo_prefix_schedule(reversed(bank), total, seed=4)
         assert Counter(p.category for p in schedule) == {k: total // 6 for k in samples}
     uneven = stratified_rloo_prefix_schedule(bank, 8, seed=4)
@@ -1362,17 +1481,18 @@ def test_tokenizer_provenance_uses_g0_bytes_and_binds_both_digests(tmp_path):
 
 def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
     bank = build_g2a_training_datasets("hegel_o2o", train_blocks=1)
-    p = verify_dataset_provenance(bank, arm=bank.arm, expected_train_blocks=1)
+    config = dict(arm=bank.arm, expected_train_blocks=1, expected_pref_pairs=16)
+    p = verify_dataset_provenance(bank, **config)
     assert p == dict(arm=bank.arm, protocol=PROTOCOL, repair_mode="affine",
                      renderer_version=RENDERER_VERSION, train_blocks=1,
-                     world_count=64, cluster_count=54, sft_rows=8192, pref_pairs=128,
+                     world_count=64, cluster_count=54, sft_rows=8192, pref_pairs=16,
                      seed=0, alt_view_fraction=0.1, dataset_sha256=bank.dataset_sha256,
                      preference_sha256=bank.preference_sha256, **tokenizer_provenance(None),
                      world_ids_sha256=sha256("\n".join(sorted(w.world_id for w in worlds)).encode()).hexdigest())
     assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r1")
     assert p["tokenizer_kind"] == "fallback"
     with pytest.raises(ValueError, match="HF"):
-        verify_dataset_provenance(bank, arm=bank.arm, expected_train_blocks=1, require_hf_tokenizer=True)
+        verify_dataset_provenance(bank, **config, require_hf_tokenizer=True)
     with pytest.raises(ValueError, match="train_blocks"):
         verify_dataset_provenance(bank, arm=bank.arm)
     for key, value in (("protocol", "stale"), ("repair_mode", "ast"),
@@ -1380,8 +1500,7 @@ def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
                        ("cluster_count", 432), ("sft_rows", 8), ("pref_pairs", 4),
                        ("alt_view_fraction", 0.7)):
         with pytest.raises(ValueError, match=key):
-            verify_dataset_provenance(replace(bank, provenance={**p, key: value}), arm=bank.arm,
-                                      expected_train_blocks=1)
+            verify_dataset_provenance(replace(bank, provenance={**p, key: value}), **config)
     # Even a copied eight-block manifest cannot make a repeated single block cover all 512 IDs.
     full = train_worlds(8)
     digest = sha256("\n".join(sorted(w.world_id for w in full)).encode()).hexdigest()
@@ -1389,7 +1508,7 @@ def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
                                            world_ids_sha256=digest),
                      audit=dict(bank.audit, worlds=512, clusters=432, world_ids_sha256=digest))
     with pytest.raises(ValueError, match="world coverage"):
-        verify_dataset_provenance(forged, arm=bank.arm)
+        verify_dataset_provenance(forged, arm=bank.arm, expected_pref_pairs=16)
 
 
 def _b0_report(profile="full_16u", *, mode="affine", sft=5, rloo=.5, evaluation=1, prior=0.0):

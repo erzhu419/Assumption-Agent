@@ -92,3 +92,23 @@ All `512` TRAIN worlds (`block=0..7`, `432` parent clusters) remain unchanged; `
   - `B4_v2_BOUNDED_THESIS` requires: `Hegel - Flat` positive on both blocks + pooled 95% LCB `> 0`; `Hegel - R1` positive on both blocks + pooled 95% LCB `> 0`; `Hegel - Graph` pooled 95% LCB `> -0.08`; `Hegel - episode_reset` (112 worlds) 95% LCB `> 0`; `Hegel - blanket_invalidation` (24 worlds) 95% LCB `> 0`; stationary cost/harm check PASS (`max excess <= 0.20`, `0` stale, `0` spurious lifts). **`scope_blind` is mandatory-evaluated and disclosed, but non-blocking for `B4_v2_BOUNDED_THESIS`.**
   - **`FULL_THESIS`** is tightened prospectively: requires all `B4_v2_BOUNDED_THESIS` criteria + `Hegel - Graph` 95% LCB `> 0` + preregistered header-controlled mechanism contrast 95% LCB `> 0` (and historical scope-retention claims require the separate Option 3 extension).
   - Official `g2a_neural_dev_report.json` exports full provenance: evaluated adapter & frozen-reference SHA-256 per cell, `repair_mode`, `protocol = "g2a_v2"`, `B4_v2` & `B4_v1` verdicts, clean vs recovered vs forced-abstention counts, and per-motif / per-episode-index telemetry.
+
+---
+
+## 5. Run 2.2 amendment — SFT mastery and balanced RLOO
+
+The [Tier-W ruling](../../workflow/08_g2a_phase_b_run2_diag/gpt_web_run2_diag_ruling.md) authorizes the Hegel-only AST proof on TRAIN blocks 0–7 and evaluation on TRAIN_DIAG block 8. The proof retains `g2a_v2`, `g2a_v2_r1`, the N line, tariffs, limits and official gates. Its allocation is up to 9 additional GPU-hours within the cumulative 48-hour cap. Four-arm training requires fresh qualification. DEV-128, sealed confirmation, locked pilot and D4 remain on hold.
+
+| Bank | Rows per epoch | Revised sampling |
+|---|---:|---|
+| A | 3,072 | Keep 2,853 native commissioning decisions (2,776 for R1). Add 96 solvable D3 release probes and 96 clamped lifts, then 27 stratified stops (104 for R1). |
+| B | 4,096 | I 320, V 320, O 640, E 640, L 768, P 192, R 384, S 720, A 112. Split unavailable indexed I/V slots evenly between E/O. Cover all 64 `EOV(RE+){2}[PL]?S` rebinds, 32 `EOV[PL]?S` keep events and 64 `EOEO[PL]S` second shocks before balancing repeated prompts. |
+| C | 1,024 | Use the teacher after 192 rejected lifts, 64 rejected patches, 192 paid active-clause rebinds, 128 invalid rebinds, 128 budget errors, 128 unknown probes, 96 unknown nodes and 96 paid re-inspections. Replay every continuation through the final episode. |
+
+Design-B uses 128 distinct triples with strictly positive charged suffix margins. Allocate 16 localized, 24 global, 16 rebind versus abstain, 24 rebind versus redundant rebind, 16 twins, 16 amortization, 8 unidentifiable D3 and 8 solvable D3 pairs.
+
+Run SFT with `--repair-mode ast --epochs 2 --design-b-weight 0.06 --save-milestones 256 384 --diagnostic-proof` and the current `--prior-gpu-hours` ledger. Use batch 32, 16 warmup updates and one cosine schedule through update 512. The intermediate checkpoints preserve the optimizer and RNG. The prespecified endpoint is `step_0` at 512. Proof checkpoints are restricted to TRAIN_DIAG. B0 defaults to one epoch and 48 GPU-hours, with explicit `--sft-epochs` and `--gpu-hour-cap` for requalification. The two-epoch B0 projection prices 81,920 rows including both half-runs.
+
+Use `python3 -m hegel_o2o.g2a.neural_eval --mastery-report <eval_dir> --out-dir <dir>` on the 64-world cell. The JSON and Markdown reports include B2/B3, motif summaries and lift construction and recovery rates. Mastery requires Task B ≥ 6.40, ≥ 475 clean episodes, ≥ 95% execution validity, ≥ 62 clean commissioning episodes, ≥ 85% solvable held-out, ≥ 10 preserved OR worlds, ≥ 6 correct twin pairs, ≥ 3 shocks of each scope, both D3 pairs fully correct, verified reuse ≥ 0.20, zero protocol errors and zero spurious stationary lifts.
+
+Conditional RLOO uses the same parent worlds across all arms. Each 8-update schedule samples four prefixes per family, including two global and two localized shocks, two solvable and two unidentifiable D3 decisions, all three OR assignments and a post-rebind evaluation. The 16-update schedule doubles each family. SFT anchors rotate through lifts, rebinds, D3, second-shock patches and lifts, and recovery. After mastery and requalification, the proposed profile uses `--rloo-updates 8 --temperature 0.60 --sft-anchor-weight 0.10 --lr 3e-6`.

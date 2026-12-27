@@ -569,6 +569,12 @@ def test_on_the_fly_sft_matches_data_and_design_b_changes_the_update(sft_run, tm
     assert ce["adapter_sha256"] != preferred["adapter_sha256"]
 
 
+def test_small_cpu_run_inherits_distinct_preference_budget(tmp_path):
+    report = train.train_g2a_sft(ARM, bundle=_bundle(), output_dir=tmp_path, train_blocks=1,
+                                 sft_rows=8, allow_unpinned_model=True)
+    assert report["pref_pairs"] == 16
+
+
 @pytest.mark.parametrize("micro_batch_size", [1, 2])
 def test_short_and_long_decisions_have_equal_ce_weight(monkeypatch, micro_batch_size):
     scores = [torch.full((n,), -value, requires_grad=True) for n, value in ((4, 1.), (35, 3.))]
@@ -613,6 +619,59 @@ def test_production_pair_exposures_are_four_reshuffled_traversals():
     traversals = [tuple(pairs[i:i + 128]) for i in range(0, len(pairs), 128)]
     assert len(set(traversals)) == 4
     assert all(sorted(t) == list(range(128)) for t in traversals)
+
+
+def test_two_epoch_diagnostic_milestones_preserve_512_step_cosine(dataset_dir, tmp_path, monkeypatch):
+    # Keep actual AdamW, grammar, Design-B and checkpoint code, with short CPU prompts.
+    supervision = train._supervision
+
+    def expand(grammar, rows, pairs):
+        examples, prefs = supervision(
+            grammar, [replace(rows[0], prompt_text="p", action_text='["S"]')],
+            [replace(pairs[0], prompt_text="p", chosen='["S"]', rejected='["A"]')])
+        return examples * 8192, prefs * 128
+
+    monkeypatch.setattr(train, "_supervision", expand)
+    options = dict(dataset_path=dataset_dir / f"{ARM}.jsonl", train_blocks=1, allow_unpinned_model=True,
+                   epochs=2, micro_batch_size=32, design_b_weight=.06, prior_gpu_hours=33.7821,
+                   diagnostic_proof=True, save_milestones=(256, 384))
+    report = train.train_g2a_sft(ARM, bundle=_bundle(), output_dir=tmp_path, **options)
+    assert len(report["steps"]) == report["sft_updates"] == report["sft_target_updates"] == 512
+    assert report["diagnostic_proof"] and report["design_b_pairs"] == 1024
+    assert not (tmp_path / "sft_partial_report.json").exists()
+    for step in (256, 384, 512):
+        path = tmp_path / (f"step_sft_{step}" if step < 512 else "step_0")
+        stamp = train.load_g2a_adapter(_bundle(), path, arm=ARM, allow_unpinned_model=True)
+        assert stamp["diagnostic_proof"] is True and stamp["sft_target_updates"] == 512
+        assert stamp["sft_updates"] == step and stamp["design_b_pairs"] == 2 * step
+        state = torch.load(path / "checkpoint.pt", weights_only=True)
+        assert state["global_step"] == state["scheduler"]["last_epoch"] == step
+        assert (state["epoch"], state["dataset_cursor"]) == (step // 256, (step % 256) * 32)
+        assert all(row["step"] == step for row in state["optimizer"]["state"].values())
+        lr = 1e-4 * (.5 + .5 * math.cos(math.pi * (step - 16) / (512 - 16)))
+        assert state["optimizer"]["param_groups"][0]["lr"] == pytest.approx(lr)
+    with pytest.raises(ValueError, match="TRAIN_DIAG"):
+        train.train_g2a_rloo(ARM, bundle=_bundle(), output_dir=tmp_path, allow_unpinned_model=True)
+    resume = dict(options, resume_from=tmp_path / "step_sft_384", output_dir=tmp_path / "resumed")
+    with pytest.raises(ValueError, match="resume"):
+        train.train_g2a_sft(ARM, bundle=_bundle(), **dict(resume, diagnostic_proof=False))
+    resumed = train.train_g2a_sft(ARM, bundle=_bundle(), **resume)
+    assert resumed["steps"] == report["steps"] and resumed["adapter_sha256"] == report["adapter_sha256"]
+
+
+def test_diagnostic_proof_keeps_pinned_backbone_population_and_prior_cap(tmp_path):
+    opts = dict(arm=ARM, output_dir=tmp_path, diagnostic_proof=True)
+    with pytest.raises(ValueError, match="locked G0"):
+        train.train_g2a_sft(bundle=_bundle(), **opts)
+    with pytest.raises(ValueError, match="eight TRAIN"):
+        train.train_g2a_sft(train_blocks=1, **opts)
+    with pytest.raises(ValueError, match="48 GPU-hour cap"):
+        train.train_g2a_sft(prior_gpu_hours=48., **opts)
+    with pytest.raises(ValueError, match="Invalid SFT schedule"):
+        train.train_g2a_sft(epochs=3, **opts)
+    with pytest.raises(ValueError, match="passing"):
+        train._training_profile(None, None, None, False)
+    assert train._training_profile(None, None, 8, False, diagnostic_proof=True)["target_rloo_updates"] == 8
 
 
 def test_sft_exact_pause_resume_with_scaler_optimizer_rng_and_metrics(dataset_dir, tmp_path, monkeypatch):
@@ -1144,6 +1203,14 @@ def test_checkpoint_schedule_and_restart_with_original_sft_reference(
                                      manifest_digest=sft["dataset_sha256"], expected_stage=f"rloo_{ARM}")
     assert state["global_step"] == updates // 2
     assert restarted.verify_reference() == sft["adapter_sha256"]
+    # Identical weights cannot make a diagnostic proof into an RLOO reference.
+    proof = train.train_g2a_sft(ARM, bundle=_bundle(), dataset_path=dataset_dir / f"{ARM}.jsonl",
+                                 output_dir=tmp_path / "proof", precision="fp32", train_blocks=1,
+                                 global_batch_size=4, diagnostic_proof=True, allow_unpinned_model=True)
+    assert proof["adapter_sha256"] == sft["adapter_sha256"]
+    with pytest.raises(ValueError, match="original SFT reference"):
+        train.load_g2a_adapter(_bundle(), middle, mode="rloo_restart",
+                               sft_reference_path=tmp_path / "proof" / "step_0", **options)
 
 
 def test_ast_training_and_teacher_completion_use_same_repair_mode(tmp_path, monkeypatch):
@@ -1177,6 +1244,30 @@ def test_ast_training_and_teacher_completion_use_same_repair_mode(tmp_path, monk
         assert report["repair_mode"] == "ast" and report["dataset_sha256"] == bank.dataset_sha256
     assert json.loads((tmp_path / "rloo_report.json").read_text()) == rloo
     assert json.loads((tmp_path / "step_8" / "g2a_adapter.json").read_text()) == bundle.training_provenance
+
+
+def test_anchor_schedule_rotates_critical_families_and_subtypes(monkeypatch):
+    bank = build_g2a_training_datasets(ARM, train_blocks=1, sft_rows=1024, pref_pairs=8, repair_mode="ast")
+    worlds = train.train_worlds(1)
+    d3 = {w.world_id for w in worlds if w.episodes[0].clamp is not None}
+    monkeypatch.setattr(train, "_supervision", lambda grammar, rows, pairs: (rows, []))
+    rows = train._anchors(bank, worlds, None, seed=11)
+    assert len(rows) == 64 and rows == train._anchors(bank, worlds, None, seed=11)
+    assert rows[:32] == train._anchors(bank, worlds, None, seed=11, count=32)
+
+    def verbs(selected):
+        return Counter(json.loads(r.action_text)[0] for r in selected)
+
+    for count in (32, 64):
+        lifts, rebinds, clamped, shocks, recovery = [rows[i:count:5] for i in range(5)]
+        assert verbs(lifts) == {"L": len(lifts)} and all(isinstance(json.loads(r.action_text)[2], list)
+                                                         for r in lifts)
+        assert verbs(rebinds) == {"R": len(rebinds)}
+        assert all(r.world_id in d3 and r.t == 0 for r in clamped) and set(verbs(clamped)) == set("OLA")
+        assert all(r.category == "second_shock" for r in shocks)
+        assert abs(verbs(shocks)["P"] - verbs(shocks)["L"]) <= 1 and set(verbs(shocks)) == set("PL")
+        assert all(r.bank == "C" for r in recovery)
+        assert {"lift_write", "redundant_rebind"} <= {r.corruption for r in recovery}
 
 
 def _b0_report(data=None, *, profile="full_16u", mode="affine", rloo=.5, evaluation=1., prior=0.):
@@ -1234,6 +1325,36 @@ def test_compute_projection_prices_both_canaries_both_screens_attribution_and_de
         assert report[f"projected_wall_hours_{profile}"] == pytest.approx(wall)
         assert report[f"projected_gpu_hours_{profile}"] == pytest.approx(wall * 4)
         assert sum(train._stage_hours(report, profile).values()) == pytest.approx(wall)
+
+
+def test_b0_qualifies_two_epochs_and_prices_pending_rows_after_resume(dataset_dir, tmp_path, monkeypatch):
+    path = dataset_dir / f"{ARM}.jsonl"
+    report = _b0_report(load_g2a_dataset(path), profile="scaled_8u", rloo=.25)
+    options = dict(dataset_path=path, train_blocks=1, allow_unpinned_model=True, epochs=2,
+                   b0_report=report, output_dir=tmp_path)
+    with pytest.raises(ValueError, match="epochs"):
+        train.train_g2a_sft(ARM, bundle=_bundle(), **options)
+    original_hours = report["projected_gpu_hours_scaled_8u"]
+    report.update(sft_epochs=2, gpu_hour_cap=88.)
+    train._project(report)
+    assert report["sft_target_updates"] == report["production_workload"]["sft_updates_per_arm"] == 512
+    assert report["sft_rows_budget"] == report["production_workload"]["sft_rows"] == 81920
+    cap = report["projected_gpu_hours_scaled_8u"]
+    assert cap - original_hours == pytest.approx(4 * 40960 / report["sft_rows_per_sec"] / 3600)
+    assert train.b0_qualification_profile(report) == "scaled_8u"
+    assert train.b0_qualification_profile(dict(report, sft_target_updates=256)) == "failed"
+    sft = train.train_g2a_sft(ARM, bundle=_bundle(), **options)
+    assert sft["epochs"] == 2 and sft["sft_updates"] == 2
+
+    # Permit one epoch, but never two. Resuming at 384 still needs 4096 paid rows.
+    report.update(gpu_hour_cap=cap)
+    monkeypatch.setattr(train, "_supervision", lambda *_: (range(8192), []))
+    monkeypatch.setattr(train, "_resume_sft", lambda *_: ([{}] * 384, 0.))
+    monkeypatch.setattr(train, "_sft_step", lambda *a, **kw: pytest.fail("Unbudgeted update"))
+    for resume, remaining in ((None, 2.), (tmp_path / "step_sft_384", .5)):
+        with pytest.raises(ValueError, match="GPU-hour cap"):
+            train.train_g2a_sft(ARM, bundle=_bundle(), resume_from=resume,
+                                 prior_gpu_hours=cap - remaining, **options)
 
 
 def test_audit_false_pass_exceeds_the_cap_even_on_the_scaled_schedule():
@@ -1528,9 +1649,14 @@ def test_cli_routes_canary_replay_and_rloo_updates_and_rejects_cross_mode_flags(
     assert seen.pop("repair_mode") == "ast" and seen.pop("stop_after_updates") == 128
     train.main(["--mode", "sft", *common, "--resume-from", str(tmp_path / "step_sft_128")])
     assert seen.pop("resume_from") == tmp_path / "step_sft_128"
+    train.main(["--mode", "sft", *common, "--epochs", "2", "--save-milestones", "256", "384",
+                "--diagnostic-proof"])
+    assert seen["diagnostic_proof"] and seen["epochs"] == 2 and seen["save_milestones"] == [256, 384]
     seen.clear()
     train.main(["--mode", "canary", *common, "--dataset-dir", str(tmp_path),
-                "--replay-micro-batch-size", "3", "--prior-gpu-hours", "1.25"])
+                "--replay-micro-batch-size", "3", "--prior-gpu-hours", "1.25",
+                "--sft-epochs", "2", "--gpu-hour-cap", "88"])
+    assert seen["sft_epochs"] == 2 and seen["gpu_hour_cap"] == 88.
     assert seen.pop("prior_gpu_hours") == 1.25
     assert seen.pop("repair_mode") == "ast" and seen["replay_micro_batch_size"] == 3
     for updates in (8, 16):

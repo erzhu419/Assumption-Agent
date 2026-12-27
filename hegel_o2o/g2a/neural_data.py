@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction as F
 from functools import lru_cache
 from hashlib import sha256
+from heapq import heapify, heapreplace
 from itertools import chain, groupby, islice
 from pathlib import Path
 from random import Random
@@ -65,14 +66,18 @@ def _positive_finite(value):
 
 
 def project_run2_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec, eval_eps_per_sec,
-                           *, prior_gpu_hours=0.0) -> dict:
+                           *, prior_gpu_hours=0.0, sft_epochs: int = 1,
+                           gpu_hour_cap: float = GPU_HOUR_CAP) -> dict:
     """Price both Run 2 schedules at aggregate four-GPU rates, including time already spent."""
     if not all(map(_positive_finite, (b0_elapsed_seconds, sft_rows_per_sec,
                                       rloo_eps_per_sec, eval_eps_per_sec))):
         raise ValueError("B0 elapsed time and throughput rates must be finite and positive")
     if type(prior_gpu_hours) not in (int, float) or not 0 <= prior_gpu_hours <= float_info.max:
         raise ValueError("Prior GPU-hours must be finite and nonnegative")
-    common_seconds = (B0_CANARIES_BUDGET * b0_elapsed_seconds + SFT_ROWS_BUDGET / sft_rows_per_sec
+    if type(sft_epochs) is not int or sft_epochs not in (1, 2) or not _positive_finite(gpu_hour_cap):
+        raise ValueError("Expected one or two SFT epochs and a finite positive GPU-hour cap")
+    rows = SFT_ROWS_BUDGET * sft_epochs
+    common_seconds = (B0_CANARIES_BUDGET * b0_elapsed_seconds + rows / sft_rows_per_sec
                       + (TOTAL_DIAG_EPISODES_BUDGET + DEV_EVAL_EPISODES_BUDGET) / eval_eps_per_sec)
 
     def hours(updates):
@@ -83,19 +88,29 @@ def project_run2_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_se
             raise ValueError("Non-finite Run 2 projection")
         return projected
 
-    return dict(gpu_hour_cap=GPU_HOUR_CAP, b0_canaries_budget=B0_CANARIES_BUDGET,
-                sft_rows_budget=SFT_ROWS_BUDGET, diag_episodes_budget=TOTAL_DIAG_EPISODES_BUDGET,
+    # Preserve the original projection schema for existing one-epoch B0 reports.
+    version = {} if (sft_epochs, gpu_hour_cap) == (1, GPU_HOUR_CAP) else dict(
+        sft_epochs=sft_epochs, sft_target_updates=256 * sft_epochs)
+    return dict(**version, gpu_hour_cap=gpu_hour_cap, b0_canaries_budget=B0_CANARIES_BUDGET,
+                sft_rows_budget=rows, diag_episodes_budget=TOTAL_DIAG_EPISODES_BUDGET,
                 attribution_episodes_budget=ATTRIBUTION_DIAG_EPISODES_BUDGET,
                 eval_episodes_budget=DEV_EVAL_EPISODES_BUDGET, prior_gpu_hours=prior_gpu_hours,
                 projected_gpu_hours_full_16u=hours(16), projected_gpu_hours_scaled_8u=hours(8))
 
 
 def _b0_budget_ok(report):
+    epochs = report.get("sft_epochs", 1)
+    cap = report.get("gpu_hour_cap") if "sft_epochs" in report else GPU_HOUR_CAP
+    if (type(epochs) is not int or epochs not in (1, 2)
+            or type(report.get("sft_target_updates", 256)) is not int
+            or report.get("sft_target_updates", 256) != 256 * epochs):
+        return False
     try:
         expected = project_run2_gpu_hours(
             report.get("b0_projection_elapsed_seconds", report.get("elapsed_seconds")),
             report.get("sft_rows_per_sec"), report.get("sampled_episodes_per_sec"),
-            report.get("eval_episodes_per_sec"), prior_gpu_hours=report.get("prior_gpu_hours"))
+            report.get("eval_episodes_per_sec"), prior_gpu_hours=report.get("prior_gpu_hours"),
+            sft_epochs=epochs, gpu_hour_cap=cap)
     except (ValueError, OverflowError):
         return False
     for key, value in expected.items():
@@ -112,7 +127,7 @@ def _b0_budget_ok(report):
         return False
     key = "projected_gpu_hours_" + report["qualification_profile"]
     factor = FULL_16U_CONTINGENCY_FACTOR if full else 1
-    return max(expected[key], report[key]) * factor <= GPU_HOUR_CAP
+    return max(expected[key], report[key]) * factor <= cap
 
 
 def _b0_banks_ok(report):
@@ -241,6 +256,7 @@ class _Decision:
     preference: str = ""
     rejected: str = ""
     prefix: str = ""
+    extra_preferences: tuple[tuple[str, str], ...] = ()
 
 
 _SUBMIT = _Decision(_wire("S"), "terminal")
@@ -315,7 +331,9 @@ class _Policy:
             return _Decision(_wire("A"), "terminal", "d3", _wire("S"), "stopping")
         y = self.m.observations.get((k, release.query))
         if y is None:
-            return self._observe(k, release.query)
+            return replace(self._observe(k, release.query), preference="d3_solvable", rejected=_wire("A"))
+        if self.free < _LIFT:
+            return _Decision(_wire("A"), "terminal")
         return _Decision(self._lift(k, y, r, release.query - ell, origin=ell), "first_repair",
                          prefix="first_repair")
 
@@ -458,7 +476,8 @@ class _Policy:
             if active not in safe and safe and self.free >= REBIND:
                 # Whole-batch abstention discards independently grounded clients.
                 return _Decision(_wire("R", _id(k), safe[0]), "or_preservation",
-                                 "or_rebind", _wire("A"), "or_preservation")
+                                 "or_rebind", _wire("A"), "or_preservation",
+                                 extra_preferences=(("or_redundant_rebind", _wire("R", _id(k), active)),))
         return None
 
     def _repair(self, k, y, installed, *, receipt=None):
@@ -584,6 +603,7 @@ class NeuralExample:
     corruption: str = ""
     corrupted_text: str = ""
     prefix_length: int = 0
+    extra_preferences: tuple[tuple[str, str], ...] = ()
 
 
 def verify_prefix_consistency(examples, *, tokenizer=None):
@@ -609,7 +629,8 @@ def verify_prefix_consistency(examples, *, tokenizer=None):
         validate_g2a_turn_tokens(range(n), range(token_count(ex.action_text, tokenizer)))
         maximum = max(maximum, n)
     return dict(examples=count, unique_prompts=len(seen), prefix_conflicts=0,
-                syntax_accepted=count, max_prompt_tokens=maximum, illegal_actions=0, truncations=0)
+                syntax_accepted=count, max_prompt_tokens=maximum, prompt_overflows=0,
+                illegal_actions=0, truncations=0)
 
 
 def _steps(session, teacher):
@@ -670,21 +691,25 @@ def _collect(teacher, worlds, tokenizer, corruptions=None):
         counterfactuals = {}
         for d, view in _steps(session, teacher):
             if corruptions is not None:
-                for kind, text in _corruptions(session, view, d):
+                for kind, text in _corruptions(session, view, d, lift_index=len(corruptions["lift_write"])):
                     corruptions[kind].append((len(rows), text))
             alt = _alternate_prompt(session, teacher, d, view)
-            if d.preference:
-                counterfactuals[len(rows)] = _rejected_return(session, teacher, d.rejected)
+            options = (((d.preference, d.rejected),) if d.preference else ()) + d.extra_preferences
+            if options:
+                counterfactuals[len(rows)] = [
+                    (kind, text, _rejected_return(session, teacher, text)) for kind, text in options]
             rows.append(NeuralExample(arm, view.prompt_text, d.text, d.category, world.world_id,
-                                      session.ep.t, alt_prompt_text=alt,
-                                      preference_category=d.preference, rejected_text=d.rejected))
+                                      session.ep.t, alt_prompt_text=alt))
             turns = max(turns, session.model_decisions + 1)
         # The unmodified session is the exact chosen rollout. Scores influence
         # only preference eligibility, never a teacher action or SFT target.
-        for i, rejected in counterfactuals.items():
+        for i, options in counterfactuals.items():
             chosen = sum(score.task_b for score in session.world_scores[rows[i].t:])
-            if rejected is None or chosen <= rejected:
-                rows[i] = replace(rows[i], preference_category="", rejected_text="")
+            eligible = [(kind, text) for kind, text, score in options
+                        if score is not None and chosen > score]
+            if eligible:
+                rows[i] = replace(rows[i], preference_category=eligible[0][0],
+                                  rejected_text=eligible[0][1], extra_preferences=tuple(eligible[1:]))
         episode_calls = 0
         for action, _ in session.journal:
             episode_calls = 1 if action.verb == "start" else episode_calls + 1
@@ -715,6 +740,7 @@ class RlooPrefix:
     history: tuple[Action, ...]
     commands: tuple[str, ...]
     tokenizer: object = field(default=None, repr=False, compare=False)
+    stratum: tuple[str, ...] = ()
 
     def restore(self, tokenizer=None):
         _require_train(self.world)
@@ -738,26 +764,84 @@ RLOO_PREFIX_FAMILIES = ("commissioning", "twins", "first_repair", "or_preservati
                         "second_shock", "d3_or_stopping")
 
 
+# Host-only (world type, decision) rotations. The first four rounds are the
+# scaled schedule. Keep the second four nested under the same parent ordering.
+_PREFIX_ROTATIONS = {
+    "second_shock": (
+        ("global", "E"), ("localized", "E"), ("global", "L"), ("localized", "P"),
+        ("global", "O"), ("localized", "O"), ("global", "L"), ("localized", "P"),
+    ),
+    "d3_or_stopping": (
+        ("solvable", "O"), ("unidentifiable", "A"), ("solvable", "L"), ("unidentifiable", "A"),
+    ),
+    "or_preservation": (
+        ("rebind_0", "R"), ("rebind_1", "R"), ("keep_0", "keep"),
+        ("rebind_0", "E"), ("rebind_1", "E"), ("keep_0", "keep"),
+    ),
+}
+
+
 def _prefix_key(seed, family, world_id):
     return sha256(_wire(seed, family, world_id).encode()).digest()
+
+
+def _prefix_targets(worlds, seed):
+    """Assign one paid decision per critical parent, independently of arm."""
+    from .benchmark import D3, OR, _or_assignment, _second_shock
+
+    parents = defaultdict(list)
+    for w in worlds:
+        _require_train(w)
+        if w.anti_transfer:
+            parents["second_shock", _second_shock(w)].append(w.world_id)
+        elif w.motif == D3:
+            parents["d3_or_stopping", "solvable" if w.solvable else "unidentifiable"].append(w.world_id)
+        elif w.motif == OR:
+            parents["or_preservation", _or_assignment(w)].append(w.world_id)
+    targets = {}
+    for (family, kind), ids in parents.items():
+        stages = [s for s in _PREFIX_ROTATIONS[family] if s[0] == kind]
+        ids.sort(key=lambda wid: _prefix_key(seed, family, wid))
+        for wid, stage in zip(ids, _cycle(stages, len(ids))):
+            targets[wid] = family, stage
+    return targets
+
+
+def _at_prefix_target(world, ep, decision, commands, family, stratum):
+    stage = stratum[1]
+    if family == "second_shock":
+        # The teacher tags only the witness E/O and the replacement L/P.
+        return (ep.t == world.reversal_at and decision.prefix == family
+                and json.loads(decision.text)[0] == stage)
+    if family == "d3_or_stopping":
+        cmd = json.loads(decision.text)
+        return ep.t == 0 and cmd[0] == stage and (stage != "O" or F(cmd[2]) != ep.clamp)
+    if ep.t != world.shift_at:
+        return False
+    verb, previous = json.loads(decision.text)[0], json.loads(commands[-1])[0]
+    if stage == "keep":
+        return previous == "V" and verb in ("P", "L", "S")
+    return verb == stage and (stage == "R" or previous == "R")
 
 
 def build_rloo_prefix_bank(arm, *, train_blocks=TRAIN_BLOCKS, seed=0, tokenizer=None,
                            repair_mode: str = "affine"):
     """Sample one state per represented critical category per TRAIN world."""
     teacher, bank = ArmTeacher(arm, repair_mode), []
-    for world in train_worlds(train_blocks):
-        _require_train(world)
+    worlds = train_worlds(train_blocks)
+    targets = _prefix_targets(worlds, seed)
+    for world in worlds:
+        target, stratum = targets.get(world.world_id, ("", ()))
         session = G2aNeuralSession(world, arm, tokenizer)
         commands, selected, counts, rngs = [], {}, Counter(), {}
         for d, view in _steps(session, teacher):
             families = []
             if session.ep.t == 0:
                 families.append("commissioning")
-            if d.prefix and d.prefix != "stopping":
+            if d.prefix in ("twins", "first_repair"):
                 families.append(d.prefix)
-            if session.ep.clamp is not None or d.text in (_SUBMIT.text, _wire("A")):
-                families.append("d3_or_stopping")
+            if target and _at_prefix_target(world, session.ep, d, commands, target, stratum):
+                families.append(target)
             for family in families:
                 if family not in rngs:
                     rngs[family] = Random(_prefix_key(seed, family, world.world_id))
@@ -765,8 +849,11 @@ def build_rloo_prefix_bank(arm, *, train_blocks=TRAIN_BLOCKS, seed=0, tokenizer=
                 if rngs[family].randrange(counts[family]) == 0:
                     selected[family] = RlooPrefix(
                         arm, family, world, session.ep.t, view.prompt_text,
-                        tuple(a for a, _ in session.journal), tuple(commands), tokenizer)
+                        tuple(a for a, _ in session.journal), tuple(commands), tokenizer,
+                        stratum if family == target else ())
             commands.append(d.text)
+        if target and target not in selected:
+            raise ValueError(f"Missing {target} {stratum} prefix for {world.world_id}")
         bank.extend(selected.values())
     return tuple(bank)
 
@@ -834,15 +921,21 @@ def stratified_rloo_prefix_schedule(prefixes, total_groups, seed=0):
         pool = sorted(pools[family].values(), key=lambda p: _prefix_key(seed, family, p.world.world_id))
         if family == "first_repair":
             pool = list(islice(filter(_shared_first_repair, pool), count))
-        result[i::len(families)] = _cycle(pool, count)
+        strata = defaultdict(list)
+        for prefix in pool:
+            strata[prefix.stratum].append(prefix)
+        rotation = _cycle(_PREFIX_ROTATIONS.get(family, ((),)), count)
+        picks = {key: iter(_cycle(strata[key], n)) for key, n in Counter(rotation).items()}
+        result[i::len(families)] = [next(picks[key]) for key in rotation]
     return tuple(result)
 
 
 SFT_QUOTAS = dict(A=3072, B=4096, C=1024)
-LATER_QUOTAS = dict(I=384, V=384, O=768, E=768, L=512, P=128, R=128, S=912, A=112)
-RECOVERY_QUOTAS = dict(budget=256, probe=256, node=128, rebind=128, write=128, redundant=128)
-PREF_QUOTAS = dict(localized=32, global_reversal=32, or_rebind=24,
-                   twins=16, continuation=16, d3=8)
+LATER_QUOTAS = dict(I=320, V=320, O=640, E=640, L=768, P=192, R=384, S=720, A=112)
+RECOVERY_QUOTAS = dict(lift_write=192, write=64, redundant_rebind=192, rebind=128,
+                       budget=128, probe=128, node=96, redundant=96)
+PREF_QUOTAS = dict(localized=16, global_reversal=24, or_rebind=16, or_redundant_rebind=24,
+                   twins=16, continuation=16, d3=8, d3_solvable=8)
 
 
 @dataclass(frozen=True)
@@ -951,6 +1044,9 @@ def verify_dataset_provenance(dataset, *, arm, expected_train_blocks=TRAIN_BLOCK
     if (Counter(r.bank for r in sft) != Counter(sizes)
             or Counter(r.corruption for r in sft if r.bank == "C") != Counter(expected_recovery)):
         raise ValueError("Incorrect SFT bank or recovery quotas")
+    if (Counter(p.category for p in pairs) != Counter(_scaled(PREF_QUOTAS, len(pairs)))
+            or len({(p.prompt_text, p.chosen, p.rejected) for p in pairs}) != len(pairs)):
+        raise ValueError("Incorrect Design-B quotas or duplicate preference pairs")
     if any((r.bank == "A" and r.t != 0) or (r.bank == "B" and r.t == 0)
            or (r.bank == "C" and (not r.corrupted_text or r.corrupted_text == r.action_text)) for r in sft):
         raise ValueError("Invalid commissioning, later episode or recovery example")
@@ -997,10 +1093,20 @@ def _commissioning_bank(examples, size, rng):
         rows = [r for k, pool in by_verb.items() for r in rng.sample(pool, counts[k])]
     elif size > len(rows):
         stops = defaultdict(list)
+        releases, lifts = [], []
         for _, group in groupby(rows, key=lambda r: r.world_id):
             episode = list(group)
             stop = episode[-1]
             last = _verb(episode[-2]) if len(episode) > 1 else ""
+            if last == "L" and " clamp=" in stop.prompt_text:
+                # At commissioning only solvable D3 buys the second, off-clamp
+                # observation. Keep both parents even when their prefixes match.
+                release, lift = episode[-3:-1]
+                op, _, query = json.loads(release.action_text)
+                if op != "O" or f" clamp={query} " in release.prompt_text:
+                    raise ValueError("Expected D3 release before commissioning lift")
+                releases.append(release)
+                lifts.append(lift)
             free = int(re.search(r" free=([0-9]+)", stop.prompt_text)[1])
             if not free:
                 stops["exhausted"].append(stop)
@@ -1012,11 +1118,41 @@ def _commissioning_bank(examples, size, rng):
                 stops[last].append(stop)
             else:
                 stops["frontier"].append(stop)
+        if releases:
+            repeats = min(round(96 * size / SFT_QUOTAS["A"]), (size - len(rows)) // 2)
+            rows.extend(_cycle(releases, repeats))
+            rows.extend(_cycle(lifts, repeats))
         weights = {k: 2 if k in ("exhausted", "near") else 1 for k in stops}
         for kind, n in _scaled(weights, size - len(rows)).items():
             rng.shuffle(stops[kind])
             rows.extend(_cycle(stops[kind], n))
     return [replace(r, bank="A") for r in rows]
+
+
+_CRITICAL_SPANS = dict(or_rebind="EOV(RE+){2}[PL]?S", or_keep="EOV[PL]?S", second_shock="EOEO[PL]S")
+
+
+def _span_coverage(worlds, examples, later):
+    """Count the entire paid suffix at the actual event, before alternate-view substitution."""
+    from .benchmark import OR, _or_assignment
+
+    events = {}
+    for w in worlds:
+        if w.motif == OR:
+            events[w.world_id, w.shift_at] = "or_keep" if _or_assignment(w) == "keep_0" else "or_rebind"
+        elif w.anti_transfer:
+            events[w.world_id, w.reversal_at] = "second_shock"
+    totals, complete = Counter(events.values()), Counter()
+    selected = {(r.world_id, r.t, r.prompt_text, r.action_text) for r in later}
+    for key, group in groupby(examples, key=lambda r: (r.world_id, r.t)):
+        if key in events:
+            kind, episode = events[key], list(group)
+            match = re.search(_CRITICAL_SPANS[kind] + "$", "".join(map(_verb, episode)))
+            if match and all((*key, r.prompt_text, r.action_text) in selected
+                             for r in episode[match.start():]):
+                complete[kind] += 1
+    return {**{f"complete_{k}_spans": complete[k] for k in _CRITICAL_SPANS},
+            **{f"total_{k}_worlds": totals[k] for k in _CRITICAL_SPANS}}
 
 
 def _later_bank(examples, size, rng):
@@ -1026,7 +1162,8 @@ def _later_bank(examples, size, rng):
     pools, spans = defaultdict(list), defaultdict(list)
     # Longest critical suffixes first. Shorter overlapping suffixes are fallback
     # candidates only, e.g. an O-L-S must not consume the tail of a paid comparison.
-    patterns = ("EOEO[PL]S", "VOA", "EOVRR[PL]?S", "VRR[PL]?S", "EO[PL]S", "EOS", "O[PL]S", "[PL]S", "OS")
+    patterns = (_CRITICAL_SPANS["second_shock"], "VOA", _CRITICAL_SPANS["or_rebind"],
+                _CRITICAL_SPANS["or_keep"], "EO[PL]S", "EOS", "O[PL]S", "[PL]S", "OS")
     for (_, t), group in groupby(examples, key=lambda r: (r.world_id, r.t)):
         if not t:
             continue
@@ -1061,23 +1198,48 @@ def _later_bank(examples, size, rng):
                 for v in verbs:
                     need[v] -= 1
 
+    exposure = Counter(r.prompt_text for r in selected)
     for v, n in need.items():
+        if not n:
+            continue
         pool = pools[v]
         rng.shuffle(pool)
-        # Preserve both worlds of paired D3 trajectories above, but prefer
-        # distinct prompts to duplicates for every residual slot.
-        seen = {r.prompt_text for r in selected}
-        fresh, duplicate = [], []
-        for row in pool:
-            if row not in used:
-                (duplicate if row.prompt_text in seen else fresh).append(row)
-                seen.add(row.prompt_text)
-        selected.extend((fresh + duplicate)[:n])
-        selected.extend(_cycle(pool, max(0, n - len(fresh) - len(duplicate))))
+        # Paired trajectories may have identical paid prefixes. Always choose
+        # the least exposed prompt, counting any copies already in whole spans.
+        distinct = {r.prompt_text: r for r in pool}
+        queue = [(exposure[prompt], i, row) for i, (prompt, row) in enumerate(distinct.items())]
+        heapify(queue)
+        for _ in range(n):
+            count, i, row = queue[0]
+            selected.append(row)
+            heapreplace(queue, (count + 1, i, row))
     return [replace(r, bank="B") for r in selected]
 
 
-def _corruptions(session, view, decision):
+def _bad_lift(ep, cmd, index):
+    """Perturb one public field of the unclamped teacher's affine law."""
+    if len(cmd) == 4:
+        cmd[3] = str(F(cmd[3]) + 1)
+    else:
+        expr = cmd[2]
+        slope, b = expr[1][1], F(expr[2])
+        offsets = [(_id(n.node_id), n.offset) for n in ep.nodes if n.scale is not None]
+        pos = next(i for i, (key, _) in enumerate(offsets) if key == cmd[1])
+        neighbors = sorted(enumerate(offsets), key=lambda item: abs(item[0] - pos))
+        adjacent = next((offset for _, (_, offset) in neighbors if offset != b), None)
+        mode = index % 4
+        if mode == 0 and adjacent is not None:
+            expr[2] = str(adjacent)
+        elif mode == 1 and b:
+            expr[2] = str(-b)
+        elif mode == 2 and F(slope[1][1]) != b:
+            slope[2] = str(F(slope[2]) + 1)
+        else:
+            expr[2] = str(b + 1)
+    return _wire(*cmd)
+
+
+def _corruptions(session, view, decision, *, lift_index=0):
     """Public, deterministic single-call mistakes, indexed before any branch is cloned."""
     ep, reply = session.ep, session.reply
     probe = ep.probes[0]
@@ -1090,6 +1252,22 @@ def _corruptions(session, view, decision):
         yield "budget", _wire("L", _id(probe.node_id), "0")
     if ep.t and ep.clamp is None and reply.spendable >= REBIND:
         yield "rebind", _wire("R", _id(ep.obligations[0].node_id), 99)
+    cmd = json.loads(decision.text)
+    if cmd[0] == "L" and ep.clamp is None and reply.spendable >= _LIFT:
+        yield "lift_write", _bad_lift(ep, cmd, lift_index)
+    # A read of an OR monitor follows the observed shift, including keep_0.
+    # Leave room for the no-op, fresh comparison, repair and submit macro.
+    if (ep.t and ep.clamp is None and reply.spendable >= REBIND + PROBE + _PATCH
+            and session.primitive_calls + 4 + len(ep.obligations) + 1 <= MAX_PRIMITIVE_CALLS
+            and session.model_decisions + 5 <= MAX_MODEL_DECISIONS):
+        for k, read in view.reads.items():
+            dep = view.lookup(k)
+            if dep is None or len(dep.support_clauses) < 2:
+                continue
+            active = view.rebindings.get(k, read.active_clause_idx)
+            text = _wire("R", _id(k), active)
+            if text != decision.text:
+                yield "redundant_rebind", text
     if ep.clamp is None and reply.spendable >= _PATCH:
         for (key, q), y in view.observations.items():
             if q == ep.query:
@@ -1103,7 +1281,7 @@ def _corruptions(session, view, decision):
 
 
 def _recovery_bank(teacher, worlds, examples, candidates, size, rng, tokenizer):
-    """Replay a native prefix, then fork one rejected call or paid re-inspection."""
+    """Replay a native prefix, then fork one rejected call or paid redundant operation."""
     if not size:
         return []
     selected = defaultdict(list)
@@ -1132,14 +1310,20 @@ def _recovery_bank(teacher, worlds, examples, candidates, size, rng, tokenizer):
                 result = branch.apply_command(text)
                 if result.truncated or branch.ep is None:
                     raise ValueError(f"Expected open episode after {kind} corruption")
-                redundant = kind == "redundant"
+                redundant = kind in ("redundant", "redundant_rebind")
                 if redundant:
+                    cost = REBIND if kind == "redundant_rebind" else INSPECT
                     if (not mask.accepts(text) or not result.exec_valid or branch.had_rejection
-                            or session.reply.remaining - branch.reply.remaining != INSPECT
+                            or session.reply.remaining - branch.reply.remaining != cost
                             or branch.memory.inspected != session.memory.inspected):
-                        raise ValueError("Expected a paid re-inspection of a known dependency")
-                elif result.exec_valid or not branch.had_rejection or _rejection_code(result.error) != kind:
-                    raise ValueError(f"Unexpected {kind} rejection: {result.error}")
+                        raise ValueError(f"Expected a paid {kind} operation")
+                else:
+                    code = "write" if kind == "lift_write" else kind
+                    if result.exec_valid or not branch.had_rejection or _rejection_code(result.error) != code:
+                        raise ValueError(f"Unexpected {kind} rejection: {result.error}")
+                    if kind == "lift_write" and (not mask.accepts(text)
+                            or session.reply.remaining - branch.reply.remaining != _LIFT):
+                        raise ValueError("Expected a syntax-valid charged lift failure")
                 decision, view = teacher._decision_and_view(branch)
                 alt = _alternate_prompt(branch, teacher, decision, view)
                 if view.prompt_text == clean.prompt_text or decision.text == text:
@@ -1164,11 +1348,12 @@ def _sample_preferences(examples, size, rng):
     counts = _scaled(PREF_QUOTAS, size)
     pools = defaultdict(list)
     for row in examples:
-        k = row.preference_category
-        if counts.get(k):
-            pools[k].append(row)
+        for k, text in ((row.preference_category, row.rejected_text), *row.extra_preferences):
+            if counts.get(k):
+                pools[k].append(replace(row, preference_category=k, rejected_text=text,
+                                        extra_preferences=()))
 
-    selected = []
+    selected, used = [], set()
     coverage = Counter()
     for k in sorted(counts, key=lambda k: len({r.world_id for r in pools[k]})):
         if not counts[k]:
@@ -1176,16 +1361,21 @@ def _sample_preferences(examples, size, rng):
         if not pools[k]:
             raise ValueError(f"No TRAIN candidates for {k!r}")
         rng.shuffle(pools[k])
-        # Twins may share prefixes. Visit each distinct prompt before repeating
-        # any, with ties favoring worlds underrepresented in earlier strata.
-        pool = {r.prompt_text: r for r in pools[k]}
+        # Twins may share prefixes. The same chosen action can also have two
+        # independently verified alternatives at a single OR decision.
+        pool = {(r.prompt_text, r.action_text, r.rejected_text): r for r in pools[k]}
         rank = coverage.copy()
         ranked = []
-        for row in pool.values():
+        for key, row in pool.items():
+            if key in used:
+                continue
             ranked.append((rank[row.world_id], row))
             rank[row.world_id] += 1
         ordered = [r for _, r in sorted(ranked, key=lambda item: item[0])]
-        picked = _cycle(ordered, counts[k])
+        if len(ordered) < counts[k]:
+            raise ValueError(f"Insufficient distinct TRAIN preferences for {k!r}")
+        picked = ordered[:counts[k]]
+        used.update((r.prompt_text, r.action_text, r.rejected_text) for r in picked)
         coverage.update(r.world_id for r in picked)
         selected.extend(picked)
     rng.shuffle(selected)
@@ -1193,9 +1383,13 @@ def _sample_preferences(examples, size, rng):
 
 
 def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192,
-                                pref_pairs=128, alt_view_fraction=0.10, seed=0,
+                                pref_pairs=None, alt_view_fraction=0.10, seed=0,
                                 tokenizer=None, repair_mode: str = "affine") -> G2aTrainingDatasets:
     """Sample only after certifying the full native TRAIN demonstrations."""
+    worlds = train_worlds(train_blocks)
+    if pref_pairs is None:
+        # One distinct solvable release prefix per block limits small CPU fixtures.
+        pref_pairs = sum(PREF_QUOTAS.values()) * train_blocks // TRAIN_BLOCKS
     if any(type(n) is not int or n < 0 for n in (sft_rows, pref_pairs)):
         raise ValueError("Dataset sizes must be nonnegative integers")
     if type(seed) is not int:
@@ -1205,10 +1399,16 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192
     rng = Random(seed)
     sizes = _scaled(SFT_QUOTAS, sft_rows)
     teacher = ArmTeacher(arm, repair_mode)
-    worlds, corruptions = train_worlds(train_blocks), defaultdict(list)
+    corruptions = defaultdict(list)
     examples, audit = _collect(teacher, worlds, tokenizer, corruptions if sizes["C"] else None)
     rows = _commissioning_bank(examples, sizes["A"], rng)
-    rows.extend(_later_bank(examples, sizes["B"], rng))
+    later = _later_bank(examples, sizes["B"], rng)
+    coverage = audit["span_coverage"] = _span_coverage(worlds, examples, later)
+    if train_blocks == TRAIN_BLOCKS and sft_rows >= sum(SFT_QUOTAS.values()):
+        for kind, total in (("or_rebind", 64), ("or_keep", 32), ("second_shock", 64)):
+            if not coverage[f"complete_{kind}_spans"] == coverage[f"total_{kind}_worlds"] == total:
+                raise ValueError(f"Incomplete TRAIN {kind} coverage: {coverage}")
+    rows.extend(later)
     rows.extend(_recovery_bank(teacher, worlds, examples, corruptions, sizes["C"], rng, tokenizer))
     rng.shuffle(rows)
     alternate = set()
@@ -1222,7 +1422,7 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192
         alt_view_fraction = 0.0
     sft = tuple(replace(row, is_alt_view=i in alternate,
                         prompt_text=row.alt_prompt_text if i in alternate else row.prompt_text,
-                        alt_prompt_text="", preference_category="", rejected_text="")
+                        alt_prompt_text="", preference_category="", rejected_text="", extra_preferences=())
                 for i, row in enumerate(rows))
     sample = verify_prefix_consistency(sft, tokenizer=tokenizer)
     audit.update(sft=sample, bank_counts=dict(Counter(r.bank for r in sft)),
@@ -1238,8 +1438,7 @@ def build_g2a_training_datasets(arm, *, train_blocks=TRAIN_BLOCKS, sft_rows=8192
         pairs.append(PreferencePair(arm, row.prompt_text, chosen, rejected,
                                     row.preference_category, row.world_id, row.t))
     audit["unique_preference_pairs"] = len({(p.prompt_text, p.chosen, p.rejected) for p in pairs})
-    if (train_blocks == TRAIN_BLOCKS and pref_pairs <= sum(PREF_QUOTAS.values())
-            and audit["unique_preference_pairs"] != pref_pairs):
+    if audit["unique_preference_pairs"] != pref_pairs:
         raise ValueError("Duplicate Design-B preference pairs")
     provenance = dict(arm=arm, protocol=PROTOCOL, repair_mode=repair_mode,
                       renderer_version=RENDERER_VERSION, train_blocks=train_blocks,
@@ -1290,7 +1489,12 @@ def load_g2a_dataset(path: str | Path, *, repair_mode=None) -> G2aTrainingDatase
             raise ValueError("Missing dataset provenance or provenance SHA-256 mismatch")
         if any(p.get(k) != header.get(k) for k in ("dataset_sha256", "preference_sha256")):
             raise ValueError("Dataset SHA-256 mismatch")
-        sft = tuple(NeuralExample(**json.loads(stream.readline())) for _ in range(header["sft_rows"]))
+        def read_example():
+            row = json.loads(stream.readline())
+            row["extra_preferences"] = tuple(map(tuple, row.get("extra_preferences", ())))
+            return NeuralExample(**row)
+
+        sft = tuple(read_example() for _ in range(header["sft_rows"]))
         pairs = tuple(PreferencePair(**json.loads(stream.readline())) for _ in range(header["pref_pairs"]))
         if stream.readline():
             raise ValueError("Unexpected dataset rows")
@@ -1312,7 +1516,7 @@ def main(argv=None):
     parser.add_argument("--tokenizer", type=Path, help="Local HF tokenizer directory (default: CPU byte count)")
     parser.add_argument("--train-blocks", type=int, default=TRAIN_BLOCKS)
     parser.add_argument("--sft-rows", type=int, default=sum(SFT_QUOTAS.values()))
-    parser.add_argument("--pref-pairs", type=int, default=sum(PREF_QUOTAS.values()))
+    parser.add_argument("--pref-pairs", type=int, help="Default: 16 unique pairs per TRAIN block")
     parser.add_argument("--alt-view-fraction", type=float, default=0.10)
     parser.add_argument("--seed", type=int, default=0)
     options = vars(parser.parse_args(argv))

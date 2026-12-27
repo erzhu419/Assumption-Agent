@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import cycle
 from pathlib import Path
 from random import Random
 from typing import TYPE_CHECKING
@@ -365,13 +366,17 @@ def build_datasets(*, output_dir, model=DEFAULT_MODEL, seed=0, repair_mode="affi
 
 
 def _check_prior_gpu_hours(b0_report, profile, prior_gpu_hours, *, pending_gpu_hours=0.0):
+    gpu_hour_cap = (b0_report or {}).get("gpu_hour_cap", GPU_HOUR_CAP)
+    if type(gpu_hour_cap) not in (int, float) or not 0 < gpu_hour_cap < math.inf:
+        raise ValueError("GPU-hour cap must be finite and positive")
     if type(prior_gpu_hours) not in (int, float) or not 0 <= prior_gpu_hours < math.inf:
         raise ValueError("Prior GPU-hours must be finite and nonnegative")
     if type(pending_gpu_hours) not in (int, float) or not 0 <= pending_gpu_hours < math.inf:
         raise ValueError("Pending GPU-hours must be finite and nonnegative")
-    if (prior_gpu_hours >= GPU_HOUR_CAP or prior_gpu_hours + pending_gpu_hours > GPU_HOUR_CAP
-            or (b0_report is not None and prior_gpu_hours > b0_report[f"projected_gpu_hours_{profile}"])):
-        raise ValueError("Aggregate 48 GPU-hour cap exceeded")
+    if (prior_gpu_hours >= gpu_hour_cap or prior_gpu_hours + pending_gpu_hours > gpu_hour_cap
+            or (profile is not None and b0_report is not None
+                and prior_gpu_hours > b0_report[f"projected_gpu_hours_{profile}"])):
+        raise ValueError(f"Aggregate {gpu_hour_cap:g} GPU-hour cap exceeded")
 
 
 def _read_b0_report(report):
@@ -383,8 +388,9 @@ def _read_b0_report(report):
     return report
 
 
-def _training_profile(data, b0_report, updates, allow_unpinned_model, prior_gpu_hours=0.0):
-    if b0_report is None and not allow_unpinned_model:
+def _training_profile(data, b0_report, updates, allow_unpinned_model, prior_gpu_hours=0.0, *,
+                      diagnostic_proof=False):
+    if b0_report is None and not (allow_unpinned_model or diagnostic_proof):
         raise ValueError("Production SFT/RLOO requires a passing --b0-report")
     profile = None
     report = _read_b0_report(b0_report)
@@ -409,7 +415,7 @@ def _training_profile(data, b0_report, updates, allow_unpinned_model, prior_gpu_
 
 def _dataset(arm, tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
              alt_view_fraction, seed, *, repair_mode, b0_report, updates, allow_unpinned_model,
-             prior_gpu_hours):
+             prior_gpu_hours, diagnostic_proof=False):
     with training.sync_errors():
         if dataset_path is None:
             data = build_g2a_training_datasets(
@@ -423,7 +429,8 @@ def _dataset(arm, tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
         if not data.sft_rows:
             raise ValueError("Empty TRAIN dataset")
         b0_report = _read_b0_report(b0_report)
-        profile = _training_profile(data, b0_report, updates, allow_unpinned_model, prior_gpu_hours)
+        profile = _training_profile(data, b0_report, updates, allow_unpinned_model, prior_gpu_hours,
+                                    diagnostic_proof=diagnostic_proof)
         identity = data.dataset_sha256, data.preference_sha256, repair_mode, profile
     if any(other != identity for other in training.gather(identity)):
         raise ValueError("Workers loaded different TRAIN datasets")
@@ -609,6 +616,12 @@ def _copy_sft_checkpoint(source, folder, sft, profile):
             path.rename(folder)
 
 
+def _matches_sft_reference(sft, actor):
+    return (sft.get("diagnostic_proof", False) is False
+            and sft["adapter_sha256"] == actor["sft_adapter_sha256"]
+            and all(sft[k] == actor[k] for k in _SFT_IDENTITY))
+
+
 def load_g2a_adapter(bundle, path, *, arm, expected_stage=None, mode="inference",
                      sft_reference_path=None, allow_unpinned_model=False):
     """Install an actor and, for training only, its verified frozen SFT reference."""
@@ -620,12 +633,13 @@ def load_g2a_adapter(bundle, path, *, arm, expected_stage=None, mode="inference"
     if (mode == "rloo_restart") != (sft_reference_path is not None):
         raise ValueError("sft_reference_path is required exclusively for rloo_restart")
     path, stamp, weights = _read_adapter(bundle, path, arm, expected_stage)
+    if mode != "inference" and stamp.get("diagnostic_proof", False) is not False:
+        raise ValueError("Diagnostic proof adapters are restricted to TRAIN_DIAG evaluation")
     if mode == "inference" and stamp["stage"] == f"rloo_{arm}":
         sibling = path.parent.parent / "step_0"
         if sibling.is_dir():
             _, sft, _ = _read_adapter(bundle, sibling, arm, f"sft_{arm}")
-            if (sft["adapter_sha256"] != stamp["sft_adapter_sha256"]
-                    or any(sft[k] != stamp[k] for k in _SFT_IDENTITY)):
+            if not _matches_sft_reference(sft, stamp):
                 raise ValueError("Mismatched step_0 sibling checkpoint")
             stamp = dict(stamp, sft_checkpoint_sha256=sft["adapter_sha256"])
     reference = None
@@ -637,8 +651,7 @@ def load_g2a_adapter(bundle, path, *, arm, expected_stage=None, mode="inference"
         if stamp["stage"] != f"rloo_{arm}":
             raise ValueError("RLOO restart requires an RLOO checkpoint")
         _, sft, reference = _read_adapter(bundle, sft_reference_path, arm, f"sft_{arm}")
-        if (sft["adapter_sha256"] != stamp["sft_adapter_sha256"]
-                or any(sft[k] != stamp[k] for k in _SFT_IDENTITY)):
+        if not _matches_sft_reference(sft, stamp):
             raise ValueError("RLOO restart requires the original SFT reference")
     with torch.no_grad():
         for k, p in bundle.trainable.items():
@@ -845,6 +858,7 @@ def _resume_sft(path, bundle, optim, config, per_epoch, stop):
     with training.sync_errors():
         stamp = json.loads((path.parent / "g2a_adapter.json").read_text(encoding="utf-8"))
         if (any(stamp.get(k) != v for k, v in config.items())
+                or stamp.get("diagnostic_proof", False) is not config.get("diagnostic_proof", False)
                 or not 0 < stamp["sft_updates"] < stop):
             raise ValueError("SFT resume requires a matching schedule, TRAIN bank and earlier checkpoint")
     saved = training.load_checkpoint(path, bundle, *optim, manifest_digest=config["dataset_sha256"],
@@ -863,31 +877,42 @@ def _resume_sft(path, bundle, optim, config, per_epoch, stop):
 
 
 def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bundle=None,
-                  train_blocks=TRAIN_BLOCKS, sft_rows=_SFT_ROWS, pref_pairs=_PREF_PAIRS, alt_view_fraction=.10,
+                  train_blocks=TRAIN_BLOCKS, sft_rows=_SFT_ROWS, pref_pairs=None, alt_view_fraction=.10,
                   global_batch_size=_SFT_BATCH, epochs=1, lr=1e-4, warmup_steps=_SFT_WARMUP, max_grad_norm=1.,
                   design_b_weight=.25, beta_dpo=.1, precision="fp16", seed=0, micro_batch_size=1,
                   b0_report=None, rloo_updates=None, repair_mode="affine", prior_gpu_hours: float = 0.0,
                   stop_after_updates: int | None = None, resume_from: Path | None = None,
+                  save_milestones: Sequence[int] = (), diagnostic_proof: bool = False,
                   allow_unpinned_model=False):
-    """Train against the fresh frozen base, with an optional absolute pause point."""
+    """Train one continuous cosine schedule and optionally export intermediate states."""
     start = time.perf_counter()
-    if (min(global_batch_size, epochs, micro_batch_size) < 1 or warmup_steps < 0
+    if (type(epochs) is not int or epochs not in (1, 2) or type(diagnostic_proof) is not bool
+            or min(global_batch_size, micro_batch_size) < 1 or warmup_steps < 0
             or not 0 <= design_b_weight < math.inf or not 0 < beta_dpo < math.inf
+            or any(type(n) is not int or n < 1 for n in save_milestones)
             or (stop_after_updates is not None and
                 (type(stop_after_updates) is not int or stop_after_updates < 1))):
         raise ValueError("Invalid SFT schedule")
-    if b0_report is not None and (epochs, global_batch_size) != (1, _SFT_BATCH):
-        raise ValueError("B0 budgets one SFT epoch with global batch size 32")
-    _check_prior_gpu_hours(None, None, prior_gpu_hours)
+    with training.sync_errors():
+        b0_report = _read_b0_report(b0_report)
+        _check_prior_gpu_hours(None if diagnostic_proof else b0_report, None, prior_gpu_hours)
+        if (diagnostic_proof and not allow_unpinned_model
+                and (train_blocks != TRAIN_BLOCKS or global_batch_size != _SFT_BATCH)):
+            raise ValueError("Diagnostic proof requires eight TRAIN blocks and global batch size 32")
+        if b0_report is not None and (epochs, global_batch_size) != (b0_report.get("sft_epochs", 1), _SFT_BATCH):
+            raise ValueError("SFT epochs or global batch size disagree with B0 qualification")
     bundle = _fresh(bundle, model, precision, seed, allow_unpinned_model)
     data, profile, b0_report = _dataset(
         arm, bundle.tokenizer, dataset_path, train_blocks, sft_rows, pref_pairs,
         alt_view_fraction, seed, repair_mode=repair_mode, b0_report=b0_report,
-        updates=rloo_updates, allow_unpinned_model=allow_unpinned_model, prior_gpu_hours=prior_gpu_hours)
+        updates=rloo_updates, allow_unpinned_model=allow_unpinned_model, prior_gpu_hours=prior_gpu_hours,
+        diagnostic_proof=diagnostic_proof)
     with training.sync_errors():
         examples, pairs = _supervision(_grammar(bundle), data.sft_rows, data.preference_pairs)
         per_epoch = math.ceil(len(examples) / global_batch_size)
         updates = per_epoch * epochs
+        if any(n > updates for n in save_milestones):
+            raise ValueError("SFT milestone exceeds the schedule")
         stop = min(stop_after_updates or updates, updates)
         optim = training.make_optimizer(bundle, lr, updates, min(warmup_steps, updates), "cosine")
         config = dict(profile, arm=arm, protocol=PROTOCOL, renderer_version=RENDERER_VERSION,
@@ -898,16 +923,32 @@ def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bu
                       micro_batch_size=micro_batch_size, seed=seed, lr=lr, warmup_steps=warmup_steps,
                       schedule="cosine", max_grad_norm=max_grad_norm, precision=str(bundle.dtype),
                       alternate_views=sum(r.is_alt_view for r in data.sft_rows))
+        if diagnostic_proof:
+            config["diagnostic_proof"] = True
     steps, elapsed = [], 0.
     if resume_from is not None:
         steps, elapsed = _resume_sft(resume_from, bundle, optim, config, per_epoch, stop)
     completed = len(steps)
     if b0_report is not None:
         with training.sync_errors():
-            remaining_rows = min(stop * global_batch_size, len(examples)) - completed * global_batch_size
+            total_rows = len(examples) * epochs
+            remaining_rows = max(0, min(stop * global_batch_size, total_rows) - completed * global_batch_size)
             pending_gpu_hours = 4 * (remaining_rows / b0_report["sft_rows_per_sec"]) / 3600
             _check_prior_gpu_hours(b0_report, profile["qualification_profile"], prior_gpu_hours,
                                    pending_gpu_hours=pending_gpu_hours)
+            if diagnostic_proof:
+                _check_prior_gpu_hours(None, None, prior_gpu_hours, pending_gpu_hours=pending_gpu_hours)
+
+    def publish(step):
+        partial = step < updates
+        folder = Path(output_dir) / (f"step_sft_{step}" if partial else "step_0")
+        epoch, cursor = _sft_position(step, per_epoch, global_batch_size)
+        metadata = dict(config, sft_updates=step, design_b_pairs=sum(s["design_b_pairs"] for s in steps))
+        seconds = elapsed + max(training.gather(time.perf_counter() - start))
+        stamp = _publish(folder, bundle, optim, metadata, step=step, epoch=epoch, cursor=cursor,
+                         steps=steps, partial_elapsed=seconds if partial else None)
+        return stamp, seconds
+
     memory = {}
     batches = _sft_batches(examples, pairs, global_batch_size, epochs, seed)
     with training.monitor(bundle.device, memory):
@@ -919,14 +960,13 @@ def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bu
                                    design_b_weight=design_b_weight, beta_dpo=beta_dpo))
             if step == stop:
                 break
+            if step in save_milestones:
+                rng = training.rng_state(bundle.device)
+                publish(step)
+                training.restore_rng(rng, bundle.device)
     partial = stop < updates
-    folder = Path(output_dir) / (f"step_sft_{stop}" if partial else "step_0")
-    epoch, cursor = _sft_position(stop, per_epoch, global_batch_size)
-    config.update(sft_updates=stop, design_b_pairs=sum(s["design_b_pairs"] for s in steps))
-    elapsed += max(training.gather(time.perf_counter() - start))
-    stamp = _publish(folder, bundle, optim, config, step=stop, epoch=epoch, cursor=cursor, steps=steps,
-                     partial_elapsed=elapsed if partial else None)
-    report = dict(stamp, steps=steps, nvml_peak_gib=_global_peak(memory), elapsed_seconds=elapsed)
+    stamp, seconds = publish(stop)
+    report = dict(stamp, steps=steps, nvml_peak_gib=_global_peak(memory), elapsed_seconds=seconds)
     _write(Path(output_dir) / ("sft_partial_report.json" if partial else "sft_report.json"), report)
     return report
 
@@ -1274,13 +1314,43 @@ def _rloo_step(bundle, arm, optim, sources, anchors, *, step, seed, group_size=4
                 sampled_episodes=sum(m["sampled_episodes"] for m in metrics)), metrics
 
 
-def _anchors(data, worlds, grammar, seed):
-    twins = {w.world_id for w in worlds if w.motif == "dependency_swapped_twins"}
-    categories = {"second_shock", "or_preservation", "twins", "first_repair", "terminal"}
-    rows = [r for r in data.sft_rows if r.category in categories or r.world_id in twins]
-    if not rows:
+def _anchors(data, worlds, grammar, seed, *, count=64):
+    """Interleave repair families, rotating subtypes and distinct paid prompts within each."""
+    clamps = {w.world_id: str(w.episodes[0].clamp) for w in worlds if w.episodes[0].clamp is not None}
+    pools = dict(lift={}, rebind={}, d3={}, second_shock={}, recovery={})
+    for row in data.sft_rows:
+        cmd = json.loads(row.action_text)
+        verb = cmd[0]
+        if row.bank == "C":
+            family, kind = "recovery", row.corruption
+        elif row.t == 0 and row.world_id in clamps and (
+                verb in ("L", "A") or (verb == "O" and cmd[2] != clamps[row.world_id])):
+            family, kind = "d3", verb
+        elif row.category == "second_shock" and verb in ("P", "L"):
+            family, kind = "second_shock", verb
+        elif verb in ("L", "R"):
+            family, kind = ("lift" if verb == "L" else "rebind"), verb
+        else:
+            continue
+        pools[family].setdefault(kind, {})[row.prompt_text] = row
+
+    rng = Random(seed)
+    streams = []
+    for pool in pools.values():
+        if not pool:  # Small CPU fixtures can lack entire families.
+            continue
+        subtypes = []
+        for kind in sorted(pool, key=lambda k: (k not in ("lift_write", "redundant_rebind"), k)):
+            rows = list(pool[kind].values())
+            rng.shuffle(rows)
+            subtypes.append(cycle(rows))
+        streams.append(cycle(subtypes))
+    if not streams:
         raise ValueError("Missing critical TRAIN anchor decisions")
-    Random(seed).shuffle(rows)
+    rows = []
+    for _, family in zip(range(count), cycle(streams)):
+        subtype = next(family)
+        rows.append(next(subtype))
     return _supervision(grammar, rows, ())[0]
 
 
@@ -1296,7 +1366,7 @@ def _sources(arm, worlds, train_blocks, tokenizer, seed, *, updates, groups_per_
 
 
 def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, dataset_path=None,
-                   bundle=None, train_blocks=TRAIN_BLOCKS, sft_rows=_SFT_ROWS, pref_pairs=_PREF_PAIRS,
+                   bundle=None, train_blocks=TRAIN_BLOCKS, sft_rows=_SFT_ROWS, pref_pairs=None,
                    alt_view_fraction=.10, repair_mode="affine",
                    updates=None, groups_per_update=4, group_size=4, lr=5e-6, kl_coef=.01,
                    length_norm=384, sft_anchor_weight=.05, temperature=.8, max_grad_norm=1.,
@@ -1316,7 +1386,9 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
         raise ValueError("Invalid RLOO configuration")
     if b0_report is not None and (groups_per_update, group_size) != (4, 4):
         raise ValueError("B0 budgets four RLOO groups of four siblings per update")
-    _check_prior_gpu_hours(None, None, prior_gpu_hours)
+    with training.sync_errors():
+        b0_report = _read_b0_report(b0_report)
+        _check_prior_gpu_hours(b0_report, None, prior_gpu_hours)
     output_dir = Path(output_dir)
     sft_adapter = Path(sft_adapter or output_dir / "step_0")
     bundle = _backbone(bundle, model, precision, seed, allow_unpinned_model)
@@ -1339,6 +1411,8 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
     reuse_sft = step_zero.resolve() == bundle.adapter_path.parent.resolve()
     with training.sync_errors():
         if b0_report is not None:
+            if sft["epochs"] != b0_report.get("sft_epochs", 1):
+                raise ValueError("SFT epochs disagree with B0 qualification")
             pending_gpu_hours = 4 * (updates * 44 / b0_report["sampled_episodes_per_sec"]) / 3600
             _check_prior_gpu_hours(b0_report, profile["qualification_profile"], prior_gpu_hours,
                                    pending_gpu_hours=pending_gpu_hours)
@@ -1351,7 +1425,8 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
         population = train_worlds(train_blocks)
         worlds, prefixes = _sources(arm, population, train_blocks, bundle.tokenizer, seed,
                                     updates=updates, groups_per_update=groups_per_update, repair_mode=repair_mode)
-        anchors = _anchors(data, population, _grammar(bundle), seed) if sft_anchor_weight else []
+        anchors = (_anchors(data, population, _grammar(bundle), seed, count=updates * groups_per_update)
+                   if sft_anchor_weight else [])
         optim = training.make_optimizer(bundle, lr, updates)
     if not reuse_sft:
         _copy_sft_checkpoint(bundle.adapter_path, step_zero, sft, profile)
@@ -1366,8 +1441,7 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
         for index in range(updates):
             start = index * (groups_per_update - 1)
             sources = [worlds[index % len(worlds)], *prefixes[start:start + groups_per_update - 1]]
-            batch = [anchors[i % len(anchors)] for i in range(index * groups_per_update,
-                     (index + 1) * groups_per_update)] if anchors else []
+            batch = anchors[index * groups_per_update:(index + 1) * groups_per_update]
             step = index + 1
             stats, logs = _rloo_step(
                 bundle, arm, optim, sources, batch, step=step, seed=seed, group_size=group_size,
@@ -1552,14 +1626,14 @@ def _canary_rows(rows, batch_size, updates):
     return result
 
 
-def _canary_sft(bundle, data, path, micro_batch_size):
+def _canary_sft(bundle, data, path, micro_batch_size, *, sft_epochs=1):
     import torch
 
     batch_size, updates = _SFT_BATCH, 8
     with training.sync_errors():
         rows = _canary_rows(data.sft_rows, batch_size, updates)
         examples, prefs = _supervision(_grammar(bundle), rows, data.preference_pairs[:_PAIRS_PER_UPDATE * updates])
-        optim = training.make_optimizer(bundle, 1e-4, _SFT_ROWS // batch_size, 4)
+        optim = training.make_optimizer(bundle, 1e-4, sft_epochs * _SFT_ROWS // batch_size, 4)
         if not optim[1].is_enabled() and bundle.device.type == "cpu":
             # Exercise real scaling and backoff with CPU test doubles.
             optim = optim[0], torch.amp.GradScaler("cpu", init_scale=1024.), optim[2]
@@ -1640,10 +1714,12 @@ def _greedy_batch(bundle, arm, worlds, *, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW
 
 def _project(report):
     """Price the complete Run 2 workload at measured aggregate four-rank rates."""
+    epochs = report.get("sft_epochs", 1)
     report.update(project_run2_gpu_hours(
         report["b0_projection_elapsed_seconds"], report["sft_rows_per_sec"],
         report["sampled_episodes_per_sec"], report["eval_episodes_per_sec"],
-        prior_gpu_hours=report["prior_gpu_hours"]))
+        prior_gpu_hours=report["prior_gpu_hours"], sft_epochs=epochs,
+        gpu_hour_cap=report.get("gpu_hour_cap", GPU_HOUR_CAP)))
     arms = len(NEURAL_ARMS)
     cell = 128 * H
     controls = dict.fromkeys(("episode_reset", "scope_blind", "blanket_invalidation"), cell)
@@ -1651,7 +1727,7 @@ def _project(report):
     episodes = {name: arms * n * (H + 3) * 4 for n, name in _PROFILES.items()}
     report["production_workload"] = dict(
         arms=arms, b0_canaries=report["b0_canaries_budget"],
-        sft_updates_per_arm=_SFT_ROWS // _SFT_BATCH, sft_rows=report["sft_rows_budget"],
+        sft_updates_per_arm=epochs * _SFT_ROWS // _SFT_BATCH, sft_rows=report["sft_rows_budget"],
         sampled_episodes=episodes, primary_eval_episodes=arms * cell,
         crossover_eval_episodes=2 * cell, internalization_eval_episodes=2 * cell,
         control_episodes=controls, eval_episodes=report["eval_episodes_budget"],
@@ -1774,7 +1850,8 @@ def _canary_checks(report, bundle, arm, directory, output_dir, train_blocks, see
     if not all(checks[key] for key in ("teacher_inclusion", "prompt_budget", "sibling_isolation",
                                        "budget_version_replay")):
         return
-    sft = _canary_sft(bundle, data, output_dir / "b0_sft_checkpoint.pt", micro_batch_size)
+    sft = _canary_sft(bundle, data, output_dir / "b0_sft_checkpoint.pt", micro_batch_size,
+                      sft_epochs=report["sft_epochs"])
     report.update(sft)
     checks.update(overflow_recovery=sft["overflow_recovery"], checkpoint_parity=sft["checkpoint_parity"])
     with training.sync_errors():
@@ -1858,15 +1935,15 @@ def _canary_monitor(device, report):
 def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None,
                   train_blocks=8, seed=0, precision="fp16", micro_batch_size=1, eval_batch_size=8,
                   replay_micro_batch_size=1, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
-                  repair_mode="affine", allow_unpinned_model=False, prior_gpu_hours: float = 0.0):
+                  repair_mode="affine", allow_unpinned_model=False, prior_gpu_hours: float = 0.0,
+                  sft_epochs: int = 1, gpu_hour_cap: float = GPU_HOUR_CAP):
     """Run the launch gates on TRAIN and TRAIN diagnostic worlds. Fail closed on CPU."""
     import torch
 
     start = time.perf_counter()
     checks = dict.fromkeys(B0_REQUIRED_CHECKS, False)
     report = dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION, repair_mode=repair_mode,
-                  arm=arm, checks=checks, B0_CANARY_PASS=False, gpu_hour_cap=GPU_HOUR_CAP,
-                  b0_canaries_budget=B0_CANARIES_BUDGET, sft_rows_budget=SFT_ROWS_BUDGET,
+                  arm=arm, checks=checks, B0_CANARY_PASS=False, b0_canaries_budget=B0_CANARIES_BUDGET,
                   eval_episodes_budget=DEV_EVAL_EPISODES_BUDGET, diag_episodes_budget=TOTAL_DIAG_EPISODES_BUDGET,
                   attribution_episodes_budget=ATTRIBUTION_DIAG_EPISODES_BUDGET,
                   qualification_profile="failed", projected_gpu_hours_full_16u=None,
@@ -1878,7 +1955,13 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
         # Keep finite expenditure in the failure report even if the cap is exhausted.
         if type(prior_gpu_hours) in (int, float) and math.isfinite(prior_gpu_hours):
             report["prior_gpu_hours"] = float(prior_gpu_hours)
-        _check_prior_gpu_hours(None, None, prior_gpu_hours)
+        if type(sft_epochs) is not int or sft_epochs not in (1, 2):
+            raise ValueError("B0 requires one or two SFT epochs")
+        if type(gpu_hour_cap) not in (int, float) or not 0 < gpu_hour_cap < math.inf:
+            raise ValueError("GPU-hour cap must be finite and positive")
+        report.update(sft_epochs=sft_epochs, sft_target_updates=sft_epochs * _SFT_ROWS // _SFT_BATCH,
+                      sft_rows_budget=sft_epochs * SFT_ROWS_BUDGET, gpu_hour_cap=gpu_hour_cap)
+        _check_prior_gpu_hours(report, None, prior_gpu_hours)
         if (arm not in NEURAL_ARMS or repair_mode not in REPAIR_MODES
                 or min(micro_batch_size, replay_micro_batch_size, eval_batch_size) < 1
                 or type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS):
@@ -1962,9 +2045,13 @@ def main(argv=None):
     if mode == "canary":
         parser.add_argument("--dataset-dir", type=Path, required=True, help="All four TRAIN banks for B0")
         parser.add_argument("--eval-batch-size", type=int, choices=(8,))
+        parser.add_argument("--sft-epochs", type=int, choices=(1, 2))
+        parser.add_argument("--gpu-hour-cap", type=float)
     elif mode == "sft":
         parser.add_argument("--rloo-updates", type=int, choices=(8, 16))
         parser.add_argument("--stop-after-updates", type=int, help="Pause at this absolute SFT update")
+        parser.add_argument("--save-milestones", type=int, nargs="+", help="Export these absolute SFT updates")
+        parser.add_argument("--diagnostic-proof", action="store_true", help="Restrict this run to TRAIN_DIAG")
         parser.add_argument("--resume-from", type=Path, help="Resume a partial SFT checkpoint")
         for name in ("global-batch-size", "epochs", "warmup-steps"):
             parser.add_argument("--" + name, type=int)
