@@ -11,6 +11,7 @@ import numpy as np
 
 from . import lattice
 from .lattice import Feasibility
+from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
 
 
@@ -26,11 +27,18 @@ class RevisionOverlay:
     leaf_path: str
     continuation_mode: str = "STOP"
     handback_s: float = 2.5
+    horizon_s: float | None = None
+    override_s: float | None = None  # STOP deadline from the original preparation start
 
 
 def is_strengthening(owned: lattice.PreventiveContract, target: lattice.PreventiveContract) -> bool:
     return (owned.delta_v <= target.delta_v <= 3. and owned.lateral * target.lateral >= 0.
             and (target.delta_v > owned.delta_v or (owned.lateral == 0. and target.lateral != 0.)))
+
+
+def is_yield_authority(owned: lattice.PreventiveContract, target: lattice.PreventiveContract) -> bool:
+    """A leaf's FIRM/FULL request authorizes this direction even at the GRID_V3 cap."""
+    return target.delta_v == 3. and target.duration_fraction == 1. and owned.lateral * target.lateral >= 0.
 
 
 def _unit(t, start, duration):
@@ -124,6 +132,8 @@ class CombinedProfile:
     duration1: float = 1.
     dv1: float = 0.
     lat1: float = 0.
+    anchor_T: float | None = None
+    command_anchor: float | None = None  # original feedforward, before measured reanchoring
 
     def __post_init__(self):
         lattice._finite(self.T, self.v_anchor, self.a_anchor, self.y_anchor,
@@ -131,15 +141,23 @@ class CombinedProfile:
                         self.start1, self.duration1, self.dv1, self.lat1)
         if self.T < 0. or min(self.duration0, self.duration1) <= 0.:
             raise ValueError("invalid combined profile clock")
+        if self.anchor_T is not None and not 0. <= self.anchor_T <= self.T:
+            raise ValueError("invalid anchor horizon")
+        if self.command_anchor is not None:
+            lattice._finite(self.command_anchor)
+
+    @property
+    def anchor_end(self):
+        return self.T if self.anchor_T is None else self.anchor_T
 
     def x(self, t):
-        h = np.minimum(t, self.T) if isinstance(t, np.ndarray) else min(t, self.T)
+        h = np.minimum(t, self.anchor_end) if isinstance(t, np.ndarray) else min(t, self.anchor_end)
         return (self.v_anchor*t + self.a_anchor*h*(t - .5*h)
                 - self.dv0*_integral(t, self.start0, self.duration0)
                 - self.dv1*_integral(t, self.start1, self.duration1))
 
     def v(self, t):
-        h = np.minimum(t, self.T) if isinstance(t, np.ndarray) else min(t, self.T)
+        h = np.minimum(t, self.anchor_end) if isinstance(t, np.ndarray) else min(t, self.anchor_end)
         return (self.v_anchor + self.a_anchor*h
                 - self.dv0*_q(_unit(t, self.start0, self.duration0))
                 - self.dv1*_q(_unit(t, self.start1, self.duration1)))
@@ -149,7 +167,8 @@ class CombinedProfile:
                 + self.lat1*_q(_unit(t, self.start1, self.duration1)))
 
     def a_long(self, t):
-        return (self.a_anchor*(t <= self.T)
+        active = t <= self.T if self.anchor_T is None else t < self.anchor_T
+        return (self.a_anchor*active
                 - self.dv0*_slope(_unit(t, self.start0, self.duration0))/self.duration0
                 - self.dv1*_slope(_unit(t, self.start1, self.duration1))/self.duration1)
 
@@ -168,6 +187,8 @@ class CombinedProfile:
     @cached_property
     def knots(self):
         points = {0., self.T, self.start0, self.start0 + self.duration0}
+        if self.a_anchor and 0. < self.anchor_end < self.T:
+            points.add(self.anchor_end)
         if self.dv1 or self.lat1:
             points.update((self.start1, self.start1 + self.duration1))
         return tuple(sorted(t for t in points if 0. <= t <= self.T))
@@ -204,7 +225,12 @@ class CombinedProfile:
 
     @cached_property
     def _accel_points(self):
-        return tuple(sorted(set(self.knots).union(_zeros(self.j_long, self._jerk_points))))
+        points = set(self.knots).union(_zeros(self.j_long, self._jerk_points))
+        # The original feedforward ends abruptly even when the overlay
+        # continues. Check the limits on both sides of that change.
+        if self.a_anchor and self.anchor_T is not None and self.anchor_T > 0.:
+            points.add(math.nextafter(self.anchor_T, 0.))
+        return tuple(sorted(points))
 
     def _speed_points(self, accel):
         roots = _zeros(lambda s: self.a_long(s) - accel, self._accel_points)
@@ -255,12 +281,21 @@ def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None) -> C
     if elapsed_s < 0. or not math.isfinite(elapsed_s):
         raise ValueError("invalid elapsed time")
     e, q = scene.ego, prep.contract
-    remaining = max(0., scene.T - elapsed_s)
+    base_rem = max(0., scene.T - elapsed_s)
+    remaining = base_rem
+    anchor_T = None
     duration0 = q.duration_fraction * scene.T
     revision = revision if revision is not None else prep.revision
     if revision is None:
         start1, duration1, dv1, lat1 = 0., 1., 0., 0.
     else:
+        if revision.override_s is not None and not 0. <= revision.override_s < math.inf:
+            raise ValueError("invalid revision override")
+        if revision.horizon_s is not None:
+            if not math.isfinite(revision.horizon_s) or not 0. < revision.horizon_s <= 3.5 + 1.e-9:
+                raise ValueError("invalid revision horizon")
+            remaining = max(0., max(scene.T, revision.horizon_s) - elapsed_s)
+            anchor_T = base_rem
         if start1 is None:
             # Subtract clocks before conversion to keep a tick-aligned
             # overlay aligned with the command and its original deadline.
@@ -276,9 +311,10 @@ def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None) -> C
     drop = q.delta_v*_q(u0) + dv1*_q(u1)
     rate = q.delta_v*_slope(u0)/duration0 + dv1*_slope(u1)/duration1
     shift = lat0*_q(u0) + lat1*_q(u1)
-    accel = min(prep.a0, e.a0 + rate) if remaining else 0.
+    accel = min(prep.a0, e.a0 + rate) if base_rem else 0.
     return CombinedProfile(remaining, e.v0 + drop, accel, e.y0 - shift,
-                           -elapsed_s, duration0, q.delta_v, lat0, start1, duration1, dv1, lat1)
+                           -elapsed_s, duration0, q.delta_v, lat0, start1, duration1, dv1, lat1, anchor_T,
+                           command_anchor=prep.a0 if revision is not None else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,13 +337,30 @@ class ProfileExtrema:
 
 
 def combined_profile_extrema(profile: CombinedProfile) -> ProfileExtrema:
-    """Exact combined-profile limits, including overlapping quintics."""
+    """Polynomial extrema and 20 Hz jerk through the owned anchor cutoff."""
     p = profile
     accelerations = tuple(map(p.a_long, p._accel_points))
     times, max_j_lat = p._lat_extrema
+    max_j_long = max(abs(p.j_long(t)) for t in p._jerk_points)
+    cut = p.anchor_end
+    if 0. < cut <= p.T and (p.anchor_T is not None or p.command_anchor is not None):
+        # STOP and handback can outlast even a terminal cutoff. Keep the
+        # centred bound and also check the two actual tick averages used by
+        # _Preparation.command. A completed quintic contributes zero.
+        def quintic_accel(a, b):
+            return -sum(dv * (_q(_unit(b, start, duration)) - _q(_unit(a, start, duration))) / DT
+                        for dv, start, duration in ((p.dv0, p.start0, p.duration0),
+                                                    (p.dv1, p.start1, p.duration1)))
+
+        before = quintic_accel(cut - DT, cut)
+        after = quintic_accel(cut, cut + DT)
+        centered = p.a_long(max(0., cut - .5 * DT)) - p.a_long(cut + .5 * DT)
+        max_j_long = max(max_j_long, abs(centered) / DT)
+        for anchor in (p.a_anchor, p.command_anchor):
+            if anchor is not None:
+                max_j_long = max(max_j_long, abs(anchor) / DT, abs(anchor + before - after) / DT)
     return ProfileExtrema(min(map(p.v, p._v_points)), min(accelerations), max(accelerations),
-                          max(abs(p.a_lat(t)) for t in times),
-                          max(abs(p.j_long(t)) for t in p._jerk_points), max_j_lat)
+                          max(abs(p.a_lat(t)) for t in times), max_j_long, max_j_lat)
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,11 +449,32 @@ def _reveal(scene, p, conditional):
     return math.inf
 
 
-def _switch(scene, prep, elapsed, reveal):
-    at = reveal + scene.ego.sigma + scene.ego.rho
+def _causal_switch(scene, reveal) -> float:
+    return reveal + scene.ego.sigma + scene.ego.rho
+
+
+def _hidden_switch(scene, prep, elapsed, response):
+    """Only the regenerated crossing inherits an admitted maneuver's STOP."""
+    if scene.occluder is None:
+        return response
+    if prep.revision is not None:
+        deadline = prep.revision.override_s
+    else:
+        deadline = None if prep.lateral_dropped else prep.override_s
+    return response if deadline is None else min(response, max(0., deadline - elapsed))
+
+
+def _rear_switches(scene, prep, elapsed, reveal):
+    """Distinct STOP clocks, with the causal replay first for diagnostics."""
+    response = _causal_switch(scene, reveal)
+    switches = [response, _hidden_switch(scene, prep, elapsed, response)]
     if prep.override_s is not None:
-        at = min(at, max(0., prep.override_s - elapsed))
-    return at
+        # Later braking can delay the follower's first braking evidence.
+        switches.append(max(0., prep.override_s - elapsed))
+    if prep.revision is not None and prep.revision.override_s is not None:
+        # A new reveal can clip the hidden switch before the revised STOP.
+        switches.append(max(0., prep.revision.override_s - elapsed))
+    return tuple(dict.fromkeys(switches))
 
 
 def _crossing(value, level, a, b, rising):
@@ -531,10 +605,11 @@ class _Motion:
                           - self.brake * np.maximum(t - self.switch, 0.))
 
 
-def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None):
-    """The nominal overlap intervals are shared by STOP and rolling."""
+def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extras_only=False):
+    """Yield the primary first (unless omitted), then visible tracks and solids."""
     bounds = front_box_bounds(scene.ego, p, lateral=lateral)
-    for box in (scene.obstacle, *extra_front_obstacles, *scene.solids):
+    boxes = extra_front_obstacles if extras_only else (scene.obstacle, *extra_front_obstacles, *scene.solids)
+    for box in boxes:
         hazard = isinstance(box, lattice.CorridorObstacle)
         o = box if hazard else lattice.CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
         yield o, hazard, o.s_lo - bounds[1], o.s_hi - bounds[0], _windows(lateral or p, o, bounds, prep.y0)
@@ -629,7 +704,7 @@ def _analytic_gap(motion, rear, bf, reaction, end):
 def _rear_batch(scene, prep, elapsed, motions):
     """Share one common 20 Hz clock and one replay per follower realization.
 
-    All rows have the same measured anchors, horizon and emergency brake.
+    All rows have the same measured anchors and emergency brake.
     The exact handback sets the analytic response deadline. Rolling rows
     can require a longer replay before the follower can safely settle.
     """
@@ -637,7 +712,8 @@ def _rear_batch(scene, prep, elapsed, motions):
     replays, curve_ids, ends, inverse = {}, [], [], []
     for motion, end in motions:
         p = motion.profile
-        curve = struct.pack("7d", p.start0, p.duration0, p.dv0, p.start1, p.duration1, p.dv1, motion.switch)
+        curve = struct.pack("9d", p.start0, p.duration0, p.dv0, p.start1, p.duration1, p.dv1,
+                            p.T, p.anchor_end, motion.switch)
         if curve not in curves:
             curves[curve] = len(unique)
             unique.append(motion)
@@ -660,15 +736,14 @@ def _rear_batch(scene, prep, elapsed, motions):
     slowest = min(rear.v_f for rear in rears)
     if any(m.rolling for m in unique):
         # The kernels include each row's sampled ego peak in the cruise
-        # ceiling. All rolling speeds are constant after the shared T.
-        prefix = lattice._follower_ticks(np.asarray(unique[0].profile.T))
+        # ceiling. Each rolling speed is constant after its own horizon.
         floor = max(lattice._FOLLOWER_CRUISE_MPS, max(rear.v_f for rear in rears))
         rho = max(delay for rear in rears for _, delay in rear.realizations)
         hold = np.zeros(len(unique), dtype=np.intp)
         for i, motion in enumerate(unique):
             if not motion.rolling:
                 continue
-            speeds = motion.v(prefix)
+            speeds = motion.v(lattice._follower_ticks(np.asarray(motion.profile.T)))
             post, cruise = float(speeds[-1]), max(floor, float(speeds.max()))
             if post < cruise - 1.e-12 and slowest < cruise:
                 # Don't count nonclosing ticks as settlement while a slow
@@ -744,6 +819,21 @@ def _interval_bounds(t, samples, profiles, critical, value):
 
 
 def _lane_batch(profiles, e, initial_y, elapsed, switches, *, lateral=None):
+    """Group equal horizons so each terminal state uses its own recovery clock."""
+    groups = {}
+    for i, p in enumerate(profiles):
+        groups.setdefault(p.T, []).append(i)
+    if len(groups) == 1:
+        return _lane_group(profiles, e, initial_y, elapsed, switches, lateral or profiles)
+    ok = np.empty(len(profiles), bool)
+    lateral = lateral or profiles
+    for indices in groups.values():
+        ok[indices] = _lane_group([profiles[i] for i in indices], e, initial_y, elapsed,
+                                  switches[indices], [lateral[i] for i in indices])
+    return ok
+
+
+def _lane_group(profiles, e, initial_y, elapsed, switches, lateral):
     """Certify the superposed curves and terminal recovery on a shared clock."""
     lag = np.array([initial_y - p.y_anchor if p.lat0 or p.lat1 else 0. for p in profiles])[:, None]
     if e.lane_verifier_version == "legacy":
@@ -765,8 +855,8 @@ def _lane_batch(profiles, e, initial_y, elapsed, switches, *, lateral=None):
     q0, q1 = _q(u0), _q(u1)
     y = first.y_anchor + first.lat0*q0 + lat*q1
     rate = first.lat0*_slope(u0)/first.duration0 + lat*_slope(u1)/durations
-    speed = first.v_anchor + first.a_anchor*t - first.dv0*q0 - dv*q1
-    lateral = lateral or profiles
+    anchor_end = np.asarray([p.anchor_end for p in profiles])[:, None]
+    speed = first.v_anchor + first.a_anchor*np.minimum(t, anchor_end) - first.dv0*q0 - dv*q1
     y_min, y_max = _interval_bounds(t, y, lateral, lambda p: p.lateral_knots, CombinedProfile.y)
     d_min, d_max = _interval_bounds(t, rate, lateral, lambda p: p._rate_points, CombinedProfile.y_dot)
     v_min, v_max = _interval_bounds(t, speed, profiles, lambda p: p._v_points, CombinedProfile.v)
@@ -815,50 +905,101 @@ def _too_long(scene, p, end):
     return scene.rear is not None and end > p.T + lattice._FOLLOWER_TAIL_TICKS * lattice._FOLLOWER_DT
 
 
-def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles):
+def _rear_checks(scene, prep, elapsed, branches):
+    """Check each STOP clock with its own braking evidence and settling budget."""
+    motions = []
+    indices = []
+    for motion, end, reveal in branches:
+        first = len(motions)
+        if motion.rolling:
+            motions.append((motion, end))
+        else:
+            for switch in _rear_switches(scene, prep, elapsed, reveal):
+                if switch == motion.switch:
+                    motions.append((motion, end))
+                else:
+                    other = replace(motion, switch=switch)
+                    motions.append((other, other.stop))
+        if any(_too_long(scene, m.profile, stop) for m, stop in motions[first:]):
+            del motions[first:]
+            indices.append(None)
+        else:
+            indices.append((first, len(motions)))
+
+    results = _rear_batch(scene, prep, elapsed, motions) if motions else []
+    for pair in indices:
+        if pair is None:
+            yield None
+            continue
+        first, last = pair
+        causal = results[first]
+        if last == first + 1:
+            yield causal
+        else:
+            # Keep the causal evidence clock for diagnostics. Each replay
+            # already used its own braking evidence for follower response.
+            gaps, margins, analytic, continuous, _ = zip(*results[first:last])
+            yield min(gaps), min(margins), min(analytic), min(continuous), causal[4]
+
+
+def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False):
     p = combined_profile(scene, prep, elapsed_s)
     reveal = _reveal(scene, p, conditional_recovery)
-    response = reveal + scene.ego.sigma + scene.ego.rho
+    response = _causal_switch(scene, reveal)
     rolling = prep.continuation_mode != "STOP"
-    switch = math.inf if rolling else _switch(scene, prep, elapsed_s, reveal)
     # Check the physical suffix through measured acceleration jitter. The
     # revision bank enforces all dynamics limits when authorizing a change.
-    if (not math.isfinite(response if rolling else switch)
+    if (not math.isfinite(response)
             or (rolling and p.v(p.T) <= 0.) or combined_profile_extrema(p).min_v < -1.e-9):
         return None
+    switch = math.inf if rolling else response
+    if not rolling and not extras_only:
+        switch = _hidden_switch(scene, prep, elapsed_s, response)
     motion = _Motion(p, switch, scene.ego.max_decel)
-    return motion, _front(scene, motion, response, _front_windows(scene, prep, p, extra_front_obstacles))
+    sweeps = _front_windows(scene, prep, p, extra_front_obstacles, extras_only=extras_only)
+    if switch < response:
+        # Only scene.obstacle is virtual. The occluding box itself and
+        # every other visible box must retain the full causal response.
+        front, hit, end = _front(scene, motion, response, (next(sweeps),))
+        visible, solid_hit, _ = _front(scene, replace(motion, switch=response), response, sweeps)
+        return motion, reveal, (min(front, visible), hit or solid_hit, end)
+    return motion, reveal, _front(scene, motion, response, sweeps)
 
 
-def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=()):
-    result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles)
+def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=(),
+                          extras_only=False):
+    result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
+                           extras_only=extras_only)
     if result is None:
         return None
-    _, (margin, benign_hit, _) = result
+    _, _, (margin, benign_hit, _) = result
     return margin <= lattice._ROUND_OFF_M or benign_hit
 
 
 def revised_rear_gap(scene, prep, elapsed_s, *, conditional_recovery=False, with_margin=False,
                      extra_front_obstacles=()):
-    """Return the binding raw gap, optionally with that track's own buffered margin."""
+    """Return the worst gap and optional margin across applicable stop clocks."""
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles)
     gap = margin = -math.inf
     if result is not None:
-        motion, (_, _, end) = result
-        if not _too_long(scene, motion.profile, end):
-            gap, margin, _, _, _ = _rear_batch(scene, prep, elapsed_s, [(motion, end)])[0]
+        motion, reveal, (_, _, end) = result
+        rear, = _rear_checks(scene, prep, elapsed_s, [(motion, end, reveal)])
+        if rear is not None and rear[3] != -math.inf:
+            gap, margin = rear[:2]
     return (gap, margin) if with_margin else gap
 
 
 def revised_lane_ok(scene, prep, elapsed_s, *, conditional_recovery=False, side_clear_fn=None):
     p = combined_profile(scene, prep, elapsed_s)
-    switch = math.inf
+    switch = hidden = math.inf
     if prep.continuation_mode == "STOP":
-        switch = _switch(scene, prep, elapsed_s, _reveal(scene, p, conditional_recovery))
+        switch = _causal_switch(scene, _reveal(scene, p, conditional_recovery))
         if not math.isfinite(switch):
             return False
+        hidden = _hidden_switch(scene, prep, elapsed_s, switch)
     return bool(_side_clear(p, scene.ego, prep.y0, side_clear_fn)
-                and _lane_ok(p, scene.ego, prep.y0, elapsed_s, switch))
+                and _lane_ok(p, scene.ego, prep.y0, elapsed_s, hidden)
+                and (hidden == switch or _lane_ok(p, scene.ego, prep.y0, elapsed_s, switch)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -876,6 +1017,8 @@ class _Branch:
 def _score_branch(branch, road, rear_result, prior, elapsed, legacy):
     row, motion, end = branch.row, branch.motion, branch.end
     p = motion.profile
+    if rear_result is None:
+        return row
     gap, rear, analytic, continuous, evidence = rear_result
     result = replace(row, rear_margin=rear, rear_gap=gap, analytic_rear_gap=analytic,
                      continuous_rear_gap=continuous, evidence_s=evidence if math.isfinite(evidence) else None)
@@ -887,7 +1030,7 @@ def _score_branch(branch, road, rear_result, prior, elapsed, legacy):
               else "benign_solid" if branch.benign_hit else "rear"
               if rear < -lattice._ROUND_OFF_M or gap <= lattice._ROUND_OFF_M else "verified")
     valid = reason == "verified"
-    distance = max(1.e-12, p.v_anchor * p.T + .5 * p.a_anchor * p.T**2)
+    distance = max(1.e-12, p.v_anchor * p.T + p.a_anchor * p.anchor_end * (p.T - .5*p.anchor_end))
     progress = min(1., max(0., p.x(p.T) / distance))
     benign = 0. if branch.benign_hit else .5 * (branch.comfort + progress)
     hazard = 0.
@@ -897,7 +1040,8 @@ def _score_branch(branch, road, rear_result, prior, elapsed, legacy):
         hazard = (.50 * min(1., row.front_margin/10.) + .20 * max(0., min(1., rear/8.))
                   + .15 * branch.comfort + .15 * retained)
         if branch.overlay:
-            verified = replace(branch.overlay, continuation_mode=row.continuation_mode, handback_s=elapsed + end)
+            verified = replace(branch.overlay, continuation_mode=row.continuation_mode, handback_s=elapsed + end,
+                               override_s=None if motion.rolling else elapsed + row.switch_s)
     status = Feasibility.FEASIBLE if valid else Feasibility.PHYSICALLY_INFEASIBLE
     return replace(result, status=status, reason=reason, mixed_utility=float(prior*hazard + (1.-prior)*benign),
                    overlay=verified)
@@ -927,8 +1071,11 @@ def _decide(keep, rows, thresholds, revision_cost, eps_exec):
 def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path, prior,
                                  thresholds=TriggerThresholds(), revision_cost=0., eps_exec=1.e-9,
                                  conditional_recovery=False, side_clear_fn=None,
-                                 owned_continuation_mode=None, extra_front_obstacles=()):
-    """Verify KEEP and the leaf's strengthening requests on one shared follower clock."""
+                                 owned_continuation_mode=None, extra_front_obstacles=(),
+                                 allow_yield_bank: bool = False):
+    """Verify KEEP and standard requests before considering a braking/yield fallback."""
+    if type(allow_yield_bank) is not bool:
+        raise ValueError("allow_yield_bank must be boolean")
     if (not 0. <= prior <= 1. or not math.isfinite(revision_cost) or revision_cost < 0.
             or not math.isfinite(eps_exec) or eps_exec < 0. or prep.revision is not None):
         raise ValueError("invalid revision inputs")
@@ -957,7 +1104,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             return
         # Different reductions often share both lateral quintics. Reuse
         # their exact polynomial roots for side, front and lane intervals.
-        lateral = lateral_profiles.setdefault((p.start1, p.duration1, p.lat1), p)
+        lateral = lateral_profiles.setdefault((p.T, p.start1, p.duration1, p.lat1), p)
         clear = _side_clear(lateral, e, prep.y0, side_clear_fn)
         if not clear:
             rows.append(RevisionEvaluation(target, delay, unresolved if clear is None else infeasible,
@@ -973,16 +1120,14 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         index = len(rows)
         rows.append(None)
         sweeps = tuple(_front_windows(scene, prep, p, extra_front_obstacles, lateral=lateral))
+        response = _causal_switch(scene, reveal)
         for mode in modes:
-            switch = _switch(scene, prep, elapsed_s, reveal) if mode == "STOP" else math.inf
+            switch = response if mode == "STOP" else math.inf
             motion = _Motion(p, switch, e.max_decel)
-            front, hit, end = _front(scene, motion, reveal + e.sigma + e.rho, sweeps)
+            front, hit, end = _front(scene, motion, response, sweeps)
             row = RevisionEvaluation(target, delay, unresolved, "recovery_budget", reveal_time=reveal,
                                      switch_s=switch, continuation_mode=mode, handback_s=elapsed_s+end,
                                      front_margin=front)
-            if _too_long(scene, p, end):
-                rows[index] = row
-                break
             branches.append(_Branch(index, row, motion, lateral, end, hit,
                                     max(0., 1. - extrema.max_jerk/e.j_max), overlay))
 
@@ -990,28 +1135,43 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
     # Until a delayed overlay starts, the line of sight is identical to
     # KEEP's. A reveal early enough to preempt the overlay is shared too.
     preempt = min(deadline, _reveal(scene, owned, conditional_recovery) + e.rho)
-    for target in contracts:
-        if not is_strengthening(prep.contract, target) or (prep.lateral_dropped and target.lateral):
-            continue
+
+    def propose(target, *, yielding=False):
+        extra = target.delta_v - prep.contract.delta_v
+        if yielding:
+            decel_cap = min(5.5, .9 * e.max_decel)
+            jerk_time = math.sqrt(extra / math.sqrt(3.)) * 1.03
+            decel_time = 1.875 * extra / decel_cap
+            minimum = math.ceil(max(jerk_time, decel_time) * 20.) / 20.
         for delay in (0., .25, .5):
             start = delay + e.sigma
-            duration = target.duration_fraction * (owned.T - start)
-            if duration <= 0.:
-                continue
+            horizon = owned.T
+            if yielding:
+                duration = max(owned.T - start, minimum)
+                horizon = max(owned.T, start + duration)
+                if duration <= 0. or horizon > 2.5 + 1.e-12 or elapsed_s + horizon > 3.5 + 1.e-12:
+                    continue
+            else:
+                duration = target.duration_fraction * (owned.T - start)
+                if duration <= 0.:
+                    continue
             if delay and preempt <= delay + 1.e-12:
                 rows.append(RevisionEvaluation(target, delay, unresolved, "preempted", preempted=True))
                 continue
             overlay = RevisionOverlay(prep.start_ns + round((elapsed_s + start) * 1.e9), duration,
-                                      target.delta_v - prep.contract.delta_v,
-                                      target.lateral - prep.contract.lateral, target.contract_id, leaf_path)
+                                      extra, target.lateral - prep.contract.lateral, target.contract_id,
+                                      leaf_path, horizon_s=elapsed_s + horizon if yielding else None)
             # All proposed overlays start in the future or at zero, so the
             # measured anchors and the owned curve are invariant across rows.
-            profile = replace(owned, start1=start, duration1=duration, dv1=overlay.delta_v,
+            profile = replace(owned, T=horizon, anchor_T=owned.T if yielding else None, command_anchor=prep.a0,
+                              start1=start, duration1=duration, dv1=overlay.delta_v,
                               lat1=0. if prep.lateral_dropped else overlay.lateral)
             plan(profile, target, delay, overlay)
 
-    if branches:
-        rears = _rear_batch(scene, prep, elapsed_s, [(b.motion, b.end) for b in branches])
+    def resolve():
+        if not branches:
+            return
+        rears = _rear_checks(scene, prep, elapsed_s, [(b.motion, b.end, b.row.reveal_time) for b in branches])
         roads = _lane_batch([b.motion.profile for b in branches], e, prep.y0, elapsed_s,
                             np.asarray([b.motion.switch for b in branches]), lateral=[b.lateral for b in branches])
 
@@ -1022,8 +1182,33 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             result = _score_branch(branch, road, rear, prior, elapsed_s, e.lane_verifier_version == "legacy")
             if previous is None or previous.status == infeasible or result.status == unresolved:
                 rows[branch.index] = result
+        branches.clear()
 
-    keep = rows[0]
-    evaluations = tuple(replace(keep, target=row.target, delay_s=row.delay_s, reason="preempted", preempted=True)
-                        if row.preempted else row for row in rows[1:])
-    return _decide(keep, evaluations, thresholds, revision_cost, eps_exec)
+    def decide():
+        resolve()
+        keep = rows[0]
+        evaluations = tuple(replace(keep, target=row.target, delay_s=row.delay_s, reason="preempted", preempted=True)
+                            if row.preempted else row for row in rows[1:])
+        return _decide(keep, evaluations, thresholds, revision_cost, eps_exec)
+
+    laterals = set()
+    for target in contracts:
+        if prep.lateral_dropped and target.lateral:
+            continue
+        if allow_yield_bank and is_yield_authority(prep.contract, target):
+            laterals.add(target.lateral)
+        if is_strengthening(prep.contract, target):
+            propose(target)
+
+    standard = decide()
+    # Even a feasible immediate row that loses on cost or VoP blocks the
+    # fallback. Delayed standard rows remain in the final wait comparison.
+    if (not laterals or not standard.complete or standard.keep_eval.status == Feasibility.FEASIBLE
+            or standard.best_eval is not None):
+        return standard
+    lats = sorted(laterals, key=lambda lat: (abs(lat), lat))
+    for dv in (4., 5., 5.5, 6., 6.5):
+        if dv > prep.contract.delta_v:
+            for lat in lats:
+                propose(lattice.PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.), yielding=True)
+    return decide()

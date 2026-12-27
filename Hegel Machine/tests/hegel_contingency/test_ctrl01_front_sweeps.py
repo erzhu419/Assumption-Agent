@@ -1,5 +1,5 @@
 """CTRL-01 shifted corridors, vehicle geometry and protective front sweeps."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 import math
 from pathlib import Path
@@ -9,7 +9,7 @@ import unittest
 from hegel_contingency import contingency_arms as arms, lattice, revision_verifier as rv
 from hegel_contingency.contracts import Command
 from hegel_contingency.guard import ManeuverPhase
-from hegel_contingency.ipc_protocol import make_step
+from hegel_contingency.ipc_protocol import encode_msg, make_step
 from hegel_contingency.track_s import TrackSObservation, TrackSPlanner
 
 
@@ -32,9 +32,9 @@ def _observation(*front, tick=1, blocked=False, rears=(), **geometry):
     return TrackSObservation.from_step(make_step(tick*50_000_000, ego, list(front), rear, side, [], []))
 
 
-def _executor(prep, *, revision=False, handoff=False):
+def _executor(prep, *, revision=False, handoff=False, geometry="actual_v1"):
     executor = arms.UnifiedContingencyExecutor(
-        "B5", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+        "B5", monitor_version="predictive_v1", lane_verifier_version=geometry,
         enable_owned_revision=revision, enable_protective_handoff=handoff)
     executor.machine.phase = ManeuverPhase.COMMITTED
     executor.preparation = prep
@@ -47,6 +47,87 @@ def _scene(obs, previous=None):
 
 
 class SecondaryFrontTest(unittest.TestCase):
+    def test_unrevised_primary_and_secondary_apply_the_same_actual_box(self):
+        # P0-02. The pedestrian's inner edge at 1.15 m overlaps the right
+        # face of the offset ego at 1.25 m even before tracking margins.
+        prep = arms._Preparation(lattice.GRID[15], 0, 5., 0., 0., continuation_mode="YIELD_RELEASE")
+        offset = _track("pedestrian", 6., 1.55)
+        for tracks in ((offset,), (_track("pedestrian", 4., 4.), offset)):
+            obs = _observation(*tracks, tick=15, speed_mps=5., ego_half_width_m=1., ego_box_offset_y_m=.25)
+            scene = _scene(obs)
+            extra = arms._extra_front_obstacles(obs, None, scene)
+            self.assertTrue(_executor(prep)._front_solid_check(obs, scene, prep))
+            self.assertIs(rv.revised_front_contact(scene, prep, .75, conditional_recovery=True,
+                                                   extra_front_obstacles=extra), True)
+            for revision, handoff in ((True, False), (False, True), (True, True)):
+                with self.subTest(tracks=tracks, revision=revision, handoff=handoff):
+                    executor = _executor(prep, revision=revision, handoff=handoff)
+                    executor.enable_v42_telemetry()
+                    self.assertFalse(executor._front_solid_check(obs, scene, prep))
+                    executor.evaluate(obs, BASE)
+                    self.assertFalse(executor.last_v42_telemetry["physical_checks"]["front_ok"])
+                    if not handoff:
+                        self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+            # A default lane verifier must still consume a measured box
+            # for this V4.2 owned front check.
+            legacy = _executor(prep, revision=True, geometry="legacy")
+            legacy.evaluate(obs, BASE)
+            self.assertEqual(legacy.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+
+    def test_unrevised_visible_tracks_cannot_use_the_hidden_deadline(self):
+        # Only 100 ms remain on the old clock. A visible pedestrian needs
+        # the full 200 ms response whether it is the primary or secondary.
+        prep = arms._Preparation(lattice.GRID[15], 0, 13., 0., 0., override_s=.85)
+        pedestrian = _track("pedestrian", 12.25, 0.)
+        for tracks in ((pedestrian,), (_track("pedestrian", 8., 4.), pedestrian)):
+            obs = _observation(*tracks, tick=15)
+            scene = _scene(obs)
+            self.assertIsNone(scene.occluder)
+            extra = arms._extra_front_obstacles(obs, None, scene)
+            motion, _, (margin, _, _) = rv._owned_motion(scene, prep, .75, True, extra)
+            self.assertAlmostEqual(motion.switch, .2)
+            self.assertAlmostEqual(margin, -.203074, places=6)
+            self.assertFalse(_executor(prep, revision=True)._front_solid_check(obs, scene, prep))
+
+    def test_unrevised_crossing_uses_only_its_own_remaining_deadline(self):
+        # P0-01. Follow the initially feasible dv2/y0/full profile to tick 25.
+        prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=1.45)
+        initial = _scene(_observation(_track("occluder", 20.5, 2.4), tick=0))
+        start, _, (margin, _, _) = rv._owned_motion(initial, prep, 0., True, ())
+        self.assertAlmostEqual(margin, .107313, places=6)
+        gap = 20.5 - start.x(1.25)
+
+        def measured(distance):
+            return _observation(_track("occluder", distance, 2.4), tick=25,
+                                speed_mps=float(start.v(1.25)), accel_mps2=start.profile.a_long(1.25))
+
+        scene = _scene(measured(gap))
+        motion, reveal, (remaining, _, _) = rv._owned_motion(scene, prep, 1.25, True, ())
+        self.assertAlmostEqual(motion.switch, .20)
+        self.assertAlmostEqual(remaining, margin)
+        self.assertAlmostEqual(rv._causal_switch(scene, reveal), 1.10)
+        for unanchored in (replace(prep, override_s=None), replace(prep, lateral_dropped=True)):
+            motion, _, (causal, _, _) = rv._owned_motion(scene, unanchored, 1.25, True, ())
+            self.assertAlmostEqual(motion.switch, 1.10)
+            self.assertAlmostEqual(causal, -2.009362, places=6)
+        # With the 200 ms delay the current command is already due. Even
+        # ideal tracking cannot reserve the stop after another command tick.
+        # An extra 20 cm of travel consumes the admitted margin too.
+        for lag in (0., .2):
+            with self.subTest(lag=lag):
+                obs = measured(gap - lag)
+                scene = _scene(obs)
+                self.assertIs(rv.revised_front_contact(scene, prep, 1.25, conditional_recovery=True), lag > 0.)
+                executor = _executor(prep, revision=True)
+                executor.enable_v42_telemetry()
+                self.assertTrue(prep.stop_due(obs, executor.config))
+                command = prep.command(obs, BASE, executor.config)
+                self.assertTrue(executor._executable_stop_clear(obs, scene, command, include_hidden=False))
+                self.assertFalse(executor._executable_stop_clear(obs, scene, command, include_hidden=True))
+                executor.evaluate(obs, BASE)
+                self.assertFalse(executor.last_v42_telemetry["physical_checks"]["front_ok"])
+                self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+
     def test_all_secondary_tracks_use_measured_velocity_and_scene_horizon(self):
         lead = _track("vehicle", 8., 4.)
         van = _track("occluder", 10., -3.)
@@ -190,16 +271,44 @@ class ActualBoxTest(unittest.TestCase):
         self.assertTrue(rv.revised_front_contact(replace(scene, extra_solids=()), prep, .05))
         for revision, handoff in ((True, False), (False, True), (True, True)):
             with self.subTest(revision=revision, handoff=handoff):
-                executor = arms.UnifiedContingencyExecutor(
-                    "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
-                    enable_owned_revision=revision, enable_protective_handoff=handoff)
+                executor = _executor(prep, revision=revision, handoff=handoff)
                 receipt = executor.evaluate(obs, BASE)
+                self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
                 self.assertEqual(executor.monitor_record["selected_mode"], "emergency")
                 self.assertEqual(receipt.u_selected.brake, 1.)
                 self.assertAlmostEqual(executor.monitor_record["front_margin_m"], -.08)
 
 
 class ProtectiveFrontTest(unittest.TestCase):
+    def test_rolling_keep_reserves_a_hidden_stop_on_the_next_tick(self):
+        # P0-03. The rolling suffix escapes the crossing, but an executable
+        # brake leaves the stopped car inside it, even without a STOP deadline.
+        for override in (.95, None):
+            with self.subTest(override=override):
+                executor = arms.UnifiedContingencyExecutor(
+                    "HEGEL_TREE", library_version="v3", monitor_version="predictive_v1",
+                    lane_verifier_version="actual_v1", enable_protective_handoff=True)
+                executor.enable_v42_telemetry()
+                executor.machine.phase = ManeuverPhase.COMMITTED
+                executor.preparation = arms._Preparation(
+                    lattice.GRID[18], 0, 13., 0., 0., override_s=override, continuation_mode="YIELD_RELEASE")
+                first = _observation(_track("pedestrian", 30., 2.4), tick=14, blocked=True)
+                receipt = executor.evaluate(first, BASE)
+                self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
+                self.assertTrue(executor.preparation.lateral_dropped)
+                executor.advance(receipt.u_applied)
+                obs = _observation(_track("occluder", 4., 5.), tick=15)
+                scene = _scene(obs, first)
+                brake = Command(0., 0., 1.)
+                self.assertTrue(executor._front_solid_check(obs, scene, executor.preparation))
+                self.assertTrue(executor._executable_stop_clear(obs, scene, brake, include_hidden=False))
+                self.assertFalse(executor._executable_stop_clear(obs, scene, brake, include_hidden=True))
+                receipt = executor.evaluate(obs, brake)
+                self.assertFalse(executor.last_v42_telemetry["physical_checks"]["front_ok"])
+                self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+                self.assertIsNone(executor.preparation)
+                self.assertEqual(receipt.u_selected, brake)
+
     def test_pending_fifo_preserves_both_acceleration_signs_and_partial_slots(self):
         obs = _observation(speed_mps=22.5, accel_mps2=1.)
         pending = (3., -8., -8., -8.)
@@ -269,17 +378,25 @@ class ProtectiveFrontTest(unittest.TestCase):
                 executor = _executor(prep, handoff=True)
                 scene = _scene(obs)
                 self.assertFalse(executor._front_solid_check(obs, scene, replace(prep, lateral_dropped=True)))
-                profiles = [arms._monitor_motion(obs, executor.config, -1.5)]
+                profiles = [arms._monitor_motion(obs, executor.config, a) for a in (-1.5, -3., -4.5)]
                 margins = arms._monitor_front_margins(
                     obs, None, scene, profiles, v42_geometry=True,
                     extra_front_obstacles=arms._extra_front_obstacles(obs, None, scene))
-                self.assertLess(margins[0], 0.)
+                self.assertLess(max(margins), 0.)
                 # Exercise YIELD_RELEASE independently of the blocked-side bank.
                 self.assertIsNone(executor._protective_handoff(
                     obs, BASE, scene, prep, front_ok=True, rear_ok=False, side_ok=True, lane_ok=True))
-                executor.evaluate(obs, BASE)
-                self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
-                self.assertIsNone(executor.preparation)
+                receipt = executor.evaluate(obs, BASE)
+                if obs is hidden:
+                    # Only the virtual crossing allows a sustained brake
+                    # after the three strict-clear options fail.
+                    self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
+                    self.assertEqual(executor.protective_handoff_mode, "BOUNDED_DECEL")
+                    self.assertEqual(executor.preparation.protective_decel_mps2, -5.)
+                    self.assertEqual(receipt.u_selected.brake, 5. / executor.config.ego_brake_mps2)
+                else:
+                    self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+                    self.assertIsNone(executor.preparation)
 
     def test_hidden_sweep_uses_onset_clear_and_both_velocity_components(self):
         obs = _observation(_track("occluder", 10., 2.4))
@@ -300,6 +417,29 @@ class ProtectiveFrontTest(unittest.TestCase):
 
 
 class MonitorPathTest(unittest.TestCase):
+    def test_base_shared_monitor_and_commands_are_bitwise_identical(self):
+        # The empty tree always routes PASS. The first two tracks are outside
+        # the frozen monitor but would trigger the owned geometry prefilter.
+        traces = {}
+        for name in ("B0_emg", "C00", "C10", "C01", "C11"):
+            executor = arms.UnifiedContingencyExecutor(
+                "B0_emg" if name == "B0_emg" else "HEGEL_TREE", library_version="v3",
+                monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+                enable_owned_revision=name in ("C10", "C11"), enable_protective_handoff=name in ("C01", "C11"))
+            trace = []
+            for tick, (gap, y) in enumerate(((46., 0.), (15., 2.58), (33., 0.), (22., 0.), (12., 0.))):
+                obs = _observation(_track("vehicle", gap, y), tick=tick, rears=(9.,), blocked=True,
+                                   ego_half_width_m=1.25, ego_box_offset_y_m=.2)
+                receipt = executor.evaluate(obs, Command(.4, .1, 0.))
+                self.assertEqual(executor.machine.phase, ManeuverPhase.BASE)
+                self.assertIsNone(executor.preparation)
+                trace.append(dict(monitor=executor.monitor_record, selected=asdict(receipt.u_selected)))
+                executor.advance(BASE)
+            self.assertEqual([row["monitor"]["selected_mode"] for row in trace],
+                             ["pass", "pass", "yield2", "yield3", "emergency"])
+            traces[name] = encode_msg(dict(trace=trace))
+            self.assertEqual(traces[name], traces["B0_emg"], name)
+
     def test_late_crossing_exit_between_ticks_bounds_held_motion(self):
         obs = _observation(_track("pedestrian", 112.3, 6.62, .75), speed_mps=10., ego_half_width_m=1.25)
         scene = _scene(obs)
@@ -326,6 +466,7 @@ class MonitorPathTest(unittest.TestCase):
     def test_slow_crosser_reaches_stopped_ego_after_six_seconds(self):
         blocker = _track("vehicle", 13.5, 2.03)
         ped = _track("pedestrian", 8.4, 6.6, .75)
+        prep = arms._Preparation(lattice.GRID[4], 0, 10., 0., 0.)
         # Entry is at 6.4 s. The blocker alone would admit yield3. Include
         # a much later entry from the other side with no prefilter trigger
         # except the approaching pedestrian itself.
@@ -333,9 +474,7 @@ class MonitorPathTest(unittest.TestCase):
             obs = _observation(*tracks, speed_mps=10., ego_half_width_m=1.25)
             for revision, handoff in ((True, False), (False, True), (True, True)):
                 with self.subTest(tracks=tracks, revision=revision, handoff=handoff):
-                    executor = arms.UnifiedContingencyExecutor(
-                        "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
-                        enable_owned_revision=revision, enable_protective_handoff=handoff)
+                    executor = _executor(prep, revision=revision, handoff=handoff)
                     receipt = executor.evaluate(obs, BASE)
                     self.assertEqual(executor.monitor_record["selected_mode"], "emergency")
                     self.assertEqual(receipt.u_selected.brake, 1.)
@@ -344,12 +483,11 @@ class MonitorPathTest(unittest.TestCase):
     def test_late_visible_crosser_requires_emergency_even_behind_a_blocker(self):
         blocker = _track("vehicle", 13.5, 2.03)
         ped = _track("pedestrian", 8.4, 6.6, 1.5)
+        prep = arms._Preparation(lattice.GRID[4], 0, 10., 0., 0.)
         for revision, handoff in ((True, False), (False, True), (True, True)):
             for tracks in ((blocker, ped), (ped,)):
                 with self.subTest(revision=revision, handoff=handoff, tracks=tracks):
-                    executor = arms.UnifiedContingencyExecutor(
-                        "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
-                        enable_owned_revision=revision, enable_protective_handoff=handoff)
+                    executor = _executor(prep, revision=revision, handoff=handoff)
                     obs = _observation(*tracks, speed_mps=10., ego_half_width_m=1.25)
                     self.assertEqual(arms._lateral_velocity(ped, obs, None), -1.5)
                     # The pedestrian enters at 3.2 s. A held yield3 passes
@@ -361,22 +499,21 @@ class MonitorPathTest(unittest.TestCase):
 
     def test_v42_prefilter_covers_late_entry_beyond_legacy_range(self):
         obs = _observation(_track("pedestrian", 36.35, 6.6, 1.5), speed_mps=22.5)
+        prep = arms._Preparation(lattice.GRID[4], 0, 22.5, 0., 0.)
         for version in ("legacy", "actual_v1"):
             with self.subTest(version=version):
-                executor = arms.UnifiedContingencyExecutor(
-                    "B0_emg", lane_verifier_version=version, enable_owned_revision=True)
+                executor = _executor(prep, revision=True, geometry=version)
                 receipt = executor.evaluate(obs, BASE)
                 self.assertEqual(executor.monitor_record["selected_mode"], "emergency")
                 self.assertEqual(receipt.u_selected.brake, 1.)
                 self.assertAlmostEqual(executor.monitor_record["front_margin_m"], .109375)
 
     def test_decelerating_lead_at_actual_box_edge_blocks_brake_relaxation(self):
+        prep = arms._Preparation(lattice.GRID[4], 0, 13., 0., 0.)
         for revision, handoff in ((True, False), (False, True), (True, True)):
             for prior_speed in (12., 13.):
                 with self.subTest(revision=revision, handoff=handoff, prior_speed=prior_speed):
-                    executor = arms.UnifiedContingencyExecutor(
-                        "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
-                        enable_owned_revision=revision, enable_protective_handoff=handoff)
+                    executor = _executor(prep, revision=revision, handoff=handoff)
                     executor.previous = _observation(_track("vehicle", 35., 2.2, prior_speed), tick=0)
                     obs = _observation(_track("vehicle", 35., 2.2, 12.), ego_half_width_m=1.25,
                                        ego_box_offset_y_m=.1, rears=(8.,))
@@ -389,8 +526,10 @@ class MonitorPathTest(unittest.TestCase):
         self.assertIsNone(_scene(obs))
         executor = arms.UnifiedContingencyExecutor(
             "B5", lane_verifier_version="actual_v1", enable_owned_revision=True)
+        executor.machine.phase = ManeuverPhase.COMMITTED
+        executor.preparation = arms._Preparation(lattice.GRID[4], 0, 20., 0., 0.)
         receipt = executor.evaluate(obs, BASE)
-        self.assertEqual(executor.machine.phase, ManeuverPhase.BASE)
+        self.assertEqual(executor.machine.phase, ManeuverPhase.RECOVERING)
         # At 20 m/s even yield3 reaches 48.44 m before stopping.
         self.assertEqual(executor.monitor_record["selected_mode"], "emergency")
         self.assertEqual(receipt.u_selected.brake, 1.)
@@ -491,20 +630,22 @@ class MonitorPathTest(unittest.TestCase):
                 self.assertEqual(receipt.u_selected.brake, 1.)
                 self.assertAlmostEqual(executor.monitor_record["front_margin_m"], gap - .65 - 13.2625)
 
-    def test_base_prefilter_includes_offset_and_tracking_margin(self):
-        # The vehicle's inner face at 1.58 m overlaps 1.25 + .2 + .15,
+    def test_owned_prefilter_includes_offset_and_tracking_margin(self):
+        # The inner face at 1.58 m overlaps 1.25 + .2 + .15,
         # but would clear if only the .1 m position margin were included.
-        obs = _observation(_track("vehicle", 15., 2.58), ego_half_width_m=1.25, ego_box_offset_y_m=.2)
-        for revision, handoff in ((True, False), (False, True), (True, True)):
-            with self.subTest(revision=revision, handoff=handoff):
-                executor = arms.UnifiedContingencyExecutor(
-                    "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
-                    enable_owned_revision=revision, enable_protective_handoff=handoff)
-                receipt = executor.evaluate(obs, BASE)
-                self.assertEqual(executor.machine.phase, ManeuverPhase.BASE)
-                self.assertTrue(executor.monitor_record["prefilter_triggered"])
-                self.assertEqual(receipt.u_selected.brake, 1.)
-                self.assertAlmostEqual(executor.monitor_record["front_margin_m"], 1.7375)
+        # Only the parked vehicle also vetoes the benign continuation.
+        prep = arms._Preparation(lattice.GRID[4], 0, 13., 0., 0.)
+        for kind, y, phase in (("vehicle", 2.58, ManeuverPhase.PHYSICAL_FALLBACK),
+                               ("pedestrian", 1.98, ManeuverPhase.COMMITTED)):
+            obs = _observation(_track(kind, 15., y), ego_half_width_m=1.25, ego_box_offset_y_m=.2)
+            for revision, handoff in ((True, False), (False, True), (True, True)):
+                with self.subTest(kind=kind, revision=revision, handoff=handoff):
+                    executor = _executor(prep, revision=revision, handoff=handoff)
+                    receipt = executor.evaluate(obs, BASE)
+                    self.assertEqual(executor.machine.phase, phase)
+                    self.assertTrue(executor.monitor_record["prefilter_triggered"])
+                    self.assertEqual(receipt.u_selected.brake, 1.)
+                    self.assertAlmostEqual(executor.monitor_record["front_margin_m"], 1.7375)
 
     def test_hidden_pedestrian_and_rear_conflict_survive_rejected_handoff(self):
         obs = _observation(_track("occluder", 10., 2.4), tick=15, blocked=True, rears=(8.,))

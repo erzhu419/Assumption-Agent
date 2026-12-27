@@ -49,7 +49,7 @@ class TestExecutableHandoff(unittest.TestCase):
         scene = arms.observation_to_scene_geometry(obs, lane_verifier_version="actual_v1")
         brake = Command(0., 0., 1.)
         # Also check before the deadline so the clock alone cannot veto KEEP.
-        for override in (.95, 1.):
+        for override in (.95, 1., 1.05):
             with self.subTest(override=override):
                 executor = _executor()
                 prep = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=override)
@@ -83,16 +83,17 @@ class TestExecutableHandoff(unittest.TestCase):
     def test_keep_expires_at_absolute_stop_deadline_even_with_distant_van(self):
         base = Command(0., 0., 0.)
         for revision in (False, True):
-            for first in (14, 15):
+            for first in (13, 14, 15):
                 with self.subTest(revision=revision, first=first):
                     executor = _executor(revision=revision)
                     executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=.95)
-                    if first == 14:
-                        receipt = executor.evaluate(_observation(14, blocked=True, kind="occluder",
+                    # The tick at .70 reaches .95 after the FIFO and command.
+                    if first == 13:
+                        receipt = executor.evaluate(_observation(13, blocked=True, kind="occluder",
                                                                  front=(30., 2.4)), base)
                         self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
                         executor.advance(receipt.u_applied)
-                    obs = _observation(15, blocked=True, kind="occluder", front=(30., 2.4))
+                    obs = _observation(max(14, first), blocked=True, kind="occluder", front=(30., 2.4))
                     executor.evaluate(obs, base)
                     self.assertNotEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
                     self.assertIsNone(executor.preparation)
@@ -103,9 +104,11 @@ class TestExecutableHandoff(unittest.TestCase):
         obs = _observation(15, blocked=True, kind="occluder", front=(6.9, 5.))
         executor = _executor()
         executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=.95)
-        executor.evaluate(obs, Command(0., 0., 0.))
-        self.assertNotEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
-        self.assertIsNone(executor.preparation)
+        receipt = executor.evaluate(obs, Command(0., 0., 0.))
+        self.assertFalse(executor._physical_checks["front_ok"])
+        self.assertEqual(executor.protective_handoff_mode, "BOUNDED_DECEL")
+        self.assertEqual(executor.preparation.protective_decel_mps2, -5.)
+        self.assertEqual(receipt.u_selected, Command(0., 0., 5./8.))
 
     def test_stop_sweeps_past_three_seconds_even_without_a_front_locus(self):
         # After 250 ms coasting and 2.75 s braking the ego has moved
@@ -120,7 +123,7 @@ class TestExecutableHandoff(unittest.TestCase):
     def test_stop_deadline_requires_clearance_after_one_executable_tick(self):
         obs = _observation(15, blocked=True, kind="occluder", front=(6.9, 2.4))
         base = Command(0., 0., 0.)
-        for override, nominal in ((.95, .5483770233032139), (.75, 2.7375)):
+        for override in (.95, .75):
             with self.subTest(override=override):
                 executor = _executor()
                 prep = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=override)
@@ -129,7 +132,9 @@ class TestExecutableHandoff(unittest.TestCase):
                 straight = replace(prep, lateral_dropped=True)
                 bank = arms.evaluate_owned_revision_bank(
                     scene, straight, .75, (), leaf_path="", prior=.8, conditional_recovery=True)
-                self.assertAlmostEqual(bank.keep_eval.front_margin, nominal)
+                # Neither deadline can supply emergency braking before reveal.
+                self.assertAlmostEqual(bank.keep_eval.switch_s, 1.15)
+                self.assertAlmostEqual(bank.keep_eval.front_margin, -3.1000552272475126)
                 command = straight.command(obs, base, executor.config)
                 accel = arms._command_accel(command, executor.config)
                 self.assertAlmostEqual(accel, -1.407702368)
@@ -140,13 +145,20 @@ class TestExecutableHandoff(unittest.TestCase):
                 self.assertAlmostEqual(delayed, -.3966741836957599)
                 self.assertAlmostEqual(immediate, .1375)
                 self.assertFalse(executor._executable_stop_clear(obs, scene, command))
+                # Compare against the same FIFO before evaluate enqueues
+                # the newly selected tick.
+                coast, bounded = executor._executable_front_margins(
+                    obs, scene, (0., -5.), (), (), horizon=5., include_hidden=True, stop_only=True)
                 receipt = executor.evaluate(obs, base)
-                self.assertNotEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
-                self.assertIsNone(executor.preparation)
-                # With no visible hazard the monitor cannot initiate braking
-                # on the coasting command returned by physical fallback.
-                self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
-                self.assertEqual(receipt.u_selected, base)
+                # KEEP is still vetoed. The protective command strictly
+                # improves the stop without claiming the crossing is clear.
+                self.assertFalse(executor._physical_checks["front_ok"])
+                self.assertEqual(executor.protective_handoff_mode, "BOUNDED_DECEL")
+                self.assertEqual(executor.preparation.speed_floor_mps, 11.)
+                self.assertEqual(receipt.u_selected, Command(0., 0., 5./8.))
+                self.assertLess(coast, delayed)
+                self.assertLess(delayed, bounded)
+                self.assertLess(bounded, 0.)
                 self.assertFalse(executor.monitor_record["override_applied"])
 
     def test_stop_is_rechecked_on_the_next_owned_tick(self):
@@ -156,19 +168,54 @@ class TestExecutableHandoff(unittest.TestCase):
                 executor = _executor(revision=revision, handoff=handoff)
                 # C10 owns the straight contract directly. C01 and C11 first earn a safe KEEP.
                 contract = lattice.GRID[18 if handoff else 16]
-                executor.preparation = arms._Preparation(contract, 0, 13., 0., 0., override_s=.95)
+                executor.preparation = arms._Preparation(contract, 0, 13., 0., 0., override_s=1.5)
                 first = executor.evaluate(_observation(14, blocked=True), base)
                 self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
                 if handoff:
                     self.assertEqual(executor.protective_handoff_mode, "KEEP_LONGITUDINAL")
                 executor.advance(first.u_applied)
-                obs = _observation(15, kind="occluder", front=(6.9, 2.4))
+                # The suffix clears this late crossing. A stop after one
+                # executable tick would leave the car inside the crossing.
+                obs = _observation(15, kind="occluder", front=(4., 5.))
+                prep = executor.preparation
+                scene = arms.observation_to_scene_geometry(obs, executor.config, lane_verifier_version="actual_v1")
+                command = prep.command(obs, base, executor.config)
+                self.assertFalse(prep.stop_due(obs, executor.config))
+                self.assertTrue(executor._front_solid_check(obs, scene, prep))
+                self.assertFalse(executor._executable_stop_clear(obs, scene, command))
+                self.assertTrue(executor._executable_stop_clear(obs, scene, command, include_hidden=False))
+                receipt = executor.evaluate(obs, base)
+                self.assertIs(executor.last_v42_telemetry["physical_checks"]["front_ok"], not handoff)
+                if handoff:
+                    self.assertIsNone(executor.preparation)
+                    self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
+                    self.assertEqual(receipt.u_selected, base)
+                else:
+                    self.assertEqual(executor.preparation, prep)
+                    self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
+                    self.assertEqual(receipt.u_selected, command)
+                self.assertFalse(executor.monitor_record["override_applied"])
+
+    def test_visible_track_still_vetoes_an_owned_stop(self):
+        base = Command(0., 0., 0.)
+        for revision, handoff in ((True, False), (False, True), (True, True)):
+            with self.subTest(revision=revision, handoff=handoff):
+                executor = _executor(revision=revision, handoff=handoff)
+                prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=.95)
+                executor.preparation = prep
+                first = executor.evaluate(_observation(14), base)
+                executor.advance(first.u_applied)
+                obs = _observation(15, kind="pedestrian", front=(13.4, 0.))
+                scene = arms.observation_to_scene_geometry(obs, executor.config, lane_verifier_version="actual_v1")
+                self.assertTrue(executor._front_solid_check(obs, scene, prep))
+                command = prep.command(obs, base, executor.config)
+                self.assertFalse(executor._executable_stop_clear(obs, scene, command, include_hidden=False))
                 receipt = executor.evaluate(obs, base)
                 self.assertFalse(executor.last_v42_telemetry["physical_checks"]["front_ok"])
                 self.assertIsNone(executor.preparation)
                 self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
-                self.assertEqual(receipt.u_selected, base)
-                self.assertFalse(executor.monitor_record["override_applied"])
+                self.assertEqual(receipt.u_selected.brake, 1.)
+                self.assertTrue(executor.monitor_record["override_applied"])
 
     def test_keep_accounts_for_queued_throttle_and_a_secondary_front_track(self):
         obs = _observation(15, blocked=True, front=(11., 4.))
@@ -177,7 +224,8 @@ class TestExecutableHandoff(unittest.TestCase):
         for throttle in (0., 1.):
             with self.subTest(throttle=throttle):
                 executor = _executor()
-                executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=1.)
+                # Keep the deadline beyond this tick so only the queued throttle can veto KEEP.
+                executor.preparation = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., override_s=1.05)
                 for _ in range(4):
                     executor.advance(Command(throttle, 0., 0.))
                 executor.evaluate(obs, Command(0., 0., 0.))
@@ -220,16 +268,18 @@ class TestExecutableHandoff(unittest.TestCase):
             for selected in (coast, brake):
                 with self.subTest(revision=revision, handoff=handoff, selected=selected):
                     executor = arms.UnifiedContingencyExecutor(
-                        "B0_emg", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+                        "HEGEL_TREE", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
                         enable_owned_revision=revision, enable_protective_handoff=handoff)
                     for tick in range(4):
                         self.assertEqual(executor.evaluate(_observation(tick), selected).u_selected, selected)
+                        self.assertEqual(executor.machine.phase, ManeuverPhase.BASE)
                         executor.advance(coast)
                     self.assertEqual(tuple(executor._v42_pending_accels), (-8. * selected.brake,) * 4)
                     self.assertEqual(tuple(executor._v42_applied_accels), (0.,) * 4)
                     obs = _observation(4, front=(42., 0.), rears=((4.35, 13.),))
-                    executor.evaluate(obs, coast)
-                    record = executor.monitor_record
+                    scene = arms.observation_to_scene_geometry(obs, executor.config, lane_verifier_version="actual_v1")
+                    fallback = arms._Preparation(lattice.GRID[18], 0, 13., 0., 0., lateral_dropped=True)
+                    _, record = executor._shared_predictive_monitor(obs, coast, coast, scene, fallback)
                     # The gentlest front-safe command can still win arbitration
                     # when all rears fail, but must never be certified safe.
                     self.assertEqual(record["selected_mode"], "yield1")
@@ -256,9 +306,7 @@ class TestExecutableHandoff(unittest.TestCase):
                     self.assertIs(executor.last_v42_telemetry["physical_checks"]["rear_ok"], delay == .20)
 
     def test_long_delay_cannot_clip_queued_braking_at_three_seconds(self):
-        executor = arms.UnifiedContingencyExecutor(
-            "B0_emg", arms.TrackSConfig(ego_delay_s=3.2), monitor_version="predictive_v1",
-            lane_verifier_version="actual_v1", enable_owned_revision=True)
+        executor = _executor(revision=True, handoff=False, delay=3.2)
         for _ in range(4):
             executor.advance(Command(0., 0., 1.))
         obs = _observation(4, front=(55., 0.), rears=((9., 13.),))
@@ -307,13 +355,30 @@ class TestExecutableHandoff(unittest.TestCase):
         for _ in range(4):
             executor.advance(base)
         obs = _observation(60, rears=((2.101, 13.),))
-        receipt = executor.evaluate(obs, base)
-        accel = arms._command_accel(receipt.u_proposed, executor.config)
+        # The reference tracking brake is still unsafe in isolation.
+        prep = executor.preparation
+        command = prep.command(obs, base, executor.config)
+        accel = arms._command_accel(command, executor.config)
         self.assertEqual(accel, -1.9)
         coast = arms._monitor_motion(obs, executor.config, 0., (accel,))
         self.assertAlmostEqual(arms._monitor_rear_margins(obs, executor.config, [coast], ())[0], -.121253125)
-        self.assertFalse(executor.last_v42_telemetry["physical_checks"]["rear_ok"])
+        scene = arms.observation_to_scene_geometry(
+            obs, executor.config, rear_mode=executor.rear_mode, lane_verifier_version="actual_v1")
+        self.assertFalse(executor._command_rear_check(obs, scene, prep, command))
         self.assertAlmostEqual(executor.rear_margin_m, -3.826857142857141)
+        # A feedback-only anchor would also fail, but it is several ticks old.
+        coast_limited = prep.command(obs, base, executor.config, prev_accel=0.)
+        self.assertEqual(arms._command_accel(coast_limited, executor.config), -.5)
+        self.assertFalse(executor._command_rear_check(obs, scene, prep, coast_limited))
+        self.assertAlmostEqual(executor.rear_margin_m, -1.049714285714284)
+        # The shared monitor actually issued full braking. The next proposal
+        # can release only 0.5 m/s² from that command, despite coasting feedback.
+        self.assertEqual(first.u_selected.brake, 1.)
+        self.assertEqual(executor.last_applied, base)
+        receipt = executor.evaluate(obs, base)
+        self.assertEqual(arms._command_accel(receipt.u_proposed, executor.config), -7.5)
+        self.assertFalse(executor.last_v42_telemetry["physical_checks"]["rear_ok"])
+        self.assertAlmostEqual(executor.rear_margin_m, -26.8)
         self.assertFalse(executor.physically_feasible)
         self.assertEqual(receipt.arbitration_reason, "rear_gap_reject")
         self.assertEqual(receipt.u_selected, base)

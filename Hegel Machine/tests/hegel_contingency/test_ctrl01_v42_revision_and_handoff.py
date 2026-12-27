@@ -179,14 +179,27 @@ class TestRevisionBank(unittest.TestCase):
                 self.assertTrue(row.preempted)
                 self.assertEqual(row.mixed_utility, bank.keep_eval.mixed_utility)
                 self.assertIsNone(row.overlay)
-        later = replace(self.scene, obstacle=replace(self.scene.obstacle, t_onset=1.8, s_lo=60., s_hi=61.))
-        bank = self.bank(later, replace(self.prep, override_s=.25, braking_ns=10_000_000))
+        later = replace(self.scene, obstacle=replace(self.scene.obstacle, t_onset=1.8, s_lo=60., s_hi=61.),
+                        rear=lattice.RearFollowerState(45., 13., 5., 1., 1.5))
+        prep = replace(self.prep, override_s=.25, braking_ns=10_000_000)
+        bank = self.bank(later, prep)
         self.assertFalse(bank.activate)
         self.assertIsNotNone(bank.j_keep)
         for row in (bank.keep_eval, *bank.evaluations):
-            self.assertEqual(row.switch_s, .2)
+            self.assertEqual(row.switch_s, row.reveal_time + later.ego.sigma + later.ego.rho)
+            self.assertEqual(row.switch_s, 2.)
             self.assertAlmostEqual(row.evidence_s, -.04)
             self.assertEqual(row.preempted, row.delay_s > 0.)
+        # The original 0.2 s deadline still preempts both waits and binds
+        # the analytic rear gap even though it cannot buy front clearance.
+        p = combined_profile(later, prep, .05)
+        causal, early = (rv._Motion(p, at, later.ego.max_decel) for at in (2., .2))
+        rears = rv._rear_batch(later, prep, .05, [(m, m.stop) for m in (causal, early)])
+        self.assertLess(rears[1][2], rears[0][2])
+        keep = bank.keep_eval
+        self.assertEqual((keep.rear_gap, keep.rear_margin, keep.analytic_rear_gap, keep.continuous_rear_gap),
+                         tuple(map(min, rears[0][:4], rears[1][:4])))
+        self.assertAlmostEqual(keep.front_margin, 60. - 2.35 - causal.x(causal.stop))
         self.assertEqual(self.bank(later, replace(self.prep, override_s=None)).keep_eval.evidence_s, 2.)
 
     def test_wait_union_cost_thresholds_tie_break_and_unresolved(self):
@@ -374,7 +387,7 @@ class TestRevisionBank(unittest.TestCase):
         self.assertTrue(result.complete)
         self.assertFalse(result.activate)
         for row in (result.keep_eval, *result.evaluations):
-            self.assertEqual((row.continuation_mode, row.switch_s), ("STOP", 0.))
+            self.assertEqual((row.continuation_mode, row.switch_s), ("STOP", .2))
             self.assertIsNone(row.overlay)
 
     def test_unique_longitudinal_samples_shared_by_all_followers(self):
@@ -391,9 +404,11 @@ class TestRevisionBank(unittest.TestCase):
             x, v = call.args[:2]
             self.assertEqual(x.shape, v.shape)
             self.assertEqual(x.ndim, 2)
-            self.assertEqual(len(x), 2)  # KEEP plus seven lateral variants sharing one row
+            # One KEEP and one shared longitudinal row for seven lateral
+            # variants, each at the causal and original STOP deadlines.
+            self.assertEqual(len(x), 4)
             self.assertEqual(x.dtype, np.float64)
-            self.assertFalse(np.array_equal(x[0], x[1]))
+            self.assertEqual(len(np.unique(x, axis=0)), 4)
         active = [row for row in decision.evaluations if not row.delay_s]
         self.assertEqual(len({row.continuous_rear_gap.hex() for row in active}), 1)
 
@@ -516,14 +531,13 @@ class TestBackendParity(unittest.TestCase):
         return e
 
     @staticmethod
-    def _observation(tick, rears, occluded=False):
+    def _observation(tick, rears, occluded=False, van_gap=20.):
         # With the offset and yaw from _step even the nominal revision fails.
         ego = dict(_step(tick, geometry=True)["ego"], ego_box_offset_x_m=0.,
                    ego_box_offset_y_m=0., ego_box_yaw_rad=0., relative_heading_rad=0.)
         if occluded:
-            # The modeled pedestrian beyond this van leaves room to stop
-            # after the queue and one applied tick of the revised command.
-            front = [dict(kind="occluder", gap_m=14., lateral_m=2.4, speed_mps=0.)]
+            # At 20 m a standard successor can still stop after reveal.
+            front = [dict(kind="occluder", gap_m=van_gap, lateral_m=2.4, speed_mps=0.)]
         else:
             front = [dict(kind="pedestrian", gap_m=13.24, lateral_m=0., speed_mps=0.)]
         rear = [dict(kind="vehicle", gap_m=g, speed_mps=s) for g, s in rears]
@@ -546,7 +560,7 @@ class TestBackendParity(unittest.TestCase):
                 self.assertEqual(executor.tree.ownership.revision_history, ("0", ""))
                 self.assertEqual(executor.revision_applied, i == 30)
                 if occluded:
-                    self.assertEqual(executor.preparation.revision.target_contract_id, "dv1/y0/early")
+                    self.assertEqual(executor.preparation.revision.target_contract_id, "dv3/y0/full")
                     for field in ("start_ns", "a0", "v0", "y0", "braking_ns", "override_s"):
                         self.assertEqual(getattr(before, field), getattr(executor.preparation, field))
                     self.assertEqual(executor.machine.phase, ManeuverPhase.COMMITTED)
@@ -558,20 +572,41 @@ class TestBackendParity(unittest.TestCase):
                     self.assertFalse(executor.physically_feasible)
                     self.assertAlmostEqual(executor.monitor_record["front_margin_m"], -.0225)
                 if i == 30:
-                    self.assertEqual(executor._revision_decision.overlay.target_contract_id, "dv1/y0/early")
+                    expected = "dv3/y0/full" if occluded else "dv1/y0/early"
+                    self.assertEqual(executor._revision_decision.overlay.target_contract_id, expected)
                     self.assertIs(state["physical_checks"]["front_ok"], occluded)
                     self.assertIsNone(state["revision"]["j_keep"])
                     self.assertTrue(all(row.target.lateral == 0. for row in executor._revision_decision.evaluations))
                     self.assertEqual(executor._revision_decision.best_eval.evidence_s, -.05)
             elif i == 30:
-                self.assertFalse(state["physical_checks"]["front_ok"])
-                fallback = "PHYSICAL_FALLBACK" if occluded else "SHARED_MONITOR"
+                self.assertIs(state["physical_checks"]["front_ok"], occluded)
+                fallback = None if occluded else "SHARED_MONITOR"
                 self.assertEqual(executor.protective_handoff_mode, fallback if hand else None)
                 if hand and occluded:
                     self.assertFalse(executor.monitor_record["override_applied"])
-                    self.assertEqual(receipt.u_selected.brake, 0.)
+                    self.assertEqual(receipt.u_selected, receipt.u_proposed)
+                    self.assertGreater(receipt.u_selected.brake, 0.)
             results.append((receipt, executor.telemetry(causal_state=True), state, executor._revision_decision))
         return results
+
+    def test_occluded_revision_cannot_credit_a_stop_before_reveal(self):
+        # The old 14 m case earned dv1/y0/early only by braking at 0.8 s.
+        for hand in (False, True):
+            with TemporaryDirectory() as directory:
+                executor = self._owned(directory, True, hand)
+            for tick in range(30):
+                executor._record_front(self._observation(tick, (), True, 14.))
+            executor.evaluate(self._observation(30, ((40., 11.),), True, 14.), Command(0., 0., 0.))
+            decision = executor._revision_decision
+            self.assertTrue(decision.complete)
+            self.assertFalse(decision.activate)
+            self.assertEqual(executor.tree.ownership.revision_count, 0)
+            row = decision.evaluations[0]
+            self.assertEqual(row.target.contract_id, "dv1/y0/early")
+            self.assertAlmostEqual(row.switch_s, 1.4)
+            self.assertLess(row.front_margin, -6.)
+            self.assertFalse(executor.last_v42_telemetry["physical_checks"]["front_ok"])
+            self.assertEqual(executor.machine.phase, ManeuverPhase.PHYSICAL_FALLBACK)
 
     def test_c00_c10_c01_c11_single_and_multi_rear(self):
         def exact(value):

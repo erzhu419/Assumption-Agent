@@ -2938,6 +2938,16 @@ def _require_training_design(args):
         raise ValueError("SEALED_WITNESS_VIOLATION: T cannot supply training evidence")
 
 
+def _validate_revision_yield_bank(args, arms):
+    enabled = getattr(args, "revision_yield_bank", False)
+    if type(enabled) is not bool:
+        raise ValueError("revision_yield_bank must be a boolean")
+    if enabled and getattr(args, "enable_owned_revision", False) is not True:
+        raise ValueError("revision_yield_bank requires enable_owned_revision=True")
+    if enabled and "HEGEL_TREE" not in arms:
+        raise ValueError("revision_yield_bank requires HEGEL_TREE")
+
+
 def _policy_config(args, arm):
     # Only policy inputs cross hc-ipc/1. The follower, partition and event
     # clock belong to the evaluator and are deliberately absent from reset.
@@ -2979,6 +2989,7 @@ def _policy_config(args, arm):
     if arm == "G6" and args.action_consistent:
         config["action_consistent"] = True
     if arm == "HEGEL_TREE":
+        _validate_revision_yield_bank(args, (arm,))
         config.update(action_consistent=True, rear_mode="candidate_conditioned",
                       clean_projection=True, require_full_history=True)
         if getattr(args, "allow_learned_residual", False):
@@ -2994,6 +3005,8 @@ def _policy_config(args, arm):
             config["wait_mode"] = wait_mode
     if arm == "HEGEL_TREE" and getattr(args, "enable_owned_revision", False):
         config.update(enable_owned_revision=True, revision_cost=getattr(args, "revision_cost", 0.))
+        if getattr(args, "revision_yield_bank", False):
+            config["revision_yield_bank"] = True
     if getattr(args, "enable_protective_handoff", False) and arm not in ("B0", "B0_emg"):
         config["enable_protective_handoff"] = True
     return config
@@ -3618,7 +3631,7 @@ def _load_arm_batch(args):
                    wait_mode=WAIT_MODES, rear_mode=("hard_stop_legacy", "candidate_conditioned"))
     switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe",
                 "include_lane_geometry", "allow_learned_residual", "enable_owned_revision",
-                "enable_protective_handoff"}
+                "enable_protective_handoff", "revision_yield_bank"}
     allowed = path_fields.union(switches, choices, {"label", "arm", "require_prior_digest", "revision_cost"})
     inputs = set(_input_paths(args))
     inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
@@ -3635,7 +3648,7 @@ def _load_arm_batch(args):
         labels.add(row["label"])
         entry = copy.copy(args)
         for name, value in row.items():
-            if name in ("label", "arm") or value is None:
+            if name in ("label", "arm") or (value is None and name != "revision_yield_bank"):
                 continue
             if name in path_fields:
                 if not isinstance(value, str) or not value.strip():
@@ -3648,6 +3661,7 @@ def _load_arm_batch(args):
                   or (name in switches and type(value) is not bool)):
                 raise ValueError("invalid arm batch option " + name)
             setattr(entry, name, value)
+        _validate_revision_yield_bank(entry, (row["arm"],))
         if row.get("wait_mode") is not None:
             entry.wait_mode_explicit = True
         if row.get("lane_verifier_version") is not None:
@@ -4217,6 +4231,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="use predictive_v1 by default for v3 and for v2 tree and comparator runs")
     parser.add_argument("--wait-mode", choices=WAIT_MODES, default="full_wait", action=_WaitModeAction)
     parser.add_argument("--enable-owned-revision", action="store_true")
+    parser.add_argument("--revision-yield-bank", action="store_true",
+                        help="allow verified braking/yield fallback with --enable-owned-revision on HEGEL_TREE")
     parser.add_argument("--enable-protective-handoff", action="store_true")
     parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
@@ -4273,6 +4289,11 @@ def _run_cli(parser, args):
         if args.prehistory_s not in (0., criticality.PREHISTORY_S):
             parser.error("criticality prehistory is fixed at 3.5 s")
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
+    if args.revision_yield_bank and not args.arm_batch_json:
+        try:
+            _validate_revision_yield_bank(args, ("HEGEL_TREE",) if continuation else _csv(args.arms, MATRIX_ARMS))
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.require_cached_triggers and not args.corridor_triggers_cache:
         parser.error("--require-cached-triggers requires --corridor-triggers-cache")
     if args.arm_batch_json and (args.out_jsonl or args.aggregate_only or continuation

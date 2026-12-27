@@ -35,16 +35,16 @@ from .lattice import (
     OccluderBox, PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
     committed_front_contact, committed_lane_ok, committed_rear_gap, continuous_gap_follower_min_gap,
     evaluate_backward_library, recovery_lane_ok, _committed_lane_ok, _lateral_windows, _profiles,
-    _ROUND_OFF_M, _tracking_envelope,
+    _FOLLOWER_TAIL_TICKS, _ROUND_OFF_M, _tracking_envelope,
 )
 from .locus_features import (
     B3ResidualModel, bind_front_history, extract_causal_locus_tensor, track_s_history_to_frames,
 )
 from .receipts import CommandReceipt, canonical_digest
 from .revision_verifier import (
-    _reveal, _switch,
+    _rear_switches, _reveal,
     RevisionOverlay, combined_profile, evaluate_owned_revision_bank, front_box_bounds, is_strengthening,
-    revised_front_contact, revised_lane_ok,
+    is_yield_authority, revised_front_contact, revised_lane_ok,
     revised_monitor_windows, revised_rear_gap,
 )
 from .seal import PolicySeal
@@ -678,7 +678,9 @@ def _rear_delay_schedule(obs, delay, queued_accels, *, horizon=math.inf):
 
 
 def _fifo_delay_schedule(obs, delay, queued_accels, *, horizon=math.inf):
-    """Apply known slots verbatim, using the measurement only before the oldest slot."""
+    """Align the newest slot to delay, using the measurement only for missing history."""
+    # Work back from the exact delay. With ceil(delay / DT) known slots,
+    # the first ends at the fractional remainder (20 ms for a 220 ms FIFO).
     start = max(0., delay - len(queued_accels) * DT)
     schedule = [(min(start, horizon), obs.ego["accel_mps2"])]
     for i, queued in enumerate(queued_accels, 1):
@@ -758,21 +760,62 @@ def _monitor_motion(obs, config, accel, ramp=(), queued_accels=(), *, horizon=_M
     return _scheduled_motion(obs, delay, schedule, accel, ramp, command_start=min(delay, horizon), horizon=horizon)
 
 
-def _rear_monitor_motion(obs, config, accel, ramp=(), queued_accels=()):
+def _rear_schedules(obs, config, slow, *fifos):
+    """Follower settlement need not be monotone in the in-flight braking."""
+    schedules = [_rear_delay_schedule(obs, config.ego_delay_s, slow)]
+    for fifo in fifos:
+        if fifo is not None:
+            schedule = _fifo_delay_schedule(obs, config.ego_delay_s, fifo)
+            if schedule not in schedules:
+                schedules.append(schedule)
+    return schedules
+
+
+def _rear_monitor_motion(obs, config, accel, ramp=(), queued_accels=(), *, schedule=None):
     """In-flight braking also supplies evidence to the following vehicle."""
     delay = config.ego_delay_s
     # The V4.2 replay must reach the command even if the queue itself
     # occupies the entire normal monitor interval.
     horizon = _MONITOR_HORIZON if delay + DT <= _MONITOR_HORIZON else delay + _MONITOR_HORIZON
-    schedule = _rear_delay_schedule(obs, delay, queued_accels)
-    return _scheduled_motion(obs, delay, schedule, accel, ramp, command_start=0., horizon=horizon)
+    if schedule is None:
+        schedule = _rear_delay_schedule(obs, delay, queued_accels)
+    return _scheduled_motion(obs, delay, list(schedule), accel, ramp, command_start=0., horizon=horizon)
+
+
+def _rear_stop_motion(obs, config, schedule, command, profile, switch):
+    """Resume the absolute STOP clock after the FIFO and the issued command."""
+    brake = config.ego_brake_mps2
+    budget = profile.T + _FOLLOWER_TAIL_TICKS * DT
+    start = config.ego_delay_s + DT
+    if not math.isfinite(switch) or max(start, switch) > budget:
+        return None
+    prefix = [*schedule, (DT, command)]
+    if switch > start:
+        # Keep the fractional last interval when the switch is off-grid.
+        times = np.arange(math.ceil((switch - start) / DT)) * DT + start
+        times = np.append(times[times < switch - 1.e-12], switch)
+        speeds = np.maximum(0., profile.v(times))
+        durations = np.diff(times)
+        prefix.extend(zip(durations, np.diff(speeds) / durations))
+    # The pending commands can leave more speed than the nominal profile
+    # at the switch. Brake the executable trajectory all the way to rest.
+    motion = _LongitudinalMotion(obs.ego["speed_mps"], prefix)
+    stop = motion.t[-1] + motion.v[-1] / brake
+    if not math.isfinite(stop) or stop > budget:
+        return None
+    horizon = max(_MONITOR_HORIZON, math.ceil(stop / DT) * DT)
+    prefix.append((horizon - motion.t[-1], -brake))
+    stopped = _LongitudinalMotion(obs.ego["speed_mps"], prefix)
+    # Even exact-grid stops can leave a rounded positive speed at the last knot.
+    stopped.v[-1] = 0.
+    return stopped
 
 
 def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=None, coasting=False,
                            queued_accels=(), v42_geometry=False, extra_front_obstacles=(), profile=None,
                            v42_monitor=False, horizon=None, stopping=False, include_hidden=True,
-                           coast_response=None):
-    """Signed separation at simultaneous lateral overlap for every visible obstacle."""
+                           coast_response=None, hidden_only=False):
+    """Signed separation at simultaneous lateral overlap for the selected obstacles."""
     if scene is not None:
         ego = scene.ego
     elif v42_geometry:
@@ -880,6 +923,16 @@ def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=
                 for i, profile in enumerate(responses):
                     margins[i] = min(margins[i], profile.front_margin(actor, start, end, lo, hi))
 
+    def sweep_obstacle(obstacle):
+        sweep(obstacle.s_lo - .5 * ego.length, obstacle.s_hi - obstacle.s_lo,
+              obstacle.y_lo - ego.y0, obstacle.y_hi - ego.y0, obstacle.v_x, obstacle.v_y,
+              onset=obstacle.t_onset, clear=obstacle.t_clear)
+
+    if hidden_only:
+        # The comparison with BASE must not be decided by a visible box.
+        sweep_obstacle(scene.obstacle)
+        return margins
+
     for track in obs.visible_front_tracks:
         kind = track.get("kind", "vehicle")
         solid = kind == "occluder" or (kind == "vehicle" and track["speed_mps"] == 0.)
@@ -898,9 +951,7 @@ def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=
             for obstacle in (scene.obstacle, *extra_front_obstacles):
                 if obstacle is None:
                     continue
-                sweep(obstacle.s_lo - .5 * ego.length, obstacle.s_hi - obstacle.s_lo,
-                      obstacle.y_lo - ego.y0, obstacle.y_hi - ego.y0, obstacle.v_x, obstacle.v_y,
-                      onset=obstacle.t_onset, clear=obstacle.t_clear)
+                sweep_obstacle(obstacle)
         for box in (scene.occluder, *scene.extra_solids):
             if box is not None:
                 sweep(box.s_lo - ego.length / 2, box.s_hi - box.s_lo,
@@ -912,20 +963,23 @@ def _monitor_rear_margins(obs, config, profiles, history):
     """Sweep the monitor interval, any triggered braking tail, and continuous settling."""
     gaps = np.full(len(profiles), math.inf)
     if obs.visible_rear_tracks:
-        ticks, horizon = _MONITOR_TICKS, _MONITOR_HORIZON
-        if config.ego_delay_s + DT > horizon:
-            # Only the V4.2 rear profiles can extend beyond the frozen sweep.
-            last = max(float(p.t[-1]) for p in profiles)
-            if last > horizon + 1.e-12:
-                ticks = np.arange(math.ceil(last / DT) + 1) * DT
-                horizon = float(ticks[-1])
+        ticks = _MONITOR_TICKS
+        horizons = [_MONITOR_HORIZON] * len(profiles)
+        options = {}
+        if any(p.t[-1] > _MONITOR_HORIZON + 1.e-12 for p in profiles):
+            # A long STOP must not extend a different row's settling budget.
+            counts = np.array([max(len(ticks), math.ceil((p.t[-1] - 1.e-12) / DT) + 1)
+                               for p in profiles])
+            ticks = np.arange(counts.max()) * DT
+            horizons = ticks[counts - 1]
+            options["sample_counts"] = counts
         positions, speeds = np.asarray([p.sample(ticks) for p in profiles]).transpose(1, 0, 2)
         brake = config.follower_brake_mps2
         for rear in obs.visible_rear_tracks:
             gap, speed = rear["gap_m"], rear["speed_mps"]
             for delay in (config.follower_delay_s, config.follower_delay_s + .3):
                 analytic = []
-                for profile in profiles:
+                for profile, horizon in zip(profiles, horizons, strict=True):
                     reaction = profile.braking_onset + delay
                     if math.isfinite(reaction):
                         follower = _LongitudinalMotion(speed, ((reaction, 0.), (speed / brake, -brake)))
@@ -935,26 +989,30 @@ def _monitor_rear_margins(obs, config, profiles, history):
                         end = horizon
                     analytic.append(gap + profile.relative_range(follower, 0., end)[0])
                 continuous = continuous_gap_follower_min_gap(
-                    positions, speeds, gap, speed, delay, brake, DT, history)
+                    positions, speeds, gap, speed, delay, brake, DT, history, **options)
                 gaps = np.minimum(gaps, np.minimum(analytic, continuous))
     return (gaps - (config.rear_buffer_m + .1)).tolist()
 
 
-def _executable_rear_margins(obs, config, targets, queued_accels, history, *, suffix=None):
+def _executable_rear_margins(obs, config, targets, queued_accels, history, actual_fifo=None,
+                             *feedback_fifos, suffixes=()):
     """Bound each applied command under a hold, a one-tick pulse and any owned suffix."""
     if not obs.visible_rear_tracks:
         return [math.inf] * len(targets)
+    if any(p is None for p in suffixes):
+        return [-math.inf] * len(targets)
+    schedules = _rear_schedules(obs, config, queued_accels, actual_fifo, *feedback_fifos)
     profiles = []
     indices = {}
     for target in targets:
         if target in indices:
             continue
         start = len(profiles)
-        profiles.append(_rear_monitor_motion(obs, config, target, queued_accels=queued_accels))
-        if target != 0.:
-            profiles.append(_rear_monitor_motion(obs, config, 0., (target,), queued_accels))
-        if suffix is not None:
-            profiles.append(suffix)
+        for schedule in schedules:
+            profiles.append(_rear_monitor_motion(obs, config, target, schedule=schedule))
+            if target != 0.:
+                profiles.append(_rear_monitor_motion(obs, config, 0., (target,), schedule=schedule))
+        profiles.extend(suffixes)
         indices[target] = slice(start, len(profiles))
     margins = _monitor_rear_margins(obs, config, profiles, history)
     # A missing or unsettled replay cannot certify either continuation.
@@ -977,10 +1035,12 @@ class _Preparation:
     handback_s: float = _HORIZON
     revision: RevisionOverlay | None = None
     lateral_dropped: bool = False
+    protective_decel_mps2: float | None = None
+    speed_floor_mps: float | None = None
 
     @property
     def effective_lateral(self):
-        if self.lateral_dropped:
+        if self.lateral_dropped or self.protective_decel_mps2 is not None:
             return 0.
         if self.revision is not None:
             # A straight endpoint can still have a nonzero intervening sweep.
@@ -988,15 +1048,30 @@ class _Preparation:
         return self.contract.lateral
 
     def causal_state(self):
-        return {k: v for k, v in asdict(self).items()
-                if v is not None and (k != "lateral_dropped" or v)}
+        state = {k: v for k, v in asdict(self).items()
+                 if v is not None and (k != "lateral_dropped" or v)}
+        if self.revision is not None:
+            state["revision"] = {k: v for k, v in state["revision"].items() if v is not None}
+        return state
 
     def stop_due(self, obs, config):
+        if self.continuation_mode != "STOP":
+            return False
+        deadline = self.revision.override_s if self.revision is not None else self.override_s
         elapsed = (obs.decision_ns - self.start_ns) / 1e9
-        return (self.continuation_mode == "STOP" and self.override_s is not None
-                and elapsed >= self.override_s - config.ego_delay_s - 1.e-12)
+        # The next emergency command must wait for this tick as well as the FIFO.
+        return deadline is not None and elapsed >= deadline - config.ego_delay_s - DT - 1.e-12
 
-    def command(self, obs, base, config):
+    def command(self, obs, base, config, *, average_anchor=True, queued_dv=0.,
+                prev_accel=None, j_max=KinematicEnvelope().j_max):
+        if self.protective_decel_mps2 is not None:
+            floor = self.speed_floor_mps or 0.
+            speed = max(0., obs.ego["speed_mps"] + queued_dv)
+            accel = 0. if speed <= floor + 1.e-9 else max(
+                self.protective_decel_mps2, (floor - speed) / max(.25, DT))
+            # No lateral overlay or positive throttle during the hold.
+            return _limit_accel(base, accel, config)
+
         # Track the same absolute reference as lattice._prefix. Average
         # feedforward over the next actuation tick gives a smooth first step.
         elapsed = (obs.decision_ns - self.start_ns) * 1e-9
@@ -1004,15 +1079,21 @@ class _Preparation:
         duration = q.duration_fraction * _HORIZON
         start = _quintic(elapsed / duration)
         end = _quintic((elapsed + DT) / duration)
+        anchor = self.a0 if elapsed < _HORIZON else 0.
+        if average_anchor and elapsed < _HORIZON < elapsed + DT:
+            anchor *= (_HORIZON - elapsed) / DT
         rev = self.revision
         if rev is not None:
             t = (obs.decision_ns - rev.start_ns) / 1e9
             u = _quintic(t / rev.duration_s)
             w = _quintic((t + DT) / rev.duration_s)
             target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start - rev.delta_v * u)
-            feedforward = ((self.a0 if elapsed < _HORIZON else 0.)
-                           - (q.delta_v * (end-start) / DT + rev.delta_v * (w-u) / DT))
+            feedforward = anchor - (q.delta_v * (end-start) / DT + rev.delta_v * (w-u) / DT)
             accel = feedforward + .95 * (target - obs.ego["speed_mps"])
+            if prev_accel is not None:
+                # Limit feedback and feedforward together, before BASE can brake harder.
+                step = j_max * DT
+                accel = min(prev_accel + step, max(prev_accel - step, accel))
             command = (_limit_accel(base, accel, config)
                        if q.delta_v or rev.delta_v or elapsed >= _HORIZON else base)
             if self.effective_lateral:
@@ -1020,7 +1101,7 @@ class _Preparation:
                 command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
             return command
         target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
-        feedforward = (self.a0 if elapsed < _HORIZON else 0.) - q.delta_v * (end - start) / DT
+        feedforward = anchor - q.delta_v * (end - start) / DT
         accel = feedforward + .95 * (target - obs.ego["speed_mps"])
         command = _limit_accel(base, accel, config) if q.delta_v or elapsed >= _HORIZON else base
         if q.lateral and not self.lateral_dropped:
@@ -1144,7 +1225,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     """One instance per episode. Only applied feedback changes planner memory."""
 
     @classmethod
-    def from_reset_config(cls, config, mode="contingency"):
+    def from_reset_config(cls, config, mode="contingency", *, revision_yield_bank: bool = False):
         """Use the same physical parameters and policy defaults for execution and replay."""
         options = config.copy()
         arm = options.pop("arm", "B0" if mode == "base" else "G6")
@@ -1155,6 +1236,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 "conditional_recovery", "wait_mode", "lane_verifier_version", "enable_owned_revision",
                 "enable_protective_handoff", "revision_cost")
         extra = {k: options.pop(k) for k in keys if k in options}
+        if type(revision_yield_bank) is not bool:
+            raise ValueError("revision_yield_bank must be boolean")
+        extra["revision_yield_bank"] = options.pop("revision_yield_bank", revision_yield_bank)
         return cls(arm, TrackSConfig(**options), **extra)
 
     def __init__(self, arm="G6", config=TrackSConfig(), *, prior_model_path=None,
@@ -1167,7 +1251,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                  monitor_version: str = "legacy_v0", conditional_recovery: bool | None = None,
                  wait_mode: str = "full_wait", lane_verifier_version: str = "legacy",
                  enable_owned_revision: bool = False, enable_protective_handoff: bool = False,
-                 revision_cost: float = 0.0):
+                 revision_cost: float = 0.0, revision_yield_bank: bool = False):
         predictive = monitor_version == "predictive_v1"
         if conditional_recovery is None:
             # An explicit False permits the V4 ablation with only the shared monitor.
@@ -1183,8 +1267,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             raise ValueError("invalid arm or execution options")
         if type(revision_cost) not in (float, int) or not math.isfinite(revision_cost) or revision_cost < 0.:
             raise ValueError("revision_cost must be finite and nonnegative")
+        if type(revision_yield_bank) is not bool:
+            raise ValueError("revision_yield_bank must be boolean")
+        if revision_yield_bank and arm != "HEGEL_TREE":
+            raise ValueError("revision_yield_bank is only supported on HEGEL_TREE")
+        if revision_yield_bank and not enable_owned_revision:
+            raise ValueError("revision_yield_bank requires enable_owned_revision=True")
         self.enable_owned_revision = enable_owned_revision
         self.enable_protective_handoff = enable_protective_handoff
+        self.revision_yield_bank = revision_yield_bank
         self.revision_cost = float(revision_cost)
         predictive = predictive or enable_owned_revision or enable_protective_handoff
         if action_consistent and arm not in ("G6", "HEGEL_TREE"):
@@ -1267,6 +1358,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                             enable_protective_handoff=enable_protective_handoff)
             if enable_owned_revision:
                 settings["revision_cost"] = self.revision_cost
+        if revision_yield_bank:
+            settings["revision_yield_bank"] = True
         self.settings = settings
         self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
@@ -1275,7 +1368,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._front_history = []
         self._queued_accels = deque(maxlen=max(1, round(config.ego_delay_s / DT)))
         if enable_owned_revision or enable_protective_handoff:
-            slots = max(1, math.ceil(config.ego_delay_s / DT))
+            # Worker reset constructs a new executor. Even a zero-delay
+            # actuator needs the last issue for the next revision tick.
+            self._v42_last_issued_accel = None
+            slots = math.ceil(config.ego_delay_s / DT)
             self._v42_pending_accels = deque(maxlen=slots)
             self._v42_applied_accels = deque(maxlen=slots)
         max_delay = config.follower_delay_s + (.3 if follower_tail or predictive or conditional_recovery else 0.)
@@ -1299,19 +1395,40 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def advance(self, applied_control: Command) -> None:
         super().advance(applied_control)
-        accel = 3. * applied_control.throttle - self.config.ego_brake_mps2 * applied_control.brake
+        # The driver may be reporting a command issued several ticks ago.
+        accel = _command_accel(applied_control, self.config)
         self._queued_accels.append(accel)
         if self.enable_owned_revision or self.enable_protective_handoff:
             self._v42_applied_accels.append(accel)
 
-    def _v42_delay_bounds(self, obs):
+    def _v42_delay_slots(self, obs):
         """Align offers and feedback at the newest tick, including a fractional oldest slot."""
-        observed = obs.ego["accel_mps2"]
         slots = tuple(zip_longest(reversed(self._v42_applied_accels), reversed(self._v42_pending_accels),
-                                  fillvalue=observed))
-        fast = tuple(max(observed, a, b) for a, b in reversed(slots))
-        slow = tuple(min(observed, a, b) for a, b in reversed(slots))
+                                  fillvalue=obs.ego["accel_mps2"]))
+        return slots[::-1]
+
+    def _v42_delay_bounds(self, obs):
+        observed = obs.ego["accel_mps2"]
+        slots = self._v42_delay_slots(obs)
+        fast = tuple(max(observed, a, b) for a, b in slots)
+        slow = tuple(min(observed, a, b) for a, b in slots)
         return fast, slow
+
+    def _v42_rear_fifos(self):
+        # Offers are in flight. Feedback can represent those same offers
+        # or older deliveries. Preserve the legacy replay as well as its
+        # full fractional history when the legacy queue rounded down.
+        fifos = [self._v42_pending_accels]
+        for feedback in (self._queued_accels, self._v42_applied_accels):
+            if feedback not in fifos:
+                fifos.append(feedback)
+        return fifos
+
+    def _queued_braking_dv(self, obs):
+        """Reserve the stronger brake in each FIFO slot without borrowing future throttle."""
+        queued = tuple(min(a, b) for a, b in self._v42_delay_slots(obs))
+        schedule = _fifo_delay_schedule(obs, self.config.ego_delay_s, queued)
+        return sum(duration * min(0., accel) for duration, accel in schedule)
 
     def authority_settings(self):
         if self.arm != "HEGEL_TREE":
@@ -1617,8 +1734,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _offer(self, obs, base, proposed, selected, reason, guard, state):
         if self.enable_owned_revision or self.enable_protective_handoff:
             state.update(v42_pending_accels=tuple(self._v42_pending_accels),
-                         v42_applied_accels=tuple(self._v42_applied_accels))
-            self._v42_pending_accels.append(_command_accel(selected, self.config))
+                         v42_applied_accels=tuple(self._v42_applied_accels),
+                         v42_last_issued_accel=self._v42_last_issued_accel)
+            self._v42_last_issued_accel = _command_accel(selected, self.config)
+            self._v42_pending_accels.append(self._v42_last_issued_accel)
         if self._record_v42:
             self._record_diagnostics(obs, base, proposed, selected, reason, guard)
         # Commit the full decision without duplicating it in every logged step.
@@ -1675,12 +1794,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _executable_front_margins(self, obs, scene, targets, fast, slow, *, horizon, include_hidden,
                                   v42_geometry=True, prep=None, profile=None, coasting=False,
-                                  stop_only=False, extra_front_obstacles=()):
+                                  stop_only=False, extra_front_obstacles=(), hidden_only=False):
         """Check held commands and the stop still available after one executable tick."""
         config = self.config
         delay, brake = config.ego_delay_s, config.ego_brake_mps2
         options = dict(config=config, queued_accels=fast, v42_monitor=True, v42_geometry=v42_geometry,
-                       include_hidden=include_hidden, extra_front_obstacles=extra_front_obstacles)
+                       include_hidden=include_hidden, extra_front_obstacles=extra_front_obstacles,
+                       hidden_only=hidden_only)
         pending = _fifo_delay_schedule(obs, delay, self._v42_pending_accels)
         if slow != fast:
             lower = _rear_delay_schedule(obs, delay, slow)
@@ -1728,7 +1848,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                       selected_mode="pass", unresolved_conflict=False,
                       front_margin_m=None, rear_margin_m=None, override_applied=False)
         ego = scene.ego if scene else None
-        v42_monitor = self.enable_owned_revision or self.enable_protective_handoff
+        v42_monitor = ((self.enable_owned_revision or self.enable_protective_handoff)
+                       and (prep is not None or include_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
         horizon = _MONITOR_HORIZON
         fast = self._queued_accels
@@ -1762,7 +1883,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             front = self._executable_front_margins(
                 obs, scene, targets, fast, slow, horizon=horizon, include_hidden=include_hidden,
                 v42_geometry=v42_geometry, prep=prep, profile=profile, coasting=accel == 0.)
-            rear = _executable_rear_margins(obs, config, targets, slow, self._prior_rear_history)
+            rear = _executable_rear_margins(obs, config, targets, slow, self._prior_rear_history,
+                                            *self._v42_rear_fifos())
         else:
             profiles = [_monitor_motion(obs, config, target, queued_accels=self._queued_accels)
                         for target in targets]
@@ -1806,7 +1928,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                       override_applied=command != candidate_command or (shifted and i != 0))
         return command, record
 
-    def _rear_check(self, obs, scene, prep, recovering, ramp_profile=None):
+    def _rear_check(self, obs, scene, prep, recovering, ramp_profiles=None):
         """Check the contract being executed, including when the current request changes."""
         self.hard_stop_rear_gap_m = self._rear_gap(obs)
         if self.rear_mode == "hard_stop_legacy":
@@ -1820,8 +1942,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.rear_feasible = False
         elif not obs.visible_rear_tracks:
             return True
-        elif ramp_profile is not None:
-            margin, = _monitor_rear_margins(obs, self.config, [ramp_profile], self._prior_rear_history)
+        elif ramp_profiles is not None:
+            margins = _monitor_rear_margins(obs, self.config, ramp_profiles, self._prior_rear_history)
+            complete = len(margins) == len(ramp_profiles) and all(map(math.isfinite, margins))
+            margin = min(margins) if complete else -math.inf
             self.rear_feasible = margin >= 0.
             if math.isfinite(margin):
                 self.rear_margin_m = margin
@@ -1838,7 +1962,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         else:
             q = prep.contract
             elapsed = (obs.decision_ns - prep.start_ns) / 1e9
-            revised = prep.revision is not None or prep.lateral_dropped
+            # The original STOP clock can also be later than today's
+            # causal response. Replay both, even before the first revision.
+            revised = (prep.revision is not None or prep.lateral_dropped
+                       or ((self.enable_owned_revision or self.enable_protective_handoff)
+                           and prep.continuation_mode == "STOP" and prep.override_s is not None))
             if revised and scene is None:
                 self.rear_feasible = False
                 return False
@@ -1869,9 +1997,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self.rear_feasible = row.rear_margin >= 0.
         return self.rear_feasible
 
-    def _command_rear_check(self, obs, scene, prep, command, recovering=False, ramp_profile=None):
+    def _command_rear_check(self, obs, scene, prep, command, recovering=False, ramp_profiles=None):
         """Check both the owned reference and the command the actuator will receive."""
-        if not self._rear_check(obs, scene, prep, recovering, ramp_profile):
+        # A protective brake has replaced the old quintic. Its own hold
+        # and one-tick release below are the executable continuations.
+        bounded = prep is not None and prep.protective_decel_mps2 is not None
+        if not self._rear_check(obs, scene, None if bounded else prep, recovering, ramp_profiles):
             return False
         if (not (self.enable_owned_revision or self.enable_protective_handoff)
                 or (prep is None and not recovering) or not obs.visible_rear_tracks):
@@ -1883,24 +2014,25 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         config = self.config
         actual = _command_accel(command, config)
         _, slow = self._v42_delay_bounds(obs)
-        suffix = None
-        if not recovering:
+        fifos = self._v42_rear_fifos()
+        suffixes = []
+        if not recovering and not bounded:
             # Also resume the owned suffix on its absolute clock. During
             # recovery _rear_check already swept the actual handback ramp.
             elapsed = (obs.decision_ns - prep.start_ns) / 1e9
             profile = combined_profile(scene, prep, elapsed)
-            switch = math.inf
+            schedules = _rear_schedules(obs, config, slow, *fifos)
             if prep.continuation_mode == "STOP":
-                switch = _switch(scene, prep, elapsed, _reveal(scene, profile, self.conditional_recovery))
-            times = config.ego_delay_s + _MONITOR_TICKS
-            speeds = (profile.v(np.minimum(times, switch))
-                      - config.ego_brake_mps2 * np.maximum(0., times - switch))
-            ramp = np.diff(speeds) / DT
-            if np.any(ramp[1:]):
-                ramp[0] = actual
-                suffix = _rear_monitor_motion(obs, config, 0., ramp, slow)
+                switches = _rear_switches(scene, prep, elapsed, _reveal(scene, profile, self.conditional_recovery))
+                suffixes = [_rear_stop_motion(obs, config, schedule, actual, profile, switch)
+                            for schedule in schedules for switch in switches]
+            else:
+                ramp = np.diff(profile.v(config.ego_delay_s + _MONITOR_TICKS)) / DT
+                if np.any(ramp[1:]):
+                    ramp[0] = actual
+                    suffixes = [_rear_monitor_motion(obs, config, 0., ramp, schedule=s) for s in schedules]
         margin, = _executable_rear_margins(
-            obs, config, (actual,), slow, self._prior_rear_history, suffix=suffix)
+            obs, config, (actual,), slow, self._prior_rear_history, *fifos, suffixes=suffixes)
         if not math.isfinite(margin):
             self.rear_min_gap_m = self.rear_margin_m = None
             self.rear_feasible = False
@@ -1949,8 +2081,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 or self.machine.phase not in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)):
             return True
         elapsed = (obs.decision_ns - prep.start_ns) / 1e9
-        if (prep.revision is not None or prep.lateral_dropped or self.enable_owned_revision
-                or self.enable_protective_handoff):
+        if self.enable_owned_revision or self.enable_protective_handoff:
             return revised_front_contact(
                 scene, prep, elapsed, conditional_recovery=self.conditional_recovery,
                 extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene)) is False
@@ -1969,35 +2100,70 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return True
         return row.front_margin >= 0. and row.reason not in ("front", "occluder", "solid", "benign_solid")
 
-    def _executable_stop_clear(self, obs, scene, command):
+    def _executable_stop_clear(self, obs, scene, command, *, include_hidden: bool = True):
         """Reserve a straight emergency stop after the queue and this exact command tick."""
         if scene is None and not obs.visible_front_tracks:
             return True
         fast, slow = self._v42_delay_bounds(obs)
-        horizon = _v42_sweep_horizon(obs, self.previous, self.config, fast, scene, include_hidden=True)
+        horizon = _v42_sweep_horizon(obs, self.previous, self.config, fast, scene, include_hidden=include_hidden)
         margin, = self._executable_front_margins(
             obs, scene, (_command_accel(command, self.config),), fast, slow,
-            horizon=horizon, include_hidden=True, stop_only=True,
+            horizon=horizon, include_hidden=include_hidden, stop_only=True,
             extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene) if scene else ())
         return margin > _ROUND_OFF_M
+
+    def _protective_front_checks(self, obs, scene, base, targets):
+        """Require visible clearance and a better executable stop at the crossing."""
+        fast, slow = self._v42_delay_bounds(obs)
+        visible = self._executable_front_margins(
+            obs, scene, targets, fast, slow, include_hidden=False,
+            horizon=_v42_sweep_horizon(obs, self.previous, self.config, fast, scene),
+            extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene))
+        # Compare one command tick followed by the same emergency stop.
+        # Holding throttle until the rear bumper clears a future crossing
+        # would credit BASE for accelerating through the pedestrian's path.
+        baseline, *hidden = self._executable_front_margins(
+            obs, scene, (_command_accel(base, self.config), *targets), fast, slow,
+            horizon=_v42_sweep_horizon(obs, self.previous, self.config, fast, scene, include_hidden=True),
+            include_hidden=True, hidden_only=True, stop_only=True)
+        return [clear > _ROUND_OFF_M and math.isfinite(baseline) and math.isfinite(margin)
+                and margin > baseline + _ROUND_OFF_M
+                for clear, margin in zip(visible, hidden, strict=True)]
+
+    def _accept_handoff(self, mode, prep, command, margin):
+        self.rear_feasible = True
+        self.rear_margin_m = margin if math.isfinite(margin) else None
+        self.rear_min_gap_m = margin + self.config.rear_buffer_m + .1 if math.isfinite(margin) else None
+        return mode, prep, command
+
+    def _without_shift(self, obs, base, command, stale_lidar):
+        steer = base.steer if not stale_lidar and self._side_clear(obs, base.steer) else 0.
+        return replace(command, steer=steer)
+
+    def _owned_command(self, obs, scene, prep, base):
+        # Consecutive issues are one tick apart, even under delayed feedback.
+        # Only seed from real feedback if no command has been issued yet.
+        previous = self._v42_last_issued_accel
+        if previous is None and self._queued_accels:
+            previous = _command_accel(self.last_applied, self.config)
+        return prep.command(obs, base, self.config, prev_accel=previous,
+                            j_max=scene.ego.j_max if scene else KinematicEnvelope().j_max)
 
     def _protective_handoff(self, obs, base_plan, scene, prep, *, front_ok, rear_ok, side_ok, lane_ok):
         """Verify a straight continuation independently of the vetoed preparation."""
         if not all(_fresh(obs, sensor) for sensor in ("front", "speed", "rear")):
             return None
         config = self.config
-        if self.lane_verifier_version == "actual_v1":
-            if not _has_lane_geometry(obs.ego):
-                return None
-            ego = scene.ego if scene else _ego_envelope(
-                obs.ego, config, self.lane_verifier_version, side_blocked=bool(obs.visible_side_tracks))
-            if not recovery_lane_ok(ego):
-                return None
-        steer = base_plan.steer if _fresh(obs, "lidar") and self._side_clear(obs, base_plan.steer) else 0.
-        straight = replace(base_plan, steer=steer)
+        if self.lane_verifier_version == "actual_v1" and not _has_lane_geometry(obs.ego):
+            return None
+        ego = scene.ego if scene else _ego_envelope(
+            obs.ego, config, self.lane_verifier_version, side_blocked=bool(obs.visible_side_tracks))
+        if not recovery_lane_ok(ego):
+            return None
+        straight = self._without_shift(obs, base_plan, base_plan, not _fresh(obs, "lidar"))
         if prep.effective_lateral and not (lane_ok and side_ok) and not prep.stop_due(obs, config):
             longitudinal = replace(prep, lateral_dropped=True)
-            command = longitudinal.command(obs, straight, config)
+            command = self._owned_command(obs, scene, longitudinal, straight)
             if (self._side_clear(obs, command.steer) and self._front_solid_check(obs, scene, longitudinal)
                     and self._executable_stop_clear(obs, scene, command)):
                 previous = self.rear_min_gap_m, self.rear_margin_m, self.rear_feasible
@@ -2023,7 +2189,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             front = self._executable_front_margins(
                 obs, scene, accels, fast, slow, horizon=horizon, include_hidden=True,
                 extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene))
-            rear = _executable_rear_margins(obs, config, accels, slow, self._prior_rear_history)
+            rear = _executable_rear_margins(obs, config, accels, slow, self._prior_rear_history,
+                                            *self._v42_rear_fifos())
             # Only the no-overlap and no-follower sentinels may be unbounded.
             # An unsettled continuous follower (-inf) invalidates the bank.
             if (any(not math.isfinite(x) and x != math.inf for x in front)
@@ -2031,10 +2198,38 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 return None
             for command, clearance, margin in zip(commands, front, rear, strict=True):
                 if clearance > _ROUND_OFF_M and margin >= 0.:
-                    self.rear_feasible = True
-                    self.rear_margin_m = margin if math.isfinite(margin) else None
-                    self.rear_min_gap_m = margin + config.rear_buffer_m + .1 if math.isfinite(margin) else None
-                    return mode, None, command
+                    return self._accept_handoff(mode, None, command, margin)
+
+        # No strictly clear continuation. Only an active brake may trade
+        # a remaining *virtual* crossing deficit for an improved stop.
+        if (front_ok or not rear_ok or not lane_ok or scene.occluder is None or scene.obstacle is None
+                or not _fresh(obs, "lidar")
+                or not self._side_clear(obs, straight.steer)):
+            return None
+        if prep.protective_decel_mps2 is None:
+            # BASE braking cannot grant longitudinal authority to a lateral
+            # shift or make a coasting preparation appear to be braking.
+            if not (prep.contract.delta_v > 0. or (prep.revision and prep.revision.delta_v > 0.)):
+                return None
+            owned_command = self._owned_command(obs, scene, prep, Command(1., 0., 0.))
+            if _command_accel(owned_command, config) >= -.5:
+                return None
+        dv = prep.contract.delta_v + (prep.revision.delta_v if prep.revision else 0.)
+        floor = max(0., prep.v0 - dv)
+        queued_dv = self._queued_braking_dv(obs)
+        options = []
+        for target in (-5., -4.5, -3.5, -2.5):
+            bounded = replace(prep, lateral_dropped=True, speed_floor_mps=floor,
+                              protective_decel_mps2=max(target, -config.ego_brake_mps2))
+            command = bounded.command(obs, straight, config, queued_dv=queued_dv)
+            options.append((bounded, command))
+        accels = tuple(_command_accel(cmd, config) for _, cmd in options)
+        safe = self._protective_front_checks(obs, scene, straight, accels)
+        rear = _executable_rear_margins(obs, config, accels, slow, self._prior_rear_history,
+                                        *self._v42_rear_fifos())
+        for (bounded, command), clear, margin in zip(options, safe, rear, strict=True):
+            if clear and margin >= 0. and (math.isfinite(margin) or not obs.visible_rear_tracks):
+                return self._accept_handoff("BOUNDED_DECEL", bounded, command, margin)
         return None
 
     def evaluate(self, observation, base_plan, *, controller_memory_digest=None):
@@ -2075,9 +2270,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         tensor = self._record_front(obs)
         features, ttc = _features(obs)
         self.front_prior_score = self._prior(features, tensor)
+        owned = self.machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
+        # A legacy lane configuration must not discard a measured box on
+        # a V4.2 owned sweep. BASE retains its configured geometry.
+        geometry = "actual_v1" if v42 and owned and _has_lane_geometry(obs.ego) else self.lane_verifier_version
         scene = observation_to_scene_geometry(obs, self.config, follower_tail=self.follower_tail,
                                               previous=self.previous, rear_mode=self.rear_mode,
-                                              lane_verifier_version=self.lane_verifier_version)
+                                              lane_verifier_version=geometry)
         if self.rear_mode == "candidate_conditioned" or predictive:
             scene = self._record_rear(obs, scene)
             state["rear_history"] = self._prior_rear_history
@@ -2131,20 +2330,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                           and previous.ego["speed_mps"] - obs.ego["speed_mps"] >= .5 * DT)
             if obs.ego["accel_mps2"] <= -.5 or speed_drop:
                 prep = replace(prep, braking_ns=obs.decision_ns)
-        owned = machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
         if (self.enable_owned_revision and self.arm == "HEGEL_TREE" and owned and prep is not None
-                and prep.revision is None and self.tree and self.tree.ownership.revision_count < 1
+                and prep.revision is None and prep.protective_decel_mps2 is None
+                and self.tree and self.tree.ownership.revision_count < 1
                 and guard == "ACTIVE" and self.route_status == "REQUEST" and self._bound and scene is not None
                 and sensors_fresh
                 and (not self.require_full_history or self.history_ready)):
             elapsed = (obs.decision_ns - prep.start_ns) / 1e9
             allowed = tuple(q for i, q in enumerate(self.grid[1:])
-                            if self.mask & (1 << i) and is_strengthening(prep.contract, q)
-                            and not (prep.lateral_dropped and q.lateral))
+                            if self.mask & (1 << i) and not (prep.lateral_dropped and q.lateral)
+                            and (is_strengthening(prep.contract, q)
+                                 or (self.revision_yield_bank and is_yield_authority(prep.contract, q))))
             if allowed and elapsed < min(scene.T - scene.ego.sigma, prep.handback_s):
                 self._revision_decision = evaluate_owned_revision_bank(
                     scene, prep, elapsed, allowed, leaf_path=self.authority_path, prior=self.front_prior_score,
                     thresholds=self._active_thresholds, revision_cost=self.revision_cost,
+                    allow_yield_bank=self.revision_yield_bank,
                     owned_continuation_mode=prep.continuation_mode,
                     extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene),
                     conditional_recovery=self.conditional_recovery,
@@ -2159,11 +2360,21 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     self.revision_applied = True
         complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
                         and not heuristic)
+        bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
+        matched_hold = False
+        if bounded:
+            # A matching BASE command (including coast) cannot strictly
+            # improve the hidden margin. Verify the handback ramp instead.
+            bounded_command = prep.command(obs, base_plan, self.config,
+                                           queued_dv=self._queued_braking_dv(obs))
+            matched_hold = scene is not None and scene.occluder is not None and bounded_command == base_plan
+            complete = complete or scene is None or scene.occluder is None or matched_hold
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
         self.continuation_mode = prep.continuation_mode if prep else self._recovery_mode
         proposed = base_plan
-        ramp_profile = None
-        stale_control = v42 and not sensors_fresh and (prep is not None or ramp is not None)
+        ramp_profiles = None
+        stale_control = ((v42 and not sensors_fresh and (prep is not None or ramp is not None))
+                         or (bounded and stale_lidar))
         if stale_control:
             # A trigger miss alone does not invalidate an owned preparation.
             # Discard both the old command and any pending handback ramp.
@@ -2176,6 +2387,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             last = self.last_applied
             a = 3. * last.throttle - self.config.ego_brake_mps2 * last.brake
             b = 3. * base_plan.throttle - self.config.ego_brake_mps2 * base_plan.brake
+            if bounded:
+                # A previous, stronger brake cannot be carried through
+                # the floor by the first handback command or its replay.
+                a = max(a, _command_accel(bounded_command, self.config))
             proposed = _limit_accel(replace(base_plan, steer=ramp), a + (b - a) / (remaining + 1),
                                     self.config)
             if predictive or self.conditional_recovery:
@@ -2185,27 +2400,53 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                  for j in range(1, remaining + 1)]
                 if v42:
                     accelerations[0] = _command_accel(proposed, self.config)
-                if v42:
                     _, slow = self._v42_delay_bounds(obs)
-                    ramp_profile = _rear_monitor_motion(obs, self.config, b, accelerations, slow)
+                    ramp_profiles = [_rear_monitor_motion(obs, self.config, b, accelerations, schedule=s)
+                                     for s in _rear_schedules(obs, self.config, slow, *self._v42_rear_fifos())]
                 else:
-                    ramp_profile = _monitor_motion(obs, self.config, b, accelerations, self._queued_accels)
+                    ramp_profiles = [_monitor_motion(obs, self.config, b, accelerations, self._queued_accels)]
+        elif bounded:
+            proposed = bounded_command
+        elif v42 and owned and prep is not None:
+            proposed = self._owned_command(obs, scene, prep, base_plan)
         elif prep:
-            proposed = prep.command(obs, base_plan, self.config)
+            proposed = prep.command(obs, base_plan, self.config, average_anchor=v42)
         straight_hold = self.enable_protective_handoff and (
             (prep is not None and prep.lateral_dropped) or (ramp is not None and self._recovery_side == 0.))
         if ((straight_hold and not self._side_clear(obs, proposed.steer))
                 or (stale_lidar and (straight_hold or ramp is not None))):
             proposed = replace(proposed, steer=0.)
+        # Full braking drops the shift even without a monitor override.
+        # Keep the original proposal for audit, but verify the executable steering.
+        checked = proposed
+        if v42 and self.lane_verifier_version == "actual_v1" and proposed.brake == 1.:
+            checked = self._without_shift(obs, base_plan, proposed, stale_lidar)
         rear_ok = not stale_control and self._command_rear_check(
-            obs, scene, prep, proposed, ramp is not None, ramp_profile)
-        front_ok = self._front_solid_check(obs, scene, prep)
-        if (front_ok and v42 and owned and prep is not None and prep.continuation_mode == "STOP"
-                and prep.override_s is not None):
-            # Check every owned STOP tick, including the tick that crosses
-            # the override deadline after accounting for actuator delay.
-            front_ok = (not (prep.lateral_dropped and prep.stop_due(obs, self.config))
-                        and self._executable_stop_clear(obs, scene, proposed))
+            obs, scene, prep, checked, ramp is not None, ramp_profiles)
+        if bounded:
+            # The retired quintic no longer owns either longitudinal or
+            # lateral motion. Check the straight command and its stop.
+            front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False)
+            if front_ok and ramp is None and not stale_control:
+                front_ok, = self._protective_front_checks(
+                    obs, scene, base_plan, (_command_accel(checked, self.config),))
+        else:
+            front_ok = self._front_solid_check(obs, scene, prep)
+        # A newly adopted preparation can already owe a STOP on this tick,
+        # before the state machine grants ownership for the next tick.
+        if front_ok and v42 and prep is not None and not bounded:
+            # KEEP needs the executable stop even on a rolling release.
+            if prep.lateral_dropped:
+                front_ok = (not prep.stop_due(obs, self.config)
+                            and self._executable_stop_clear(obs, scene, checked, include_hidden=True))
+            elif prep.continuation_mode == "STOP" and (
+                    prep.override_s is not None or (prep.revision is not None and prep.revision.override_s is not None)):
+                front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False)
+                # Once the active STOP is due, its anchored switch can
+                # precede the earliest brake that can reach the actuator.
+                if (front_ok and prep.stop_due(obs, self.config)
+                        and scene is not None and scene.occluder is not None):
+                    front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=True)
         # Retain the historical binary override only for legacy policies.
         protecting = (machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
                       or candidate is not None)
@@ -2236,14 +2477,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         handoff_reason = None
         prior_prep = prep
         if self._record_v42 or self.enable_protective_handoff:
-            self._physical_checks = dict(front_ok=front_ok, rear_ok=rear_ok, side_ok=side_ok, lane_ok=lane_ok)
+            # Report the failed dominance of the owned hold even when the
+            # independently checked BASE recovery ramp is physically clear.
+            self._physical_checks = dict(front_ok=front_ok and not matched_hold, rear_ok=rear_ok,
+                                         side_ok=side_ok, lane_ok=lane_ok)
         if stale_control:
             if self._physical_checks is not None:
                 self._physical_checks["sensors_fresh"] = False
             if self.enable_protective_handoff:
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
         elif self.enable_protective_handoff and owned and prep is not None and not physical_ok:
-            handoff = self._protective_handoff(obs, base_plan, scene, prep, **self._physical_checks)
+            handoff = (None if bounded and ramp is not None else
+                       self._protective_handoff(obs, base_plan, scene, prep, **self._physical_checks))
             if handoff is None:
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
             else:
@@ -2254,6 +2499,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if prep is None:
                     complete = True
                     self.continuation_mode = self.protective_handoff_mode
+        if prep is not None and prep.protective_decel_mps2 is not None and physical_ok and ramp is None:
+            self.continuation_mode = self.protective_handoff_mode = "BOUNDED_DECEL"
         if prep is not None or ramp is not None or not lane_ok or handoff_reason:
             self.physically_feasible = physical_ok
         phase = machine.step(guard, physical_ok, start=prep is not None,
@@ -2295,6 +2542,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 # The rejected shift no longer owns steering. Retain actual
                 # box geometry for the straight command's final arbitration.
                 monitor_prep = replace(prior_prep, lateral_dropped=True)
+            elif v42 and ramp is not None:
+                # Recovery has released ownership. Monitor the straight ramp
+                # with the same box and actuator queue through its final tick.
+                ego = obs.ego
+                monitor_prep = _Preparation(GRID[0], obs.decision_ns, ego["speed_mps"],
+                                            ego["accel_mps2"], ego["lateral_offset_m"])
             include_hidden = (v42 and phase == ManeuverPhase.PHYSICAL_FALLBACK and scene is not None
                               and scene.occluder is not None and scene.obstacle is not None
                               and _command_accel(selected, self.config) < 0.)
@@ -2326,10 +2579,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 and (self.emergency_active or selected.brake == 1.)):
             # Drop the shift or handoff on the same tick as the override.
             # Keep the monitor's longitudinal decision and the original proposal for audit.
-            steer = base_plan.steer if not stale_lidar and self._side_clear(obs, base_plan.steer) else 0.
-            selected = replace(selected, steer=steer)
+            selected = self._without_shift(obs, base_plan, selected, stale_lidar)
 
-        if (v42 and (phase == ManeuverPhase.PHYSICAL_FALLBACK or handoff_reason
+        if (v42 and phase != ManeuverPhase.BASE and (phase == ManeuverPhase.PHYSICAL_FALLBACK or handoff_reason
                      or self.emergency_active or selected.brake == 1.)
                 and selected.steer != 0. and (stale_lidar or not self._side_clear(obs, selected.steer))):
             selected = replace(selected, steer=0.)
