@@ -156,8 +156,9 @@ def compute_runtime_dependency_digest(repo_root):
 def compute_runtime_dependency_digest_v3(repo_root):
     """Bind all package and runner sources and the backend actually executing them."""
     from ._native_kernel import get_native_backend_seal
+    from .native_attestation_v3 import _runtime_sources_v3
 
-    return make_packet_digest(dict(sources=source_hashes_at(repo_root, None),
+    return make_packet_digest(dict(sources=_runtime_sources_v3(repo_root),
                                    native_backend=get_native_backend_seal()))
 
 
@@ -555,6 +556,7 @@ class OverlayPanel:
         loop = _scripts()
         matrix = loop.matrix
         hashes = defaultdict(dict)
+        observed = {}
         stage = self.stage
         migrated = (self.registration or {}).get("seal_migration")
         pinned_sources = source_hashes_at(PROJECT, PIN) if migrated else None
@@ -611,6 +613,8 @@ class OverlayPanel:
                 [(d.get("frame"), d.get("applied_frame"), d["receipt"]["trace_digest"]) for d in run["decisions"]],
                 run["timeline"].get("observation_start_frame"), run["actors"], run["collisions"],
                 run.get("scene_contacts", []), metrics, row["safe"]])
+            if isinstance(self, OverlayPanelV3):
+                observed[key, arm] = self._observed_trajectory(row, hashes[arm]["/".join(key)])
 
         first_attempt = len(self.attempts)
         try:
@@ -636,6 +640,8 @@ class OverlayPanel:
                     expected = AUTHORITATIVE_5664036_COMPARATORS[name]
                 if seal.digest() != expected:
                     raise ValueError(f"wrong {name} policy seal")
+        for (key, arm), trajectory in observed.items():
+            panels[key][arm]["trajectory"] = trajectory
         self.reference_trajectory_digests.update(
             {arm: canonical_digest(hashes[arm]) for arm in COMPARATORS if arm in arms})
         return panels, seals, parity
@@ -1285,3 +1291,77 @@ def aggregate_overlay(paths, manifest, partition, *, registration, confirmation_
                 expected_lock_digest=expected_lock_digest,
                 legality_ok=report["legality_ok"], support_ok=report["support_ok"])
     return report
+
+
+class OverlayPanelV3(OverlayPanel):
+    """Reuse the audited trajectory reader with a separately verified v3 design."""
+
+    def __init__(self, partition, manifest, registration, *, attempt_audit=None):
+        self.stage, self.manifest, self.registration = partition, manifest, registration
+        self.stack = self.archived = None
+        self.shard_evidence_digests = []
+        self.references, self.reference_trajectory_digests = {}, {}
+        self.attempts = [] if attempt_audit is None else attempt_audit
+        rows = _scripts().matrix._partition_roots(manifest, partition)
+        self.roots = {str(row["root_id"]): row for row in rows}
+        self.family_count = len({r["family_uid"] for r in rows})
+        regimes = OVERLAY_PROTOCOL_V3_SPEC["regimes"][partition]
+        self.expected = {(root, r, "exogenous") for root in self.roots for r in regimes}
+
+    def load(self, paths, arms, **kwargs):
+        # Pin exact file bytes (including gzip members and discarded attempts),
+        # independently of filenames, ordering and the decoded PASS records.
+        files = [Path(path) for path in _paths(paths)]
+        for path in files:
+            assert_no_forbidden_eval_path(path)
+        before = [path.stat() for path in files]
+        result = super().load(files, arms, **kwargs)
+        for path, initial in zip(files, before):
+            digest = sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            final = path.stat()
+            if (not os.path.samestat(initial, final) or initial.st_size != final.st_size
+                    or initial.st_mtime_ns != final.st_mtime_ns or initial.st_ctime_ns != final.st_ctime_ns):
+                raise ValueError("v3 shard changed during collection")
+            self.shard_evidence_digests.append(digest.hexdigest())
+        return result
+
+    def _observed_trajectory(self, row, digest):
+        from .contact_adjudication import extract_contact_profile
+        from .ipc_protocol import _EGO_OPTIONAL
+        from .overlay_v3 import _check_trajectory_bounds, _trajectory_source_digest
+        run = row["run"]
+        decisions = run["decisions"]
+        geometry = set(_EGO_OPTIONAL)
+        end = decisions[-1]["applied_frame"]
+        if (any(type(run.get(k)) is not list for k in ("collisions", "scene_contacts"))
+                or any(c["frame"] >= end for k in ("collisions", "scene_contacts") for c in run[k])):
+            raise ValueError("incomplete or out-of-horizon v3 contact log")
+        if (run["follower_cohort"] != self.registration["follower_cohort"]
+                or run.get("include_lane_geometry") is not True
+                or any(not geometry.issubset(d["observation"]["ego"]) for d in decisions)):
+            raise ValueError("unexpected v3 follower cohort or missing lane geometry")
+        trajectory = dict(n_ticks=len(decisions), observation_start_frame=run["timeline"]["observation_start_frame"],
+                          first_decision_frame=decisions[0]["frame"], last_applied_frame=end,
+                          attempt_uid=row["attempt_uid"], trajectory_payload_digest=digest)
+        _check_trajectory_bounds(trajectory, row["safe"])
+        events = extract_contact_profile(run).raw_events
+        trajectory["trajectory_source_digest"] = _trajectory_source_digest(trajectory, events)
+        return trajectory
+
+    def evaluate(self, panels, *, support_ok):
+        from .overlay_v3 import evaluate_panel_v3
+        return evaluate_panel_v3(self, panels, support_ok=support_ok)
+
+
+# Keep the original entry points, protocol and historical execution comparison intact.
+from .tree_promotion import OVERLAY_PROTOCOL_V3_DIGEST, OVERLAY_PROTOCOL_V3_SPEC
+from .overlay_v3 import (
+    aggregate_overlay_v3, build_cross_manifest_exclusion_evidence_v3, compute_stage_manifest_digest_v3,
+    evaluate_incremental_overlay_release_v3, evaluate_locked_overlay_confirmation_v3,
+    evaluate_locked_overlay_replication_v3, evaluate_overlay_selection_v3,
+    preflight_overlay_v3, validate_confirmation_report_v3, validate_overlay_registration_v3,
+    validate_replication_report_v3, validate_selection_lock_v3,
+)

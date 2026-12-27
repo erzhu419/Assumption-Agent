@@ -1215,3 +1215,39 @@ def compute_admitted_aulc(checkpoints: Sequence[tuple[float, float]], *,
         raise ValueError("expected positive final budget covering all admissions")
     area = fsum([*intervals, (end - previous) * held])
     return area / end if normalize else area
+
+
+# This is a separate prospective contract. Never mutate the historical specs.
+OVERLAY_PROTOCOL_V3_VERSION = "incremental-overlay-v3"
+OVERLAY_PROTOCOL_V3_SPEC = {
+    **{k: v for k, v in OVERLAY_PROTOCOL_V2_SPEC.items() if k not in ("retention", "selection_rank")},
+    "version": OVERLAY_PROTOCOL_V3_VERSION,
+    "retention": {
+        **OVERLAY_PROTOCOL_V2_SPEC["retention"],
+        "binding": ("replication_sealed", "unopened_confirmation", "certification"),
+    },
+    "selection": {
+        "schema": "fresh-selection-v3/1", "strata": {"S0": 8, "S1": 8, "S2": 8},
+        "roster": ("B0", "B0_emg", "B5", "empty_v3_T1", "V4.2"),
+        "parent": "preserve every safe T1 episode, verify E rescues over M and T1 in >=2 families",
+        "insufficient_headroom": "INCONCLUSIVE_PARENT_HEADROOM",
+        "clearance_m": 150., "traffic_light_clearance_m": 40., "geometry_prehistory_s": 4.5,
+    },
+    "ordered_stages": ("selection_v3", "replication_sealed", "unopened_confirmation", "certification"),
+    "families_roots_cells": {
+        "selection_v3": (24, 96, 384), "replication_sealed": (12, 48, 192),
+        "unopened_confirmation": (12, 48, 240), "certification": (120, 480, 2400),
+    },
+    "qualification_protocol_digest": OVERLAY_PROTOCOL_V2_DIGEST,
+    "mechanisms_per_family": 4,
+    "regimes": {"selection_v3": DISCOVER_REGIMES, "replication_sealed": DISCOVER_REGIMES,
+                "unopened_confirmation": REGIMES, "certification": REGIMES},
+    "stage_pins": "four distinct active containers, seven assignment projections with fixed DEV exclusions",
+    "backend": {"HC_LATTICE_BACKEND": "c99_lattice_v1", "HC_REQUIRE_NATIVE_BACKEND": "1",
+                "fallback_allowed": False},
+    "observations": {"include_lane_geometry": True, "default_follower_cohort": "continuous_gap_delayed"},
+    "receipt_signature": "Ed25519 over the canonical digest of every stage receipt",
+    "trajectory_evidence": "observed decision and applied frames, signed trajectory digest and full contact events",
+    "certification_min_net_E": 120,
+}
+OVERLAY_PROTOCOL_V3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V3_SPEC)
