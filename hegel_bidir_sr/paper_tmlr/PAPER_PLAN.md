@@ -1,7 +1,9 @@
-# Paper Plan: Option C (TMLR)
+# Paper Plan: Option A (Narrowed TMLR Focus — Coupling Separation & Finite-Precision Realizability)
 
 ## Working Title
-*When Can Failure Information Prevent Generation Cost? Access Boundaries, Coupling Separation, and Finite-Precision Realizability*
+*Sharp Separation and Finite-Precision Realizability of Marginal-Preserving Parallel Couplings*
+
+*(Adopted per user approval of Round-1 blind `6.3 Astra Pro` strategic recommendation: focus main body Sections 1–5 on admissible coupling classes, finite-precision realizability, and controlled real-LLM decoding evaluation; move the orthogonal solver-access and 95-route empirical archive cleanly into Companion Appendix C.)*
 
 ## One-Sentence Contribution Test
 We characterize when negative failure information and coupled sampling can actually reduce generation cost by separating three orthogonal boundaries—**information access and release timing**, **admissible coupling classes**, and **finite-precision realizability**—backed by sharp binary-reward separation theorems, exact joint-law falsifiers, prospective real-solver validations, a 95-route empirical boundary archive, and controlled 4B-LLM decoding benchmarks.

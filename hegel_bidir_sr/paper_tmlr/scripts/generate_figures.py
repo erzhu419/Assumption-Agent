@@ -245,24 +245,36 @@ def math500_six_arm(results):
                       rotation=32, rotation_mode="anchor", ha="right")
 
     left.set_title("(a) MATH-500 Levels 3–4 (six arms)", pad=26)
-    left.set(ylabel="pass@k (%)", ylim=(58, 76), yticks=range(58, 77, 2))
+    left.set(ylabel="pass@k (%)", ylim=(58, 76.5), yticks=range(58, 77, 2))
     right.set_title("(b) Active-entropy resets and overhead", pad=26)
     right.set(ylabel="Reset rate (%)", ylim=(0, 61), yticks=range(0, 51, 10))
     # Center one label over the two baseline markers when both rates are zero.
     zero_pairs = {code for code in labels
                   if arms[code]["k2"]["reset_rate_pct"] == arms[code]["k4"]["reset_rate_pct"] == 0}
-    value_box = dict(facecolor="white", edgecolor="none", pad=0.3)
+    pass_box = dict(facecolor="white", edgecolor="none", pad=0.7, alpha=0.88)
+    reset_box = dict(facecolor="white", edgecolor="none", pad=0.3)
+    baselines = {k: arms["e"][f"k{k}"]["passk_pct"] for k in (2, 4)}
+    points_per_pct = left.bbox.height * 72 / fig.dpi / left.viewLim.height
     for k, side, color in ((2, -1, BLUE), (4, 1, VERMILION)):
         rows = [arms[code][f"k{k}"] for code in labels]
         passes = [row["passk_pct"] for row in rows]
         resets = [row["reset_rate_pct"] for row in rows]
-        left.axhline(arms["e"][f"k{k}"]["passk_pct"], color=GRAY, ls="--", lw=1.2,
-                     label="IID baselines" if k == 2 else None)
+        left.axhline(baselines[k], color=GRAY, ls="--", lw=1.2,
+                     zorder=1, alpha=0.65, label="IID baselines" if k == 2 else None)
         bars = paired_bars(left, passes, side, 0.42, color, f"pass@{k}")
-        left.bar_label(bars, fmt="%.1f", padding=2, fontsize=9, bbox=value_box)
+        annotations = left.bar_label(bars, fmt="%.1f", padding=3, fontsize=9,
+                                     bbox=pass_box, zorder=5)
+        for bar, annotation in zip(bars, annotations):
+            bar.set_zorder(2)
+            # Lift the label just above any IID line that would run through it.
+            for baseline in sorted(baselines.values()):
+                gap = (baseline - bar.get_height()) * points_per_pct
+                padding = annotation.get_position()[1]
+                if padding - 1 < gap < padding + annotation.get_fontsize() + 1:
+                    annotation.set_y(gap + 1)
         bars = paired_bars(right, resets, side, 0.42, color, f"k = {k}")
         rates = ["" if code in zero_pairs else f"{v:.1f}" for code, v in zip(labels, resets)]
-        right.bar_label(bars, rates, padding=2, fontsize=9, bbox=value_box)
+        right.bar_label(bars, rates, padding=2, fontsize=9, bbox=reset_box)
 
     left.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=3)
     right.legend(loc="lower left", bbox_to_anchor=(0, 1), ncols=2)

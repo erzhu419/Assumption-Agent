@@ -25,47 +25,47 @@
 ]
 
 \node[box=blue] (L1) at (0,0) {
-    \textbf{Information Access \& Cost}\\[3pt]
-    {\footnotesize $(\cI, \cT, \cA, \cC)$ specification}\\[3pt]
-    {\scriptsize
-    $\bullet$ Shared vs.\ delayed witness release\\
-    $\bullet$ Wire/proof vs.\ solver cost\\
-    $\bullet$ Matched-access \& local filter controls
-    }
-};
-\node[tag=blue] at (L1.north) {LAYER 1};
-
-\node[box=teal] (L2) at (5.95,0) {
-    \textbf{Admissible Coupling Class}\\[3pt]
-    {\footnotesize Unrestricted $\cU$ / Bicausal $\cB$ / Lattice $\cL$}\\[3pt]
+    \textbf{Admissible Coupling Classes}\\[3pt]
+    {\footnotesize $\cB \subseteq \cU,\ \cL \subseteq \cU,\ \cB$ vs.\ $\cL$ incomparable}\\[3pt]
     {\scriptsize
     $\bullet$ $\sup(\cU - \cB) = 3 - 2\sqrt{2}$ ($T{=}2$)\\
     $\bullet$ $G_3^\star \ge (\sqrt{2}-1)/2 > G_3$\\
     $\bullet$ $\cB$ vs.\ $\cL$: $100\%$ vs.\ $75\%$ ($48$ tables)
     }
 };
-\node[tag=teal] at (L2.north) {LAYER 2};
+\node[tag=blue] at (L1.north) {STAGE 1};
 
-\node[box=orange] (L3) at (11.9,0) {
+\node[box=teal] (L2) at (5.95,0) {
     \textbf{Precision \& Realizability}\\[3pt]
-    {\footnotesize Exact arithmetic vs.\ float64 guards}\\[3pt]
+    {\footnotesize Exact law vs.\ float64 guards}\\[3pt]
     {\scriptsize
-    $\bullet$ Fixed-table collapse ($b < T$)\\
-    $\bullet$ Lag-$80$ break at step $51$ (float64)\\
-    $\bullet$ Done-lane masking \& $S$/$J$ controls
+    $\bullet$ Fixed-table TV $\ge 1 - 2^{b-T}$\\
+    $\bullet$ Delayed memory $\Prb(X{=}Y) \le 2^{b-T}$\\
+    $\bullet$ Lag-$80$ break \& done-lane masking
     }
 };
-\node[tag=orange] at (L3.north) {LAYER 3};
+\node[tag=teal] at (L2.north) {STAGE 2};
 
-\draw[arr] (L1.east) -- node[above=2pt, font=\scriptsize, align=center]{equal\\access} (L2.west);
-\draw[arr] (L2.east) -- node[above=2pt, font=\scriptsize, align=center]{exact\\law} (L3.west);
+\node[box=orange] (L3) at (11.9,0) {
+    \textbf{Controlled Decoding Tests}\\[3pt]
+    {\footnotesize Trees and \texttt{Qwen3-4B-Instruct}}\\[3pt]
+    {\scriptsize
+    $\bullet$ $3{,}000$ random trees vs.\ bicausal DP\\
+    $\bullet$ Six-arm \texttt{MATH-500} vs.\ T5X \& strata\\
+    $\bullet$ $28.1\%$--$48.4\%$ vs.\ $0\%$ resets
+    }
+};
+\node[tag=orange] at (L3.north) {STAGE 3};
+
+\draw[arr] (L1.east) -- node[above=2pt, font=\scriptsize, align=center]{exact\\kernel} (L2.west);
+\draw[arr] (L2.east) -- node[above=2pt, font=\scriptsize, align=center]{finite\\eval} (L3.west);
 
 \node[draw=black!40, dashed, rounded corners=3pt, fill=black!3, text width=16.2cm, align=center, font=\scriptsize, inner sep=5pt] at (5.95,-2.35) {
-    \textbf{Diagnostic attribution rule:} Only gains that survive Layer~1 (matched access \& cost accounting), Layer~2 (admissible coupling bounds), and Layer~3 (joint-law fidelity \& strong randomized baselines) represent genuine algorithmic advances.
+    \textbf{Core thesis:} Fixed-$k$ batch cost is invariant ($k\,\E_\mu[C(Y)]$) across marginal-preserving couplings; separation pays off under sequential retry ($1/\mathrm{pass@}k$) only when the coupling class permits it \emph{and} finite precision preserves it.
 };
 
 \end{tikzpicture}%
 }
-\caption{Three-layer boundary framework separating why failure-reuse and coupled-generation mechanisms appear to win---and why they frequently tie or lose under strict controls.}
-\label{fig:three-layer}
+\caption{Overview of this study: coupling-class separation (Stage~1), finite-precision realizability and joint-law falsifiers (Stage~2), and controlled tree and $4\text{B}$ LLM evaluations against strong baselines (Stage~3).}
+\label{fig:overview}
 \end{figure}
