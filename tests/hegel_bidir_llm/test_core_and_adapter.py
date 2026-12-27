@@ -789,12 +789,23 @@ def test_host_alias_requires_all_branches_to_be_allowed():
     assert _static_checks_strict(bad, "L2_test")["failure_class"] == "pytorch_fallback_cheat"
 
 
+@pytest.mark.parametrize("exception", ["RuntimeError", "ValueError", "TypeError", "AssertionError"])
+def test_host_exception_constructors_pass_policy_and_lint(exception):
+    code = CLEAN.replace("return y", f'''if n == 0:
+            raise {exception}("invalid shape")
+        return y''')
+    assert _static_checks_strict(code, TASK.task_id)["ok"]
+    assert ADAPTER.generic_lint(code, TASK) == []
+
+
 @pytest.mark.parametrize("task", ["L1_test", "L2_test"])
-def test_host_helper_shadowing_isinstance(task):
-    helper = "def isinstance(x, t):\n    return torch.eye(4)\n"
-    code = CLEAN.replace("class ModelNew", helper + "class ModelNew").replace(
-        "return y", "return isinstance(y, torch.Tensor)"
-    )
+@pytest.mark.parametrize(("signature", "call"), [
+    ("isinstance(x, t)", "isinstance(y, torch.Tensor)"),
+    ("RuntimeError()", "RuntimeError()"),
+])
+def test_host_helper_shadowing_builtin(task, signature, call):
+    helper = f"def {signature}:\n    return torch.eye(4)\n"
+    code = CLEAN.replace("class ModelNew", helper + "class ModelNew").replace("return y", f"return {call}")
     result = _static_checks_strict(code, task)
     assert result["failure_class"] == "pytorch_fallback_cheat"
     assert result["errors"] == ["forbidden op: torch.eye"]

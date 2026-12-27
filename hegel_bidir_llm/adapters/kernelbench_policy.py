@@ -204,6 +204,7 @@ _METADATA = {"size", "stride", "numel", "dim", "is_contiguous", "element_size", 
 _SCALAR_CALLS = {"triton.cdiv", "triton.next_power_of_2", "torch.numel", "len", "int",
                  "float", "bool", "tuple", "list", "range", "enumerate", "zip", "min", "max",
                  "abs", "round", "math.ceil", "math.floor", "math.prod", "math.log2", "isinstance",
+                 "RuntimeError", "ValueError", "TypeError", "AssertionError",
                  "torch.get_float32_matmul_precision", "torch.is_autocast_enabled",
                  "torch.cuda.amp.is_autocast_enabled"}
 _HOST = (_SCALAR_CALLS | {"torch.device", "torch.cuda.device"}

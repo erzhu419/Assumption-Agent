@@ -518,6 +518,82 @@ def _jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+@pytest.mark.parametrize("accounts", ["erzhu419-me", "unknown", "zl701465,zl701465"])
+def test_sci_cli_rejects_invalid_codex_accounts(tmp_path, accounts, capsys):
+    with pytest.raises(SystemExit) as error:
+        sci_runner.main(["--backend", "codex_low", "--codex-accounts", accounts,
+                         "--data-dir", str(DATA), "--out-dir", str(tmp_path)])
+    assert error.value.code == 2 and not list(tmp_path.iterdir())
+    stderr = capsys.readouterr().err
+    assert "--codex-accounts" in stderr and "Traceback" not in stderr
+
+
+def test_sci_codex_account_order_controls_generation_and_resume(tmp_path, monkeypatch):
+    from hegel_bidir_llm.backends.codex_low import CodexLowGenerator
+
+    seen = []
+
+    def generate(self, prompt, seed):
+        seen.append(self.accounts)
+        return "```expr\nx0\n```", 3, False, 0.0
+
+    monkeypatch.setattr(CodexLowGenerator, "__call__", generate)
+    args = ["--backend", "codex_low", "--data-dir", str(DATA), "--out-dir", str(tmp_path),
+            "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n"]
+    assert sci_runner.main([*args, "--codex-accounts", "zl701465,erzhu419-gmail"]) == 0
+    assert seen == [("zl701465", "erzhu419-gmail")]
+    run = json.loads((tmp_path / "run.json").read_text())
+    assert run["codex_accounts"] == ["zl701465", "erzhu419-gmail"]
+    assert sci_runner.main([*args, "--resume"]) == 1
+    assert "Resume configuration" in (tmp_path / "error_detail.log").read_text()
+
+
+@pytest.mark.parametrize("mode", [["--mock"], ["--backend", "qwen3_local"]])
+def test_sci_non_codex_config_ignores_account_order(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(sci_runner, "_backend", lambda args: (sci_runner._mock_generator(args.base_seed),
+                                                             str, "test-model"))
+    args = [*mode, "--data-dir", str(DATA), "--out-dir", str(tmp_path),
+            "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n"]
+    assert sci_runner.main(args) == 0
+    run = json.loads((tmp_path / "run.json").read_text())
+    assert "codex_accounts" not in run
+    assert sci_runner.main([*args, "--resume", "--codex-accounts", "zl701465,erzhu419-gmail"]) == 0
+
+
+def test_certified_bic_excludes_blowup_and_uses_the_winners_ood(tasks):
+    p = _problem(lambda x: x)
+    task = replace(tasks[0], metadata={"problem": p, "train_stats": train_stats(p)})
+    adapter = SciDiscoveryAdapter()
+    # The exponential is negligible on validation but explodes outside the training range.
+    expressions = iter(["x0 + 1e-46*exp(100*x0)", "x0 + 0.1", "0.9*x0 + 0.12"])
+
+    def generate(prompt, seed):
+        return f"```expr\n{next(expressions)}\n```", 5, False, 0.0
+
+    controller = ContinualController(adapter, "arm0_best_of_n", generate, turns=3)
+    rows = controller.run_task(task, 1)
+    details = list(adapter.details_by_job.values())
+    blowup, bounded, low_ood = details
+    assert rows[0].passed and rows[0].failure_class == "extrapolation_blowup"
+    assert [r.edge_qualified for r in rows] == [False, True, True]
+    assert blowup["bic_loss"] < bounded["bic_loss"] < low_ood["bic_loss"]
+    assert low_ood["test_ood_nrmse"] < bounded["test_ood_nrmse"] < blowup["test_ood_nrmse"]
+
+    stats = sci_runner._metrics(zip(rows, details, strict=True))
+    assert stats["best_bic_loss"][task.task_id] == stats["med_val_bic"] == blowup["bic_loss"]
+    assert stats["med_test_ood"] == blowup["test_ood_nrmse"]
+    assert stats["best_test_ood_nrmse"][task.task_id] == low_ood["test_ood_nrmse"]
+    assert stats["best_cert_bic"][task.task_id] == stats["med_cert_bic"] == bounded["bic_loss"]
+    assert stats["med_cert_ood"] == bounded["test_ood_nrmse"]
+
+    failed = sci_runner._metrics([(rows[0], blowup)])
+    assert failed["best_cert_bic"] == {task.task_id: None}
+    assert failed["med_cert_bic"] is failed["med_cert_ood"] is None
+    arms = {"a": {"overall": failed}, "b": {"overall": stats}}
+    pair, = sci_runner._paired_wins(arms, "overall", "cert_bic")
+    assert (pair["wins_a"], pair["wins_b"], pair["ties"]) == (0, 1, 0)
+
+
 def test_paired_wins_compare_independent_minima_and_tie_on_two_missing_scores():
     arms = {
         "a": {"overall": {"best_bic_loss": dict(p=0.1, q=None, r=0.5, s=None),
@@ -565,7 +641,8 @@ def test_mock_cli_checkpoint_reporting_and_resume(tmp_path, capsys):
     summary = json.loads((tmp_path / "summary.json").read_text())
     report = (tmp_path / "report.md").read_text()
     for label in ("Overall", "Early [1..8]", "Late [9..16]", "pass@1", "pass@k",
-                  "stock_pass@k", "med_val_bic", "med_test_id", "med_test_ood",
+                  "stock_pass@k", "med_val_bic", "med_test_id", "med_test_ood | med_cert_bic | med_cert_ood",
+                  "### Paired wins on best cert_bic",
                   "ood_rec(<0.05)", "Lint", "T-", "Aufhebung", "Escape", "Infra"):
         assert label in report
     assert set(summary["arms"]) == set(ARMS)
@@ -589,7 +666,7 @@ def test_mock_cli_checkpoint_reporting_and_resume(tmp_path, capsys):
         for metric, verdict in (("pass@k", "edge_qualified"), ("stock_pass@k", "passed")):
             assert stats["overall"][metric] == len({r["task_idx"] for r in trials if r[verdict]})
     for section, size in (("overall", 4), ("early", 4), ("late", 0)):
-        for metric in ("bic_loss", "test_ood_nrmse"):
+        for metric in ("bic_loss", "test_ood_nrmse", "cert_bic"):
             pairs = [r for r in summary["paired_wins"] if r["section"] == section and r["metric"] == metric]
             assert len({(r["arm_a"], r["arm_b"]) for r in pairs}) == 15
             assert all(r["wins_a"] + r["wins_b"] + r["ties"] == size for r in pairs)

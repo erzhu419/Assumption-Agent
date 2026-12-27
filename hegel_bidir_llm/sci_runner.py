@@ -69,7 +69,7 @@ def _backend(args):
 
     from hegel_bidir_llm.backends.codex_low import CodexLowGenerator
 
-    generator = CodexLowGenerator()
+    generator = CodexLowGenerator(accounts=args.codex_accounts)
     return generator, generator.render_prompt, generator.model_id
 
 
@@ -94,6 +94,8 @@ def _bind_run(args, tasks, model_path, path):
                       "data_sha256": t.metadata["data_sha256"]} for t in tasks],
         "adapter_sources": sources,
     }
+    if args.backend == "codex_low":
+        config["codex_accounts"] = list(args.codex_accounts)
     payload = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
     config["config_hash"] = hashlib.sha256(payload.encode()).hexdigest()
     if path.exists():
@@ -176,23 +178,35 @@ def _metrics(entries):
         groups[row.task_id].append((row, detail))
         rows.append(row)
 
-    # Select once by validation loss. An independent OOD minimum is used only
-    # for the explicitly post-hoc paired comparison.
+    # Select by validation loss within each pool. Only the post-hoc OOD
+    # comparison takes an independent minimum.
     selected = {}
     best_ood = {}
+    best_cert_bic = {}
+    cert_ood = []
     for task_id, group in groups.items():
-        scores = [d for _, d in group if d["bic_loss"] is not None]
+        scores = [d for _, d in group if d.get("bic_loss") is not None]
         selected[task_id] = min(scores, key=lambda d: d["bic_loss"], default=empty_details())
         best_ood[task_id] = min((d["test_ood_nrmse"] for _, d in group
-                                 if d["test_ood_nrmse"] is not None), default=None)
+                                 if d.get("test_ood_nrmse") is not None), default=None)
+        certified = (d for r, d in group if r.edge_qualified
+                     and d.get("bic_loss") is not None and math.isfinite(d["bic_loss"]))
+        winner = min(certified, key=lambda d: d["bic_loss"], default={})
+        best_cert_bic[task_id] = winner.get("bic_loss")
+        ood = winner.get("test_ood_nrmse")
+        if ood is not None and math.isfinite(ood):
+            cert_ood.append(ood)
 
-    def typical(key):
-        values = sorted(d[key] for d in selected.values() if d[key] is not None)
+    def median(scores):
+        values = sorted(v for v in scores if v is not None)
         if not values:
             return None
         # Avoid overflow when both middle losses are close to the float limit.
         lo, hi = values[(len(values) - 1) // 2], values[len(values) // 2]
         return lo + (hi - lo) / 2
+
+    def typical(key):
+        return median(d.get(key) for d in selected.values())
 
     loops = [r for r in rows if r.dead_loop_detected and not r.is_infra_error]
     return {
@@ -202,9 +216,11 @@ def _metrics(entries):
         "stock_pass@k": sum(any(r.passed for r, _ in group) for group in groups.values()),
         "med_val_bic": typical("bic_loss"), "med_test_id": typical("test_id_nrmse"),
         "med_test_ood": typical("test_ood_nrmse"),
+        "med_cert_bic": median(best_cert_bic.values()), "med_cert_ood": median(cert_ood),
         "ood_recovered_005": sum(d["ood_recovered_005"] for d in selected.values()),
         "best_bic_loss": {key: d["bic_loss"] for key, d in selected.items()},
         "best_test_ood_nrmse": best_ood,
+        "best_cert_bic": best_cert_bic,
         "stock_passed": sum(r.passed for r in rows),
         "edge_qualified": sum(r.edge_qualified for r in rows),
         "lint_skipped": sum(r.lint_skipped for r in rows),
@@ -256,6 +272,7 @@ def _report(out, rows, details, controllers, config):
         "Mock runs use scripted expressions and the same numerical verifier as model runs.", "",
         "Pass counts require both validation and edge checks. Stock counts require validation alone. "
         "Medians and OOD recovery counts use the lowest finite validation BIC per task. "
+        "Certified medians use the BIC and OOD error of the lowest-BIC edge-qualified turn per task. "
         "Missing scores are omitted from medians. Lint and T- count skipped evaluations. "
         "Escape is the fraction of dead-loop turns that achieved an edge-qualified pass.", "",
         "Paired wins compare the lowest available score per task for each metric independently. "
@@ -269,17 +286,18 @@ def _report(out, rows, details, controllers, config):
         lines.extend([
             "", f"## {title}", "",
             "| Arm | Tasks | pass@1 | pass@k | stock_pass@k | med_val_bic | med_test_id | "
-            "med_test_ood | ood_rec(<0.05) | Lint | T- | Aufhebung | Escape | Infra |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "med_test_ood | med_cert_bic | med_cert_ood | ood_rec(<0.05) | Lint | T- | Aufhebung | Escape | Infra |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for arm, stats in summary["arms"].items():
             m = stats[section]
             lines.append(f"| {arm} | {m['tasks']} | {m['pass@1']} | {m['pass@k']} | {m['stock_pass@k']} | "
                          f"{show(m['med_val_bic'])} | {show(m['med_test_id'])} | {show(m['med_test_ood'])} | "
+                         f"{show(m['med_cert_bic'])} | {show(m['med_cert_ood'])} | "
                          f"{m['ood_recovered_005']} | {m['lint_skipped']} | {m['prescreen_skipped']} | "
                          f"{m['aufhebung_activations']} | {show(m['dead_loop_escape_rate'], '.1%')} | "
                          f"{m['infra_errors']} |")
-        for metric in ("bic_loss", "test_ood_nrmse"):
+        for metric in ("bic_loss", "test_ood_nrmse", "cert_bic"):
             lines.extend(["", f"### Paired wins on best {metric}", "",
                           "| Arm A | Arm B | A wins | B wins | Ties |", "|---|---|---:|---:|---:|"])
             for pair in _paired_wins(summary["arms"], section, metric):
@@ -344,6 +362,8 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--mock", action="store_true", help="Use scripted CPU-only proposals")
     mode.add_argument("--backend", choices=("qwen3_local", "codex_low"))
+    parser.add_argument("--codex-accounts", default="erzhu419-gmail,zl701465",
+                        help="Comma-separated Codex accounts in rotation order")
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--arms", nargs="+", default=list(ARMS), help="Arm names separated by spaces or commas")
@@ -358,6 +378,12 @@ def main(argv=None) -> int:
         parser.error("Select unique arms from " + ", ".join(ARMS))
     if args.turns < 1 or args.max_new_tokens < 1:
         parser.error("--turns and --max-new-tokens must be positive")
+    from hegel_bidir_llm.backends.codex_low import parse_accounts
+
+    try:
+        args.codex_accounts = parse_accounts(args.codex_accounts)
+    except ValueError as exc:
+        parser.error(f"--codex-accounts: {exc}")
     try:
         args.out_dir.mkdir(parents=True, exist_ok=True)
         with (args.out_dir / "error_detail.log").open("a", encoding="utf-8") as detail:
