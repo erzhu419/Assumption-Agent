@@ -2510,6 +2510,52 @@ class ScreenTests(unittest.TestCase):
                 matrix.main(forwarded[forwarded.index("--aggregate-only"):])
             worker.assert_called_once()
 
+    def test_r5_sealed_shared_prefix_prepublish_verify_and_disk_uid_enforcement(self):
+        """In-memory _verify_shared_prefix accepts pre-publish reused rows while disk shards still require attempt_uid."""
+        refs, _ = self._shards("selection", names=[self.winner])
+        ref_rows = [r for path in refs for r in matrix.iter_jsonl(path)]
+        b0_row = next(r for r in ref_rows if r["arm"] == "B0" and r["regime"] == "N")
+        emg_row = deepcopy(next(
+            r for r in ref_rows
+            if r["arm"] == "B0_emg" and r["root_id"] == b0_row["root_id"] and r["regime"] == "N"
+        ))
+        emg_row.pop("attempt_uid", None)
+        emg_row["run"].pop("attempt_uid", None)
+        emg_row["run"]["timeline"] = deepcopy(b0_row["run"]["timeline"])
+        for tick, ref_tick in zip(emg_row["run"]["decisions"], b0_row["run"]["decisions"]):
+            tick["frame"] = ref_tick["frame"]
+            tick["applied_frame"] = ref_tick["applied_frame"]
+            tick["observation"] = deepcopy(ref_tick["observation"])
+            tick["receipt"]["u_applied"] = deepcopy(ref_tick["receipt"]["u_applied"])
+        emg_row["run"]["physx_t0_retries"] = 0
+        emg_row["run"].pop("discarded_retry_attempts", None)
+        emg_row["run"]["shared_prefix_execution"] = dict(
+            schema="shared-prefix-reuse/1", reference_arm="B0",
+            reference_seal_digest=matrix.make_packet_digest(b0_row["seal"]),
+            verified_ticks=len(emg_row["run"]["decisions"]),
+            first_divergence_tick=None, carla_rollout_reused=True,
+        )
+        from hegel_contingency.contracts import Command
+        # 1. Pre-publish in-memory verification accepts emg_row without attempt_uid (assigned in finally:).
+        with patch.object(matrix, "_trace", side_effect=lambda decs, *a, **kw: [
+                SimpleNamespace(observation=d["observation"], receipt=SimpleNamespace(
+                    u_applied=Command(**d["receipt"]["u_applied"])))
+                for d in decs]), \
+                patch.object(matrix, "_verify_ref_trajectory"):
+            matrix._verify_shared_prefix([b0_row, emg_row], False, False,
+                                         ref_arm="B0", cand_arm="B0_emg")
+            # Missing attempt_uid on ref_row (path[0]) must STILL fail closed!
+            bad_ref = deepcopy(b0_row)
+            bad_ref.pop("attempt_uid", None)
+            with self.assertRaisesRegex(ValueError, "missing or invalid PASS attempt UID"):
+                matrix._verify_shared_prefix([bad_ref, emg_row], False, False,
+                                             ref_arm="B0", cand_arm="B0_emg")
+        # 2. Reading that exact same reused row without attempt_uid from disk MUST STILL fail closed!
+        disk_shard = self.folder / "prepublish_disk_leak.jsonl"
+        disk_shard.write_text(matrix.encode_msg(emg_row), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing or invalid PASS attempt UID"):
+            matrix._load_panels([disk_shard])
+
 
 if __name__ == "__main__":
     unittest.main()

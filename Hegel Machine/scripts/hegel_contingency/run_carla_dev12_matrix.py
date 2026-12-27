@@ -531,7 +531,7 @@ def _reject_exhausted_retries(row):
         raise ValueError("retry exhaustion in sealed-stage row")
 
 
-def _validate_retry_history(row, attempts_by_cell):
+def _validate_retry_history(row, attempts_by_cell, *, allow_prepublish_shared_prefix=False):
     """Reconcile the declared retry count and every discarded attempt before scoring."""
     run = row.get("run") or {}
     retries = run.get("physx_t0_retries", 0)
@@ -543,7 +543,7 @@ def _validate_retry_history(row, attempts_by_cell):
     if row.get("status") == "FAIL" and (not isinstance(row.get("attempt_uid"), str) or not final.strip()):
         raise ValueError("invalid retry history: missing failed attempt UID")
     sealed = _sealed_attempt(row)
-    if sealed and row.get("status") == "PASS" and (
+    if sealed and row.get("status") == "PASS" and not allow_prepublish_shared_prefix and (
             not isinstance(row.get("attempt_uid"), str) or not final.strip()
             or final != final.strip() or not final.isprintable()):
         raise ValueError("invalid retry history: missing or invalid PASS attempt UID")
@@ -646,12 +646,25 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             elif role_only != unmeasured_panel:
                 raise ValueError("mixed role-only diagnostics and recorded attempts")
             sealed = _sealed_attempt(row)
+            prepublish_shared = (
+                iter_rows is iter and attempt_audit is None and on_row is None
+                and not normalize_contacts and not require_decision_frames
+                and len(paths) == 1 and isinstance(path, list) and len(path) == 2
+                and row is path[1] and row.get("status") == "PASS"
+                and "attempt_uid" not in row and "attempt_uid" not in row.get("run", {})
+                and isinstance(row.get("run", {}).get("shared_prefix_execution"), Mapping)
+                and row["run"]["shared_prefix_execution"].get("carla_rollout_reused") is True
+                and row["run"].get("physx_t0_retries") == 0
+                and "discarded_retry_attempts" not in row["run"]
+                and "discarded_retry_attempts" not in row
+            )
             try:
                 if (sealed and not role_only or normalize_contacts
                         or stage in ("discover", "dev_criticality") and (
                             row.get("status") == "FAIL" or "discarded_retry_attempts" in row
                             or "discarded_retry_attempts" in row.get("run", {}))):
-                    legacy_retries = _validate_retry_history(row, attempts_by_cell)
+                    legacy_retries = _validate_retry_history(
+                        row, attempts_by_cell, allow_prepublish_shared_prefix=prepublish_shared)
             finally:
                 # Preserve the forensic ledger even when a row stops adjudication.
                 if attempt_audit is not None and {"root_id", "regime", "timing", "arm", "status"} <= row.keys():
