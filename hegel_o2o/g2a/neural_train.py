@@ -1751,8 +1751,9 @@ def _stage_hours(report, profile):
                 controls=sum(work["control_episodes"].values()) / eval_rate / 3600)
 
 
-def _qualification_profile(report):
-    for profile in ("full_16u", "scaled_8u"):
+def _qualification_profile(report, *, target_rloo_updates=None):
+    profiles = (_PROFILES[target_rloo_updates],) if target_rloo_updates is not None else ("full_16u", "scaled_8u")
+    for profile in profiles:
         if validate_b0_report({**report, "B0_CANARY_PASS": True, "qualification_profile": profile}):
             report["projected_4gpu_hours"] = report[f"projected_gpu_hours_{profile}"] / 4
             return profile
@@ -1936,7 +1937,8 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
                   train_blocks=8, seed=0, precision="fp16", micro_batch_size=1, eval_batch_size=8,
                   replay_micro_batch_size=1, max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS,
                   repair_mode="affine", allow_unpinned_model=False, prior_gpu_hours: float = 0.0,
-                  sft_epochs: int = 1, gpu_hour_cap: float = GPU_HOUR_CAP):
+                  sft_epochs: int = 1, gpu_hour_cap: float = GPU_HOUR_CAP,
+                  rloo_updates: int | None = None):
     """Run the launch gates on TRAIN and TRAIN diagnostic worlds. Fail closed on CPU."""
     import torch
 
@@ -1957,6 +1959,8 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
             report["prior_gpu_hours"] = float(prior_gpu_hours)
         if type(sft_epochs) is not int or sft_epochs not in (1, 2):
             raise ValueError("B0 requires one or two SFT epochs")
+        if rloo_updates is not None and (type(rloo_updates) is not int or rloo_updates not in _PROFILES):
+            raise ValueError("Expected 8 or 16 RLOO updates")
         if type(gpu_hour_cap) not in (int, float) or not 0 < gpu_hour_cap < math.inf:
             raise ValueError("GPU-hour cap must be finite and positive")
         report.update(sft_epochs=sft_epochs, sft_target_updates=sft_epochs * _SFT_ROWS // _SFT_BATCH,
@@ -1994,7 +1998,7 @@ def run_b0_canary(arm="hegel_o2o", *, output_dir, dataset_dir, model=DEFAULT_MOD
             _check_deadline()
             if report.get("sampled_episodes_per_sec") and report.get("eval_episodes_per_sec"):
                 _project(report)
-            profile = _qualification_profile(report)
+            profile = _qualification_profile(report, target_rloo_updates=rloo_updates)
         profiles = training.gather(profile)
         if len(set(profiles)) == 1:
             report["qualification_profile"] = profiles[0]
@@ -2047,6 +2051,7 @@ def main(argv=None):
         parser.add_argument("--eval-batch-size", type=int, choices=(8,))
         parser.add_argument("--sft-epochs", type=int, choices=(1, 2))
         parser.add_argument("--gpu-hour-cap", type=float)
+        parser.add_argument("--rloo-updates", type=int, choices=(8, 16))
     elif mode == "sft":
         parser.add_argument("--rloo-updates", type=int, choices=(8, 16))
         parser.add_argument("--stop-after-updates", type=int, help="Pause at this absolute SFT update")

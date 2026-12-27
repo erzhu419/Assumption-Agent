@@ -1495,7 +1495,7 @@ def test_dataset_provenance_rejects_expanded_single_block_and_fallback(worlds):
                      seed=0, alt_view_fraction=0.1, dataset_sha256=bank.dataset_sha256,
                      preference_sha256=bank.preference_sha256, **tokenizer_provenance(None),
                      world_ids_sha256=sha256("\n".join(sorted(w.world_id for w in worlds)).encode()).hexdigest())
-    assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r1")
+    assert (PROTOCOL, RENDERER_VERSION) == ("g2a_v2", "g2a_v2_r2")
     assert p["tokenizer_kind"] == "fallback"
     with pytest.raises(ValueError, match="HF"):
         verify_dataset_provenance(bank, **config, require_hf_tokenizer=True)

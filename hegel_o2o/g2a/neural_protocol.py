@@ -24,7 +24,7 @@ from .types import Action, Expr, H, PersistentWorldSpec, PublicEpisode, Reply, S
 
 NEURAL_ARMS = ("hegel_o2o", "graph_cache", "flat_rl", "r1_tool")
 PROTOCOL = "g2a_v2"
-RENDERER_VERSION = "g2a_v2_r1"
+RENDERER_VERSION = "g2a_v2_r2"
 MAX_PROMPT_TOKENS = 1152
 MAX_GEN_TOKENS = 384
 DEFAULT_ROLLOUT_MAX_NEW_TOKENS = 96
@@ -692,8 +692,8 @@ def _public_header(ep):
     clamp = "" if ep.clamp is None else f" clamp={ep.clamp}"
     header = f"t={ep.t+1}/{H} x={ep.query} single={int(ep.single_setting)}{clamp}"
     demand = "D " + " ".join(f"{o.node_id[1:]}:{o.weight}" for o in ep.obligations)
-    nodes = "N " + " ".join(f"{n.node_id[1:]}:{n.scale},{n.offset}"
-                            for n in ep.nodes if n.scale is not None)
+    nodes = "N " + "; ".join(f"{n.node_id[1:]}=({n.scale},{n.offset})"
+                             for n in ep.nodes if n.scale is not None)
     menu = "Q " + " ".join(f"{p.node_id[1:]}@{p.query}" +
                            (f"*{_cents(p.cost)}" if p.cost != prices.PROBE else "")
                            for p in ep.probes)

@@ -731,7 +731,7 @@ def test_production_profiles_and_internalization(experiment, controls, step):
     ("cells", ev.GRAPH, "sft_updates", 63),
     ("cells", ev.GRAPH, "sft_target_updates", 128),
     ("cells", ev.HEGEL, "protocol", "g2a_v1"),
-    ("cells", ev.R1, "renderer_version", "g2a_v2_r2"),
+    ("cells", ev.R1, "renderer_version", "g2a_v2_r1"),
     ("cells", ev.FLAT, "repair_mode", "ast"),
     ("controls", "scope_blind", "repair_mode", "ast"),
     ("cells", ev.R1, "rloo_updates", 8),
@@ -1173,7 +1173,7 @@ def test_certify_cli_reads_trainer_headers_and_control_cells(experiment, control
     assert "0.20" in md and all(mode in md for mode in ev.CONTROLS)
     assert report["development_iteration_label"] == "iterative_development_certification_run2"
     p = report["provenance"]
-    assert report["protocol"] == p["protocol"] == "g2a_v2" and p["renderer_version"] == "g2a_v2_r1"
+    assert report["protocol"] == p["protocol"] == "g2a_v2" and p["renderer_version"] == "g2a_v2_r2"
     assert p["step"] == 8 and p["qualification_profile"] == "scaled_8u" and p["repair_mode"] == "affine"
     assert p["split_access_ledger"] == dict(allowed_splits=["dev"],
                                             sealed_splits_untouched=["sealed_confirm", "locked_pilot", "d4"])

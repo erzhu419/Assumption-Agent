@@ -530,7 +530,7 @@ def test_sft_two_adamw_steps_both_dpo_branches_and_adapter_reload(sft_run, datas
     assert digest != bundle.verify_reference()
     assert stamp == bundle.training_provenance
     assert report["elapsed_seconds"] > 0
-    for key, value in dict(arm=ARM, protocol="g2a_v2", renderer_version="g2a_v2_r1",
+    for key, value in dict(arm=ARM, protocol="g2a_v2", renderer_version="g2a_v2_r2",
                            repair_mode="affine", stage=f"sft_{ARM}", sft_rows=8, sft_target_updates=2,
                            dataset_sha256=dataset.dataset_sha256, digests=bundle.digests,
                            preference_sha256=dataset.preference_sha256, adapter_sha256=digest,
