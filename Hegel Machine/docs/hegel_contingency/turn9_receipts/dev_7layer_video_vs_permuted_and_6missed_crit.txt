@@ -1,0 +1,32 @@
+=== PART 1: Episode-level L1..L7 counts (task-23020) ===
+
+=== 7-LAYER IDENTICAL-PREFIX AUDIT: DEV-Criticality-v1 (common=336) ===
+  tick_counts: {'L1_predicate_diff': 14845, 'L2_support_or_route_diff': 14845, 'L3_proposal_mask_diff': 14845, 'L4_feasibility_or_contract_diff': 5065, 'identical_prefix_ticks': 57522, 'post_obs_div_ticks': 7}
+  ep_counts:   {'L1_predicate_diff': 286, 'L2_support_or_route_diff': 286, 'L3_proposal_mask_diff': 286, 'L4_feasibility_or_contract_diff': 84, 'obs_div': 7}
+
+=== 7-LAYER IDENTICAL-PREFIX AUDIT: Discover-48 (common=192) ===
+  tick_counts: {'L1_predicate_diff': 8575, 'L2_support_or_route_diff': 8575, 'L3_proposal_mask_diff': 8575, 'L4_feasibility_or_contract_diff': 3187, 'identical_prefix_ticks': 33779, 'post_obs_div_ticks': 2}
+  ep_counts:   {'L1_predicate_diff': 111, 'L2_support_or_route_diff': 111, 'L3_proposal_mask_diff': 111, 'L4_feasibility_or_contract_diff': 48, 'obs_div': 2}
+Traceback (most recent call last):
+  File "<stdin>", line 83, in <module>
+  File "<stdin>", line 7, in load_map
+FileNotFoundError: [Errno 2] No such file or directory: '/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/refs/B0_emg.jsonl'
+
+
+=== PART 2: Exact tick-level split & 6 missed DEV-Criticality E episodes (task-23044) ===
+=== DEV-Criticality-v1 ===
+  counts: {'effective_mask_diff': 5364, 'obs_div': 7, 'phys_feas_diff': 5065, 'raw_mask_diff': 14845, 'raw_route_diff': 14845, 'route_diff': 14845, 'ticks': 57522}
+  route_status_pairs (video, permuted): {('PASS', 'UNSUPPORTED_LEAF_PASS'): 9481, ('PASS', 'REQUEST'): 5364}
+=== Discover-48 ===
+  counts: {'effective_mask_diff': 3478, 'obs_div': 2, 'phys_feas_diff': 3187, 'raw_mask_diff': 8575, 'raw_route_diff': 8575, 'route_diff': 8575, 'ticks': 33779}
+  route_status_pairs (video, permuted): {('PASS', 'UNSUPPORTED_LEAF_PASS'): 5097, ('PASS', 'REQUEST'): 3478}
+
+B0_emg ref candidates: ['/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/ref_hpc_shards/Town12_r32_33/B0_emg.jsonl.gz', '/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/ref_hpc_shards/Town13_r76_77/B0_emg.jsonl.gz', '/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/ref_hpc_shards/Town13_r82_83/B0_emg.jsonl.gz', '/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/ref_hpc_shards/Town12_r06_07/B0_emg.jsonl.gz', '/home/zhengliang01/carla_bench2drive/gate0b_v4/stage4b_v4_5664036/ref_hpc_shards/Town12_r28_29/B0_emg.jsonl.gz']
+
+=== 6 MISSED DEV-CRITICALITY-v1 E EPISODES (empty_v3_T1 vs B0_emg) ===
+  root=21 mech=adj_cut_in      ctrl_v=16.0 | B0_emg col=None (v=None) | T1 col=117 (v=8.94) | first_prep=(89, 1277, 'dv3/y0.4/full') cids=[('dv3/y0.4/full', 'COMMITTED'), ('dv3/y0.4/full', 'PREPARING')] phys_fb=[99] emg_first=[103, 104]
+  root=23 mech=occ_cross_emerg ctrl_v=16.0 | B0_emg col=None (v=None) | T1 col=112 (v=14.91) | first_prep=(89, 1277, 'dv3/y0.4/full') cids=[('dv3/y0.4/full', 'COMMITTED'), ('dv3/y0.4/full', 'PREPARING')] phys_fb=[101] emg_first=[]
+  root=28 mech=occ_ped_dart    ctrl_v=15.0 | B0_emg col=None (v=None) | T1 col=121 (v=8.39) | first_prep=(58, 412, 'dv2/y0/early') cids=[('dv2/y0/early', 'COMMITTED'), ('dv2/y0/early', 'PREPARING')] phys_fb=[96] emg_first=[105, 106]
+  root=31 mech=occ_cross_emerg ctrl_v=15.0 | B0_emg col=None (v=None) | T1 col=118 (v=8.56) | first_prep=(58, 412, 'dv2/y0/early') cids=[('dv2/y0/early', 'COMMITTED'), ('dv2/y0/early', 'PREPARING')] phys_fb=[96] emg_first=[111, 112]
+  root=76 mech=occ_ped_dart    ctrl_v=15.0 | B0_emg col=None (v=None) | T1 col=122 (v=8.03) | first_prep=(58, 411, 'dv2/y0/early') cids=[('dv2/y0/early', 'COMMITTED'), ('dv2/y0/early', 'PREPARING')] phys_fb=[97] emg_first=[105, 106]
+  root=79 mech=occ_cross_emerg ctrl_v=15.0 | B0_emg col=None (v=None) | T1 col=118 (v=8.54) | first_prep=(58, 411, 'dv2/y0/early') cids=[('dv2/y0/early', 'COMMITTED'), ('dv2/y0/early', 'PREPARING')] phys_fb=[97] emg_first=[111, 112]
