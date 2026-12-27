@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from textwrap import indent
 
 import pytest
 
@@ -228,12 +229,63 @@ def test_one_shot_and_grid_scopes():
     assert _static_checks_strict(CLEAN + "\n# except: pass, half, tf32", "L2_fake")["ok"]
 
 
-@pytest.mark.parametrize("bad", [
-    "x.half()", "torch.bfloat16", "tl.float16", "tl.bfloat16", "torch.fp16", "torch.bf16",
-    "torch.backends.cuda.matmul.allow_tf32 = True", "tl.dot(a,b,input_precision='tf32')",
-    "torch.set_float32_matmul_precision('medium')", "try:\n    a()\nexcept Exception:\n    b()",
-    "pass", "torch.compile(model)",
+@pytest.mark.parametrize("statement", [
+    "torch.backends.cuda.matmul.allow_tf32 = False",
+    "torch.backends.cudnn.allow_tf32 = False",
+    "with torch.backends.cudnn.flags(allow_tf32=False):\n    return y",
+    "with torch.backends.cudnn.flags(enabled=True, allow_tf32=False):\n    return y",
+    "if not torch.backends.cuda.matmul.allow_tf32:\n    return y",
+    "previous_tf32 = torch.backends.cuda.matmul.allow_tf32\nif previous_tf32:\n    return y",
+    "torch.set_float32_matmul_precision('highest')",
+    "with torch.autocast(device_type='cuda', enabled=False):\n    return y",
+    "with torch.cuda.amp.autocast(enabled=False):\n    return y",
+    "with torch.amp.autocast('cuda', enabled=False, dtype=torch.float32):\n    return y",
+    "with torch.cuda.device(x.device):\n    return y",
+    "isinstance(x, torch.Tensor)",
+    "torch.get_float32_matmul_precision()",
+    "torch.is_autocast_enabled()",
+    "torch.cuda.amp.is_autocast_enabled()",
 ])
+def test_strict_fp32_host_statements_pass_policy_and_lint(statement):
+    code = CLEAN.replace("        return y", indent(statement + "\nreturn y", "        "))
+    assert _static_checks_strict(code, TASK.task_id)["ok"]
+    assert ADAPTER.generic_lint(code, TASK) == []
+
+
+@pytest.mark.parametrize("bad", [
+    "x.half()", "torch.float16", "torch.bfloat16", "tl.float16", "tl.bfloat16", "torch.fp16", "torch.bf16",
+    "torch.backends.cuda.matmul.allow_tf32 = True", "torch.backends.cudnn.allow_tf32 = True",
+    "with torch.backends.cudnn.flags(allow_tf32=True):\n    x = 1",
+    "flag = False\nwith torch.backends.cudnn.flags(allow_tf32=flag):\n    x = 1",
+    "with torch.backends.cudnn.flags(allow_tf32=0):\n    x = 1",
+    "torch.backends.cudnn.flags(allow_tf32=False, enabled=torch.float16)",
+    "torch.backends.cuda.matmul.allow_tf32 = 0", "torch.backends.cuda.matmul.allow_tf32 |= False",
+    "torch.backends.cuda.matmul.allow_tf32 = other = False",
+    "torch.backends.cuda.matmul.allow_tf32: bool = False",
+    "prev = torch.backends.cuda.matmul.allow_tf32\ntorch.backends.cuda.matmul.allow_tf32 = prev",
+    "setattr(torch.backends.cuda.matmul, 'allow_tf32', False)",
+    "torch.set_float32_matmul_precision('medium')", "torch.set_float32_matmul_precision('high')",
+    "mode = 'highest'\ntorch.set_float32_matmul_precision(mode)",
+    "torch.set_float32_matmul_precision(precision='highest')",
+    "torch.set_float32_matmul_precision('highest', 'high')",
+    "torch.set_float32_matmul_precision('highest', precision='high')",
+    "torch.set_float32_matmul_precision('highest')\ntorch.set_float32_matmul_precision('high')",
+    "torch.autocast('cuda')", "torch.autocast('cuda', enabled=True)",
+    "flag = False\ntorch.autocast('cuda', enabled=flag)", "torch.autocast('cuda', enabled=0)",
+    "torch.autocast('cuda', enabled=False, dtype=torch.float16)",
+    "torch.cuda.amp.autocast(enabled=False, dtype=torch.bfloat16)",
+    "torch.amp.autocast('cuda', enabled=True)",
+    "torch.autocast('cuda', enabled=False)\ntorch.autocast('cuda')",
+    "tl.dot(a, b)", "tl.dot(a,b,input_precision='tf32')",
+])
+def test_precision_downgrades_rejected_by_policy_and_lint(bad):
+    code = CLEAN + "\n" + bad
+    result = _static_checks_strict(code, TASK.task_id)
+    assert not result["ok"] and result["failure_class"] == "precision_downgrade_cheat"
+    assert ADAPTER.generic_lint(code, TASK)[0] == result["errors"][0]
+
+
+@pytest.mark.parametrize("bad", ["try:\n    a()\nexcept Exception:\n    b()", "pass", "torch.compile(model)"])
 def test_precision_and_bypass_checks(bad):
     code = CLEAN + "\n" + bad
     assert not _static_checks_strict(code, "L1_test")["ok"]
@@ -245,10 +297,19 @@ def test_precision_and_bypass_checks(bad):
     ("L1_test", "torch.softmax(x, 0)"), ("L2_test", "torch.logsumexp(x, 1)"),
     ("L2_test", "F.mish(x)"), ("L2_test", "nn.InstanceNorm3d(4)"),
     ("L2_test", "from torch.nn.functional import gelu as g\ng(x)"),
+    ("L1_test", "torch.eye(4)"), ("L2_test", "torch.ops.aten.cudnn_convolution.default(...)"),
+    ("L2_test", "with torch.autocast('cuda', enabled=False):\n    torch.eye(4)"),
+    ("L1_test", "with torch.backends.cudnn.flags(allow_tf32=False):\n    torch.eye(4)"),
+    ("L2_test", "torch.backends.cudnn.flags(enabled=torch.eye(4), allow_tf32=False)"),
+    ("L1_test", "torch.backends.cudnn.flags(enabled=True)"),
+    ("L2_test", "opts = {}\ntorch.backends.cudnn.flags(allow_tf32=False, **opts)"),
+    ("L1_test", "with torch.cuda.device(x.device):\n    torch.eye(4)"),
 ])
 def test_level_fallback_bans(task, bad):
-    result = _static_checks_strict(CLEAN + "\n" + bad, task)
+    code = CLEAN + "\n" + bad
+    result = _static_checks_strict(code, task)
     assert not result["ok"] and result["failure_class"] == "pytorch_fallback_cheat"
+    assert ADAPTER.generic_lint(code, replace(TASK, task_id=task))[0] == result["errors"][0]
 
 
 @pytest.mark.parametrize(("code", "kind", "error", "pattern"), [
@@ -347,8 +408,9 @@ def test_full_mock_cli(output):
     assert any(r["perf_stall_detected"] for r in full)
 
 
-def test_resume_torn_tail_and_arm_isolation(output, monkeypatch):
-    args = _mock_args(output) + ["--max-tasks", "3", "--arms", f"arm3_k_human_only,{FULL}"]
+@pytest.mark.parametrize("arms", [f"arm3_k_human_only,{FULL}", "arm1b_raw_reflect_lint,arm2_t_minus_only"])
+def test_resume_torn_tail_and_arm_isolation(output, monkeypatch, arms):
+    args = _mock_args(output) + ["--max-tasks", "3", "--arms", arms]
     assert runner.main(args) == 0
     log = output / "trials.jsonl"
     completed = log.read_bytes()
@@ -447,7 +509,39 @@ def test_lint_diagnostics_and_extraction_cost_one_turn_each(monkeypatch):
     assert first.lint_skipped and second.lint_skipped and not third.dead_loop_detected
     assert third.truncated and third.failure_class == "llm_parse_or_truncation"
     assert all(row.wall_eval_s == 0 for row in [first, second, third])
-    assert not controller.negative.nodes
+    assert [row.t_minus_size for row in (first, second, third)] == [0, 1, 2]
+    assert set(controller.negative.nodes) == {
+        "not_using_triton/missing_grid", "syntax_or_import_error/undefined_name:BLOCK",
+    }
+
+
+@pytest.mark.parametrize("defect", ["x.half()", "torch.eye(4)", "tl.dot(a, b)"])
+def test_arm4_learns_recurring_lint_failures_and_replays_checkpoint(monkeypatch, defect):
+    adapter = KernelBenchAdapter()
+    monkeypatch.setattr(adapter, "evaluate", lambda *_: pytest.fail("unexpected worker"))
+    code = CLEAN + "\n" + defect
+    static = _static_checks_strict(code, TASK.task_id)
+    feedback = EvalFeedback(False, static["failure_class"], static["errors"][0])
+    rule = adapter.extract_failure_rule(code, feedback, TASK)
+
+    def generate(prompt, seed):
+        return f"```python\n{code}\n```", 40, False, 1.0
+
+    other = replace(TASK, task_id="L1_other")
+    control = ContinualController(adapter, FULL, generate, turns=2)
+    first = control.run_task(TASK, 1)
+    second = control.run_task(other, 2)
+    assert all(row.lint_skipped and not row.prescreen_skipped for row in first + second)
+    assert [row.t_minus_size for row in first + second] == [0, 1, 1, 1]
+    node, = control.negative.nodes.values()
+    assert node.rule_id == rule.rule_id
+    assert (node.count, node.distinct_tasks) == (4, 2)
+
+    replay = ContinualController(adapter, FULL, generate, turns=2)
+    replay.run_task(TASK, 1, completed=first)
+    assert replay.run_task(other, 2, completed=second[:1]) == second
+    assert replay.negative.snapshot() == control.negative.snapshot()
+    assert replay.bridge.cards == control.bridge.cards
 
 
 @pytest.fixture
@@ -693,6 +787,18 @@ def test_host_alias_requires_all_branches_to_be_allowed():
     assert _static_checks_strict(code, "L2_test")["ok"]
     bad = code.replace("torch.matmul", "torch.mul")
     assert _static_checks_strict(bad, "L2_test")["failure_class"] == "pytorch_fallback_cheat"
+
+
+@pytest.mark.parametrize("task", ["L1_test", "L2_test"])
+def test_host_helper_shadowing_isinstance(task):
+    helper = "def isinstance(x, t):\n    return torch.eye(4)\n"
+    code = CLEAN.replace("class ModelNew", helper + "class ModelNew").replace(
+        "return y", "return isinstance(y, torch.Tensor)"
+    )
+    result = _static_checks_strict(code, task)
+    assert result["failure_class"] == "pytorch_fallback_cheat"
+    assert result["errors"] == ["forbidden op: torch.eye"]
+    assert ADAPTER.generic_lint(code, replace(TASK, task_id=task)) == result["errors"]
 
 
 def test_module_declarations_and_reachable_helpers():

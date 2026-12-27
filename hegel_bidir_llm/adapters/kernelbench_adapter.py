@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import re
 import symtable
+from dataclasses import replace
 from pathlib import Path
 from types import CodeType
 
@@ -160,6 +161,13 @@ _BAD_ARITY = re.compile(
 _CPU_FACTORIES = {"torch.tensor", "torch.Tensor", "torch.empty", "torch.zeros", "torch.ones", "torch.eye",
                   "torch.full", "torch.rand", "torch.randn", "torch.arange", "torch.as_tensor"}
 _LAUNCH_CONFIG = {"num_warps", "num_stages", "num_ctas", "debug", "enable_fp_fusion"}
+_LINT_CLASSES = {
+    "precision cheat": "precision_downgrade_cheat",
+    "tl.dot requires input_precision='ieee'": "precision_downgrade_cheat",
+    "forbidden op": "pytorch_fallback_cheat",
+    "NameError": "syntax_or_import_error",
+    "SyntaxError": "syntax_or_import_error",
+}
 
 
 def _launch_arity(call: ast.Call) -> int:
@@ -307,16 +315,24 @@ class KernelBenchAdapter:
     def extract_failure_rule(
         self, code: str | None, feedback: EvalFeedback, task: TaskSpec,
     ) -> FailureClassNode | None:
-        if not code or feedback.is_infra_error or feedback.prescreen_skipped or feedback.lint_skipped:
+        if not code or feedback.is_infra_error or feedback.prescreen_skipped:
             return None
         if feedback.edge_qualified:
             return None
+        raw_cls = (feedback.failure_class or "").removeprefix("lint/")
+        if feedback.lint_skipped:
+            raw_cls = ("not_using_triton" if raw_cls.startswith("Cannot call @triton.jit")
+                       else _LINT_CLASSES.get(raw_cls, raw_cls))
+            # The controller labels lint by its first diagnostic. Later NameErrors
+            # must not supply the pattern for a precision or fallback violation.
+            feedback = replace(feedback, failure_class=raw_cls,
+                               error_message=(feedback.error_message or "").partition("\n")[0])
         pattern = _pattern(code, feedback, task)
         if pattern is None:
             return None
         kind, value, hint = pattern
         signature = f"{kind}:{value}" if value else kind
-        cls = kind if feedback.passed else feedback.failure_class or kind
+        cls = kind if feedback.passed else raw_cls or kind
         return FailureClassNode(rule_id=f"{cls}/{signature}", failure_class=cls, signature=signature,
                                 pattern_kind=kind, pattern_value=value, fix_hint=hint)
 

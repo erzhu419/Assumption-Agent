@@ -178,7 +178,7 @@ class ContinualController:
             if feedback.edge_qualified:
                 for rule_id in feedback.prescreen_hit_rules:
                     self.negative.record_reversal(rule_id)
-            elif artifact.extracted_ok and not feedback.prescreen_skipped and not feedback.lint_skipped:
+            elif artifact.extracted_ok and not feedback.prescreen_skipped:
                 rule = self.adapter.extract_failure_rule(artifact.code, feedback, task)
                 if rule is not None:
                     self.negative.record_failure(rule, record.task_idx)

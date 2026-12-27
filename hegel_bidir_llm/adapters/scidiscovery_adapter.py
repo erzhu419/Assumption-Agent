@@ -16,17 +16,20 @@ _HINTS = {
     "unguarded_log_nonpos": "Give log a strictly positive argument.",
     "unguarded_sqrt_neg": "Keep the square root argument nonnegative.",
     "unguarded_div_zero_risk": "Keep the denominator away from zero.",
+    "unguarded_rational_denom": "Guard the denominator with 1 + abs(...) or 1 + (...)**2.",
     "exp_high_degree_arg": "Scale or bound the polynomial inside exp.",
     "redundant_const_product": "Replace the product of two free scales with one.",
     "pure_poly_on_periodic": "Try a periodic basis for the remaining variation.",
     "pure_additive_missing_cross": "Allow a slope to depend on another input.",
     "pure_poly_saturation_miss": "Try a bounded response with a fitted scale.",
+    "pure_linear_on_nonlinear": "Add a nonlinear term to capture the remaining variation.",
 }
 
 _RESIDUAL_RULES = {
-    "underfit_periodic_residual": ("pure_poly_on_periodic", "oscillatory"),
-    "underfit_saturation_residual": ("pure_poly_saturation_miss", "saturating"),
-    "underfit_interaction_residual": ("pure_additive_missing_cross", "interaction"),
+    "underfit_periodic_residual": ("pure_poly_on_periodic", "has_periodic_signal"),
+    "underfit_saturation_residual": ("pure_poly_saturation_miss", "has_saturation_signal"),
+    "underfit_interaction_residual": ("pure_additive_missing_cross", "has_interaction_signal"),
+    "underfit_linear_on_nonlinear": ("pure_linear_on_nonlinear", "nonlinear_residual"),
 }
 
 
@@ -66,6 +69,8 @@ def _patterns(info: dict, stats: dict) -> list[tuple[str, str]]:
 def _missing_basis(kind: str, info: dict) -> bool:
     if kind == "pure_additive_missing_cross":
         return not info["has_cross_term"]
+    if kind == "pure_linear_on_nonlinear":
+        return info["is_pure_poly"] and info["max_poly_degree"] <= 1
     return info["is_pure_poly"]
 
 
@@ -79,7 +84,7 @@ class SciDiscoveryAdapter:
 
     def extract_code(self, raw_text: str) -> tuple[str | None, str | None]:
         text = raw_text.strip()
-        error = "Return one complete fenced expression or a single y = expression line."
+        error = "Return only one complete fenced code block containing the expression."
         if "```" in text:
             if text.count("```") != 2:
                 return None, error
@@ -124,17 +129,23 @@ class SciDiscoveryAdapter:
     def extract_failure_rule(
         self, code: str | None, feedback: EvalFeedback, task: TaskSpec,
     ) -> FailureClassNode | None:
-        if (not code or feedback.edge_qualified or feedback.is_infra_error
-                or feedback.prescreen_skipped or feedback.lint_skipped):
+        if not code or feedback.edge_qualified or feedback.is_infra_error or feedback.prescreen_skipped:
             return None
         stats = task.metadata["train_stats"]
         info = analyze_expression(code, stats["n_vars"])
-        failure = feedback.failure_class
+        failure = feedback.failure_class.removeprefix("lint/")
         if failure in _RESIDUAL_RULES:
             kind, _ = _RESIDUAL_RULES[failure]
             if not info["valid"] or not _missing_basis(kind, info):
                 return None
+            if kind == "pure_linear_on_nonlinear" and not stats["nonlinear_residual"]:
+                return None
             value = ""
+        elif info["valid"] and info["has_unguarded_denom"] and (
+            failure == "extrapolation_blowup"
+            or (failure == "domain_nan_or_inf" and feedback.normalized_signature == "unguarded_div_zero")
+        ):
+            kind, value = "unguarded_rational_denom", ""
         else:
             # Learn the observed defect only. Another risky subexpression may be harmless.
             causes = {
@@ -151,7 +162,8 @@ class SciDiscoveryAdapter:
                 "unguarded_div_zero": "unguarded_div_zero_risk",
                 "unguarded_exp_overflow": "exp_high_degree_arg",
             }
-            allowed = causes.get(failure, ())
+            # Lint reports the pattern itself. Verify it against the parsed expression.
+            allowed = causes.get(failure, (failure,))
             if failure == "domain_nan_or_inf" and feedback.normalized_signature:
                 allowed = (culprits.get(feedback.normalized_signature),)
             match = next((p for p in _patterns(info, stats) if p[0] in allowed), None)
@@ -173,6 +185,8 @@ class SciDiscoveryAdapter:
         info = analyze_expression(code, stats["n_vars"])
         matches = set(_patterns(info, stats))
         if info["valid"]:
+            if info["has_unguarded_denom"]:
+                matches.add(("unguarded_rational_denom", ""))
             for kind, property_name in _RESIDUAL_RULES.values():
                 if stats.get(property_name) and _missing_basis(kind, info):
                     matches.add((kind, ""))
@@ -195,6 +209,11 @@ class SciDiscoveryAdapter:
             return "domain"
         if failure in {"extrapolation_blowup", "param_instability"}:
             return "extrapolation"
+        if failure == "underfit_linear_on_nonlinear":
+            stats = task.metadata["train_stats"]
+            if stats["has_interaction_signal"]:
+                return "interaction"
+            return "saturation" if stats["has_saturation_signal"] else "general"
         if failure in _RESIDUAL_RULES:
             return failure.split("_")[1]
         if (current.lint_skipped or failure in {"invalid_syntax_or_operator", "oob_variable_or_param",
@@ -233,7 +252,9 @@ class SciDiscoveryAdapter:
     def build_rules_block(self, task: TaskSpec) -> str:
         variables = ", ".join(f"x{i}" for i in range(task.metadata["train_stats"]["n_vars"]))
         return (
-            f"Return one fenced expression using inputs {variables}, fitted coefficients c0..c7, "
+            "Output ONLY one fenced code block containing the expression, "
+            "with zero prose or step-by-step explanation. "
+            f"Use inputs {variables}, fitted coefficients c0..c7, "
             "decimal numbers, + - * / ** and sin cos tan exp log sqrt abs tanh sinh cosh arctan. "
             f"Limit {MAX_AST_NODES} AST nodes. The example illustrates syntax only. "
             "Coefficients are fitted on training rows. Minimize validation NRMSE times "

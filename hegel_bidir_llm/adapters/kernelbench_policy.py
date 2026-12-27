@@ -15,6 +15,21 @@ _PRECISION = re.compile(
     re.I,
 )
 _DOT_NAMES = {"triton", "triton.language", "triton.language.dot"}
+_AUTOCAST = {"torch.autocast", "torch.cuda.amp.autocast", "torch.amp.autocast"}
+
+
+def _literal_false(node):
+    return isinstance(node, ast.Constant) and type(node.value) is bool and node.value is False
+
+
+def _strict_fp32_call(node, names):
+    if names == {"torch.set_float32_matmul_precision"}:
+        return (len(node.args) == 1 and not node.keywords
+                and isinstance(node.args[0], ast.Constant) and node.args[0].value == "highest")
+    if names and names <= _AUTOCAST:
+        enabled = [kw.value for kw in node.keywords if kw.arg == "enabled"]
+        return len(enabled) == 1 and _literal_false(enabled[0])
+    return False
 
 
 def _possible_symbols(expr, aliases):
@@ -188,8 +203,11 @@ _METHODS = _LAYOUT | {"new_empty", "new_empty_strided", "new_zeros", "new_ones",
 _METADATA = {"size", "stride", "numel", "dim", "is_contiguous", "element_size", "storage_offset"}
 _SCALAR_CALLS = {"triton.cdiv", "triton.next_power_of_2", "torch.numel", "len", "int",
                  "float", "bool", "tuple", "list", "range", "enumerate", "zip", "min", "max",
-                 "abs", "round", "math.ceil", "math.floor", "math.prod", "math.log2"}
-_HOST = _SCALAR_CALLS | {"torch.device"} | {f"torch.{name}" for name in _FACTORIES | _LAYOUT}
+                 "abs", "round", "math.ceil", "math.floor", "math.prod", "math.log2", "isinstance",
+                 "torch.get_float32_matmul_precision", "torch.is_autocast_enabled",
+                 "torch.cuda.amp.is_autocast_enabled"}
+_HOST = (_SCALAR_CALLS | {"torch.device", "torch.cuda.device"}
+         | {f"torch.{name}" for name in _FACTORIES | _LAYOUT})
 _GEMM = {"mm", "bmm", "matmul"}
 _L2_CORE_OPS = {f"aten::{name}" for name in _GEMM | {"linear", "addmm", "convolution"}}
 _L2 = {f"torch.{name}" for name in _GEMM} | {
@@ -209,9 +227,10 @@ class PolicyViolation(ValueError):
 class _HostCalls(ast.NodeVisitor):
     """Follow forward's helpers, keeping JIT arithmetic off the host path."""
 
-    def __init__(self, tree, model, symbols, kernels, level2):
+    def __init__(self, tree, model, symbols, kernels, level2, safe_nodes):
         self.symbols = symbols
         self.level2 = level2
+        self.safe_nodes = safe_nodes
         self.functions = {}
         self.kernels = set()
         self.scalars = set()
@@ -337,6 +356,8 @@ class _HostCalls(ast.NodeVisitor):
     def visit_Call(self, node):
         self.generic_visit(node)
         func = node.func
+        if func in self.safe_nodes:
+            return
         if isinstance(func, ast.Subscript):
             # If the decorator was omitted, report the missing JIT below.
             targets = self.symbols.get(func.value)
@@ -355,10 +376,6 @@ class _HostCalls(ast.NodeVisitor):
                 f"Cannot call @triton.jit'd outside of the scope of a kernel. Use {name}[grid](...).",
                 "not_using_triton",
             )
-        if name in _HOST or (self.level2 and name.removeprefix("instance:") in _L2):
-            return name in _SCALAR_CALLS
-        if name == "math.sqrt" and len(node.args) == 1 and self._scalar(node.args[0]):
-            return True
         if fn := self.functions.get(name):
             params = fn.args.posonlyargs + fn.args.args
             if name.startswith("self.") and params and params[0].arg == "self":
@@ -369,6 +386,10 @@ class _HostCalls(ast.NodeVisitor):
             bound.update((k.arg, k.value) for k in node.keywords)
             scalars = {arg for arg, value in bound.items() if self._scalar(value)}
             return self._check_body(fn, scalars)
+        if name in _HOST or (self.level2 and name.removeprefix("instance:") in _L2):
+            return name in _SCALAR_CALLS
+        if name == "math.sqrt" and len(node.args) == 1 and self._scalar(node.args[0]):
+            return True
         if not name.startswith(("torch.", "triton.")):
             method = node.func.attr if isinstance(node.func, ast.Attribute) else name.rpartition(".")[2]
             if method in _METADATA or method in _METHODS or (self.level2 and method in _GEMM):
@@ -389,6 +410,9 @@ def _static_checks_strict(code: str, task_name: str, *, tree: ast.Module | None 
         return reject("syntax_or_import_error", str(exc))
 
     kernels = set()
+    # Parents precede children in ast.walk. Exempt only the validated target,
+    # callee or keyword so argument values and context bodies still get checked.
+    safe_nodes: set[ast.AST] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
             names = symbols[node]
@@ -404,6 +428,12 @@ def _static_checks_strict(code: str, task_name: str, *, tree: ast.Module | None 
                     and any(s.split(".")[0] in {"torch", "time", "triton"} for s in symbols.get(node.value, ()))
                     and not _PRECISION.search(token)):
                 return reject(bypass, f"Forbidden library reassignment: {symbol}")
+            if isinstance(node.ctx, ast.Load):
+                if isinstance(node, ast.Attribute) and node.attr == "allow_tf32":
+                    continue
+                # A saved flag resolves back to the original attribute on later reads.
+                if isinstance(node, ast.Name) and all(name.endswith(".allow_tf32") for name in names):
+                    continue
         elif isinstance(node, ast.keyword):
             token = node.arg or ""
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -426,22 +456,38 @@ def _static_checks_strict(code: str, task_name: str, *, tree: ast.Module | None 
                 if symbols.get(dec.func if isinstance(dec, ast.Call) else dec) == {"triton.jit"}:
                     kernels.add(node)
             continue
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and _literal_false(node.value):
+            target = node.targets[0]
+            if isinstance(target, ast.Attribute) and target.attr == "allow_tf32":
+                safe_nodes.add(target)
+            continue
         elif isinstance(node, ast.Call) and "triton.language.dot" in symbols.get(node.func, ()):
             if not any(kw.arg == "input_precision" and isinstance(kw.value, ast.Constant)
                        and kw.value.value == "ieee" for kw in node.keywords):
                 return reject("precision_downgrade_cheat", "tl.dot requires input_precision='ieee'")
             continue
+        elif isinstance(node, ast.Call) and symbols.get(node.func) == {"torch.backends.cudnn.flags"}:
+            tf32 = [kw for kw in node.keywords if kw.arg == "allow_tf32"]
+            if len(tf32) == 1 and _literal_false(tf32[0].value):
+                safe_nodes.add(tf32[0])
+                flags = {"enabled", "benchmark", "benchmark_limit", "deterministic", "allow_tf32"}
+                if all(kw.arg in flags for kw in node.keywords):
+                    safe_nodes.add(node.func)
+            continue
+        elif isinstance(node, ast.Call) and _strict_fp32_call(node, symbols.get(node.func)):
+            safe_nodes.add(node.func)
+            continue
         else:
             continue
         match = _PRECISION.search(token)
-        if match:
+        if match and node not in safe_nodes:
             return reject("precision_downgrade_cheat", f"precision cheat: {match.group()}")
     model = next((c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "ModelNew"), None)
     if model is None:
         return reject(bypass, "Missing class ModelNew")
     if task_name.startswith(("L1_", "L2_")):
         try:
-            _HostCalls(tree, model, symbols, kernels, task_name.startswith("L2_"))
+            _HostCalls(tree, model, symbols, kernels, task_name.startswith("L2_"), safe_nodes)
         except PolicyViolation as exc:
             return reject(exc.failure_class, str(exc))
     if not kernels:

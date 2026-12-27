@@ -28,6 +28,7 @@ from hegel_bidir_llm.adapters.scidiscovery_eval import (
 from hegel_bidir_llm.core.controller import ARMS, MAX_PROMPT_CHARS, ContinualController
 from hegel_bidir_llm.core.negative_tree import NegativeTree
 from hegel_bidir_llm.core.prior_bridge import PriorBridge
+from hegel_bidir_llm.core.types import EvalFeedback
 
 DATA = ROOT / "workflow/06_routeA_scidiscovery/data"
 FORBIDDEN = re.compile(
@@ -70,6 +71,9 @@ def test_real_stream_order_splits_and_probes(tasks):
         np.testing.assert_array_equal(p.X_probe, q.X_probe)
         np.testing.assert_array_equal(p.X_probe, build_probe(p.X_train))
         stats = task.metadata["train_stats"]
+        assert not FORBIDDEN.search(json.dumps(stats))
+        assert "val" not in task.code and "val" not in json.dumps(stats)
+        assert stats["nonlinear_residual"] is bool(stats["ols_train_nrmse"] > 0.35)
         np.testing.assert_array_equal(stats["x_has_nonpos"], (p.X_train <= 0).any(axis=0))
         np.testing.assert_array_equal(stats["x_has_neg"], (p.X_train < 0).any(axis=0))
 
@@ -100,19 +104,24 @@ def test_all_rendered_prompts_are_anonymous_and_fit_the_shared_budget(tasks, arm
         code = "x0 ^ 2" if seed % 100_000 <= 2 else "x0"
         return f"```expr\n{code}\n```", 5, False, 0.0
 
-    controller = ContinualController(adapter, arm, generate, turns=4,
+    controller = ContinualController(adapter, arm, generate, turns=6,
                                      render_prompt=lambda text: f"<user>{text}</user>")
     for i, task in enumerate(tasks, 1):
         prompts.clear()
         rows = controller.run_task(task, i)
-        assert len(rows) == len(prompts) == 4
+        assert len(rows) == len(prompts) == 6
         for prompt, row in zip(prompts, rows, strict=True):
             assert len(prompt) == row.prompt_chars <= MAX_PROMPT_CHARS == 4200
             assert task.code in prompt and adapter.build_rules_block(task) in prompt
+            assert ("Output ONLY one fenced code block containing the expression, "
+                    "with zero prose or step-by-step explanation.") in prompt
             assert f"```\n{adapter.one_shot_example}\n```" in prompt
             assert not FORBIDDEN.search(prompt + row.error_message)
             assert bool(row.retrieved_principles) == ARMS[arm].priors
         assert rows[2].aufhebung_triggered == ARMS[arm].priors
+    if controller.negative:
+        assert any(n.pattern_kind == "pure_linear_on_nonlinear" for n in controller.negative.nodes.values())
+        assert not FORBIDDEN.search(json.dumps(controller.negative.snapshot()))
 
 
 def test_principle_weights_remain_soft_after_repeated_failures():
@@ -188,6 +197,58 @@ def test_invalid_identifiers_cannot_be_echoed_into_future_prompts(tasks):
     assert not FORBIDDEN.search(" ".join(adapter.generic_lint(expr, tasks[0])))
     if rule is not None:
         assert not FORBIDDEN.search(rule.signature + rule.fix_hint)
+
+
+@pytest.mark.parametrize("expr", ["x0 ^ 2", "test_ood(x0)", "log(x0)"])
+def test_lint_skips_learn_only_the_reported_pattern(tasks, expr):
+    adapter = SciDiscoveryAdapter()
+    task = tasks[4]
+    message = adapter.generic_lint(expr, task)[0]
+    kind = message.split(":", 1)[0]
+    feedback = EvalFeedback(False, f"lint/{kind}", message, message, lint_skipped=True)
+    rule = adapter.extract_failure_rule(expr, feedback, task)
+    assert rule.failure_class == rule.pattern_kind == kind
+    assert not FORBIDDEN.search(json.dumps(asdict(rule)))
+    assert adapter.prescreen_with_t_minus(expr, [rule], task)
+
+
+@pytest.mark.parametrize(("term", "signature"), [
+    ("sqrt(-1)", "unguarded_sqrt_negative"),
+    ("log(-1)", "unguarded_log_nonpositive"),
+    ("(-1)**0.5", "fractional_power_negative"),
+    ("exp(1000)", "unguarded_exp_overflow"),
+])
+def test_unrelated_domain_failure_does_not_teach_denominator_rule(tasks, term, signature):
+    adapter = SciDiscoveryAdapter()
+    expr = f"{term} + x0 / (10 + x0)"
+    assert analyze_expression(expr, 1)["has_unguarded_denom"]
+    feedback = adapter.evaluate(expr, tasks[0], "domain")
+    assert feedback.failure_class == "domain_nan_or_inf"
+    assert feedback.normalized_signature == signature
+    rule = adapter.extract_failure_rule(expr, feedback, tasks[0])
+    assert rule is None or rule.pattern_kind != "unguarded_rational_denom"
+
+
+@pytest.mark.parametrize("failure", ["extrapolation_blowup", "domain_nan_or_inf"])
+def test_signed_denominator_rule_transfers_to_late_task(tasks, failure):
+    adapter = SciDiscoveryAdapter()
+    source, target = tasks[2], tasks[9]
+    assert source.task_id == "P09" and target.metadata["phase"] == "Late"
+    expr = "c0 + c1*x0 / (1.0 + c2*x1)"
+    assert not adapter.generic_lint(expr, source)
+    signature = "unguarded_div_zero" if failure == "domain_nan_or_inf" else failure
+    feedback = EvalFeedback(False, failure, normalized_signature=signature)
+    rule = adapter.extract_failure_rule(expr, feedback, source)
+    assert rule.pattern_kind == "unguarded_rational_denom"
+    assert source.task_id not in json.dumps(asdict(rule))
+    assert not FORBIDDEN.search(json.dumps(asdict(rule)))
+    for candidate in (expr, "x0/(abs(x0) + x1)", "x0/(1 + x1**3)", "1/abs(x0/x1)"):
+        assert analyze_expression(candidate, 2)["has_unguarded_denom"]
+        assert adapter.prescreen_with_t_minus(candidate, [rule], target)
+    for guard in ("abs(c2*x1)", "(c2*x1)**2", "x1**4", "x1**+2", "exp(x1)", "cosh(x1)", "c2"):
+        candidate = f"c0 + c1*x0 / (1.0 + {guard})"
+        assert not analyze_expression(candidate, 2)["has_unguarded_denom"]
+        assert not adapter.prescreen_with_t_minus(candidate, [rule], target)
 
 
 @pytest.mark.parametrize(("source", "expr", "kind", "safe"), [
@@ -334,6 +395,62 @@ def test_invalid_intermediate_cannot_be_hidden_by_outer_operation(expr):
     assert not np.isfinite(compile_expression(expr, 1)(X, [])).all()
 
 
+@pytest.mark.parametrize(("task_id", "expr", "expected"), [
+    ("P09", "c0 + c1*x0 + c2*x1", {"underfit_interaction_residual"}),
+    ("P13", "c0 + c1*x0", {"underfit_saturation_residual", "underfit_linear_on_nonlinear"}),
+    ("P15", "c0 + c1*x0", {"underfit_periodic_residual"}),
+])
+def test_real_affine_residuals_agree_with_training_signals(tasks, task_id, expr, expected):
+    task = next(t for t in tasks if t.task_id == task_id)
+    adapter = SciDiscoveryAdapter()
+    feedback = adapter.evaluate(expr, task, "affine")
+    assert feedback.failure_class in expected
+    assert not FORBIDDEN.search(feedback.error_message)
+    stats = task.metadata["train_stats"]
+    assert stats["ols_train_nrmse"] == pytest.approx(adapter.last_details["train_nrmse"], abs=1e-5)
+    rule = adapter.extract_failure_rule(expr, feedback, task)
+    assert adapter.prescreen_with_t_minus(expr, [rule], task)
+
+
+def test_affine_baseline_distinguishes_weak_error_from_saturation(tasks):
+    stats = {task.task_id: task.metadata["train_stats"] for task in tasks}
+    assert not stats["P05"]["nonlinear_residual"]
+    assert stats["P14"]["nonlinear_residual"]
+    assert stats["P14"]["has_saturation_signal"]
+    assert not stats["P14"]["has_periodic_signal"]
+
+
+def test_validation_error_alone_does_not_imply_nonlinear_residual():
+    problem = _problem(lambda x: x)
+    feedback, details = fit_and_evaluate("x0", replace(problem, y_val=problem.y_val + 1))
+    assert details["train_nrmse"] <= 0.35 < details["val_nrmse"]
+    assert feedback.failure_class == "underfit_general"
+
+
+def test_linear_rule_transfers_only_to_nonlinear_tasks(tasks):
+    adapter = SciDiscoveryAdapter()
+    source, target = tasks[0], tasks[9]
+    assert source.metadata["phase"] == "Early" and target.metadata["phase"] == "Late"
+    expr = "c0 + c1*x0"
+    feedback = adapter.evaluate(expr, source, "affine")
+    assert feedback.failure_class == "underfit_linear_on_nonlinear"
+    assert adapter.extract_gap_class(feedback, None, source, {}) in {"general", "saturation", "interaction"}
+    rule = adapter.extract_failure_rule(expr, feedback, source)
+    assert rule.pattern_kind == "pure_linear_on_nonlinear"
+    assert source.task_id not in json.dumps(asdict(rule))
+    assert adapter.prescreen_with_t_minus("c0 + c1*x0 + c2*x1", [rule], target)
+    assert not adapter.prescreen_with_t_minus("c0 + c1*x0**2", [rule], target)
+
+    rng = np.random.default_rng(2026)
+    p = _problem(lambda x: 1 + 2*x + rng.normal(0, 1e-6, len(x)))
+    stats = train_stats(p)
+    assert not any(stats[key] for key in ("nonlinear_residual", "has_interaction_signal",
+                                          "has_saturation_signal", "has_periodic_signal"))
+    linear = replace(target, metadata={"problem": p, "train_stats": stats})
+    assert not adapter.prescreen_with_t_minus(expr, [rule], linear)
+    assert adapter.evaluate(expr, linear, "linear").failure_class == ""
+
+
 @pytest.mark.parametrize(("law", "gap", "kind"), [
     (lambda x: np.sin(10*x), "periodic", "pure_poly_on_periodic"),
     (lambda x: 1 - np.exp(-3*(x+1)), "saturation", "pure_poly_saturation_miss"),
@@ -352,6 +469,18 @@ def test_residual_diagnoses_drive_retrieval_and_screening(tasks, law, gap, kind)
     assert not FORBIDDEN.search(json.dumps(tree.snapshot()))
     assert adapter.prescreen_with_t_minus("x0**2", [rule], task)
     assert not adapter.prescreen_with_t_minus("sin(x0) + tanh(x0)", [rule], task)
+
+
+@pytest.mark.parametrize(("strength", "expected"), [(0.27, False), (0.29, True)])
+def test_interaction_threshold_is_independent_of_input_offsets(strength, expected):
+    X = np.array([(a, b) for a in range(-5, 6) for b in range(-5, 6)], dtype=float)
+    cross = X[:, 0] * X[:, 1]
+    curve = X[:, 0] ** 2
+    # Orthogonal unit-variance components give the desired residual correlation.
+    y = strength * cross / cross.std() + np.sqrt(1 - strength**2) * curve / curve.std()
+    for features in (X, X + [100, 200]):
+        p = Problem("P00", features, y, X, y, X, y, X, y, build_probe(features))
+        assert train_stats(p)["has_interaction_signal"] is expected
 
 
 def test_interaction_residual_matches_missing_cross_term(tasks):
@@ -429,6 +558,7 @@ def test_mock_cli_checkpoint_reporting_and_resume(tmp_path, capsys):
     assert result.returncode == 0, result.stderr
     assert "Traceback" not in result.stderr
     run = json.loads((tmp_path / "run.json").read_text())
+    assert run["max_new_tokens"] == 768
     assert len(run["config_hash"]) == 64
     assert len(run["manifest"]) == 4 and all(len(t["data_sha256"]) == 64 for t in run["manifest"])
     assert {"scidiscovery_data.py", "scidiscovery_eval.py", "scidiscovery_adapter.py"} <= set(run["adapter_sources"])

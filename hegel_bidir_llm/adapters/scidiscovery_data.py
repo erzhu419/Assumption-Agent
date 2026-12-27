@@ -167,7 +167,7 @@ def max_abs_corr_cross(X: np.ndarray, y: np.ndarray) -> float:
 
 
 def is_oscillatory(x: np.ndarray, y: np.ndarray) -> bool:
-    """Look for repeated reversals with persistence or regularly spaced crossings."""
+    """Require persistent variation and repeated, reasonably regular crossings."""
     if len(x) < 8 or not np.isfinite(y).all():
         return False
     order = np.argsort(x, kind="stable")
@@ -176,15 +176,14 @@ def is_oscillatory(x: np.ndarray, y: np.ndarray) -> bool:
     values -= values.mean()
     away = np.abs(values) > 0.3 * values.std()
     crossings = np.flatnonzero(np.diff(np.signbit(values[away])))
-    if len(crossings) < 3:
+    if len(crossings) < 4:
         return False
     gaps = np.diff(x[order][away][crossings])
-    tolerance = 0.5 if len(crossings) >= 8 else 0.25
-    return bool(_corr(values[:-1], values[1:]) > 0.75 or gaps.std() < tolerance * gaps.mean())
+    return bool(_corr(values[:-1], values[1:]) > 0.25 and gaps.std() < 0.5 * gaps.mean())
 
 
 def is_saturating(x: np.ndarray, y: np.ndarray) -> bool:
-    """Check for monotone curvature with a much flatter slope at one end."""
+    """Look for flattening in a response or its residual after removing a trend."""
     if len(x) < 8 or not np.isfinite(y).all():
         return False
     groups = np.array_split(np.argsort(x, kind="stable"), 8)
@@ -192,20 +191,47 @@ def is_saturating(x: np.ndarray, y: np.ndarray) -> bool:
     centers = np.array([np.median(x[g]) for g in groups])
     levels = np.array([np.median(y[g]) for g in groups])
     delta = np.diff(centers)
-    if np.any(delta <= 0):
+    if np.any(delta <= 0) or np.ptp(levels) < y.std():
         return False
     slopes = np.diff(levels) / delta
-    if not (np.all(slopes >= 0) or np.all(slopes <= 0)):
-        return False
     left, right = abs(slopes[:2].mean()), abs(slopes[-2:].mean())
+    if slopes.min() < 0 < slopes.max():
+        # Removing a line shifts every slope. A plateau can then appear as a
+        # single asymmetric bend with the slopes changing mostly one way.
+        turns = np.count_nonzero(np.diff(np.signbit(slopes)))
+        variation = np.abs(np.diff(slopes)).sum()
+        return bool(turns == 1 and min(left, right) < 0.5 * max(left, right)
+                    and abs(slopes[-1] - slopes[0]) >= 0.8 * variation)
     # Look for flattening away from zero, including two-sided sigmoids.
     peak = abs(slopes[2:-2].mean())
     return bool((centers[-1] > 0 and right < 0.35 * max(left, peak))
                 or (centers[0] < 0 and left < 0.35 * max(right, peak)))
 
 
+def residual_signals(X: np.ndarray, y: np.ndarray, pred: np.ndarray) -> dict[str, bool]:
+    """Use the same scaled training diagnostics for proposals and the linear baseline."""
+    amplitudes = np.max(np.abs(X), axis=0)
+    X = X / np.where(amplitudes > 0, amplitudes, 1.0)
+    scale = max(float(np.max(np.abs(pred))), float(np.max(np.abs(y)))) or 1.0
+    scaled_y = y / scale
+    residual = scaled_y - pred / scale
+    # Ignore tiny fluctuations before normalizing them for shape comparisons.
+    substantial = bool(residual.std() > 0.01 * scaled_y.std())
+    # Center before taking products so input offsets do not mask an interaction.
+    centered = X - X.mean(axis=0)
+    return {
+        "has_interaction_signal": substantial and max_abs_corr_cross(centered, residual) >= 0.28,
+        "has_saturation_signal": substantial and any(is_saturating(x, residual) for x in X.T),
+        "has_periodic_signal": substantial and any(is_oscillatory(x, residual) for x in X.T),
+    }
+
+
 def train_stats(problem: Problem) -> dict:
     X, y = problem.X_train, problem.y_train
+    design = np.column_stack((np.ones(len(X)), X))
+    pred = design @ np.linalg.lstsq(design, y, rcond=None)[0]
+    y_std = float(y.std())
+    ols_train_nrmse = float(np.sqrt(np.mean((y - pred) ** 2)) / (y_std + 1e-12))
     stats = {
         "n_vars": problem.n_vars,
         "x_min": X.min(axis=0).tolist(),
@@ -214,17 +240,17 @@ def train_stats(problem: Problem) -> dict:
         "x_has_neg": (X < 0).any(axis=0).tolist(),
         "x_has_zero": (X == 0).any(axis=0).tolist(),
         "y_changes_sign": bool(y.min() < 0 < y.max()),
-        "y_std": float(y.std()),
+        "y_std": y_std,
         "corr_y_xi": [_corr(x, y) for x in X.T],
-        "oscillatory": any(is_oscillatory(x, y) for x in X.T),
-        "saturating": any(is_saturating(x, y) for x in X.T),
+        "ols_train_nrmse": ols_train_nrmse,
+        "nonlinear_residual": ols_train_nrmse > 0.35,
+        **residual_signals(X, y, pred),
     }
     if problem.n_vars == 1:
         ordered = y[np.argsort(X[:, 0], kind="stable")]
         stats["y_lag1_autocorr_sorted"] = _corr(ordered[:-1], ordered[1:])
     else:
         stats["max_abs_corr_cross"] = max_abs_corr_cross(X, y)
-    stats["interaction"] = stats.get("max_abs_corr_cross", 0.0) > 0.6
     return stats
 
 

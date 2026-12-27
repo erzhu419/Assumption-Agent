@@ -11,7 +11,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from ..core.types import EvalFeedback
-from .scidiscovery_data import Problem, is_oscillatory, is_saturating, max_abs_corr_cross
+from .scidiscovery_data import Problem, residual_signals
 
 MAX_AST_NODES = 80
 MAX_EXPRESSION_CHARS = 8192
@@ -36,7 +36,7 @@ def _parse_expression(expr: str, n_vars: int) -> tuple[dict, ast.expr | None]:
         n_params=0, has_trig=False, has_exp=False, has_log=False, has_div=False,
         has_cross_term=False, has_saturation=False, is_pure_poly=False,
         max_poly_degree=None, redundant_const_product=False, exp_high_degree=False,
-        definite_zero_divisor=False, div_zero_risk=False,
+        definite_zero_divisor=False, div_zero_risk=False, has_unguarded_denom=False,
     )
     sets = {key: set() for key in (
         "param_names", "vars_used", "ops_used", "disallowed_names", "oob_vars",
@@ -60,6 +60,22 @@ def _parse_expression(expr: str, n_vars: int) -> tuple[dict, ast.expr | None]:
     def direct_arg(node, kind):
         if isinstance(node, ast.Name) and node.id in variables:
             sets[f"unguarded_{kind}_vars"].add(int(node.id[1:]))
+
+    def unguarded_input(node):
+        """Stop at guards on each path, checking other denominator terms separately."""
+        if isinstance(node, ast.Name):
+            return node.id in variables
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in {"abs", "exp", "cosh"}):
+            return False
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            power = node.right
+            if isinstance(power, ast.UnaryOp) and isinstance(power.op, ast.UAdd):
+                power = power.operand
+            if (isinstance(power, ast.Constant) and type(power.value) in (int, float)
+                    and power.value > 0 and power.value % 2 == 0):
+                return False
+        return any(unguarded_input(child) for child in ast.iter_child_nodes(node))
 
     def visit(node):
         """Return the variable support and degree, with None for non-polynomials."""
@@ -112,6 +128,7 @@ def _parse_expression(expr: str, n_vars: int) -> tuple[dict, ast.expr | None]:
                     info["definite_zero_divisor"] = True
                 if right:
                     info["has_saturation"] = True
+                    info["has_unguarded_denom"] |= unguarded_input(node.right)
                 elif b == 0:
                     degree = a
             elif op == "*":
@@ -309,20 +326,18 @@ def _edge_checks(predict, problem, params, base, errors):
     }
 
 
-def _underfit(info, X, y, pred):
+def _underfit(info, X, y, pred, train_nrmse):
     if info["redundant_const_product"]:
         return "parameter_degeneracy"
-    amplitudes = np.max(np.abs(X), axis=0)
-    X = X / np.where(amplitudes > 0, amplitudes, 1.0)
-    scale = max(float(np.max(np.abs(pred))), float(np.max(np.abs(y)))) or 1.0
-    residual = y / scale - pred / scale
-    if (X.shape[1] > 1 and not info["has_cross_term"]
-            and max_abs_corr_cross(X, residual) >= 0.6):
+    signals = residual_signals(X, y, pred)
+    if not info["has_cross_term"] and signals["has_interaction_signal"]:
         return "underfit_interaction_residual"
-    if info["is_pure_poly"] and any(is_saturating(x, residual) for x in X.T):
+    if info["is_pure_poly"] and signals["has_saturation_signal"]:
         return "underfit_saturation_residual"
-    if not info["has_trig"] and any(is_oscillatory(x, residual) for x in X.T):
+    if not info["has_trig"] and signals["has_periodic_signal"]:
         return "underfit_periodic_residual"
+    if train_nrmse > 0.35 and info["is_pure_poly"] and info["max_poly_degree"] <= 1:
+        return "underfit_linear_on_nonlinear"
     return "underfit_general"
 
 
@@ -375,7 +390,7 @@ def fit_and_evaluate(expr: str, problem: Problem, wall_budget_s: float = 4.0) ->
     elif not edge["parameter_stability"]:
         category = "param_instability"
     elif not passed:
-        category = _underfit(info, X, y, pred)
+        category = _underfit(info, X, y, pred, train)
 
     signature = signature or category
     message = signature

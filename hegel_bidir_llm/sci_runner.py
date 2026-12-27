@@ -350,7 +350,7 @@ def main(argv=None) -> int:
     parser.add_argument("--max-tasks", type=int, choices=range(1, 17), default=16)
     parser.add_argument("--turns", type=int, default=6)
     parser.add_argument("--base-seed", type=int, default=0)
-    parser.add_argument("--max-new-tokens", type=int, default=384)
+    parser.add_argument("--max-new-tokens", type=int, default=768)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     args.arms = [arm for group in args.arms for arm in group.split(",")]
