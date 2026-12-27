@@ -1255,6 +1255,11 @@ class ScreenTests(unittest.TestCase):
         authority = _fixture_authority(self.registration)
         authority.start()
         self.addCleanup(authority.stop)
+        # _synthetic_policy runs in this interpreter with the in-process fixture authority.
+        # The mocked Python 3.8 collector must still exercise its subprocess handoff.
+        runtime = patch.object(matrix, "_same_worker_runtime", side_effect=lambda _: sys.version_info >= (3, 10))
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.roots, self.reads = {}, []
         # Each JSONL line indexes an immutable trajectory. Expand after the real
         # partition filter and JSON decoder so a 9,600-cell test needs no GB files.
@@ -1492,6 +1497,7 @@ class ScreenTests(unittest.TestCase):
         with patch.object(sys, "path", [str(Path(matrix.__file__).parent), *sys.path]):
             import readjudicate_dev_overlays as replay
 
+        self._w17_historical_checkout(replay)
         other = dev._verify(v4.design(28))
         self.assertNotEqual(other["sha256"], self.critical_data["excluded_manifest_sha256"])
         candidates = {name: [] for name in ENTRANTS}
@@ -2014,10 +2020,35 @@ class ScreenTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 screen.validate_overlay_registration(dict(self.registration, **{key: value}))
 
+    def _w17_historical_checkout(self, replay):
+        """Run the v2 archive checks against their real Git and on-disk inputs."""
+        with self.assertRaisesRegex(ValueError, "^runtime dependency drift since evaluated pin$"):
+            overlay.execution_equivalence(REPO)
+        proof = overlay.execution_equivalence(REPO, new_commit=overlay.AUTHORITATIVE_V2_WIRING_COMMIT)
+        self.assertEqual(proof["runtime_dependency_digest"],
+                         "c63dd563abf48ef2a941ed2889d025aa088c7c1728182d958869ce11414a5051")
+        checkout = self.folder / self._testMethodName
+        overlay._git(REPO, "clone", "-q", "--shared", "--no-checkout", REPO, checkout)
+        overlay._git(checkout, "update-ref", "--no-deref", "HEAD", proof["new_commit"])
+        overlay._git(checkout, "checkout", "HEAD", "--", "Hegel Machine/src/hegel_contingency",
+                     "Hegel Machine/scripts/hegel_contingency")
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(sys, "path", sys.path.copy()))
+        for module in (replay, overlay):
+            stack.enter_context(patch.object(module, "PROJECT", checkout / "Hegel Machine"))
+        # Historical v2 manifests predate native_backend.
+        self.policies = {
+            name: (run, dict(settings=seal["settings"], code_commit=proof["new_commit"],
+                             sources=proof["new_sources"]), files)
+            for name, (run, seal, files) in self.policies.items()}
+        return proof
+
     def test_w17_synthetic_archived_dev_readjudication_and_seal_migration(self):
         with patch.object(sys, "path", [str(Path(matrix.__file__).parent), *sys.path]):
             import readjudicate_dev_overlays as replay
 
+        proof = self._w17_historical_checkout(replay)
         archived_sources = replay.source_hashes_at(REPO, PIN)
         self.templates = {
             n: (run, dict(seal, code_commit=PIN, sources=archived_sources), files)
@@ -2081,10 +2112,10 @@ class ScreenTests(unittest.TestCase):
             r["family_uid"] for r in self.dev_data["scenarios"] if r["partition"] == "unopened_confirmation"}))
         registered = _locked(result["registration"], self.pins, result)
         screen.validate_overlay_registration(registered)
-        digest = replay.compute_runtime_dependency_digest(REPO)
+        digest = replay.compute_runtime_dependency_digest(replay.PROJECT)
         self.assertEqual(result["runtime_dependency_digest"], digest)
         self.assertEqual(len(digest), 64)
-        self.assertEqual(digest, "c63dd563abf48ef2a941ed2889d025aa088c7c1728182d958869ce11414a5051")
+        self.assertEqual(digest, proof["runtime_dependency_digest"])
         self.assertEqual(set(result["seal_migration"]), set(self.policies))
         for field, changed in (("runtime_dependency_digest", "0"*64), ("old_policy_seal", "f"*64)):
             invalid = deepcopy(registered)
@@ -2166,7 +2197,7 @@ class ScreenTests(unittest.TestCase):
         with patch.object(sys, "path", [str(Path(matrix.__file__).parent), *sys.path]):
             import readjudicate_dev_overlays as replay
 
-        proof = overlay.execution_equivalence(REPO)
+        proof = self._w17_historical_checkout(replay)
         self.templates = {name: (run, dict(seal, code_commit=PIN, sources=proof["old_sources"]), files)
                           for name, (run, seal, files) in self.policies.items()}
         self.assertEqual(replay.DEFAULT_WORKERS, min(4, replay.os.cpu_count() or 1))

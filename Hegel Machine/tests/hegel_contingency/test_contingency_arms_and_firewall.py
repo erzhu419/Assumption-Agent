@@ -707,7 +707,7 @@ class MatrixTests(unittest.TestCase):
             path = Path(tmp) / "prior.json"
             path.write_text(temporal_model().to_json())
             self.runner.main(["--out-jsonl", str(out), "--roots", "0-3", "--arms", "B0,G6",
-                              "--regimes", "N", "--prior-model-json", str(path)])
+                              "--regimes", "N", "--prior-model-json", str(path), "--worker-python", sys.executable])
             self.assertEqual([c.args[1] for c in load.call_args_list], ["Town06", "Town12"])
             self.assertEqual(cache_sizes, [0, 1, 1, 2] * 2)
             rows = list(self.runner.iter_jsonl(out))
@@ -835,6 +835,7 @@ class MatrixTests(unittest.TestCase):
                                 ego_brake_frame=None, rear_brake_frame=None,
                                 rear_speed_error_mps=0., rear_prebrake_error_mps=0.)
                 run = dict(config=config, seed=419, actors=dict(ego=1, pedestrian=2), prior_sha256=None,
+                           native_backend=seal["native_backend"],
                            settings_digest=server.executor.settings_digest,
                            collisions=[dict(other_actor_id=2)] if collision else [],
                            timeline=timeline, decisions=[logged_step(server, message)])

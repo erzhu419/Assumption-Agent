@@ -907,6 +907,7 @@ def test_turn4_control_diverged_detects_first_tick_quintic_steer_while_ignoring_
 
 def test_turn4_largemap_physx_t0_retry_does_not_reload_town(tmp_path):
     from contextlib import contextmanager
+    import sys
     from test_v4_carla_dev29_and_telemetry import design
 
     manifest = design(1)
@@ -934,7 +935,7 @@ def test_turn4_largemap_physx_t0_retry_does_not_reload_town(tmp_path):
     args = SimpleNamespace(
         arms="B0", regimes="E", timing_twins="exogenous", roots="0",
         out_jsonl=tmp_path / "out.jsonl", resume=False, telemetry_dir=None,
-        t0_reference_jsonl=None, worker_python="python3.11", tm_port=8000,
+        t0_reference_jsonl=None, worker_python=sys.executable, tm_port=8000,
         manifest_v2=manifest_path, prehistory_s=3.5, partition="discover",
         follower_cohort="continuous_gap_delayed", rear_mode="candidate_conditioned",
         clean_projection=True, action_consistent=False,

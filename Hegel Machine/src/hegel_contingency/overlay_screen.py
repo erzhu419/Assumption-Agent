@@ -34,6 +34,7 @@ from .tree_promotion import (
 
 # Independent acquisition identities from the Turn 8 review contract, controls.
 AUTHORITATIVE_ORIGINAL_COMMIT = "56640365092962653c94c3543c0d32d265651bee"
+AUTHORITATIVE_V2_WIRING_COMMIT = "693b47ce7c0f3561c8d59f8a45c72bae1812921e"
 PIN = AUTHORITATIVE_ORIGINAL_COMMIT
 AUTHORITATIVE_5664036_ENTRANTS = MappingProxyType({
     "empty_v3_T1": MappingProxyType(dict(
@@ -96,11 +97,14 @@ def _git(project, *args, data=None):
     return subprocess.check_output(["git", *args], cwd=project, input=data)
 
 
-def _source_bytes(project, commit):
+def _source_bytes(project, commit, *, include_native=False):
     """Match policy_seal's package-relative keys and its two extra script keys."""
+    suffixes = (".py", ".json")
+    if include_native:
+        suffixes += (".c", ".h", ".cpp", ".hpp", ".pyx")
     if commit is None:
         files = {p.relative_to(project): p.read_bytes() for p in (project / _PACKAGE).rglob("*")
-                 if p.suffix in (".py", ".json") and p.is_file()}
+                 if p.suffix in suffixes and p.is_file()}
         files.update({p: (project / p).read_bytes() for p in _SCRIPTS})
     else:
         if not re.fullmatch(r"[0-9a-f]{7,40}|HEAD", commit):
@@ -111,7 +115,7 @@ def _source_bytes(project, commit):
             if entry:
                 metadata, name = entry.split(b"\t", 1)
                 path = Path(name.decode())
-                if path.suffix in (".py", ".json"):
+                if path.suffix in suffixes:
                     blobs.append((path, metadata.split()[-1]))
         stream = BytesIO(_git(project, "cat-file", "--batch", data=b"".join(k + b"\n" for _, k in blobs)))
         files = {}
@@ -131,7 +135,7 @@ def _hashes(sources):
 
 
 def source_hashes_at(repo_root, commit):
-    return _hashes(_source_bytes(_project(repo_root), commit))
+    return _hashes(_source_bytes(_project(repo_root), commit, include_native=True))
 
 
 def _runtime_digest(hashes):
@@ -147,6 +151,14 @@ def _runtime_digest(hashes):
 
 def compute_runtime_dependency_digest(repo_root):
     return _runtime_digest(source_hashes_at(repo_root, None))
+
+
+def compute_runtime_dependency_digest_v3(repo_root):
+    """Bind all package and runner sources and the backend actually executing them."""
+    from ._native_kernel import get_native_backend_seal
+
+    return make_packet_digest(dict(sources=source_hashes_at(repo_root, None),
+                                   native_backend=get_native_backend_seal()))
 
 
 def _execution_nodes(source):
@@ -187,20 +199,31 @@ def _execution_nodes(source):
     return nodes
 
 
-def execution_equivalence(repo_root, old_commit=PIN):
-    """Verify the evaluated pin against HEAD and all local policy_seal inputs."""
+def execution_equivalence(repo_root, old_commit=PIN, new_commit=None):
+    """Verify the v2 pin against HEAD and local files, or against a historical Git tree."""
     if old_commit != PIN:
         raise ValueError("expected the registered evaluated commit")
     project = _project(repo_root)
-    head = _git(project, "rev-parse", "HEAD").decode().strip()
     before = _source_bytes(project, old_commit)
-    current = _source_bytes(project, None)
+    if new_commit is None:
+        head = _git(project, "rev-parse", "HEAD").decode().strip()
+        current = _source_bytes(project, None)
+        candidates = (_source_bytes(project, head), current)
+    else:
+        if not isinstance(new_commit, str) or not re.fullmatch("[0-9a-f]{7,40}", new_commit):
+            raise ValueError("expected a git commit SHA")
+        try:
+            head = _git(project, "rev-parse", "--verify", new_commit + "^{commit}").decode().strip()
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("expected a git commit SHA") from exc
+        current = _source_bytes(project, head)
+        candidates = (current,)
     old, new = _hashes(before), _hashes(current)
     runtime = _runtime_digest(old)
     # CommandReceipt and TickReceipt share a module with the evaluator-only
     # coupling outcome, so compare those execution definitions independently.
     protected = {k: _execution_nodes(before[k]) for k in (_RUNNER, "receipts.py")}
-    for sources in (_source_bytes(project, head), current):
+    for sources in candidates:
         if _runtime_digest(_hashes(sources)) != runtime:
             raise ValueError("runtime dependency drift since evaluated pin")
         for filename, definitions in protected.items():

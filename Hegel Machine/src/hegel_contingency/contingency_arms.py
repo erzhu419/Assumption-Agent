@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass, replace
+from functools import wraps
 import hashlib
 import math
 from pathlib import Path
@@ -22,6 +23,7 @@ if __name__ == "__main__":
 
 import numpy as np
 
+from ._native_kernel import get_native_backend_seal
 from .boundary import minimum_rear_gap
 from .contracts import Command, _digest
 from .firewall import assert_no_forbidden_eval_path
@@ -820,6 +822,22 @@ def bind_comparator_policy_seal(policy: PolicySeal, settings_digest: str) -> Pol
     return replace(policy, components=tuple(parts.items()))
 
 
+def _timed_step_phase(key):
+    """Count a phase only inside the current instrumented evaluate call."""
+    def decorate(method):
+        @wraps(method)
+        def timed(self, *args, **kwargs):
+            timing = self._step_timing
+            if timing is None:
+                return method(self, *args, **kwargs)
+            start = perf_counter_ns()
+            result = method(self, *args, **kwargs)
+            timing[key] += (perf_counter_ns() - start) / 1e6
+            return result
+        return timed
+    return decorate
+
+
 class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     """One instance per episode. Only applied feedback changes planner memory."""
 
@@ -944,6 +962,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._prior_rear_history = ()
         self.owner_leaf = None
         self._clear_telemetry()
+        self._record_step_timing = False
+        self._step_timing = self.last_step_timing = None
+
+    def enable_step_timing(self, enabled: bool = True) -> None:
+        """Expose the last complete tick locally, outside policy settings and receipts."""
+        self._record_step_timing = enabled
+        self.last_step_timing = None
 
     def advance(self, applied_control: Command) -> None:
         super().advance(applied_control)
@@ -1099,6 +1124,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 values["opt_loss_500"] = loss
         return values
 
+    @_timed_step_phase("tree_route_ms")
     def _route(self, obs, scene, vop500, library=None):
         """All predicates refer to the common channel, before any leaf restriction."""
         if self.tree is None:
@@ -1148,6 +1174,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return replace(self.thresholds, gamma_b=max(self.thresholds.gamma_b, gamma_b / 10_000),
                        gamma_d=max(self.thresholds.gamma_d, gamma_d / 10_000))
 
+    @_timed_step_phase("library_ms")
     def _verified_library(self, obs, scene):
         """The same grid, physical verification and side filter for execution and replay."""
         arm = self.policy
@@ -1254,6 +1281,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             base, proposed, selected, selected, reason, guard,
             causal_state=dict(self.bindings, decision_state_digest=self.decision_state_digest))
 
+    @_timed_step_phase("monitor_ms")
     def _shared_predictive_monitor(self, obs, base_plan, candidate_command, scene, prep=None):
         """Apply one shared longitudinal arbitration after all preventive choices."""
         config = self.config
@@ -1412,6 +1440,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return row.front_margin >= 0. and row.reason not in ("front", "occluder", "solid", "benign_solid")
 
     def evaluate(self, observation, base_plan, *, controller_memory_digest=None):
+        if not self._record_step_timing:
+            return self._evaluate_step(observation, base_plan, controller_memory_digest=controller_memory_digest)
+        start = perf_counter_ns()
+        self.last_step_timing = None
+        self._step_timing = dict(tree_route_ms=0., library_ms=0., monitor_ms=0.)
+        try:
+            receipt = self._evaluate_step(observation, base_plan, controller_memory_digest=controller_memory_digest)
+            self._step_timing["total_step_ms"] = (perf_counter_ns() - start) / 1e6
+            self.last_step_timing = self._step_timing
+            return receipt
+        finally:
+            self._step_timing = None
+
+    def _evaluate_step(self, observation, base_plan, *, controller_memory_digest=None):
         obs = observation
         state = dict(schema=SCHEMA_VERSION, settings=self.settings_digest,
                      memory_before=controller_memory_digest)
@@ -1620,6 +1662,7 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
         if isinstance(message, dict) and message.get("cmd") == "reset":
             validate_request(message)
             executor = UnifiedContingencyExecutor.from_reset_config(message["config"], message["mode"])
+            native_backend = get_native_backend_seal()
             planner = TrackSPlanner(executor.config)
             planner.reset(message["episode_id"])
             self.planner, self.executor = planner, executor
@@ -1627,7 +1670,7 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
             self._seen = set()
             self._last_ns = -1
             return dict(ok=True, schema=SCHEMA_VERSION, arm=executor.arm, prior_sha256=executor.prior_sha256,
-                        settings_digest=executor.settings_digest,
+                        settings_digest=executor.settings_digest, native_backend=native_backend,
                         tree_file_sha256=executor.tree.file_sha256 if executor.tree else None,
                         tree_sha256=executor.tree_sha256, library_version=executor.library_version,
                         **executor.authority_settings())

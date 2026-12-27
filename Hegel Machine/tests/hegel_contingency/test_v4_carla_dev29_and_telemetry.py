@@ -562,15 +562,17 @@ class PhysXT0Tests(unittest.TestCase):
 
     @contextmanager
     def episodes(self, folder, *observations):
-        """Run the evaluator and workers in process, scripting only the simulator frames."""
+        """Run isolated policy workers against scripted simulator frames."""
         attempts = []
         manifest = folder / "manifest.json"
         dev.save_manifest_v2(manifest, design(1))
         xmls = [folder / "main.xml", folder / "val.xml"]
         for path, xml in zip(xmls, official_xmls()):
             path.write_text(xml.read())
-        cli = ["--manifest-v2", str(manifest), "--official-xmls", *map(str, xmls), "--roots", "0", "--regimes", "N"]
+        cli = ["--manifest-v2", str(manifest), "--official-xmls", *map(str, xmls),
+               "--worker-python", sys.executable, "--roots", "0", "--regimes", "N"]
 
+        @contextmanager
         def episode(api, client, world, args, root, run, *, transparent_cache=None):
             steps = observations[len(attempts)]
             e = matrix._BranchEpisode(SimpleNamespace(api=api, world=world, args=args, path=[], sign=1), run)
@@ -586,21 +588,20 @@ class PhysXT0Tests(unittest.TestCase):
                 e.frame += 1
 
             e.tick = advance
-            return nullcontext(e)
+            try:
+                yield e
+            finally:
+                if e.worker is not None:
+                    e.worker.close()
 
         def setup(e, root, tight):
             e.policy("contingency", e.run["config"])
             return SimpleNamespace(id=1), SimpleNamespace(id=2)
 
-        def worker(python, script):
-            server = UnifiedPolicyWorkerServer() if script == matrix.WORKER_SCRIPT else matrix._tree_worker()
-            return SimpleNamespace(request=server.handle)
-
         api = SimpleNamespace(VehicleControl=SimpleNamespace)
         with patch.object(matrix, "_connect", return_value=(api, None, {})), patch.object(matrix, "_load_town"), \
                 patch.object(matrix, "_episode", side_effect=episode), patch.object(matrix, "_setup", side_effect=setup), \
-                patch.object(matrix, "_lane_footprint", return_value=(0., True)), \
-                patch.object(matrix, "WorkerProcessClient", side_effect=worker), redirect_stdout(io.StringIO()):
+                patch.object(matrix, "_lane_footprint", return_value=(0., True)), redirect_stdout(io.StringIO()):
             yield cli, attempts
 
     def test_matrix_retries_before_drive_and_writes_only_the_passing_run(self):
@@ -752,15 +753,16 @@ class TelemetryTests(unittest.TestCase):
         rows = []
         for arm in ("B0", "B5", "G6"):
             config = dict(matrix.fixtures.F08_CONFIG, arm=arm, follower_tail=True)
+            seal = matrix.policy_seal(arm, config)
             hit = arm == "G6"
             run = dict(seed=419, actors=dict(rear=7), config=config, prior_sha256=None,
+                       native_backend=seal["native_backend"],
                        collisions=[raw] if hit else [], decisions=[logged_tick(arm)])
             if arm != "B0":
                 run["settings_digest"] = run["decisions"][0]["receipt"]["settings_digest"]
             row = dict(root_id=1, root=dict(root_id=1, family_uid="family-1"), regime="R", arm=arm,
                        mechanism="occ_ped_dart", timing="exogenous", status="PASS", safe=not hit,
-                       metrics=dict(completed=not hit, follower_tracking_ok=not hit), run=run,
-                       seal=matrix.policy_seal(arm, config))
+                       metrics=dict(completed=not hit, follower_tracking_ok=not hit), run=run, seal=seal)
             run["timeline"] = dict(rear_response_delay_s=1.3, rear_speed_error_mps=.8 if hit else 0.,
                                    rear_prebrake_error_mps=0., ego_brake_frame=None, rear_brake_frame=None)
             rows.append(row)
@@ -829,6 +831,7 @@ class TelemetryTests(unittest.TestCase):
                     patch.object(matrix, "_v2_manifest", return_value=manifest), redirect_stdout(io.StringIO()):
                 out = root / "matrix.jsonl"
                 matrix.main(["--manifest-v2", str(root / "manifest.json"), "--partition", "selection",
+                             "--worker-python", sys.executable,
                              "--roots", "0-3", "--out-jsonl", str(out), "--arms", ",".join(matrix.V4_ARMS),
                              "--tree-json", str(model), "--library-version", "v2", "--clean-projection",
                              "--action-consistent", "--rear-mode", "candidate_conditioned", "--regimes", "N",
@@ -1116,7 +1119,7 @@ class MatrixIntegrityTests(unittest.TestCase):
             for path, data in zip(xmls, official_xmls()):
                 path.write_text(data.read())
             cli = ["--manifest-v2", str(manifest), "--tree-json", str(tree), "--library-version", "v2",
-                   "--discover-prior-probe",
+                   "--discover-prior-probe", "--worker-python", sys.executable,
                    "--official-xmls", *map(str, xmls), "--continuation-request-json", str(request),
                    "--continuation-out-jsonl", str(output)]
             seed = logged_tick("B0")["observation"]

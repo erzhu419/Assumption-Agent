@@ -213,6 +213,14 @@ def validate_request(message, *, last_ns=-1, seen=()):
         raise ValueError("unknown worker command: " + cmd)
 
 
+def worker_environment():
+    """Use the same allowlist for worker reset, backend discovery and preflight."""
+    # -I ignores Python settings at startup but leaves them readable via os.environ.
+    keys = ("PATH", "SYSTEMROOT", "HC_LATTICE_BACKEND", "HC_REQUIRE_NATIVE_BACKEND",
+            "HC_NATIVE_CACHE_DIR")
+    return {key: os.environ[key] for key in keys if key in os.environ}
+
+
 class WorkerProcessClient:
     """One outstanding RPC. On timeout discard the whole pipe to prevent stale replies."""
 
@@ -225,11 +233,10 @@ class WorkerProcessClient:
         self.timeout = timeout
         self._seen = set()
         self._last_ns = -1
-        # -I ignores Python settings at startup but leaves them readable via os.environ.
-        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
         self.process = subprocess.Popen(
             [str(worker_python), "-I", "-B", "-u", str(worker_script)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            env=worker_environment())
         self._io = ThreadPoolExecutor(max_workers=1)
         self._closed = False
 

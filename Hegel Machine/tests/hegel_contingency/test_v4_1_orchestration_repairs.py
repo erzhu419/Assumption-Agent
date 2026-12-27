@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -82,6 +83,7 @@ def test_continuation_inherits_incumbent_wait_and_rejects_mismatch(tmp_path, mon
     request = loop._write(tmp_path / "anchor.json", dict(root_id=0, regime="E", timing="exogenous",
                           anchor_tick=0, anchor_trace_decisions=trace, policies=["PASS"]))
     cli = ["--manifest-v2", str(manifest), "--tree-json", str(tree), "--discover-prior-probe",
+           "--worker-python", sys.executable,
            "--continuation-request-json", str(request), "--continuation-out-jsonl", str(tmp_path / "out.jsonl")]
     monkeypatch.setattr(matrix, "_v2_manifest", lambda *_: json.loads(manifest.read_bytes()))
     monkeypatch.setattr(matrix, "_connect", lambda _: (None, None, {}))
@@ -101,10 +103,11 @@ def test_continuation_inherits_incumbent_wait_and_rejects_mismatch(tmp_path, mon
 def test_loaded_contact_profile_preserves_all_raw_impacts_and_motion(tmp_path):
     run = _contact_run(("cross", 0), ("rear", 10), ("cross", 1), ("external", 20))
     config = dict(matrix.fixtures.F08_CONFIG, arm="B0", follower_tail=True)
-    run.update(config=config, prior_sha256=None, seed=1, decisions=[fixtures.logged_tick("B0")])
+    seal = matrix.policy_seal("B0", config)
+    run.update(config=config, native_backend=seal["native_backend"], prior_sha256=None, seed=1,
+               decisions=[fixtures.logged_tick("B0")])
     row = dict(root_id=1, root=dict(family_uid="family"), mechanism="occ_ped_dart", regime="N",
-               timing="exogenous", arm="B0", status="PASS", safe=False, run=run,
-               seal=matrix.policy_seal("B0", config))
+               timing="exogenous", arm="B0", status="PASS", safe=False, run=run, seal=seal)
     path = tmp_path / "reference.jsonl"
     path.write_text(json.dumps(row) + "\n")
     raw = []

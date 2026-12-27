@@ -50,6 +50,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, fields, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 import gzip
 import hashlib
 from itertools import product
@@ -85,6 +86,7 @@ from hegel_contingency.firewall import (
 )
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, _EGO_OPTIONAL, decode_msg, encode_msg, make_packet_digest,
+    worker_environment,
 )
 
 
@@ -101,7 +103,28 @@ class _WaitModeAction(argparse.Action):
         namespace.wait_mode_explicit = True
 
 
-def policy_seal(arm, config):
+def _same_worker_runtime(worker_python):
+    return worker_python is None
+
+
+def _isolated_backend_json(worker_python, environment):
+    """Query the exact isolated worker runtime fresh so cwd/relative-path changes never reuse stale seals."""
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+            "from hegel_contingency._native_kernel import get_native_backend_seal; "
+            "print(json.dumps(get_native_backend_seal()))")
+    return subprocess.check_output([worker_python, "-I", "-B", "-c", code, str(SRC)],
+                                   env=dict(environment), text=True)
+
+
+def _worker_native_backend_seal(worker_python=None):
+    if not _same_worker_runtime(worker_python):
+        return decode_msg(_isolated_backend_json(str(worker_python), tuple(sorted(worker_environment().items()))))
+    from hegel_contingency._native_kernel import get_native_backend_seal
+
+    return get_native_backend_seal()
+
+
+def policy_seal(arm, config, *, worker_python=None):
     """Record the actual decision stack at collection time, including local changes."""
     settings = dict(config, arm=arm)
     prior = settings.pop("prior_model_path", None)
@@ -123,7 +146,7 @@ def policy_seal(arm, config):
     package = SRC / "hegel_contingency"
     sources = {}
     for path in sorted(package.rglob("*")):
-        if path.suffix in (".py", ".json") and path.is_file():
+        if path.suffix in (".py", ".json", ".c", ".h", ".cpp", ".hpp", ".pyx") and path.is_file():
             assert_no_forbidden_eval_path(path)
             sources[path.relative_to(package).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     for path in (Path(__file__), Path(fixtures.__file__)):
@@ -138,7 +161,8 @@ def policy_seal(arm, config):
                   (stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""))
         if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit.lower()):
             raise RuntimeError("missing git checkout or valid 40-hex HEGEL_CODE_COMMIT/.code_commit")
-    return dict(code_commit=commit, settings=settings, sources=sources)
+    return dict(code_commit=commit, settings=settings, sources=sources,
+                native_backend=_worker_native_backend_seal(worker_python))
 
 
 def _verify_prior_digest(args, seals):
@@ -385,6 +409,16 @@ def _recorded_seal(arm, run, manifest):
     from hegel_contingency.receipts import canonical_digest
     from hegel_contingency.seal import PARTS, PolicySeal
 
+    sources = manifest.get("sources")
+    if not isinstance(sources, Mapping):
+        raise ValueError("invalid policy manifest sources")
+    expects_native = ("_native_kernel.py" in sources or "native/lattice_kernel.c" in sources
+                      or "native_backend" in manifest)
+    if expects_native:
+        declared = manifest.get("native_backend")
+        if (not isinstance(declared, dict) or not isinstance(run.get("native_backend"), dict)
+                or run["native_backend"] != declared):
+            raise ValueError("worker native_backend disagrees with policy manifest")
     config = dict(run["config"])
     support = config.pop("leaf_support_path", None)
     if support:
@@ -1840,6 +1874,8 @@ def _reset_policy(worker, run, mode, config):
     ack = worker.request(dict(cmd="reset", episode_id="episode", mode=mode, config=config))
     fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
     run["prior_sha256"] = ack["prior_sha256"]
+    if "native_backend" in ack:
+        run["native_backend"] = ack["native_backend"]
     if config["arm"] == "HEGEL_TREE":
         run["tree_sha256"] = ack.get("tree_sha256")
         run["tree_file_sha256"] = ack["tree_file_sha256"]
@@ -3083,6 +3119,7 @@ def _verify_ref_seal(arm, reference, seal, worker_python=None):
     if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
         raise ValueError(arm + " reference requires worker settings_digest")
     cache_key = (arm, digest, "prior_sha256" in reference, reference.get("prior_sha256"),
+                 make_packet_digest(reference.get("native_backend")),
                  reference.get("tree_sha256"), reference.get("tree_file_sha256"),
                  reference.get("support_digest"),
                  tuple(reference.get(k) for k in _TREE_AUTHORITY_FIELDS),
@@ -3440,7 +3477,7 @@ def _run_continuations(args):
             raise ValueError("requested wait_mode disagrees with incumbent")
     args.wait_mode = incumbent_wait
     config = _policy_config(args, "HEGEL_TREE")
-    seal = policy_seal("HEGEL_TREE", config)
+    seal = policy_seal("HEGEL_TREE", config, worker_python=args.worker_python)
     _verify_prior_digest(args, {"HEGEL_TREE": seal})
     settings = seal["settings"]
     version = config["library_version"]
@@ -3716,15 +3753,30 @@ def _observation_only_b0(row):
 
 def _preflight_seals(plans, partition, manifest_digest, registration=None, confirmation=None,
                      selection_lock=None, expected_lock_digest=None, dual_dev_evidence_json=None,
-                     selection_manifest=None):
+                     selection_manifest=None, *, worker_python=None):
     """Rebuild the requested full worker seals without connecting to CARLA."""
+    if not _same_worker_runtime(worker_python):
+        request = dict(plans=plans, partition=partition, manifest_digest=manifest_digest,
+                       registration=registration, confirmation=confirmation, selection_lock=selection_lock,
+                       expected_lock_digest=expected_lock_digest, dual_dev_evidence_json=dual_dev_evidence_json,
+                       selection_manifest=selection_manifest)
+        subprocess.run([str(worker_python), "-I", "-B", str(Path(__file__).resolve()),
+                        "--verify-overlay-preflight"], input=encode_msg(request), text=True, check=True,
+                       env=worker_environment())
+        return
+    from hegel_contingency._native_kernel import verify_native_backend_seal
     from hegel_contingency.contingency_arms import UnifiedContingencyExecutor
     from hegel_contingency.overlay_screen import (
+        AUTHORITATIVE_ORIGINAL_COMMIT, AUTHORITATIVE_V2_WIRING_COMMIT,
         check_stage_pin, read_document, validate_confirmation_report, validate_overlay_registration,
         validate_dual_dev_evidence, validate_selection_lock, verify_support,
     )
 
     registration = read_document(registration)
+    native_pins = [registration[key] for key in ("expected_native_backend", "native_backend_seal")
+                   if isinstance(registration, Mapping) and key in registration]
+    for expected in native_pins:
+        verify_native_backend_seal(expected)
     reg = validate_overlay_registration(registration) if registration or partition in SEALED_STAGES else None
     if reg:
         check_stage_pin(reg, partition, manifest_digest)
@@ -3747,6 +3799,19 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
             confirmation, registration, expected_lock_digest=expected_lock_digest) != winner:
         raise ValueError("confirmation winner differs from the Selection lock")
     for arm, config, seal in plans:
+        sources = seal.get("sources")
+        if not isinstance(sources, Mapping):
+            raise ValueError("invalid plan seal sources")
+        has_native_sources = "_native_kernel.py" in sources or "native/lattice_kernel.c" in sources
+        if "native_backend" in seal:
+            verify_native_backend_seal(seal["native_backend"])
+            for expected in native_pins:
+                verify_native_backend_seal(expected, seal["native_backend"])
+        elif (has_native_sources or os.environ.get("HC_REQUIRE_NATIVE_BACKEND") == "1"
+              or not (reg and not native_pins and seal.get("code_commit") in (
+                  AUTHORITATIVE_ORIGINAL_COMMIT, AUTHORITATIVE_V2_WIRING_COMMIT))):
+            # An archived v2 manifest (pre-native) must also match the registered full policy digest below.
+            raise ValueError("missing native_backend in plan seal")
         if partition in SEALED_STAGES and arm == "B5" and (
                 config.get("library_version") != "v2" or config.get("lane_verifier_version", "legacy") != "legacy"):
             raise ValueError("sealed B5 requires canonical v2 + legacy settings")
@@ -3755,6 +3820,8 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
         run = dict(config=config, settings_digest=executor.settings_digest, prior_sha256=executor.prior_sha256,
                    tree_sha256=executor.tree_sha256, tree_file_sha256=settings.get("tree_file_sha256"),
                    support_digest=settings.get("leaf_support_sha256"), **executor.authority_settings())
+        if "native_backend" in seal:
+            run["native_backend"] = seal["native_backend"]
         digest = _recorded_seal(arm, run, seal).digest()
         if reg:
             if arm == "HEGEL_TREE":
@@ -3822,7 +3889,8 @@ def _collect_matrix(args, shards, *, batch=False):
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
         configs = {arm: _policy_config(entry, arm) for arm in arms}
-        seals = {arm: policy_seal(arm, config) for arm, config in configs.items()}
+        seals = {arm: policy_seal(arm, config, worker_python=entry.worker_python)
+                 for arm, config in configs.items()}
         _verify_prior_digest(entry, seals)
         done, previous = set(), {}
         if entry.out_jsonl:
@@ -3853,11 +3921,7 @@ def _collect_matrix(args, shards, *, batch=False):
                        selection_lock=str(args.selection_lock_json) if args.selection_lock_json else None,
                        expected_lock_digest=args.expected_selection_lock_digest,
                        confirmation=str(args.confirmation_report_json) if args.confirmation_report_json else None)
-        if sys.version_info < (3, 10):
-            subprocess.run([args.worker_python, "-I", "-B", str(Path(__file__).resolve()),
-                            "--verify-overlay-preflight"], input=encode_msg(request), text=True, check=True)
-        else:
-            _preflight_seals(**request)
+        _preflight_seals(worker_python=args.worker_python, **request)
         if preflight:
             return
     crossed = bool(partition is not None or args.manifest_v2 or args.prehistory_s)
@@ -4075,7 +4139,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=20000)
     parser.add_argument("--tm-port", type=int, default=8000)
-    parser.add_argument("--worker-python", default="python3.11")
+    parser.add_argument("--worker-python",
+                        default=sys.executable if sys.version_info >= (3, 10) else "python3.11")
     parser.add_argument("--no-rendering-rollout", action="store_true",
                         help="disable rendering outside live depth verification")
     parser.add_argument("--corridor-triggers-cache", type=Path, help="sealed GPU depth proofs")
@@ -4299,7 +4364,7 @@ def _run_cli(parser, args):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--verify-overlay-preflight"]:
-        _preflight_seals(**decode_msg(sys.stdin.readline()))
+        _preflight_seals(worker_python=None, **decode_msg(sys.stdin.readline()))
         sys.exit(0)
     if sys.argv[1:] == ["--verify-ref-seal"]:
         _recorded_seal(**decode_msg(sys.stdin.readline()))

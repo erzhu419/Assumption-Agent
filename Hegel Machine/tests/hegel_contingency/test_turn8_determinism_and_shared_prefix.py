@@ -39,13 +39,14 @@ def _plan(directory, action="PASS", *, probe=False):
         args.leaf_support_json = loop._write(directory / (action + "-support.json"), support)
     config = matrix._policy_config(args, loop.ARM)
     return SimpleNamespace(args=args, arm=loop.ARM, tree=tree, config=config,
-                           seal=matrix.policy_seal(loop.ARM, config))
+                           seal=matrix.policy_seal(loop.ARM, config, worker_python=args.worker_python))
 
 
 def _reference(arm, root, source_manifest_digest, *, ticks=70 + 87):
     """A 3.5 s approach, one actionable occlusion, a visible emergency, then a clear road."""
     args = _args()
     config = matrix._policy_config(args, arm)
+    seal = matrix.policy_seal(arm, config, worker_python=args.worker_python)
     name = "%02d/E/exogenous/%s" % (root["root_id"], arm)
     run = matrix._new_run(args, root, name, "E", config, VERSIONS, source_manifest_digest)
     run.update(mode="contingency", actors=dict(ego=1, van=2), models=dict(ego=matrix.fixtures.SEDAN),
@@ -55,7 +56,8 @@ def _reference(arm, root, source_manifest_digest, *, ticks=70 + 87):
                snapshots=[dict(frame=100)], rays=[dict(frame=100)], physx_t0_retries=1)
     with matrix.WorkerProcessClient(args.worker_python, matrix.WORKER_SCRIPT) as worker:
         ack = worker.request(dict(cmd="reset", mode="contingency", episode_id="episode", config=config))
-        run.update(prior_sha256=ack["prior_sha256"], settings_digest=ack["settings_digest"])
+        run.update(prior_sha256=ack["prior_sha256"], settings_digest=ack["settings_digest"],
+                   native_backend=seal["native_backend"])
         for i in range(ticks):
             if i == 70:
                 observation = step(i, gap=25.)
@@ -74,8 +76,7 @@ def _reference(arm, root, source_manifest_digest, *, ticks=70 + 87):
     metrics = dict(script_executed=True, completed=True, legal=True, timeout=False, follower_tracking_ok=True,
                    ticks=count, horizon_seconds=count * matrix.fixtures.DT)
     return dict(root_id=root["root_id"], root=root, mechanism=root["mechanism"], arm=arm, regime="E",
-                timing="exogenous", status="PASS", safe=True, metrics=metrics, run=run,
-                seal=matrix.policy_seal(arm, config))
+                timing="exogenous", status="PASS", safe=True, metrics=metrics, run=run, seal=seal)
 
 
 class SharedPrefixWorkerTests(unittest.TestCase):
@@ -648,7 +649,7 @@ class MatrixCollectionTests(unittest.TestCase):
                 shared = run["shared_prefix_execution"]
                 self.assertEqual((shared["reference_arm"], shared["verified_ticks"]), (ref, 87))
                 self.assertEqual(shared["reference_seal_digest"], matrix.make_packet_digest(source["seal"]))
-                self.assertEqual(row["seal"], matrix.policy_seal(cand, run["config"]))
+                self.assertEqual(row["seal"], matrix.policy_seal(cand, run["config"], worker_python=sys.executable))
                 self.assertNotEqual(run["settings_digest"], source["run"]["settings_digest"])
                 self.assertEqual("tree_sha256" in run, cand == loop.ARM)
                 for decision in run["decisions"]:
