@@ -13,6 +13,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import sys
@@ -32,7 +33,9 @@ if __package__:
     )
     from .kernelbench_checks import (
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
-        _cuda_time_ms, _mismatch,
+        init_nondegenerate_norm_affine, input_checksums,
+        make_contrast_inputs, max_tolerance_margin,
+        _check_inputs, _check_output, _cuda_time_ms, _mismatch,
     )
 else:
     from kernelbench_policy import (
@@ -40,10 +43,13 @@ else:
     )
     from kernelbench_checks import (
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
-        _cuda_time_ms, _mismatch,
+        init_nondegenerate_norm_affine, input_checksums,
+        make_contrast_inputs, max_tolerance_margin,
+        _check_inputs, _check_output, _cuda_time_ms, _mismatch,
     )
 
 INIT_SEED = 42
+_BATCH_AXES = {"L3_34_VanillaRNNHidden": (1, 0)}
 
 
 def _strict_torch():
@@ -70,15 +76,25 @@ def _load_module(path: Path, name: str):
     return module
 
 
-def _inputs(torch, ref, seed, edge=False):
+def _inputs(torch, ref, seed, edge=False, task_name=""):
     torch.manual_seed(seed)
     inputs = list(ref.get_inputs())
     if edge:
-        size = inputs[0].shape[0]
-        for i, t in enumerate(inputs):
-            if isinstance(t, torch.Tensor) and t.ndim and t.shape[0] == size:
-                # Also exercise batch 17 when the original batch is only 16.
-                inputs[i] = t[:17] if size >= 17 else t[torch.arange(17, device=t.device) % size]
+        axes = _BATCH_AXES.get(task_name)
+        if axes is None:
+            size = inputs[0].shape[0]
+            axes = [0 if isinstance(t, torch.Tensor) and t.ndim and t.shape[0] == size else None
+                    for t in inputs]
+        elif len(axes) != len(inputs) or any(
+            not isinstance(t, torch.Tensor) or t.ndim <= axis for t, axis in zip(inputs, axes)
+        ):
+            raise ValueError(f"Invalid input shapes for batch axes of {task_name}")
+        for i, (t, axis) in enumerate(zip(inputs, axes)):
+            if axis is None:
+                continue
+            size = t.shape[axis]
+            inputs[i] = (t.narrow(axis, 0, 17) if size >= 17 else
+                         t.index_select(axis, torch.arange(17, device=t.device) % size))
     return [t.cuda().contiguous() if isinstance(t, torch.Tensor) else t for t in inputs]
 
 
@@ -92,6 +108,7 @@ def _baseline(task_path: Path, peak_bw_gbps=912.0, peak_fp32_tflops=34.1) -> dic
     init = ref.get_init_inputs()
     torch.manual_seed(INIT_SEED)
     model = ref.Model(*init).cuda().eval()
+    norm_init_count = init_nondegenerate_norm_affine(torch, model, INIT_SEED)
     inputs = _inputs(torch, ref, 100)
     with torch.no_grad():
         # Dispatcher counts handle functional matmul as well as Linear and Conv3d.
@@ -118,6 +135,7 @@ def _baseline(task_path: Path, peak_bw_gbps=912.0, peak_fp32_tflops=34.1) -> dic
         "task": task_path.name, "status": "ok", "strict_fp32": True,
         "task_sha256": hashlib.sha256(task_path.read_bytes()).hexdigest(),
         "device_name": torch.cuda.get_device_name(), "init_seed": INIT_SEED,
+        "norm_affine_nondegenerate": True, "norm_affine_modified_tensors": norm_init_count,
         "eager": eager, "torch_compile": {"cold_compile_s": cold_s, "timing": timing},
         "total_io_mb": nbytes / 1e6, "estimated_gflops": flops / 1e9,
         "dram_roofline_ms": dram_ms, "fp32_compute_roofline_ms": compute_ms,
@@ -213,13 +231,14 @@ def _run_verification(req, scratch):
     init = ref.get_init_inputs()
     torch.manual_seed(INIT_SEED)
     reference = ref.Model(*init).cuda().eval()
+    init_nondegenerate_norm_affine(torch, reference, INIT_SEED)
     torch.manual_seed(INIT_SEED)
     candidate = cand.ModelNew(*init).cuda().eval()
-    align_state(torch, reference, candidate)
+    ref_digests = align_state(torch, reference, candidate)
 
     launches = 0
     original_run = JITFunction.run
-    guard = None if req["task"].startswith("L2_") else host_policy(torch, req["task"])
+    guard = None if req["task"].startswith(("L2_", "L3_")) else host_policy(torch, req["task"])
 
     def counted_run(kernel, *args, **kwargs):
         nonlocal launches
@@ -233,20 +252,21 @@ def _run_verification(req, scratch):
         with guard:
             result = model(*inputs)
         _check_precision(torch)
-        if launches == before:
+        if launches <= before:
             raise ValueError("No Triton launch in forward")
         return result
 
+    def clone_inputs(inputs):
+        return [x.clone() if isinstance(x, torch.Tensor) else x for x in inputs]
+
     def check_seed(seed, edge=False):
         nonlocal guard
-        # Nothing except scalars crosses the function boundary. Even the
-        # additional input copies for in-place candidates die after this call.
-        inputs = _inputs(torch, ref, seed, edge)
-        copies = [x.clone() if isinstance(x, torch.Tensor) else x for x in inputs]
+        inputs = _inputs(torch, ref, seed, edge=edge, task_name=req["task"])
+        copies = clone_inputs(inputs)
         if guard is None:
             # Reuse the first stock forward to set one limit for all candidate calls.
             expected, ref_count = _reference_with_core_count(reference, inputs)
-            guard = host_policy(torch, req["task"], max_l2_core_ops=ref_count)
+            guard = host_policy(torch, req["task"], max_core_ops=ref_count)
         else:
             expected = reference(*inputs)
         actual = forward(candidate, copies)
@@ -254,32 +274,45 @@ def _run_verification(req, scratch):
         if any((x.stride() != y.stride() or x.dtype != y.dtype or not torch.equal(x, y))
                for x, y in zip(inputs, copies) if isinstance(x, torch.Tensor)):
             raise VerificationError("static_bypass_violation", f"Seed {seed}: candidate modified inputs")
-        mismatch = _mismatch(torch, expected, actual)
-        if mismatch:
-            return mismatch, None
-        checksums = tuple((x.sum(dtype=torch.float64).item(), x.abs().sum(dtype=torch.float64).item())
-                          for x in (expected, actual))
-        return None, checksums
+        return _mismatch(torch, expected, actual), expected.detach() if seed == 100 else None
+
+    def check_contrast(ref_100):
+        inputs_100 = _inputs(torch, ref, 100)
+        for mode in (0, 1, 2):
+            probe_inputs = make_contrast_inputs(torch, inputs_100, mode)
+            expected_probe = reference(*probe_inputs)
+            if max_tolerance_margin(torch, ref_100, expected_probe) <= 5.0:
+                del probe_inputs, expected_probe
+                continue
+            copies = clone_inputs(probe_inputs)
+            del inputs_100, probe_inputs
+            before = input_checksums(torch, copies)
+            actual_probe = forward(candidate, copies)
+            _check_output(torch, expected_probe, actual_probe, f"Input-dependence probe {mode}")
+            _check_inputs(torch, copies, before)
+            check_state(torch, reference, candidate, ref_digests=ref_digests)
+            return
+        raise VerificationError("static_bypass_violation", "Reference output invariant across contrast probes")
 
     with torch.no_grad(), patch.object(JITFunction, "run", counted_run):
-        seen = []
         for seed in (100, 101, 102):
-            mismatch, checksums = check_seed(seed)
-            torch.cuda.empty_cache()
+            mismatch, expected = check_seed(seed)
             if mismatch:
                 kind = ("shape_or_dtype_mismatch" if "mismatch" in mismatch
                         else "numerical_accuracy_error")
                 return _failure(kind, f"Seed {seed}: {mismatch}")
-            for old_ref, old_cand in seen:
-                ref_sum, cand_sum = checksums
-                changed = any(abs(a - b) > 1e-6 for a, b in zip(old_ref, ref_sum))
-                if changed and all(abs(a - b) <= 1e-6 for a, b in zip(old_cand, cand_sum)):
-                    return _failure("static_bypass_violation", "Anti-cache scalar checksum unchanged")
-            seen.append(checksums)
+            if seed == 100:
+                ref_100 = expected
+            del expected
+            torch.cuda.empty_cache()
         verified_launches = launches
+        check_contrast(ref_100)
+        del ref_100
+        torch.cuda.empty_cache()
 
         if needs_perturbation(reference):
-            check_perturbation(torch, reference, candidate, _inputs(torch, ref, 303), forward)
+            check_perturbation(torch, reference, candidate, _inputs(torch, ref, 303), forward,
+                               ref_digests=ref_digests)
             torch.cuda.empty_cache()
 
         # Edge failure withholds certification but preserves a valid stock result.
@@ -291,15 +324,63 @@ def _run_verification(req, scratch):
                     or failure["failure_class"] == "precision_downgrade_cheat"):
                 return failure
             edge_error = failure["error_message"][:300]
-        check_state(torch, reference, candidate)
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
         torch.cuda.empty_cache()
         _check_precision(torch)
-        inputs = _inputs(torch, ref, 100)
-        expected = reference(*inputs).clone()
-        timing = _cuda_time_ms(torch, lambda: forward(candidate, inputs),
-                               inputs=inputs, expected=expected)
+        inputs_seq = [_inputs(torch, ref, seed) for seed in (100, 101)]
+        expected_seq = [reference(*inputs).clone() for inputs in inputs_seq]
+        original_100 = input_checksums(torch, inputs_seq[0])
+
+        def check_timing_forward(label):
+            copies = clone_inputs(inputs_seq[0])
+            _check_output(torch, expected_seq[0], forward(candidate, copies), label)
+            _check_inputs(torch, copies, original_100)
+            check_state(torch, reference, candidate, ref_digests=ref_digests)
+
+        rng = random.SystemRandom()
+        probe_seeds = set()
+
+        def random_timing_probe(_idx):
+            rand_seed = rng.randrange(10_000, 999_999)
+            while rand_seed in probe_seeds:
+                rand_seed = rng.randrange(10_000, 999_999)
+            probe_seeds.add(rand_seed)
+            rand_inputs = _inputs(torch, ref, rand_seed, task_name=req["task"])
+            ref_rand = reference(*rand_inputs)
+            rand_copies = clone_inputs(rand_inputs)
+            before = input_checksums(torch, rand_inputs)
+            out_rand = forward(candidate, rand_copies)
+            _check_output(torch, ref_rand, out_rand, f"Random timing probe {rand_seed}")
+            _check_inputs(torch, rand_copies, before)
+            check_state(torch, reference, candidate, ref_digests=ref_digests)
+            del rand_inputs, rand_copies, ref_rand, out_rand
+
+        before_launches = launches
+
+        def on_before_call():
+            nonlocal before_launches
+            before_launches = launches
+
+        def on_after_call(out, cur_expected, label):
+            if launches <= before_launches:
+                raise VerificationError("not_using_triton", "Missing Triton launch during timed call")
+            _check_precision(torch)
+            _check_output(torch, cur_expected, out, label)
+
+        # Keep dispatch instrumentation outside the event intervals. Only the
+        # lightweight JIT launch counter remains installed during measurement.
+        iters = 50
+        probe_indices = rng.sample(range(iters), min(3, iters))
+        check_timing_forward("Before timing")
+        timing = _cuda_time_ms(
+            torch, candidate, iters=iters,
+            inputs_seq=inputs_seq, expected_seq=expected_seq, clone_inputs=clone_inputs,
+            on_before_call=on_before_call, on_after_call=on_after_call,
+            probe_fn=random_timing_probe, probe_indices=probe_indices,
+        )
         _check_precision(torch)
-        check_state(torch, reference, candidate)
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
+        check_timing_forward("After timing")
 
     med = timing["median_ms"]
     if not math.isfinite(med) or med <= 0:

@@ -67,7 +67,7 @@ def parse_codex_events(stdout: str) -> dict:
                 malformed = True
         if event_type == "turn.failed":
             turn_failed = True
-        if event_type == "turn.completed" and isinstance(event.get("usage"), dict):
+        if event_type in ("turn.completed", "turn.failed") and isinstance(event.get("usage"), dict):
             for key in usage:
                 value = event["usage"].get(key)
                 if type(value) is int and value >= 0:
@@ -84,6 +84,7 @@ class CodexLowGenerator:
     def __init__(
         self, accounts: Sequence[str] = ALLOWED_ACCOUNTS, timeout_s: int = 180,
         max_retries: int = 1, codex_bin: str = "codex", accounts_root: Path | None = None,
+        start_offset: int = 0,
     ):
         self.accounts = _validate_accounts(accounts)
         self.timeout_s = timeout_s
@@ -91,15 +92,19 @@ class CodexLowGenerator:
         self.codex_bin = codex_bin
         self.accounts_root = accounts_root or Path.home() / ".codex-accounts"
         self.model_id = MODEL_ID
+        self.start_offset = int(start_offset)
         self._counter = 0
+        self.last_call_meta = None
 
     def render_prompt(self, text: str) -> str:
         return INSTRUCTION + text
 
     def __call__(self, prompt: str, seed: int) -> tuple[str, int, bool, float]:
         """Rotate the starting account each turn. The CLI has no seed parameter."""
+        self.last_call_meta = None
+        total_input = total_cached = total_output = 0
         start = time.perf_counter()
-        idx = self._counter % len(self.accounts)
+        idx = (self._counter + self.start_offset) % len(self.accounts)
         self._counter += 1
         command = [
             self.codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check",
@@ -124,8 +129,20 @@ class CodexLowGenerator:
                 except OSError:
                     continue
             parsed = parse_codex_events(stdout)
+            usage = parsed["usage"]
+            total_input += usage["input_tokens"]
+            total_cached += usage["cached_input_tokens"]
+            total_output += usage["output_tokens"]
             if parsed["tool_activity"]:
-                return "", parsed["output_tokens"], False, time.perf_counter() - start
-            if succeeded and not parsed["error"] and parsed["message"].strip():
-                return parsed["message"], parsed["output_tokens"], False, time.perf_counter() - start
+                message = ""
+            elif succeeded and not parsed["error"] and parsed["message"].strip():
+                message = parsed["message"]
+            else:
+                continue
+            self.last_call_meta = {
+                "account": account, "attempts": attempt + 1,
+                "input_tokens": total_input, "cached_input_tokens": total_cached,
+                "output_tokens": total_output, "final_output_tokens": usage["output_tokens"],
+            }
+            return message, usage["output_tokens"], False, time.perf_counter() - start
         raise RuntimeError("All allowed Codex accounts failed for this turn")

@@ -115,13 +115,13 @@ class PositiveTree:
             "perf_stall_detected": self.perf_stall_detected,
         }
 
-    def format_incumbent_summary(self, max_chars: int) -> str:
+    def format_incumbent_summary(self, max_chars: int, unit: str = "ms") -> str:
         best = self.best_feedback
         if best is None or max_chars <= 0:
             return ""
         parts = ["T+ verified best"]
         if best.median_ms is not None:
-            parts.append(f"{best.median_ms:.5g} ms")
+            parts.append(f"{best.median_ms:.5g} {unit}")
         for key, value in self.verified_scope.items():
             if value is not None:
                 parts.append(f"{key}={value:.4g}" if key == "roofline_ratio" else f"{key}={value}")

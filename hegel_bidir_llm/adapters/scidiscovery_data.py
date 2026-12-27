@@ -280,12 +280,40 @@ def build_train_summary(problem: Problem, stats: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def load_tasks(data_dir: Path, max_tasks: int = 16) -> list[TaskSpec]:
-    """Load the balanced stream in presentation order."""
+def _ordered_stream(order_mode: str, order_seed: int) -> tuple[tuple[str, str], ...]:
+    if order_mode == "original":
+        return DEFAULT_SCI_STREAM_16
+    if order_mode == "reversed":
+        return DEFAULT_SCI_STREAM_16[::-1]
+    if order_mode != "shuffled":
+        raise ValueError(f"Unknown order_mode {order_mode!r}")
+
+    # Use a separate RNG so presentation order cannot affect splits or probes.
+    rng = np.random.default_rng(order_seed)
+    families: dict[str, list[tuple[str, str]]] = {"llmsr": [], "ode": [], "nist": []}
+    for entry in DEFAULT_SCI_STREAM_16:
+        families[entry[0]].append(entry)
+    for group in families.values():
+        rng.shuffle(group)
+    blocks = [
+        [families["llmsr"][i], *families["ode"][2 * i : 2 * i + 2], families["nist"][i]]
+        for i in range(4)
+    ]
+    rng.shuffle(blocks)
+    for block in blocks:
+        rng.shuffle(block)
+    return tuple(entry for block in blocks for entry in block)
+
+
+def load_tasks(
+    data_dir: Path, max_tasks: int = 16, *, order_mode: str = "original", order_seed: int = 0,
+) -> list[TaskSpec]:
+    """Load a prefix of the full, ordered stream and assign phases by position."""
     if not 1 <= max_tasks <= len(DEFAULT_SCI_STREAM_16):
         raise ValueError("max_tasks must be between 1 and 16")
+    stream = _ordered_stream(order_mode, order_seed)
     tasks = []
-    for i, (family, name) in enumerate(DEFAULT_SCI_STREAM_16[:max_tasks]):
+    for i, (family, name) in enumerate(stream[:max_tasks]):
         problem, digest = _load_problem(Path(data_dir), name)
         stats = train_stats(problem)
         tasks.append(TaskSpec(

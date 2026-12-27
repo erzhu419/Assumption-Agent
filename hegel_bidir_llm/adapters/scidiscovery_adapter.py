@@ -5,7 +5,7 @@ import ast
 import hashlib
 import re
 
-from ..core.types import EvalFeedback, FailureClassNode, PrincipleCard, TaskSpec
+from ..core.types import CandidateArtifact, EvalFeedback, FailureClassNode, PrincipleCard, TaskSpec
 from .scidiscovery_eval import MAX_AST_NODES, MAX_EXPRESSION_CHARS, analyze_expression, fit_and_evaluate
 
 
@@ -76,6 +76,7 @@ def _missing_basis(kind: str, info: dict) -> bool:
 
 class SciDiscoveryAdapter:
     name = "scidiscovery"
+    objective_label = "loss"
     one_shot_example = "c0 + c1 * x0 / (1.0 + abs(c2 * x1))"
 
     def __init__(self) -> None:
@@ -244,7 +245,47 @@ class SciDiscoveryAdapter:
                           "Start with an offset and trend. Add a nonlinear term for structured residuals."),
             PrincipleCard("S10", "Structural change", ("general", "parsimony"),
                           "If local edits stall, change the functional basis while retaining useful constraints."),
+            PrincipleCard("S11", "Single expression", ("syntax",),
+                          "Write multiplication explicitly. Call each function with one positional argument."),
+            PrincipleCard("S12", "Fractional powers", ("syntax", "domain"),
+                          "Parenthesize compound exponents. Keep bases nonnegative for fractional powers."),
+            PrincipleCard("S13", "Pole avoidance", ("domain", "extrapolation"),
+                          "A fixed positive offset plus a square keeps a denominator positive beyond the sample."),
+            PrincipleCard("S14", "Parameter sensitivity", ("general", "extrapolation"),
+                          "Avoid subtracting large, nearly equal terms. Small coefficient changes can break cancellation."),
+            PrincipleCard("S15", "Shared frequency", ("periodic", "parsimony"),
+                          "Use one frequency for sine and cosine terms that describe the same cycle."),
+            PrincipleCard("S16", "Variable frequency", ("periodic", "interaction"),
+                          "If peak spacing varies with another input, let that input modulate the frequency."),
+            PrincipleCard("S17", "Transition location", ("saturation", "general"),
+                          "If the steepest slope occurs away from zero, fit a shift in the transition point."),
+            PrincipleCard("S18", "Conditional plateau", ("saturation", "interaction"),
+                          "If the plateau height varies with another input, let that input set the amplitude."),
+            PrincipleCard("S19", "Term removal", ("parsimony", "general"),
+                          "Drop one weak term at a time. Retain it only if its gain offsets the complexity cost."),
+            PrincipleCard("S20", "Symmetry", ("interaction", "parsimony"),
+                          "If swapping two inputs preserves the response, share coefficients across their terms."),
         ]
+
+    def format_incumbent_code(
+        self, best_artifact: CandidateArtifact | None, best_feedback: EvalFeedback | None,
+        stock_artifact: CandidateArtifact | None, stock_feedback: EvalFeedback | None,
+        max_chars: int = 220,
+    ) -> str:
+        for artifact, label in ((best_artifact, "Best verified equation: "),
+                                (stock_artifact, "Best candidate so far: ")):
+            if artifact is None or not artifact.code:
+                continue
+            code = " ".join(artifact.code.split())
+            if not code:
+                continue
+            line = label + code
+            if len(line) <= max_chars:
+                return line
+            if max_chars <= len(label) + 3:
+                return ""
+            return line[:max_chars - 3].rstrip() + "..."
+        return ""
 
     def build_task_header(self, task: TaskSpec) -> str:
         return "Discover a compact equation for y from these training observations.\n" + task.code
@@ -254,11 +295,12 @@ class SciDiscoveryAdapter:
         return (
             "Output ONLY one fenced code block containing the expression, "
             "with zero prose or step-by-step explanation. "
-            f"Use inputs {variables}, fitted coefficients c0..c7, "
+            f"Use inputs {variables}, fitted coefficients c0..c9, "
             "decimal numbers, + - * / ** and sin cos tan exp log sqrt abs tanh sinh cosh arctan. "
             f"Limit {MAX_AST_NODES} AST nodes. The example illustrates syntax only. "
             "Coefficients are fitted on training rows. Minimize validation NRMSE times "
-            "(1 + 0.03 per coefficient + 0.005 per AST node). History labels this loss ms. "
+            "(1 + 0.03 per coefficient + 0.005 per AST node). "
+            "History labels this penalized validation loss 'loss'. "
             "Aim for NRMSE <= 0.35, finite bounded extrapolation and stability under 1% coefficient changes."
         )
 

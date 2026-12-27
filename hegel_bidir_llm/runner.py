@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
 import hashlib
@@ -15,13 +15,14 @@ import sys
 import time
 import traceback
 
-from .adapters.kernelbench_adapter import KernelBenchAdapter, load_stream
+from .adapters.kernelbench_adapter import STREAMS, KernelBenchAdapter, load_stream
 from .adapters.kernelbench_eval import INIT_SEED, measure_baseline
 from .adapters.remote_kernelbench_adapter import RemoteKernelBenchAdapter
 from .backends.codex_low import ALLOWED_ACCOUNTS, MODEL_ID, CodexLowGenerator, parse_accounts
-from .checkpoint import GenerationLog, append_row, load_trials as _checkpoint
+from .checkpoint import GenerationLog, append_row, kernelbench_pass_class, load_trials as _checkpoint
 from .core.controller import ARMS, SEED_STRIDE, ContinualController
 from .core.types import EvalFeedback, TaskSpec, TrialRecord
+from .workers import compute_verifier_revision
 
 MODEL = "Qwen3-4B-Instruct-2507-unsloth-bnb-4bit"
 MODEL_DIRS = (
@@ -29,6 +30,7 @@ MODEL_DIRS = (
     Path("/home/zhengliang01/scheduleurm_work/hegel_o2o_work"),
 )
 TOTALS = ("t_minus_activations", "k_human_activations", "aufhebung_activations",
+          "lint_t_minus_overlap", "t_minus_would_skip", "speed_advice_activations",
           "lint_skipped", "prescreen_skipped", "avoided_evaluator_submissions", "infra_errors")
 
 
@@ -138,7 +140,7 @@ class MockAdapter(KernelBenchAdapter):
         fast = "BLOCK=512" in code
         median = task.baseline_compile_ms * (0.9 if fast else 2)
         return EvalFeedback(
-            True, "pass_faster_than_compile" if fast else "pass_slower_than_eager",
+            True, kernelbench_pass_class(median, task.baseline_eager_ms, task.baseline_compile_ms),
             median_ms=median, speedup_vs_eager=task.baseline_eager_ms / median,
             speedup_vs_compile=task.baseline_compile_ms / median,
             over_roofline=median / task.roofline_ms, edge_shape_ok=True,
@@ -190,6 +192,7 @@ def load_baselines(args, tasks: list[TaskSpec], previous: dict) -> dict:
                 row = {
                     **_reference(task), "device_name": "mock", "init_seed": INIT_SEED,
                     "mock": True, "status": "ok", "strict_fp32": True,
+                    "norm_affine_nondegenerate": True,
                     "eager": {"median_ms": 1.5}, "torch_compile": {"timing": {"median_ms": 1.0}},
                     "combined_roofline_ms": 0.6, "roofline_regime": "memory_bound",
                     "peak_vram_mb": 0.0,
@@ -203,6 +206,13 @@ def load_baselines(args, tasks: list[TaskSpec], previous: dict) -> dict:
             continue
         if row.get("status") != "ok" or row.get("strict_fp32") is not True:
             raise ValueError(f"Invalid strict FP32 baseline for {key}. Check {path}")
+        if (not args.mock and row.get("mock") is not True
+                and row.get("norm_affine_nondegenerate") is not True):
+            raise ValueError(
+                f"Baseline for {key} requires norm_affine_nondegenerate=true. "
+                "Re-measure baselines with the repaired evaluator to avoid reusing "
+                "degenerate L2_23 GroupNorm baselines."
+            )
         if not args.mock and row.get("mock"):
             raise ValueError(f"Synthetic baseline supplied for {key}")
         if any(row.get(k) != v for k, v in _reference(task).items()):
@@ -260,6 +270,10 @@ def _metrics(rows: list[TrialRecord]) -> dict:
                             for v in groups.values()),
         "lint_skipped": sum(r.lint_skipped for r in rows),
         "prescreen_skipped": sum(r.prescreen_skipped for r in rows),
+        "lint_t_minus_overlap": sum(r.lint_hit and r.t_minus_matched for r in rows),
+        "t_minus_would_skip": sum(r.t_minus_would_skip for r in rows),
+        "speed_advice_activations": sum(bool(r.speed_advice_rules) for r in rows),
+        "account_counts": dict(Counter(r.llm_account for r in rows if r.llm_account)),
         "dead_loop_turns": len(loops),
         "dead_loop_escape_rate": sum(r.edge_qualified for r in loops) / len(loops) if loops else None,
         "t_minus_activations": sum(bool(r.prescreen_hit_rules) for r in rows),
@@ -294,7 +308,8 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
         "Pass, speed and paired wins require edge_qualified results that pass both stock and "
         "batch-17 checks. Stock columns count tasks passing the stock shape alone, including "
         "edge-qualified passes. Fast means a time below the corresponding baseline. "
-        "Escape measures certified passes following a detected dead loop.",
+        "Escape measures certified passes following a detected dead loop. "
+        "Overlap counts trials flagged by both lint and T-. SpeedAdv counts prompts with speed advice.",
         "",
         "Infrastructure failures do not update the learned rules or principle weights.",
     ]
@@ -313,6 +328,10 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
             stats["t_minus"] = controller.negative.snapshot()
         if controller.bridge:
             stats["principles"] = [asdict(c) for c in controller.bridge.cards.values()]
+        if controller.speed_memory:
+            stats["speed_memory"] = controller.speed_memory.snapshot()
+        if controller.text_memory:
+            stats["text_memory"] = sum(len(lessons) for lessons in controller.text_memory._lessons.values())
         summary["arms"][arm] = stats
         for key in TOTALS:
             summary[key] += stats["overall"][key]
@@ -332,8 +351,8 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
         lines.extend([
             "", f"## {title}", "",
             "| Arm | Tasks | pass@1 | pass@k | fast_eager | fast_compile | stock_pass@1 | "
-            "stock_pass@k | Lint | T- | Infra | Escape | Aufhebung |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "stock_pass@k | Lint | T- | Infra | Escape | Aufhebung | Overlap | SpeedAdv |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for arm, stats in summary["arms"].items():
             m = stats[section]
@@ -342,7 +361,8 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
             lines.append(f"| {arm} | {m['tasks']} | {m['pass@1']} | {m['pass@k']} | "
                          f"{m['fast_eager']} | {m['fast_compile']} | {m['stock_pass@1']} | "
                          f"{m['stock_pass@k']} | {m['lint_skipped']} | {m['prescreen_skipped']} | "
-                         f"{m['infra_errors']} | {rate} | {m['aufhebung_activations']} |")
+                         f"{m['infra_errors']} | {rate} | {m['aufhebung_activations']} | "
+                         f"{m['lint_t_minus_overlap']} | {m['speed_advice_activations']} |")
         lines.extend(["", "### Paired wins", "",
                       "The fastest edge-qualified time wins. Two failures or equal times tie.", "",
                       "| Arm A | Arm B | A wins | B wins | Ties |", "|---|---|---:|---:|---:|"])
@@ -382,11 +402,13 @@ def _configuration(args, tasks):
         "backend": "mock" if args.mock else args.backend,
         "model_path": model_path, **extra,
         "arms": args.arms, "turns": args.turns, "base_seed": args.base_seed,
+        "stream": args.stream, "order_mode": args.order_mode, "order_seed": args.order_seed,
+        "account_offset": args.account_offset,
         "max_new_tokens": args.max_new_tokens,
         "max_baseline_vram_mb": args.max_baseline_vram_mb,
         "manifest": [{"task_id": t.task_id, "family": t.family,
                       "relative_path": t.metadata["relative_path"], **_reference(t)} for t in tasks],
-        "verifier_sha256": sources["kernelbench_eval.py"],
+        "verifier_sha256": compute_verifier_revision(),
         "verifier_sources": sources,
     }
 
@@ -424,7 +446,8 @@ def _run(args) -> None:
             raise ValueError("Run already exists. Use --resume or another output directory.")
         if not manifest.exists():
             raise ValueError("Missing run configuration for resume")
-    tasks = load_stream(args.kernelbench_dir, args.max_tasks)
+    tasks = load_stream(args.kernelbench_dir, args.max_tasks, stream=args.stream,
+                        order_mode=args.order_mode, order_seed=args.order_seed)
     if args.run_baselines_only:
         load_baselines(args, tasks, {})
         print(f"Completed baselines for {len(tasks)} tasks.")
@@ -433,7 +456,10 @@ def _run(args) -> None:
     config = _bind_run(args, tasks, manifest)
     jobs = [(idx, arm, task.task_id) for idx, task in enumerate(tasks, 1)
             if task.task_id not in config["excluded_tasks"] for arm in args.arms]
-    rows = _checkpoint(log, jobs, args.turns, args.base_seed, config["baselines"])
+    accounts = args.codex_accounts if args.backend == "codex_low" else None
+    max_attempts = min(len(accounts), 2) if accounts is not None else 1
+    rows = _checkpoint(log, jobs, args.turns, args.base_seed, config["baselines"], allow_mock=args.mock,
+                       allowed_accounts=accounts, max_attempts=max_attempts)
     if args.mock:
         adapter = MockAdapter(args.base_seed)
         generate, render = adapter.generate, str
@@ -441,14 +467,19 @@ def _run(args) -> None:
         adapter = RemoteKernelBenchAdapter(
             args.remote_host, args.remote_eval_ipc, allow_mock=False,
             expected_device=tasks[0].metadata["device_name"],
+            expected_verifier_sha256=config["verifier_sha256"],
         )
-        generate = CodexLowGenerator(accounts=args.codex_accounts)
+        generate = CodexLowGenerator(accounts=args.codex_accounts, start_offset=args.account_offset)
         render = generate.render_prompt
     else:
         adapter = KernelBenchAdapter()
         generate = LocalQwen(args.max_new_tokens, config["model_path"], tasks[0].metadata["device_name"])
         render = generate.render_prompt
-    journal = GenerationLog(generations, jobs, args.turns, args.base_seed, rows, adapter)
+    journal = GenerationLog(generations, jobs, args.turns, args.base_seed, rows, adapter, generator=generate,
+                            allowed_accounts=accounts, max_attempts=max_attempts)
+    if args.backend == "codex_low" and args.resume:
+        # Pending proposals already consumed a turn in the account rotation.
+        generate.start_offset += len(rows) + len(journal.pending)
     controllers = {
         arm: ContinualController(adapter, arm, generate, turns=args.turns, base_seed=args.base_seed,
                                  render_prompt=render, generation_hook=journal) for arm in args.arms
@@ -481,9 +512,13 @@ def main(argv=None) -> int:
     parser.add_argument("--remote-eval-ipc", help="Worker IPC directory on the evaluation host")
     parser.add_argument("--remote-host", default="jtl110gpu2", help="SSH destination or 'local' for shared files")
     parser.add_argument("--codex-accounts", default=",".join(ALLOWED_ACCOUNTS), type=parse_accounts)
+    parser.add_argument("--account-offset", type=int, default=0, help="Starting index for account rotation")
     parser.add_argument("--kernelbench-dir", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--arms", nargs="+", default=list(ARMS), help="Arm names separated by spaces or commas")
+    parser.add_argument("--stream", choices=STREAMS, default="l1_l2_16")
+    parser.add_argument("--order-mode", choices=("original", "reversed", "shuffled"), default="original")
+    parser.add_argument("--order-seed", type=int, default=0)
     parser.add_argument("--max-tasks", type=int, choices=range(1, 17), default=16)
     parser.add_argument("--turns", type=int, default=6)
     parser.add_argument("--base-seed", type=int, default=0)

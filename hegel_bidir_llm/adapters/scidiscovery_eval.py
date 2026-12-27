@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from itertools import combinations
 import math
 import re
 from sys import float_info
@@ -11,7 +12,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from ..core.types import EvalFeedback
-from .scidiscovery_data import Problem, residual_signals
+from .scidiscovery_data import Problem, _corr, residual_signals
 
 MAX_AST_NODES = 80
 MAX_EXPRESSION_CHARS = 8192
@@ -30,7 +31,7 @@ _UNARY = {ast.UAdd: ("+", np.positive), ast.USub: ("-", np.negative)}
 def _parse_expression(expr: str, n_vars: int) -> tuple[dict, ast.expr | None]:
     """Validate the entire tree and retain only a safe expression for compilation."""
     variables = {f"x{i}" for i in range(n_vars)}
-    parameters = {f"c{i}" for i in range(8)}
+    parameters = {f"c{i}" for i in range(10)}
     info = dict(
         valid=False, syntax_error="", has_caret="^" in expr, ast_nodes=0,
         n_params=0, has_trig=False, has_exp=False, has_log=False, has_div=False,
@@ -309,7 +310,7 @@ def _edge_checks(predict, problem, params, base, errors):
     if stable:
         for i, value in enumerate(params):
             value = float(value)
-            delta = 1e-3 if abs(value) < 1e-3 else abs(value) * 0.01
+            delta = abs(value) * 0.01 if abs(value) > 1e-15 else 1e-6
             for direction in (-1, 1):
                 perturbed = params.copy()
                 perturbed[i] = value + direction * delta
@@ -344,10 +345,14 @@ def _underfit(info, X, y, pred, train_nrmse):
 def empty_details() -> dict:
     """Log a skipped or invalid proposal without inventing numerical scores."""
     return {
-        "train_nrmse": None, "val_nrmse": None, "bic_loss": None, "n_params": None,
-        "ast_nodes": None, "fitted_params": {}, "edge_checks": {},
+        "train_nrmse": None, "val_nrmse": None, "penalized_loss": None, "bic_loss": None,
+        "n_params": None, "ast_nodes": None, "fitted_params": {}, "edge_checks": {},
         "test_id_nrmse": None, "test_ood_nrmse": None, "ood_recovered_005": False,
     }
+
+
+def _complexity_penalty(n_params: int, ast_nodes: int) -> float:
+    return 1 + 0.03 * n_params + 0.005 * ast_nodes
 
 
 def fit_and_evaluate(expr: str, problem: Problem, wall_budget_s: float = 4.0) -> tuple[EvalFeedback, dict]:
@@ -373,7 +378,7 @@ def fit_and_evaluate(expr: str, problem: Problem, wall_budget_s: float = 4.0) ->
     edge = _edge_checks(predict, problem, params, val, errors)
     loss = None
     if train is not None and val is not None:
-        penalty = 1 + 0.03 * info["n_params"] + 0.005 * info["ast_nodes"]
+        penalty = _complexity_penalty(info["n_params"], info["ast_nodes"])
         loss = min(float_info.max, max(1e-9, val * penalty))
     passed = loss is not None and val <= 0.35
     category = signature = ""
@@ -395,14 +400,14 @@ def fit_and_evaluate(expr: str, problem: Problem, wall_budget_s: float = 4.0) ->
     signature = signature or category
     message = signature
     if category and loss is not None:
-        message += f" train_nrmse={train:.4g} val_nrmse={val:.4g} bic_loss={loss:.4g}"
+        message += f" train_nrmse={train:.4g} val_nrmse={val:.4g} penalized_loss={loss:.4g}"
     feedback = EvalFeedback(
         passed, category, message, signature, median_ms=loss, edge_shape_ok=all(edge.values()),
         wall_eval_s=perf_counter() - start,
     )
     # The feedback object is complete before either held-out split is accessed.
     details.update(
-        train_nrmse=train, val_nrmse=val, bic_loss=loss,
+        train_nrmse=train, val_nrmse=val, penalized_loss=loss, bic_loss=loss,
         fitted_params=dict(zip(info["param_names"], params.tolist())), edge_checks=edge,
         test_id_nrmse=_nrmse(problem.y_test_id, predict(problem.X_test_id, params)),
         test_ood_nrmse=_nrmse(problem.y_test_ood, predict(problem.X_test_ood, params)),
@@ -410,3 +415,72 @@ def fit_and_evaluate(expr: str, problem: Problem, wall_budget_s: float = 4.0) ->
     ood = details["test_ood_nrmse"]
     details["ood_recovered_005"] = ood is not None and ood < 0.05
     return feedback, details
+
+
+def _sparse_basis(X: np.ndarray, y: np.ndarray) -> tuple[tuple[str, ...], np.ndarray]:
+    """Keep the intercept and up to eleven atoms ranked by training correlation."""
+    variables = [f"x{i}" for i in range(X.shape[1])]
+    atoms = []
+    for x in variables:
+        atoms.extend((x, f"{x}**2", f"{x}**3", f"sin({x})", f"cos({x})", f"tanh({x})",
+                      f"log(abs({x})+1e-6)", f"1/(1+abs({x}))"))
+    atoms.extend(f"{x}*{z}" for x, z in combinations(variables, 2))
+
+    columns = []
+    for atom in atoms:
+        values = compile_expression(atom, len(variables))(X)
+        if np.isfinite(values).all():
+            columns.append((atom, values))
+    columns.sort(key=lambda item: abs(_corr(item[1], y)), reverse=True)
+    names, values = zip(("1", np.ones(len(y))), *columns[:11], strict=True)
+    return names, np.column_stack(values)
+
+
+def fit_classical_sparse_baseline(problem: Problem, wall_budget_s: float = 10.0) -> dict:
+    """Select a sparse equation by training OLS, then certify only the winner."""
+    y = problem.y_train
+    atoms, basis = _sparse_basis(problem.X_train, y)
+    # Count roundoff-level fits as exact so redundant terms cannot win on OLS noise.
+    roundoff = 8 * float_info.epsilon * float(np.max(np.abs(y))) / (_std(y) + 1e-12)
+    indices = range(len(atoms))
+    best_expr, best_score = "c0", math.inf
+    subsets_evaluated = 0
+    previous = ()
+    # Up to 12 + 66 + 220 exhaustive fits, then 9 + 8 + 7 forward extensions.
+    for size in range(1, min(6, len(atoms)) + 1):
+        if size <= 3:
+            candidates = combinations(indices, size)
+        else:
+            candidates = [previous + (i,) for i in indices if i not in previous]
+        round_winner, round_score = None, math.inf
+        for subset in candidates:
+            expr = " + ".join(f"c{k}" if atoms[i] == "1" else f"c{k}*({atoms[i]})"
+                              for k, i in enumerate(subset))
+            info = analyze_expression(expr, problem.n_vars)
+            if not info["valid"]:
+                continue
+            design = basis[:, subset]
+            subsets_evaluated += 1
+            try:
+                coefficients = np.linalg.lstsq(design, y, rcond=None)[0]
+            except np.linalg.LinAlgError:
+                continue
+            train = _nrmse(y, design @ coefficients)
+            if train is None:
+                continue
+            if train <= roundoff:
+                train = 0.0
+            score = train * _complexity_penalty(size, info["ast_nodes"])
+            if score < round_score:
+                round_winner, round_score = subset, score
+            if score < best_score:
+                best_expr, best_score = expr, score
+        if round_winner is None:
+            break
+        previous = round_winner
+
+    feedback, details = fit_and_evaluate(best_expr, problem, wall_budget_s=wall_budget_s)
+    return {
+        "problem_id": problem.problem_id, "expr": best_expr, "subsets_evaluated": subsets_evaluated,
+        "feedback": feedback, "details": details,
+    }

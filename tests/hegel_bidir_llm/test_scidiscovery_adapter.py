@@ -17,18 +17,20 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hegel_bidir_llm import sci_runner
+from hegel_bidir_llm.adapters import scidiscovery_data, scidiscovery_eval
 from hegel_bidir_llm.adapters.scidiscovery_adapter import SciDiscoveryAdapter
 from hegel_bidir_llm.adapters.scidiscovery_data import (
     DEFAULT_SCI_STREAM_16, Problem, build_probe, build_train_summary, load_problem, load_tasks,
     train_stats,
 )
 from hegel_bidir_llm.adapters.scidiscovery_eval import (
-    MAX_AST_NODES, analyze_expression, compile_expression, fit_and_evaluate,
+    MAX_AST_NODES, _edge_checks, analyze_expression, compile_expression, fit_and_evaluate,
+    fit_classical_sparse_baseline,
 )
 from hegel_bidir_llm.core.controller import ARMS, MAX_PROMPT_CHARS, ContinualController
 from hegel_bidir_llm.core.negative_tree import NegativeTree
 from hegel_bidir_llm.core.prior_bridge import PriorBridge
-from hegel_bidir_llm.core.types import EvalFeedback
+from hegel_bidir_llm.core.types import CandidateArtifact, EvalFeedback
 
 DATA = ROOT / "workflow/06_routeA_scidiscovery/data"
 FORBIDDEN = re.compile(
@@ -85,6 +87,23 @@ def test_real_stream_order_splits_and_probes(tasks):
     np.testing.assert_array_equal(flat.X_train, tasks[3].metadata["problem"].X_train)
 
 
+def test_order_modes_permute_whole_stream_before_slicing(tasks):
+    original = [t.task_id for t in tasks]
+    assert [t.task_id for t in load_tasks(DATA, 5, order_mode="reversed")] == original[::-1][:5]
+    assert [t.task_id for t in load_tasks(DATA, order_mode="original", order_seed=42)] == original
+    shuffled = load_tasks(DATA, order_mode="shuffled", order_seed=42)
+    order = [t.task_id for t in shuffled]
+    assert sorted(order) == sorted(original) and order != original
+    assert [t.task_id for t in load_tasks(DATA, 7, order_mode="shuffled", order_seed=42)] == order[:7]
+    assert [t.task_id for t in load_tasks(DATA, order_mode="shuffled", order_seed=43)] != order
+    for start in range(0, 16, 4):
+        assert Counter(t.family for t in shuffled[start:start+4]) == {"llmsr": 1, "ode": 2, "nist": 1}
+    assert {t.task_id: t.code for t in shuffled} == {t.task_id: t.code for t in tasks}
+    assert [t.metadata["phase"] for t in shuffled] == ["Early"] * 8 + ["Late"] * 8
+    with pytest.raises(ValueError, match="order_mode"):
+        load_tasks(DATA, order_mode="invalid")
+
+
 def test_summary_and_training_features_ignore_all_other_splits(tasks):
     for task in tasks:
         p = task.metadata["problem"]
@@ -106,6 +125,7 @@ def test_all_rendered_prompts_are_anonymous_and_fit_the_shared_budget(tasks, arm
 
     controller = ContinualController(adapter, arm, generate, turns=6,
                                      render_prompt=lambda text: f"<user>{text}</user>")
+    learned = set()
     for i, task in enumerate(tasks, 1):
         prompts.clear()
         rows = controller.run_task(task, i)
@@ -119,19 +139,23 @@ def test_all_rendered_prompts_are_anonymous_and_fit_the_shared_budget(tasks, arm
             assert not FORBIDDEN.search(prompt + row.error_message)
             assert bool(row.retrieved_principles) == ARMS[arm].priors
         assert rows[2].aufhebung_triggered == ARMS[arm].priors
+        if controller.negative:
+            learned.update(n.pattern_kind for n in controller.negative.nodes.values())
+            assert not FORBIDDEN.search(json.dumps(controller.negative.snapshot()))
     if controller.negative:
-        assert any(n.pattern_kind == "pure_linear_on_nonlinear" for n in controller.negative.nodes.values())
-        assert not FORBIDDEN.search(json.dumps(controller.negative.snapshot()))
+        assert "pure_linear_on_nonlinear" in learned
 
 
 def test_principle_weights_remain_soft_after_repeated_failures():
     cards = SciDiscoveryAdapter().get_principles()
-    assert [c.principle_id for c in cards] == [f"S{i:02}" for i in range(1, 11)]
+    assert 18 <= len(cards) <= 20
+    assert [c.principle_id for c in cards] == [f"S{i:02}" for i in range(1, len(cards) + 1)]
     assert not FORBIDDEN.search(json.dumps([asdict(c) for c in cards]))
     bridge = PriorBridge(cards)
     for gap in ("syntax", "domain", "extrapolation", "periodic", "saturation",
                 "interaction", "parsimony", "general"):
-        assert any(gap in c.trigger_classes for c in bridge.retrieve(gap))
+        assert len({c.principle_id for c in cards if gap in c.trigger_classes}) >= 4
+        assert all(gap in c.trigger_classes for c in bridge.retrieve(gap, k=4))
     for _ in range(10):
         bridge.update(["S02"], 0.0)
     card = bridge.cards["S02"]
@@ -160,14 +184,14 @@ def test_reject_ambiguous_or_incomplete_output(raw):
 
 @pytest.mark.parametrize("code", [
     "x0 ^ 2", "x0 +", "0x1f", "x0.real", "x0[0]", "import math", "foo(x0)",
-    "x99", "c8", "x0 // 3", "+".join(["x0"] * 50), pytest.param("9" * 1000, id="oversized-integer"),
+    "x99", "c10", "x0 // 3", "+".join(["x0"] * 50), pytest.param("9" * 1000, id="oversized-integer"),
 ])
 def test_invalid_ast_is_rejected_with_and_without_lint(tasks, code):
     task = tasks[0]
     assert SciDiscoveryAdapter().generic_lint(code, task)
     feedback, _ = fit_and_evaluate(code, task.metadata["problem"])
     assert not feedback.passed and not FORBIDDEN.search(feedback.error_message)
-    expected = "oob_variable_or_param" if code in ("x99", "c8") else "invalid_syntax_or_operator"
+    expected = "oob_variable_or_param" if code in ("x99", "c10") else "invalid_syntax_or_operator"
     assert feedback.failure_class == expected
 
 
@@ -281,6 +305,60 @@ def _problem(law):
     outer = np.linspace(1.1, 1.3, 30)[:, None]
     return Problem("P00", train, law(train[:, 0]), val, law(val[:, 0]),
                    val, law(val[:, 0]), outer, law(outer[:, 0]), build_probe(train))
+
+
+def test_all_reflection_arms_get_the_same_incumbent_and_loss_unit(tasks):
+    problem = _problem(lambda x: x)
+    task = replace(tasks[0], metadata={"problem": problem, "train_stats": train_stats(problem)})
+    adapter = SciDiscoveryAdapter()
+    assert "c0..c9" in adapter.build_rules_block(task)
+    for arm, config in ARMS.items():
+        prompts = []
+
+        def generate(prompt, seed):
+            prompts.append(prompt)
+            return "y = x0", 3, False, 0
+
+        rows = ContinualController(adapter, arm, generate, turns=2).run_task(task, 1)
+        assert rows[0].edge_qualified
+        expected = ("T+ verified best 1e-09 loss edge_shape_ok=True\n"
+                    "Best verified equation: x0\nTurn 1 PASS 1e-09 loss, edge=True")
+        assert (expected in prompts[1]) == config.reflect
+        assert not re.search(r"\bms\b", prompts[1])
+        assert "Best verified equation" not in prompts[0]
+    stock = CandidateArtifact("", "x0  +\n  0.01", True)
+    assert adapter.format_incumbent_code(None, None, stock, None) == "Best candidate so far: x0 + 0.01"
+    assert adapter.format_incumbent_code(None, None, None, None) == ""
+    assert len(adapter.format_incumbent_code(replace(stock, code="x0+" * 100), None, stock, None)) <= 220
+
+
+def test_ten_parameters_and_relative_perturbation_of_small_rates():
+    expr = " + ".join(f"c{i}" for i in range(10))
+    assert analyze_expression(expr, 1)["n_params"] == 10
+    assert compile_expression(expr, 1)(np.array([[1.0]]), np.arange(10))[0] == 45
+    p = _problem(lambda x: 5.6e-9 * x)
+    checks = _edge_checks(compile_expression("c9*x0", 1), p, np.array([5.6e-9]), 0.0, [])
+    assert checks["parameter_stability"]
+
+
+def test_sparse_baseline_certifies_only_the_train_selected_equation(monkeypatch):
+    p = _problem(lambda x: 1 + 2*x)
+    changed = replace(p, y_val=np.sin(p.y_val), y_test_id=-p.y_test_id, y_test_ood=-p.y_test_ood,
+                      X_probe=p.X_probe + 10, X_val=-p.X_val, X_test_id=-p.X_test_id)
+    calls = []
+
+    def certify(expr, problem, wall_budget_s):
+        calls.append((expr, wall_budget_s))
+        return fit_and_evaluate(expr, problem, wall_budget_s=wall_budget_s)
+
+    monkeypatch.setattr(scidiscovery_eval, "fit_and_evaluate", certify)
+    original, other = [fit_classical_sparse_baseline(problem, wall_budget_s=3.0) for problem in (p, changed)]
+    assert calls == [(original["expr"], 3.0)] * 2
+    assert original["expr"] == other["expr"]
+    assert 0 < original["subsets_evaluated"] == other["subsets_evaluated"] <= 469
+    assert original["feedback"].edge_qualified and not other["feedback"].edge_qualified
+    assert original["details"]["train_nrmse"] < 1e-4
+    assert original["details"]["penalized_loss"] == original["details"]["bic_loss"]
 
 
 def test_train_only_fit_and_validation_parsimony():
@@ -518,7 +596,175 @@ def _jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-@pytest.mark.parametrize("accounts", ["erzhu419-me", "unknown", "zl701465,zl701465"])
+def _write_jsonl(path, rows):
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+@pytest.mark.parametrize("checks", [
+    {}, {"probe_finite": True, "bounded_extrapolation": True, "parameter_stability": True},
+])
+def test_sci_resume_rejects_forged_p05_certification(tmp_path, tasks, monkeypatch, checks):
+    task = next(t for t in tasks if t.task_id == "P05")
+    monkeypatch.setattr(scidiscovery_data, "load_tasks", lambda *args, **kwargs: [task])
+    # An affine model with a large cancelling intercept fits validation but is unstable.
+    monkeypatch.setattr(sci_runner, "_mock_generator",
+                        lambda _: lambda *_: ("y = c0 + c1*x0 + c2*x1 + 100", 8, False, 0))
+    args = [*_mock_args(tmp_path), "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n"]
+    assert sci_runner.main(args) == 0
+    trial_path, detail_path = (tmp_path / name for name in ("trials.jsonl", "sci_eval_details.jsonl"))
+    row, = _jsonl(trial_path)
+    detail, = _jsonl(detail_path)
+    assert row["passed"] and not row["edge_qualified"] and row["failure_class"] == "param_instability"
+    assert detail["edge_checks"]["parameter_stability"] is False
+    monkeypatch.setattr(scidiscovery_eval, "_fit", lambda *_: pytest.fail("unexpected refit"))
+    assert sci_runner.main([*args, "--resume"]) == 0
+    row.update(edge_shape_ok=True, edge_qualified=True, reward=1.0,
+               failure_class="", normalized_signature="", error_message="")
+    detail["edge_checks"] = checks
+    _write_jsonl(trial_path, [row])
+    _write_jsonl(detail_path, [detail])
+    assert sci_runner.main([*args, "--resume"]) == 1
+    assert "ValueError" in (tmp_path / "error_detail.log").read_text()
+
+
+@pytest.mark.parametrize(("trial_changes", "detail_changes"), [
+    ({"timing_ms": 0.01}, {"penalized_loss": 0.01, "bic_loss": 0.01}),
+    ({}, {"penalized_loss": 0.01}),
+    ({}, {"n_params": 1}),
+    ({}, {"n_params": False}),
+    ({}, {"ast_nodes": 42}),
+    ({}, {"val_nrmse": True}),
+    ({}, {"val_nrmse": -1}),
+    ({}, {"val_nrmse": float("inf")}),
+    ({}, {"fitted_params": {"c0": 1}}),
+    ({}, {"edge_checks": {"probe_finite": 1, "bounded_extrapolation": True,
+                          "parameter_stability": True}}),
+    ({}, {"edge_checks": {"probe_finite": True, "bounded_extrapolation": True}}),
+    ({"candidate_code": "x99"}, {}),
+    ({"candidate_code": " "}, {}),
+    ({"normalized_signature": "param_instability"}, {}),
+    ({"normalized_signature": "extrapolation_blowup", "failure_class": "extrapolation_blowup"}, {}),
+    ({"passed": True}, {}),
+])
+def test_scientific_details_reject_inconsistent_scores(tmp_path, tasks, trial_changes, detail_changes):
+    task = tasks[1]
+    adapter = SciDiscoveryAdapter()
+    controller = ContinualController(adapter, "arm0_best_of_n", lambda *_: ("y = x0", 3, False, 0), turns=1)
+    row, = controller.run_task(task, 1)
+    assert row.edge_shape_ok and not row.passed and row.failure_class.startswith("underfit_")
+    detail = {**sci_runner._job_key(row), **adapter.last_details,
+              "shadow_evaluated": False, "cross_task_skip": False, "false_skip": False}
+    path = tmp_path / "details.jsonl"
+    _write_jsonl(path, [{**detail, **detail_changes}])
+    with pytest.raises(ValueError):
+        sci_runner._load_details(path, [replace(row, **trial_changes)], {task.task_id: task},
+                                 {row.arm: controller})
+
+
+@pytest.mark.parametrize(("index", "key", "value"), [
+    (0, "shadow_evaluated", None), (0, "cross_task_skip", None),
+    (0, "cross_task_skip", 0), (0, "false_skip", True),
+    (1, "shadow_evaluated", None), (1, "shadow_evaluated", 1),
+    (1, "shadow_passed", None), (1, "shadow_edge_qualified", None),
+    (1, "false_skip", None), (1, "false_skip", True),
+    (1, "shadow_edge_qualified", True),
+    (4, "cross_task_skip", False), (7, "cross_task_skip", True),
+])
+def test_sci_resume_requires_complete_shadow_evidence(tmp_path, monkeypatch, index, key, value):
+    monkeypatch.setattr(sci_runner, "_mock_generator", lambda _: lambda *_: ("y = x0/0", 3, False, 0))
+    args = [*_mock_args(tmp_path), "--max-tasks", "2", "--turns", "2",
+            "--arms", "arm2_t_minus_only", "arm4S_reset"]
+    assert sci_runner.main(args) == 0
+    path = tmp_path / "sci_eval_details.jsonl"
+    details = _jsonl(path)
+    assert [i for i, d in enumerate(details) if d["shadow_evaluated"]] == [1, 3, 4, 5, 7]
+    assert [i for i, d in enumerate(details) if d["cross_task_skip"]] == [4, 5]
+    if value is None:
+        del details[index][key]
+    else:
+        details[index][key] = value
+    if key == "shadow_edge_qualified" and value is True:
+        details[index]["false_skip"] = True
+        assert details[index]["shadow_passed"] is False
+    _write_jsonl(path, details)
+    assert sci_runner.main([*args, "--resume"]) == 1
+    assert "shadow" in (tmp_path / "error_detail.log").read_text()
+
+
+def test_classical_cli_never_constructs_a_generator(tmp_path, monkeypatch):
+    monkeypatch.setattr(sci_runner, "_backend", lambda _: pytest.fail("unexpected model load"))
+    assert sci_runner.main(["--run-classical-baseline", "--data-dir", str(DATA), "--out-dir", str(tmp_path),
+                            "--order-mode", "reversed", "--max-tasks", "2"]) == 0
+    results = json.loads((tmp_path / "classical_sparse_baseline.json").read_text())
+    assert [r["problem_id"] for r in results] == ["P16", "P12"]
+    for row in results:
+        assert 0 < row["subsets_evaluated"] <= 469
+        assert "edge_qualified" in row["feedback"]
+        assert row["details"]["penalized_loss"] == row["details"]["bic_loss"]
+    assert not (tmp_path / "generations.jsonl").exists()
+
+
+def test_shadow_certification_never_updates_the_policy(tmp_path, tasks, monkeypatch):
+    problem = _problem(lambda x: x / (2 + x))
+    stream = [replace(t, code=build_train_summary(problem),
+                      metadata={**t.metadata, "problem": problem, "train_stats": train_stats(problem)})
+              for t in tasks[:2]]
+    monkeypatch.setattr(scidiscovery_data, "load_tasks", lambda *args, **kwargs: stream)
+
+    def generate(prompt, seed):
+        expr = "1/x0" if seed == 100001 else "x0/(2+x0)"
+        return f"y = {expr}", 5, False, 0
+
+    monkeypatch.setattr(sci_runner, "_mock_generator", lambda _: generate)
+    args = [*_mock_args(tmp_path), "--turns", "2", "--max-tasks", "2", "--arms", "arm2L_t_minus_lint"]
+    assert sci_runner.main(args) == 0
+    rows, details = [_jsonl(tmp_path / path) for path in ("trials.jsonl", "sci_eval_details.jsonl")]
+    assert not details[0]["shadow_evaluated"] and not details[0]["false_skip"]
+    assert [d["cross_task_skip"] for d in details] == [False, False, True, True]
+    for row, detail in zip(rows[1:], details[1:], strict=True):
+        assert row["prescreen_skipped"] and not row["passed"] and not row["reward"]
+        assert row["timing_ms"] is detail["penalized_loss"] is None
+        assert detail["shadow_evaluated"] and detail["shadow_passed"]
+        assert detail["shadow_edge_qualified"] and detail["false_skip"]
+        assert detail["shadow_penalized_loss"] == 1e-9
+        assert detail["shadow_val_nrmse"] == detail["shadow_test_ood_nrmse"] == 0
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    arm = summary["arms"]["arm2L_t_minus_lint"]
+    node, = arm["t_minus"]["nodes"]
+    assert node["count"] == 1 and node["reversal_count"] == 0
+    stats = arm["overall"]
+    assert stats["shadow_skipped_evaluated"] == stats["shadow_false_skips"] == 3
+    assert stats["shadow_false_skip_rate"] == 1 and stats["shadow_true_skip_rate"] == 0
+    assert stats["cross_task_skips"] == 2
+    assert stats["mean_imputed_loss"] == 0.60 and stats["mean_utility"] == 0
+    assert stats["mean_bounded_cert_ood"] == 1 and stats["mean_time_to_cert"] == 3
+    assert stats["pass@k"] == 0
+    # The committed skips determine the denominator even in an in-memory report.
+    trials = [sci_runner._trial_from_dict({k: v for k, v in row.items()
+                                           if k not in {"wall_eval_s", "edge_qualified"}}) for row in rows]
+    for detail in details:
+        del detail["shadow_evaluated"]
+    assert sci_runner._metrics(zip(trials, details, strict=True), turns=2) == stats
+    monkeypatch.setattr(scidiscovery_eval, "fit_and_evaluate", lambda *_: pytest.fail("repeated audit"))
+    assert sci_runner.main([*args, "--resume"]) == 0
+    assert json.loads((tmp_path / "summary.json").read_text()) == summary
+
+
+def test_sci_order_and_block_are_bound_to_resume(tmp_path):
+    args = [*_mock_args(tmp_path), "--arms", "arm4_warn", "--turns", "1", "--order-mode", "shuffled",
+            "--order-seed", "32", "--block-id", "b", "--account-offset", "1"]
+    assert sci_runner.main(args) == 0
+    run = json.loads((tmp_path / "run.json").read_text())
+    assert (run["order_mode"], run["order_seed"], run["block_id"], run["account_offset"]) == (
+        "shuffled", 32, "b", 1)
+    assert [t["task_id"] for t in run["manifest"]] == [
+        t.task_id for t in load_tasks(DATA, 4, order_mode="shuffled", order_seed=32)]
+    for field, value in (("--block-id", "a"), ("--account-offset", "2"), ("--order-seed", "5"),
+                         ("--order-mode", "reversed")):
+        assert sci_runner.main([*args, "--resume", field, value]) == 1
+
+
+@pytest.mark.parametrize("accounts", ["unlisted-account", "unknown", "zl701465,zl701465"])
 def test_sci_cli_rejects_invalid_codex_accounts(tmp_path, accounts, capsys):
     with pytest.raises(SystemExit) as error:
         sci_runner.main(["--backend", "codex_low", "--codex-accounts", accounts,
@@ -534,18 +780,53 @@ def test_sci_codex_account_order_controls_generation_and_resume(tmp_path, monkey
     seen = []
 
     def generate(self, prompt, seed):
-        seen.append(self.accounts)
+        seen.append((self.accounts, self.start_offset))
+        self.last_call_meta = {"account": self.accounts[self.start_offset % len(self.accounts)],
+                               "attempts": 2, "input_tokens": 31, "cached_input_tokens": 12}
         return "```expr\nx0\n```", 3, False, 0.0
 
     monkeypatch.setattr(CodexLowGenerator, "__call__", generate)
     args = ["--backend", "codex_low", "--data-dir", str(DATA), "--out-dir", str(tmp_path),
-            "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n"]
+            "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n", "--account-offset", "1"]
     assert sci_runner.main([*args, "--codex-accounts", "zl701465,erzhu419-gmail"]) == 0
-    assert seen == [("zl701465", "erzhu419-gmail")]
+    assert seen == [(("zl701465", "erzhu419-gmail"), 1)]
+    row, = _jsonl(tmp_path / "trials.jsonl")
+    assert (row["llm_account"], row["llm_attempts"], row["llm_input_tokens"],
+            row["llm_cached_input_tokens"]) == ("erzhu419-gmail", 2, 31, 12)
+    assert json.loads((tmp_path / "summary.json").read_text())["account_telemetry"] == {"erzhu419-gmail": 1}
     run = json.loads((tmp_path / "run.json").read_text())
     assert run["codex_accounts"] == ["zl701465", "erzhu419-gmail"]
     assert sci_runner.main([*args, "--resume"]) == 1
     assert "Resume configuration" in (tmp_path / "error_detail.log").read_text()
+
+
+@pytest.mark.parametrize("pending", [True, False])
+@pytest.mark.parametrize("key", ["account", "attempts"])
+def test_sci_resume_enforces_single_account_limits(tmp_path, monkeypatch, pending, key):
+    from hegel_bidir_llm.backends.codex_low import ALLOWED_ACCOUNTS, CodexLowGenerator
+
+    selected, other = ALLOWED_ACCOUNTS
+
+    def generate(self, prompt, seed):
+        self.last_call_meta = {"account": selected, "attempts": 1, "input_tokens": 9, "cached_input_tokens": 0}
+        return "y = x0", 3, False, 0
+
+    monkeypatch.setattr(CodexLowGenerator, "__call__", generate)
+    args = ["--backend", "codex_low", "--codex-accounts", selected, "--data-dir", str(DATA),
+            "--out-dir", str(tmp_path), "--max-tasks", "1", "--turns", "1", "--arms", "arm0_best_of_n"]
+    assert sci_runner.main(args) == 0
+    value = other if key == "account" else 2
+    # Keep both journal copies consistent to isolate the configured account and attempt limits.
+    path = tmp_path / "generations.jsonl"
+    generation, = _jsonl(path)
+    generation["llm_" + key] = generation["call_meta"][key] = value
+    _write_jsonl(path, [generation])
+    path = tmp_path / "trials.jsonl"
+    row, = _jsonl(path)
+    row["llm_" + key] = value
+    _write_jsonl(path, [] if pending else [row])
+    assert sci_runner.main([*args, "--resume"]) == 1
+    assert "generation metadata" in (tmp_path / "error_detail.log").read_text()
 
 
 @pytest.mark.parametrize("mode", [["--mock"], ["--backend", "qwen3_local"]])
@@ -585,6 +866,11 @@ def test_certified_bic_excludes_blowup_and_uses_the_winners_ood(tasks):
     assert stats["best_test_ood_nrmse"][task.task_id] == low_ood["test_ood_nrmse"]
     assert stats["best_cert_bic"][task.task_id] == stats["med_cert_bic"] == bounded["bic_loss"]
     assert stats["med_cert_ood"] == bounded["test_ood_nrmse"]
+    assert stats["mean_imputed_loss"] == bounded["penalized_loss"]
+    assert stats["mean_utility"] == 0.60 - bounded["penalized_loss"]
+    e = bounded["test_ood_nrmse"]
+    assert stats["mean_bounded_cert_ood"] == e / (1 + e)
+    assert stats["mean_time_to_cert"] == 2
 
     failed = sci_runner._metrics([(rows[0], blowup)])
     assert failed["best_cert_bic"] == {task.task_id: None}
@@ -641,22 +927,29 @@ def test_mock_cli_checkpoint_reporting_and_resume(tmp_path, capsys):
     summary = json.loads((tmp_path / "summary.json").read_text())
     report = (tmp_path / "report.md").read_text()
     for label in ("Overall", "Early [1..8]", "Late [9..16]", "pass@1", "pass@k",
-                  "stock_pass@k", "med_val_bic", "med_test_id", "med_test_ood | med_cert_bic | med_cert_ood",
-                  "### Paired wins on best cert_bic",
+                  "stock_pass@k", "med_penalized_val_loss", "med_test_id", "med_cert_penalized_val_loss",
+                  "### Paired wins on best cert_penalized_val_loss", "mean_imputed_loss", "mean_utility",
                   "ood_rec(<0.05)", "Lint", "T-", "Aufhebung", "Escape", "Infra"):
         assert label in report
+    assert "bic" not in report.lower()
     assert set(summary["arms"]) == set(ARMS)
     assert all(summary[k] > 0 for k in ("t_minus_activations", "k_human_activations", "aufhebung_activations"))
     rows = _jsonl(tmp_path / "trials.jsonl")
     details = _jsonl(tmp_path / "sci_eval_details.jsonl")
-    assert len(_jsonl(tmp_path / "generations.jsonl")) == len(rows) == len(details) == 4*6*4
+    assert len(_jsonl(tmp_path / "generations.jsonl")) == len(rows) == len(details) == 4*len(ARMS)*4
     assert summary["total_trials"] == len(rows)
     assert any(d["bic_loss"] is not None for d in details)
+    assert summary["shadow_skipped_evaluated"] == summary["prescreen_skipped"] > 0
+    assert summary["lint_t_minus_overlap"] > 0 and summary["cross_task_skips"] > 0
+    assert any(r["arm"] == "arm4_warn" and r["t_minus_would_skip"] and not r["prescreen_skipped"]
+               and not r["lint_skipped"] for r in rows)
     for row, d in zip(rows, details, strict=True):
         assert all(row[k] == d[k] for k in ("task_idx", "task_id", "arm", "turn"))
         assert {"test_id_nrmse", "test_ood_nrmse", "val_nrmse", "train_nrmse",
                 "n_params", "ast_nodes", "ood_recovered_005"} <= d.keys()
-        assert row["timing_ms"] == d["bic_loss"]
+        assert row["timing_ms"] == d["bic_loss"] == d["penalized_loss"]
+        assert d["shadow_evaluated"] == row["prescreen_skipped"]
+        assert d["false_skip"] == d.get("shadow_edge_qualified", False)
         assert not FORBIDDEN.search(json.dumps(row))
         assert row["seed"] == 100_000 * row["task_idx"] + row["turn"]
     for arm, stats in summary["arms"].items():
@@ -668,7 +961,7 @@ def test_mock_cli_checkpoint_reporting_and_resume(tmp_path, capsys):
     for section, size in (("overall", 4), ("early", 4), ("late", 0)):
         for metric in ("bic_loss", "test_ood_nrmse", "cert_bic"):
             pairs = [r for r in summary["paired_wins"] if r["section"] == section and r["metric"] == metric]
-            assert len({(r["arm_a"], r["arm_b"]) for r in pairs}) == 15
+            assert len({(r["arm_a"], r["arm_b"]) for r in pairs}) == len(ARMS) * (len(ARMS) - 1) // 2
             assert all(r["wins_a"] + r["wins_b"] + r["ties"] == size for r in pairs)
 
     saved = {p: p.read_bytes() for p in tmp_path.iterdir() if p.suffix in (".json", ".jsonl", ".md")}
@@ -712,3 +1005,32 @@ def test_pending_generation_survives_interrupted_evaluation(tmp_path, monkeypatc
     assert sci_runner.main([*args, "--resume"]) == 0
     assert generations.read_bytes() == saved
     assert len(_jsonl(tmp_path / "trials.jsonl")) == len(_jsonl(tmp_path / "sci_eval_details.jsonl")) == 1
+
+
+def test_resumed_codex_rotation_counts_pending_generation_once(tmp_path, monkeypatch):
+    from hegel_bidir_llm.backends.codex_low import ALLOWED_ACCOUNTS
+
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(kwargs["env"]["CODEX_ROUTER_ACCOUNT"])
+        events = [
+            {"type": "agent_message", "text": "y = x0"},
+            {"type": "turn.completed", "usage": {"input_tokens": 11 * len(calls), "output_tokens": 3}},
+        ]
+        return subprocess.CompletedProcess(command, 0, "\n".join(map(json.dumps, events)))
+
+    def interrupt(*args):
+        raise RuntimeError("synthetic interruption before evaluation")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    args = ["--backend", "codex_low", "--data-dir", str(DATA), "--out-dir", str(tmp_path),
+            "--max-tasks", "1", "--turns", "2", "--arms", "arm0_best_of_n", "--account-offset", "1"]
+    with monkeypatch.context() as patch:
+        patch.setattr(SciDiscoveryAdapter, "evaluate", interrupt)
+        assert sci_runner.main(args) == 1
+    assert sci_runner.main([*args, "--resume"]) == 0
+    rows = _jsonl(tmp_path / "trials.jsonl")
+    assert calls == [r["llm_account"] for r in rows] == list(reversed(ALLOWED_ACCOUNTS))
+    assert [r["llm_input_tokens"] for r in rows] == [11, 22]
+    assert json.loads((tmp_path / "summary.json").read_text())["account_telemetry"] == dict.fromkeys(calls, 1)

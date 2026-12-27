@@ -29,6 +29,16 @@ class CandidateArtifact:
     gen_s: float = 0.0
 
 
+def generation_metadata(meta: dict | None) -> dict:
+    """Use the same telemetry fields in the proposal journal and its trial."""
+    if meta is None:
+        return dict(llm_account="", llm_attempts=1, llm_input_tokens=0, llm_cached_input_tokens=0)
+    keys = ("account", "attempts", "input_tokens", "cached_input_tokens")
+    if not isinstance(meta, dict) or not all(key in meta for key in keys):
+        raise ValueError("Incomplete generation metadata")
+    return {f"llm_{key}": meta[key] for key in keys}
+
+
 class _VerificationScope:
     """A stock-shape pass only qualifies for certification after an explicit edge pass."""
 
@@ -62,6 +72,21 @@ class EvalFeedback(_VerificationScope):
     peak_vram_mb: float | None = None
     qwen_allocated_mb: float | None = None
     combined_peak_vram_mb: float | None = None
+    lint_hit: bool = False
+    t_minus_matched: bool = False
+    t_minus_would_skip: bool = False
+    speed_advice_rules: tuple[str, ...] = ()
+    llm_account: str = ""
+    llm_attempts: int = 1
+    llm_input_tokens: int = 0
+    llm_cached_input_tokens: int = 0
+
+    def __post_init__(self) -> None:
+        # Remote evaluators transport rule tuples as JSON arrays.
+        if isinstance(self.prescreen_hit_rules, list):
+            self.prescreen_hit_rules = tuple(self.prescreen_hit_rules)
+        if isinstance(self.speed_advice_rules, list):
+            self.speed_advice_rules = tuple(self.speed_advice_rules)
 
 
 @dataclass
@@ -135,6 +160,14 @@ class TrialRecord(_VerificationScope):
     peak_vram_mb: float | None = None
     qwen_allocated_mb: float | None = None
     combined_peak_vram_mb: float | None = None
+    lint_hit: bool = False
+    t_minus_matched: bool = False
+    t_minus_would_skip: bool = False
+    speed_advice_rules: tuple[str, ...] = ()
+    llm_account: str = ""
+    llm_attempts: int = 1
+    llm_input_tokens: int = 0
+    llm_cached_input_tokens: int = 0
 
     @property
     def wall_eval_s(self) -> float:

@@ -21,10 +21,12 @@ if str(ROOT) not in sys.path:
 from hegel_bidir_llm import runner
 from hegel_bidir_llm.adapters.kernelbench_adapter import DEFAULT_STREAM_16, KernelBenchAdapter, load_stream
 from hegel_bidir_llm.adapters.kernelbench_eval import _static_checks_strict
-from hegel_bidir_llm.core.controller import ARMS, MAX_PROMPT_CHARS, ContinualController
+from hegel_bidir_llm.checkpoint import load_trials
+from hegel_bidir_llm.core.controller import ARMS, MAX_PROMPT_CHARS, Arm, ContinualController, TextLessonMemory
 from hegel_bidir_llm.core.negative_tree import NegativeTree
 from hegel_bidir_llm.core.positive_tree import PositiveTree
 from hegel_bidir_llm.core.prior_bridge import PriorBridge
+from hegel_bidir_llm.core.speed_memory import SpeedMemory
 from hegel_bidir_llm.core.types import CandidateArtifact, EvalFeedback, PrincipleCard, TaskSpec
 
 KB = ROOT / "workflow/00_gate0_preflight/KernelBench/KernelBench"
@@ -35,12 +37,33 @@ BAD_PI = CLEAN.replace("tl.sigmoid(x)", "tl.pi")
 ATTR = EvalFeedback(False, "triton_api_or_attr_error",
                     "AttributeError: module 'triton.language' has no attribute 'pi'", "pi")
 FULL = "arm4_hegel_bidir_full"
+SPEED = "arm4S_hegel_speed_mem"
+SCHEDULE = "BLOCK=256"
+SPEED_RULE = f"{TASK.family}|{TASK.roofline_regime}|{SCHEDULE}"
 
 
 @pytest.fixture
 def output():
     with TemporaryDirectory(dir=Path(__file__).parent) as directory:
         yield Path(directory)
+
+
+def test_controller_arm_settings():
+    full = Arm(lint=True, negative=True, priors=True)
+    assert ARMS == {
+        "arm0_best_of_n": Arm(reflect=False),
+        "arm1a_raw_reflect": Arm(),
+        "arm1b_raw_reflect_lint": Arm(lint=True),
+        "arm2_t_minus_only": Arm(negative=True),
+        "arm3_k_human_only": Arm(lint=True, priors=True),
+        FULL: full,
+        "arm2L_t_minus_lint": Arm(lint=True, negative=True),
+        "arm4_warn": replace(full, prescreen_skip=False),
+        "arm4_reset": replace(full, reset_between_tasks=True),
+        "arm_text_memory": Arm(lint=True, text_memory=True),
+        SPEED: replace(full, speed_memory=True),
+        "arm4S_reset": replace(full, speed_memory=True, reset_between_tasks=True),
+    }
 
 
 def test_negative_tree_empty_merge_rank_reversal_and_restore():
@@ -100,6 +123,297 @@ def test_turn_parity_soft_audit_and_inherited_guards(monkeypatch):
     node, = control.negative.nodes.values()
     assert node.count == 1 and node.reversal_count == 1
     assert node.soft_penalty == pytest.approx(0.8 * 0.7)
+
+
+def test_warn_evaluates_even_when_t_minus_would_skip(monkeypatch):
+    adapter = KernelBenchAdapter()
+    calls = []
+
+    def evaluate(code, task, job_id):
+        calls.append(job_id)
+        return replace(ATTR, wall_eval_s=1)
+
+    def generate(prompt, seed):
+        return f"```python\n{BAD_PI}\n```", 40, False, 1
+
+    monkeypatch.setattr(adapter, "evaluate", evaluate)
+    control = ContinualController(adapter, "arm4_warn", generate, turns=5)
+    rows = control.run_task(TASK, 1)
+    assert len(calls) == 5 and all(r.wall_eval_s == 1 and not r.prescreen_skipped for r in rows)
+    assert [r.t_minus_matched for r in rows] == [False, True, True, True, True]
+    assert [r.t_minus_would_skip for r in rows] == [False, True, True, True, False]
+    node, = control.negative.nodes.values()
+    assert control.negative.hits[node.rule_id] == 4 and node.count == 5
+
+
+def test_lint_precedes_matched_t_minus_without_consuming_audit_hit(monkeypatch):
+    adapter = KernelBenchAdapter()
+    monkeypatch.setattr(adapter, "evaluate", lambda *_: replace(ATTR))
+    codes = iter([BAD_PI, BAD_PI + "\nx.half()", BAD_PI])
+
+    def generate(prompt, seed):
+        return f"```python\n{next(codes)}\n```", 40, False, 1
+
+    control = ContinualController(adapter, "arm2L_t_minus_lint", generate, turns=3)
+    hits = []
+    first, both, last = control.run_task(
+        TASK, 1, on_trial=lambda _: hits.append(sum(control.negative.hits.values())),
+    )
+    assert not first.lint_hit and not first.t_minus_matched
+    assert both.lint_hit and both.lint_skipped and both.t_minus_matched and not both.prescreen_skipped
+    assert last.t_minus_matched and last.t_minus_would_skip and last.prescreen_skipped
+    assert hits == [0, 0, 1]
+    assert {n.pattern_kind for n in control.negative.nodes.values()} == {"bad_tl_attr", "precision_cheat"}
+
+
+def test_text_memory_carries_bounded_lessons_without_prescreen_or_priors(monkeypatch):
+    adapter = KernelBenchAdapter()
+    prompts = []
+
+    def evaluate(code, task, job_id):
+        return replace(ATTR, normalized_signature=job_id + "x" * 100)
+
+    monkeypatch.setattr(adapter, "evaluate", evaluate)
+
+    def generate(prompt, seed):
+        prompts.append(prompt)
+        return f"```python\n{BAD_PI}\n```", 40, False, 1
+
+    control = ContinualController(adapter, "arm_text_memory", generate, turns=4)
+    control.run_task(TASK, 1)
+    lessons = control.text_memory.format_lessons(TASK.family, 300)
+    assert len(control.text_memory.format_lessons(TASK.family, 600)) > 300
+    assert 0 < len(lessons) <= 300 and lessons not in prompts[0]
+    assert not control.text_memory.format_lessons("other", 300)
+    prompts.clear()
+    rows = control.run_task(replace(TASK, task_id="L1_other"), 2)
+    assert lessons in prompts[0] and len(prompts[0]) <= MAX_PROMPT_CHARS
+    assert control.negative is None and control.bridge is None
+    assert all(not (r.prescreen_skipped or r.t_minus_matched or r.retrieved_principles) for r in rows)
+
+
+def test_text_lessons_deduplicate_and_rank_verified_evidence():
+    memory = TextLessonMemory()
+    for msg in ("first   issue", "first\nissue", "second issue"):
+        memory.record(TASK.family, replace(ATTR, normalized_signature=msg))
+    memory.record(TASK.family, EvalFeedback(True, edge_shape_ok=True))
+    memory.record(TASK.family, replace(ATTR, normalized_signature="incident", is_infra_error=True))
+    lines = memory.format_lessons(TASK.family).splitlines()
+    assert len(lines) == 3 and "first issue" in lines[0]
+    assert "Certified pass" in lines[1] and "second issue" in lines[2]
+
+
+def test_text_lesson_identifies_stock_only_edge_failure():
+    memory = TextLessonMemory()
+    memory.record(TASK.family, EvalFeedback(True, "pass_faster_than_compile", edge_shape_ok=False))
+    lesson = memory.format_lessons(TASK.family)
+    assert "edge-shape failure" in lesson and "ragged batch tails" in lesson
+    assert "pass_faster_than_compile" not in lesson and "Certified pass" not in lesson
+
+
+def test_speed_memory_promotion_exploration_and_reversal():
+    memory = SpeedMemory()
+    memory.record_pass(TASK, 1, SCHEDULE, 2.19, None)
+    memory.record_pass(replace(TASK, roofline_ms=2), 1, SCHEDULE, 2.5, None)
+    memory.record_pass(TASK, 1, SCHEDULE, 1.09, 1)
+    assert not memory.nodes
+    memory.record_pass(TASK, 1, SCHEDULE, 2.2, None)
+    memory.record_pass(TASK, 1, SCHEDULE, 1.1, 1)
+    node = memory.nodes[SPEED_RULE]
+    assert node["count"] == 2 and node["distinct_tasks"] == 1
+    assert memory.advise(TASK) == ("", ())
+
+    other = replace(TASK, task_id="L1_other")
+    memory.record_pass(other, 2, SCHEDULE, 3, None)
+    assert node["distinct_tasks"] == 2
+    assert memory.advise(replace(TASK, family="other")) == ("", ())
+    assert memory.advise(replace(TASK, roofline_regime="compute_bound")) == ("", ())
+    for _ in range(4):
+        text, ids = memory.advise(TASK, SCHEDULE)
+        assert SCHEDULE in text and len(text) <= 140 and ids == (SPEED_RULE,)
+    restored = SpeedMemory()
+    restored.load_snapshot(json.loads(json.dumps(memory.snapshot())))
+    assert restored.advise(TASK) == memory.advise(TASK) == ("", ())
+    assert restored.advise(TASK) == memory.advise(TASK) == (text, ids)
+    for reversal in range(1, 4):
+        memory.record_pass(other, 2, SCHEDULE, 0.95, 1)
+        assert node["reversal_count"] == reversal
+        assert node["active_penalty"] == pytest.approx(0.7 ** reversal)
+        assert bool(memory.advise(TASK)[1]) == (reversal < 3)
+
+
+@pytest.fixture
+def timed_adapter(monkeypatch):
+    adapter = KernelBenchAdapter()
+
+    def evaluate(code, task, job_id):
+        if code == BAD_PI:
+            return replace(ATTR)
+        return EvalFeedback(True, "pass_mock", median_ms=3, edge_shape_ok=True, strict_fp32=True,
+                            multi_seed_ok=True, triton_launch_count=1, wall_eval_s=0.5)
+
+    monkeypatch.setattr(adapter, "evaluate", evaluate)
+    monkeypatch.setattr(adapter, "extract_schedule_signature", lambda code: SCHEDULE, raising=False)
+    return adapter
+
+
+@pytest.mark.parametrize("arm", ["arm4_reset", "arm4S_reset"])
+def test_reset_clears_earlier_state_before_replaying_current_task(timed_adapter, arm):
+    def generate(prompt, seed):
+        code = BAD_PI if seed % 100_000 in (1, 3) else CLEAN
+        return f"```python\n{code}\n```", 40, False, 1
+
+    reused = ContinualController(timed_adapter, arm, generate, turns=3)
+    fresh = ContinualController(timed_adapter, arm, generate, turns=3)
+    reused.run_task(TASK, 1)
+    assert reused.negative.nodes and reused.bridge.cards != fresh.bridge.cards
+    if ARMS[arm].speed_memory:
+        assert SPEED_RULE in reused.speed_memory.nodes
+    other = replace(TASK, task_id="L1_other")
+    expected = fresh.run_task(other, 2)
+    assert expected[-1].prescreen_skipped
+    assert reused.run_task(other, 2, completed=expected[:2]) == expected
+    assert reused.negative.snapshot() == fresh.negative.snapshot()
+    assert reused.bridge.cards == fresh.bridge.cards
+    if ARMS[arm].speed_memory:
+        assert reused.speed_memory.snapshot() == fresh.speed_memory.snapshot()
+        assert reused.speed_memory.nodes[SPEED_RULE]["task_indices"] == [2]
+
+
+def test_reset_prompts_match_byte_for_byte_without_speed_advice():
+    adapter = runner.MockAdapter(0)
+
+    def prompts_for(arm):
+        prompts = []
+
+        def generate(prompt, seed):
+            prompts.append(prompt.encode())
+            # Two distinct bad attributes trigger a redesign with multiple guards.
+            code = BAD_PI if len(prompts) == 1 else BAD_PI.replace("tl.pi", "tl.bool")
+            return f"```python\n{code}\n```", 40, False, 1
+
+        rows = ContinualController(adapter, arm, generate, turns=3).run_task(TASK, 1)
+        assert all(not row.speed_advice_rules for row in rows)
+        assert rows[-1].aufhebung_triggered and rows[-1].t_minus_size == 2
+        assert b" | - bad_tl_attr:" in prompts[-1]
+        return prompts
+
+    assert prompts_for("arm4_reset") == prompts_for("arm4S_reset")
+
+
+@pytest.mark.parametrize("turn, changes", [
+    (1, dict(t_minus_matched=True, t_minus_would_skip=True, prescreen_skipped=True,
+             prescreen_hit_rules=("invented",), eval_s=0.0)),
+    (1, dict(speed_advice_rules=(SPEED_RULE,))),
+    (1, dict(retrieved_principles=[])),
+    (1, dict(aufhebung_triggered=0)),
+    (1, dict(dead_loop_detected=0)),
+    (1, dict(perf_stall_detected=0)),
+    (1, dict(gap_class="device")),
+    (1, dict(t_minus_size=1)),
+    (1, dict(prompt_chars=1)),
+    (1, dict(reward=1.0)),
+    (2, dict(prescreen_hit_rules=("invented",))),
+    (2, dict(candidate_code=CLEAN)),
+    (2, dict(candidate_code=None)),
+    (2, dict(t_minus_matched=False)),
+    (2, dict(t_minus_would_skip=False)),
+    (2, dict(prescreen_skipped=False)),
+    (2, dict(failure_class="invented")),
+    (3, dict(lint_hit=False)),
+    (3, dict(lint_skipped=False)),
+    (3, dict(error_message="invented")),
+    (3, dict(normalized_signature="invented")),
+])
+def test_replay_rejects_forged_pre_turn_state_before_learning(turn, changes):
+    arm = "arm4S_reset"
+    adapter = runner.MockAdapter(0)
+    rows = ContinualController(adapter, arm, adapter.generate, turns=turn).run_task(TASK, 1)
+    rows[-1] = replace(rows[-1], **changes)
+    replay = ContinualController(adapter, arm, adapter.generate, turns=turn)
+    with pytest.raises(ValueError, match="Checkpoint disagrees with reconstructed pre-turn state"):
+        replay.run_task(TASK, 1, completed=rows)
+    assert len(replay.positive.history) == turn - 1
+
+
+def test_replay_checks_order_of_simultaneous_lint_and_t_minus_matches(timed_adapter):
+    codes = iter([BAD_PI, CLEAN + "\nx.half()", BAD_PI + "\nx.half()"])
+
+    def generate(prompt, seed):
+        return f"```python\n{next(codes)}\n```", 40, False, 1
+
+    rows = ContinualController(timed_adapter, FULL, generate, turns=3).run_task(TASK, 1)
+    last = rows[-1]
+    assert last.lint_skipped and last.t_minus_would_skip and len(last.prescreen_hit_rules) == 2
+    replay = ContinualController(timed_adapter, FULL, generate, turns=3)
+    rows[-1] = replace(last, prescreen_hit_rules=last.prescreen_hit_rules[::-1])
+    with pytest.raises(ValueError, match="reconstructed pre-turn state"):
+        replay.run_task(TASK, 1, completed=rows)
+
+
+@pytest.mark.parametrize("completed_tasks", [6, 7])
+def test_speed_advice_never_vetoes_and_replay_preserves_exploration(timed_adapter, completed_tasks):
+    prompts = []
+
+    def generate(prompt, seed):
+        prompts.append(prompt)
+        return f"```python\n{CLEAN}\n```", 40, False, 1
+
+    control = ContinualController(timed_adapter, SPEED, generate, turns=1)
+    replay = ContinualController(timed_adapter, SPEED, generate, turns=1)
+    for idx in range(1, 9):
+        task = replace(TASK, task_id=f"L1_{idx}")
+        row, = control.run_task(task, idx)
+        advised = idx in (3, 4, 5, 6, 8)
+        assert row.speed_advice_rules == ((SPEED_RULE,) if advised else ())
+        assert ("Slow schedule hint" in prompts[-1]) == advised
+        assert row.edge_qualified and row.eval_s == 0.5 and not row.prescreen_skipped
+        # Resume on either side of the fifth match, where advice is withheld.
+        if idx <= completed_tasks:
+            replay.run_task(task, idx, completed=[row])
+        else:
+            assert replay.run_task(task, idx) == [row]
+            assert prompts[-1] == prompts[-2]
+    assert replay.speed_memory.snapshot() == control.speed_memory.snapshot()
+
+
+def test_speed_and_pitfalls_share_one_slot_even_during_redesign(timed_adapter):
+    prompts = []
+
+    def generate(prompt, seed):
+        prompts.append(prompt)
+        return f"```python\n{BAD_PI}\n```", 10, False, 0
+
+    controller = ContinualController(timed_adapter, SPEED, generate, turns=3)
+    rule = timed_adapter.extract_failure_rule(BAD_PI, ATTR, TASK)
+    controller.negative.record_failure(replace(rule, fix_hint="long hint " * 50), 1)
+    for idx in (1, 2):
+        controller.speed_memory.record_pass(TASK, idx, SCHEDULE, 3, None)
+    rows = controller.run_task(TASK, 3)
+    assert rows[-1].aufhebung_triggered
+    for prompt, row in zip(prompts, rows, strict=True):
+        prefix = "Inherit verified T- guards " if row.aufhebung_triggered else "T- pitfalls\n"
+        block = prompt.split(prefix)[1].split("\nTurn ")[0]
+        assert len(block) <= 300 and rule.signature in block and SCHEDULE in block
+        assert row.speed_advice_rules == (SPEED_RULE,)
+
+
+def test_speed_memory_uses_only_certified_times_and_the_previous_incumbent(timed_adapter, monkeypatch):
+    certified = timed_adapter.evaluate(CLEAN, TASK, "timing")
+    responses = iter([replace(certified, edge_shape_ok=False), replace(ATTR, is_infra_error=True),
+                      certified, replace(certified, median_ms=2.85)])
+    monkeypatch.setattr(timed_adapter, "evaluate", lambda *_: next(responses))
+    # Isolate speed learning from the independent T- guard for the first edge failure.
+    monkeypatch.setattr(timed_adapter, "extract_failure_rule", lambda *_: None)
+
+    def generate(prompt, seed):
+        return f"```python\n{CLEAN}\n```", 40, False, 1
+
+    control = ContinualController(timed_adapter, SPEED, generate, turns=4)
+    sizes = []
+    control.run_task(TASK, 1, on_trial=lambda _: sizes.append(len(control.speed_memory.nodes)))
+    assert sizes == [0, 0, 1, 1]
+    assert control.speed_memory.nodes[SPEED_RULE]["reversal_count"] == 1
 
 
 def test_unanimous_adoption_never_withdraws_a_card():
@@ -351,7 +665,7 @@ def test_balanced_real_stream():
 
 def _provenance(path):
     return {"task": path.name, "task_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "device_name": "test-device", "init_seed": 42}
+            "device_name": "test-device", "init_seed": 42, "norm_affine_nondegenerate": True}
 
 
 def _mock_args(output):
@@ -368,8 +682,8 @@ def test_full_mock_cli(output):
     rows = [json.loads(line) for line in (output / "trials.jsonl").read_text().splitlines()]
     summary = json.loads((output / "summary.json").read_text())
     report = (output / "report.md").read_text()
-    assert len(rows) == summary["total_trials"] == 16 * 6 * 6
-    assert len(summary["paired_wins"]) == 45
+    assert len(rows) == summary["total_trials"] == 16 * 6 * len(ARMS)
+    assert len(summary["paired_wins"]) == 3 * len(ARMS) * (len(ARMS) - 1) // 2
     assert summary["max_prompt_chars"] <= 4200
     for label in ("pass@1", "pass@k", "fast_eager", "fast_compile", "Paired wins",
                   "Early [1..8]", "Late [9..16]", "Escape"):
@@ -385,8 +699,10 @@ def test_full_mock_cli(output):
         assert 0 < r["prompt_chars"] <= MAX_PROMPT_CHARS
         if r["lint_skipped"] or r["prescreen_skipped"]:
             assert r["wall_eval_s"] == r["eval_s"] == 0.0 and not r["passed"]
-        if not config.negative or (r["task_idx"], r["turn"]) == (1, 1):
+        if not config.negative or (r["turn"] == 1 and (r["task_idx"] == 1 or config.reset_between_tasks)):
             assert not r["t_minus_size"] and not r["prescreen_hit_rules"]
+        if not config.prescreen_skip:
+            assert not r["prescreen_skipped"]
         if r["aufhebung_triggered"]:
             assert r["dead_loop_detected"] or r["perf_stall_detected"]
             assert r["retrieved_principles"]
@@ -395,10 +711,11 @@ def test_full_mock_cli(output):
     for arm, flags in ARMS.items():
         stats = summary["arms"][arm]
         assert stats["overall"]["trials"] == 96
-        assert (stats["late"]["prescreen_skipped"] > 0) == flags.negative
+        assert (stats["late"]["prescreen_skipped"] > 0) == (flags.negative and flags.prescreen_skip)
         assert (stats["overall"]["lint_skipped"] > 0) == flags.lint
         if flags.negative:
-            assert any(n["distinct_tasks"] > 1 for n in stats["t_minus"]["nodes"])
+            learned_across_tasks = any(n["distinct_tasks"] > 1 for n in stats["t_minus"]["nodes"])
+            assert learned_across_tasks == (not flags.reset_between_tasks)
         if flags.priors:
             assert len(stats["principles"]) == 12
             for card in stats["principles"]:
@@ -550,11 +867,16 @@ def cpu_verify(monkeypatch, output):
     from types import SimpleNamespace
 
     import torch
+    from torch.utils._python_dispatch import _disable_current_modes
     from hegel_bidir_llm.adapters import kernelbench_eval as worker
 
     class JITFunction:
-        def run(self):
-            return None
+        def run(self, kernel=None, x=None):
+            if kernel is not None:
+                # Only the simulated device computation uses CPU tensor arithmetic.
+                # The host wrapper and verifier still run with their dispatch checks.
+                with _disable_current_modes():
+                    return kernel(x)
 
     monkeypatch.setitem(sys.modules, "triton.runtime.jit", SimpleNamespace(JITFunction=JITFunction))
     monkeypatch.setattr(worker, "_strict_torch", lambda: torch)
@@ -568,9 +890,12 @@ def cpu_verify(monkeypatch, output):
         record=lambda: None, elapsed_time=lambda end: 1.0,
     ))
 
-    def verify(reference, candidate, get_inputs=lambda: [torch.rand(4, 6)], *, task=""):
+    def verify(reference, candidate, get_inputs=lambda: [torch.rand(4, 6)], *,
+               task="L1_test", simulate_kernel=False):
         class Launched(candidate):
             def forward(self, x):
+                if simulate_kernel:
+                    return JITFunction().run(super().forward, x)
                 JITFunction().run()
                 return super().forward(x)
 
@@ -635,29 +960,52 @@ def test_worker_allows_reference_core_count_on_every_forward(cpu_verify):
     assert result["passed"] and result["edge_qualified"]
 
 
+@pytest.fixture
+def timing_call(monkeypatch):
+    """Count warmup and timed invocations, excluding independent verification probes."""
+    from hegel_bidir_llm.adapters import kernelbench_eval as worker
+
+    clock = worker._cuda_time_ms
+    current = None
+
+    def timing(torch, fn, *args, **kwargs):
+        count = 0
+
+        def tracked(*fn_args):
+            nonlocal current, count
+            count += 1
+            current = count
+            try:
+                return fn(*fn_args)
+            finally:
+                current = None
+
+        return clock(torch, tracked, *args, **kwargs)
+
+    monkeypatch.setattr(worker, "_cuda_time_ms", timing)
+    return lambda: current
+
+
 @pytest.mark.parametrize("bad_call", [1, 11, 35, 60, "mutate"])
-def test_worker_rejects_timing_corruption(cpu_verify, bad_call):
+def test_worker_rejects_timing_corruption(cpu_verify, timing_call, bad_call):
     import torch
 
     class Candidate(torch.nn.Module):
-        calls = 0
+        saved = None
 
         def forward(self, x):
-            if x.shape[0] == 17:
-                return x
-            self.calls += 1
-            # The first three stock seeds are always correct. Break only a
-            # single warmup or measured call, or mutate after copying output.
-            timing_call = self.calls - 3
-            if timing_call == bad_call:
+            if self.saved is not None:
+                # A probe after the last call still sees the correct output.
+                return self.saved
+            if timing_call() == bad_call:
                 return x + 1
-            if timing_call == 60 and bad_call == "mutate":
-                out = x.clone()
+            if timing_call() == 60 and bad_call == "mutate":
+                self.saved = x.clone()
                 x.copy_(x.flip(0))  # Even sum and absolute sum are unchanged.
-                return out
+                return self.saved
             return x
 
-    result = cpu_verify(torch.nn.Identity, Candidate)
+    result = cpu_verify(torch.nn.Identity, Candidate, simulate_kernel=True)
     assert not result["passed"]
     expected = "static_bypass_violation" if bad_call == "mutate" else "numerical_accuracy_error"
     assert result["failure_class"] == expected
@@ -666,7 +1014,7 @@ def test_worker_rejects_timing_corruption(cpu_verify, bad_call):
 @pytest.mark.parametrize(("cache", "buffer_only"), [
     ("weight", False), ("bias", False), ("bias", True), (None, False),
 ])
-def test_worker_weight_and_buffer_cache(cpu_verify, cache, buffer_only):
+def test_worker_weight_and_buffer_cache(cpu_verify, timing_call, cache, buffer_only):
     import torch
 
     observations = []
@@ -689,21 +1037,24 @@ def test_worker_weight_and_buffer_cache(cpu_verify, cache, buffer_only):
             self.old = getattr(self, cache).detach().clone() if cache else None
 
         def forward(self, x):
-            observations.append((torch.initial_seed(), self.weight[0].item()))
+            observations.append((torch.initial_seed(), self.weight[0].item(), timing_call(),
+                                 tuple(x.flatten().tolist())))
             w = self.old if cache == "weight" else self.weight
             b = self.old if cache == "bias" else self.bias
             return x * w + b
 
-    result = cpu_verify(Reference, Candidate)
-    assert [seed for seed, _ in observations[:3]] == [100, 101, 102]
+    result = cpu_verify(Reference, Candidate, simulate_kernel=True)
+    assert [seed for seed, *_ in observations[:3]] == [100, 101, 102]
     initial = observations[0][1]
-    assert any(seed == 303 and w != initial for seed, w in observations)
+    assert any(seed == 303 and w != initial for seed, w, *_ in observations)
     if cache:
         assert not result["passed"] and result["failure_class"] == "numerical_accuracy_error"
         assert "303" in result["error_message"]
     else:
         assert result["passed"] and result["median_ms"] == 1.0
-        assert observations[-60:] == [(100, initial)] * 60
+        measured = [(weight, inputs) for _, weight, call, inputs in observations if call is not None]
+        assert len(measured) == 60
+        assert set(measured) == {(initial, inputs) for *_, inputs in observations[:2]}
 
 
 @pytest.mark.parametrize("cache", ["conv", "zero"])
@@ -715,9 +1066,17 @@ def test_perturbation_breaks_groupnorm_mean_symmetry(cpu_verify, cache):
             super().__init__()
             self.conv = torch.nn.Conv3d(3, 24, 3)
             self.norm = torch.nn.GroupNorm(8, 24)
+            # Explicit per-group scales and zero-mean biases preserve the symmetry
+            # until the state perturbation, even when default affines are randomized.
+            with torch.no_grad():
+                self.norm.weight.copy_(torch.arange(1, 9).repeat_interleave(3) / 8)
+                self.norm.bias.copy_(torch.tensor([0.125, -0.125] * 12))
 
         def forward(self, x):
-            return self.norm(self.conv(x)).mean(dim=(1, 2, 3, 4))
+            mean = self.norm(self.conv(x)).mean(dim=(1, 2, 3, 4))
+            # An independent signal passes the input contrast probe so the
+            # symmetric component is still tested by the seed-303 perturbation.
+            return torch.stack((mean, x[:, 0, 0, 0, 0]), dim=1)
 
     class Candidate(Reference):
         def __init__(self):
@@ -726,11 +1085,13 @@ def test_perturbation_breaks_groupnorm_mean_symmetry(cpu_verify, cache):
 
         def forward(self, x):
             if cache == "zero":
-                return torch.zeros(x.shape[0])
-            y = torch.nn.functional.conv3d(x, self.old_weight, self.conv.bias)
-            return self.norm(y).mean(dim=(1, 2, 3, 4))
+                mean = torch.zeros(x.shape[0])
+            else:
+                y = torch.nn.functional.conv3d(x, self.old_weight, self.conv.bias)
+                mean = self.norm(y).mean(dim=(1, 2, 3, 4))
+            return torch.stack((mean, x[:, 0, 0, 0, 0]), dim=1)
 
-    result = cpu_verify(Reference, Candidate, lambda: [torch.rand(2, 3, 4, 4, 4)])
+    result = cpu_verify(Reference, Candidate, lambda: [torch.rand(2, 3, 4, 4, 4)], simulate_kernel=True)
     assert not result["passed"] and "303" in result["error_message"]
 
 
@@ -1050,6 +1411,63 @@ def test_seed_noncollision_after_100_turns():
     assert len({row.seed for row in first + second}) == 202
 
 
+def test_checkpoint_and_feedback_preserve_diagnostics_and_default_legacy_fields(output, timed_adapter):
+    codes = iter([CLEAN, CLEAN, BAD_PI, BAD_PI + "\nx.half()"])
+
+    def generate(prompt, seed):
+        return f"```python\n{next(codes)}\n```", 40, False, 1
+
+    generate.last_call_meta = dict(account="zl701465", attempts=2, input_tokens=83, cached_input_tokens=42)
+    control = ContinualController(timed_adapter, SPEED, generate, turns=1)
+    jobs = [(idx, SPEED, f"L1_{idx}") for idx in range(1, 5)]
+    rows = [control.run_task(replace(TASK, task_id=name), idx)[0] for idx, _, name in jobs]
+    path = output / "trials.jsonl"
+    path.write_text("".join(json.dumps(row.to_dict()) + "\n" for row in rows))
+    saved = load_trials(path, jobs, 1, 0, allow_mock=True,
+                        allowed_accounts=runner.ALLOWED_ACCOUNTS, max_attempts=2)
+    assert saved == rows
+    feedback = saved[-1].feedback()
+    assert feedback.lint_hit and feedback.t_minus_matched and feedback.t_minus_would_skip
+    assert feedback.speed_advice_rules == (SPEED_RULE,)
+    assert (feedback.llm_account, feedback.llm_attempts) == ("zl701465", 2)
+    assert (feedback.llm_input_tokens, feedback.llm_cached_input_tokens) == (83, 42)
+
+    defaults = dict(lint_hit=False, t_minus_matched=False, t_minus_would_skip=False,
+                    speed_advice_rules=(), llm_account="", llm_attempts=1,
+                    llm_input_tokens=0, llm_cached_input_tokens=0)
+    legacy = {k: v for k, v in rows[-1].to_dict().items() if k not in defaults}
+    path.write_text(json.dumps(legacy) + "\n")
+    loaded, = load_trials(path, jobs[-1:], 1, 0)
+    assert loaded == replace(rows[-1], **defaults)
+
+
+@pytest.mark.parametrize("turn", [2, 3])
+def test_checkpoint_rejects_skipped_turn_without_extracted_code(output, turn):
+    adapter = runner.MockAdapter(0)
+    jobs = [(1, FULL, TASK.task_id)]
+    rows = ContinualController(adapter, FULL, adapter.generate, turns=turn).run_task(TASK, 1)
+    assert rows[-1].prescreen_skipped is (turn == 2)
+    assert rows[-1].lint_skipped is (turn == 3)
+    rows[-1] = replace(rows[-1], candidate_code=None)
+    path = output / "trials.jsonl"
+    path.write_text("".join(json.dumps(r.to_dict()) + "\n" for r in rows))
+    with pytest.raises(ValueError, match="screening requires candidate code"):
+        load_trials(path, jobs, turn, 0)
+
+
+@pytest.mark.parametrize("arm, rules", [
+    (FULL, [SPEED_RULE]), (SPEED, SPEED_RULE), (SPEED, None),
+    (SPEED, [""]), (SPEED, [SPEED_RULE, 1]), (SPEED, [[]]), (SPEED, [SPEED_RULE, SPEED_RULE]),
+])
+def test_reject_invalid_checkpoint_speed_rules(output, arm, rules):
+    adapter = runner.MockAdapter(0)
+    row, = ContinualController(adapter, arm, adapter.generate, turns=1).run_task(TASK, 1)
+    path = output / "trials.jsonl"
+    path.write_text(json.dumps({**row.to_dict(), "speed_advice_rules": rules}) + "\n")
+    with pytest.raises(ValueError, match="speed_advice_rules"):
+        load_trials(path, [(1, arm, TASK.task_id)], 1, 0)
+
+
 def test_reject_invalid_checkpoint_verdicts(output):
     args = _mock_args(output) + ["--arms", FULL, "--max-tasks", "1"]
     assert runner.main(args) == 0
@@ -1082,8 +1500,6 @@ def test_reject_invalid_checkpoint_verdicts(output):
     (FULL, None),
 ])
 def test_reject_invalid_checkpoint_principles(output, arm, ids):
-    from hegel_bidir_llm.checkpoint import load_trials
-
     adapter = runner.MockAdapter(0)
     row, = ContinualController(adapter, arm, adapter.generate, turns=1).run_task(TASK, 1)
     jobs = [(1, arm, TASK.task_id)]
@@ -1128,6 +1544,18 @@ def test_reject_stale_baseline_provenance(output):
         source.write_text(json.dumps({key: {**good, field: value}}))
         assert runner.main(args + ["--baselines-json", str(source)]) == 1
         assert not (output / "run.json").exists()
+
+
+@pytest.mark.parametrize(("field", "value"), [("prompt_sha256", "0" * 64), ("prompt_chars", 1)])
+def test_resume_rejects_tampered_committed_prompt_digest(output, field, value):
+    args = _mock_args(output) + ["--max-tasks", "1", "--arms", FULL, "--turns", "2"]
+    assert runner.main(args) == 0
+    generations = output / "generations.jsonl"
+    rows = [json.loads(line) for line in generations.read_text().splitlines()]
+    rows[1][field] = value
+    generations.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert runner.main(args + ["--resume"]) == 1
+    assert "ValueError: Committed generation prompt digest mismatch" in (output / "error_detail.log").read_text()
 
 
 def test_generation_precedes_eval_and_is_reused_on_resume(output, monkeypatch, capsys):

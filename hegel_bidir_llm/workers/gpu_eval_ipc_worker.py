@@ -16,7 +16,7 @@ if not __package__:  # Support launching the script directly from a scheduler.
 
 from hegel_bidir_llm.adapters import kernelbench_eval
 from hegel_bidir_llm.core.types import EvalFeedback, TaskSpec
-from hegel_bidir_llm.workers import write_json
+from hegel_bidir_llm.workers import compute_verifier_revision, write_json
 
 
 def _device_info() -> tuple[str, str, str]:
@@ -75,7 +75,10 @@ def _log(ipc: Path, message: str) -> None:
 
 
 def _write_feedback(path: Path, feedback: EvalFeedback) -> None:
-    write_json(path, {**asdict(feedback), "edge_qualified": feedback.edge_qualified})
+    write_json(path, {
+        **asdict(feedback), "edge_qualified": feedback.edge_qualified,
+        "verifier_sha256": compute_verifier_revision(),
+    })
 
 
 def _claim_request(path: Path) -> bytes | None:
@@ -139,6 +142,7 @@ def _serve(args: argparse.Namespace) -> None:
     status = {
         "pid": os.getpid(), "device_name": device, "torch_version": torch_version,
         "triton_version": triton_version, "started_at": time.time(),
+        "verifier_sha256": compute_verifier_revision(),
     }
     write_json(ready, {**status, "status": "ready"})
     deadline = time.monotonic() + args.idle_timeout_s

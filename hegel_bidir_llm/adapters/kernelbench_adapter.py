@@ -7,6 +7,7 @@ import builtins
 import dis
 import hashlib
 import inspect
+import random
 import re
 import symtable
 from dataclasses import replace
@@ -41,10 +42,65 @@ DEFAULT_STREAM_16 = (
 )
 
 
-def load_stream(kernelbench_dir: Path, max_tasks: int = 16) -> list[TaskSpec]:
+STREAM_L2_L3_16 = (
+    ("gemm_fused_l2", "level2/12_Gemm_Multiply_LeakyReLU.py"),
+    ("conv_fused_l2", "level2/23_Conv3d_GroupNorm_Mean.py"),
+    ("cnn_l3", "level3/4_LeNet5.py"),
+    ("resnet_l3", "level3/8_ResNetBasicBlock.py"),
+    ("norm_reduction_l2", "level2/30_Gemm_GroupNorm_Hardtanh.py"),
+    ("conv_fused_l2", "level2/24_Conv3d_Min_Softmax.py"),
+    ("gemm_fused_l2", "level2/70_Gemm_Sigmoid_Scaling_ResidualAdd.py"),
+    ("densenet_l3", "level3/13_DenseNet121TransitionLayer.py"),
+    ("norm_reduction_l2", "level2/64_Gemm_LogSumExp_LeakyReLU_LeakyReLU_GELU_GELU.py"),
+    ("conv_fused_l2", "level2/6_Conv3d_Softmax_MaxPool_MaxPool.py"),
+    ("densenet_l3", "level3/14_DenseNet121DenseBlock.py"),
+    ("mobilenet_l3", "level3/21_EfficientNetMBConv.py"),
+    ("norm_reduction_l2", "level2/84_Gemm_BatchNorm_Scaling_Softmax.py"),
+    ("conv_fused_l2", "level2/79_Conv3d_Multiply_InstanceNorm_Clamp_Multiply_Max.py"),
+    ("gemm_fused_l2", "level2/86_Matmul_Divide_GELU.py"),
+    ("rnn_l3", "level3/34_VanillaRNNHidden.py"),
+)
+
+STREAMS = {"l1_l2_16": DEFAULT_STREAM_16, "l2_l3_16": STREAM_L2_L3_16}
+
+
+def _shuffled_stream(entries: tuple[tuple[str, str], ...], seed: int) -> tuple[tuple[str, str], ...]:
+    rng = random.Random(seed)
+    families: dict[str, list[str]] = {}
+    for family, path in entries:
+        families.setdefault(family, []).append(path)
+    for paths in families.values():
+        rng.shuffle(paths)
+
+    # Refill the original family slots. Shuffle whole halves and the blocks
+    # within them so both halves keep their level and family balance.
+    tasks = [(family, families[family].pop()) for family, _ in entries]
+    blocks = [tasks[i:i + 4] for i in range(0, len(tasks), 4)]
+    for block in blocks:
+        rng.shuffle(block)
+    halves = [blocks[:2], blocks[2:]]
+    for half in halves:
+        rng.shuffle(half)
+    rng.shuffle(halves)
+    return tuple(task for half in halves for block in half for task in block)
+
+
+def load_stream(
+    kernelbench_dir: Path, max_tasks: int = 16, *, stream: str = "l1_l2_16",
+    order_mode: str = "original", order_seed: int = 0,
+) -> list[TaskSpec]:
     """Load reference text without importing or executing the benchmarks."""
+    if stream not in STREAMS:
+        raise ValueError(f"Unknown stream: {stream}")
+    entries = STREAMS[stream]
+    if order_mode == "reversed":
+        entries = entries[::-1]
+    elif order_mode == "shuffled":
+        entries = _shuffled_stream(entries, order_seed)
+    elif order_mode != "original":
+        raise ValueError(f"Unknown order_mode: {order_mode}")
     tasks = []
-    for i, (family, relative) in enumerate(DEFAULT_STREAM_16[:max_tasks]):
+    for i, (family, relative) in enumerate(entries[:max_tasks]):
         path = (Path(kernelbench_dir) / relative).resolve()
         level = int(Path(relative).parent.name.removeprefix("level"))
         tasks.append(TaskSpec(
@@ -312,6 +368,44 @@ class KernelBenchAdapter:
         errors.extend(f"NameError: name '{name}' is not defined" for name in sorted(missing))
         return errors
 
+    def extract_schedule_signature(self, code: str, task: TaskSpec) -> str | None:
+        """Count JIT launch sites and round block sizes up to powers of two.
+
+        Each field lists distinct integer literals in order, or x when unknown.
+        """
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError, RecursionError):
+            return None
+        aliases = _aliases(tree.body)
+        kernels = _kernels(tree, aliases)
+        launches = 0
+        blocks, warps, stages = set(), set(), set()
+        for call in ast.walk(tree):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Subscript)
+                    and _symbol(call.func.value, aliases) in kernels):
+                continue
+            launches += 1
+            for kw in call.keywords:
+                if not isinstance(kw.value, ast.Constant):
+                    continue
+                value = kw.value.value
+                if type(value) is not int:
+                    continue
+                if kw.arg and kw.arg.startswith("BLOCK") and value > 0:
+                    blocks.add(1 << (value - 1).bit_length())
+                elif kw.arg == "num_warps":
+                    warps.add(value)
+                elif kw.arg == "num_stages":
+                    stages.add(value)
+        if not launches:
+            return None
+
+        def field(values: set[int]) -> str:
+            return "-".join(map(str, sorted(values))) or "x"
+
+        return f"L{launches}_B{field(blocks)}_W{field(warps)}_S{field(stages)}"
+
     def extract_failure_rule(
         self, code: str | None, feedback: EvalFeedback, task: TaskSpec,
     ) -> FailureClassNode | None:
@@ -428,10 +522,15 @@ class KernelBenchAdapter:
                 f"Reference:\n```python\n{task.code}\n```")
 
     def build_rules_block(self, task: TaskSpec) -> str:
-        level_rule = ("Implement all compute in Triton. No PyTorch math or layer fallback."
-                      if task.task_id.startswith("L1_") else
-                      "Only core GEMM/conv may use PyTorch. Use Triton for all tensor arithmetic, "
-                      "epilogues, activations, norms and reductions.")
+        if task.task_id.startswith("L1_"):
+            level_rule = "Implement all compute in Triton. No PyTorch math or layer fallback."
+        elif task.task_id.startswith("L3_"):
+            level_rule = ("Only core GEMM/conv and torch.cat/torch.stack layout copies may use PyTorch. "
+                          "Use Triton for all tensor arithmetic, epilogues, activations, norms, "
+                          "pools, residual adds and reductions.")
+        else:
+            level_rule = ("Only core GEMM/conv may use PyTorch. Use Triton for all tensor arithmetic, "
+                          "epilogues, activations, norms and reductions.")
         return ("Return one closed ```python block only with imports, @triton.jit kernels and "
                 "ModelNew(nn.Module). Match init, state keys, forward, shape and dtype. "
                 "Launch Triton each forward. Mask ragged tails for arbitrary batches. "
