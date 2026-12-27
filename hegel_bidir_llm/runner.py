@@ -1,4 +1,4 @@
-"""Run the CPU simulation or the offline Qwen3 continual stream on jtl110gpu2."""
+"""Run the continual stream with a CPU simulation, local Qwen3 or Codex and remote evaluation."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +17,8 @@ import traceback
 
 from .adapters.kernelbench_adapter import KernelBenchAdapter, load_stream
 from .adapters.kernelbench_eval import INIT_SEED, measure_baseline
+from .adapters.remote_kernelbench_adapter import RemoteKernelBenchAdapter
+from .backends.codex_low import ALLOWED_ACCOUNTS, MODEL_ID, CodexLowGenerator, parse_accounts
 from .checkpoint import GenerationLog, append_row, load_trials as _checkpoint
 from .core.controller import ARMS, SEED_STRIDE, ContinualController
 from .core.types import EvalFeedback, TaskSpec, TrialRecord
@@ -276,10 +278,15 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
                                      if r.combined_peak_vram_mb is not None), default=None),
     }
     summary.update(dict.fromkeys(TOTALS, 0))
+    if config["backend"] == "mock":
+        generation = "CPU simulation with scripted outcomes and synthetic timings."
+    elif config["backend"] == "codex_low":
+        generation = "Generated with codex gpt-6.3-astra (reasoning_effort=low)."
+    else:
+        generation = f"Generated with the pinned {MODEL} snapshot."
     lines = [
         "# Strict FP32 continual stream", "",
-        "CPU simulation with scripted outcomes and synthetic timings." if config["backend"] == "mock"
-        else f"Generated with the pinned {MODEL} snapshot.",
+        generation,
         "",
         f"Each arm used {config['turns']} calls per task. The longest prompt used "
         f"{summary['max_prompt_chars']} characters.",
@@ -318,7 +325,8 @@ def _report(out: Path, rows: list[TrialRecord], controllers: dict, config: dict)
                   "`avoided_evaluator_submissions`."])
     peak = summary["combined_peak_vram_mb"]
     if peak is not None:
-        lines.append(f"Peak combined Qwen and evaluator allocation was {peak:.1f} MB.")
+        label = "remote evaluator" if config["backend"] == "codex_low" else "combined Qwen and evaluator"
+        lines.append(f"Peak {label} allocation was {peak:.1f} MB.")
 
     for section, title in (("overall", "Overall"), ("early", "Early [1..8]"), ("late", "Late [9..16]")):
         lines.extend([
@@ -357,11 +365,22 @@ def _config_hash(config):
 
 def _configuration(args, tasks):
     adapters = Path(__file__).parent / "adapters"
-    sources = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-               for path in sorted(adapters.glob("kernelbench_*.py"))}
+    paths = sorted(adapters.glob("kernelbench_*.py"))
+    extra = {}
+    if args.backend == "codex_low":
+        model_path = MODEL_ID
+        paths.extend([
+            adapters / "remote_kernelbench_adapter.py", adapters.parent / "backends/codex_low.py",
+            adapters.parent / "workers/gpu_eval_ipc_worker.py", adapters.parent / "workers/__init__.py",
+        ])
+        extra = {"codex_accounts": list(args.codex_accounts), "remote_host": args.remote_host,
+                 "remote_eval_ipc": args.remote_eval_ipc}
+    else:
+        model_path = "mock" if args.mock else str(_model_path())
+    sources = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     return {
         "backend": "mock" if args.mock else args.backend,
-        "model_path": "mock" if args.mock else str(_model_path()),
+        "model_path": model_path, **extra,
         "arms": args.arms, "turns": args.turns, "base_seed": args.base_seed,
         "max_new_tokens": args.max_new_tokens,
         "max_baseline_vram_mb": args.max_baseline_vram_mb,
@@ -418,6 +437,13 @@ def _run(args) -> None:
     if args.mock:
         adapter = MockAdapter(args.base_seed)
         generate, render = adapter.generate, str
+    elif args.backend == "codex_low":
+        adapter = RemoteKernelBenchAdapter(
+            args.remote_host, args.remote_eval_ipc, allow_mock=False,
+            expected_device=tasks[0].metadata["device_name"],
+        )
+        generate = CodexLowGenerator(accounts=args.codex_accounts)
+        render = generate.render_prompt
     else:
         adapter = KernelBenchAdapter()
         generate = LocalQwen(args.max_new_tokens, config["model_path"], tasks[0].metadata["device_name"])
@@ -430,7 +456,8 @@ def _run(args) -> None:
     with log.open("a", encoding="utf-8") as file:
         def checkpoint(row: TrialRecord):
             # Qwen stays resident while the isolated worker owns its own allocator.
-            row.qwen_allocated_mb = 0.0 if args.mock else generate.torch.cuda.memory_allocated(0) / 1e6
+            row.qwen_allocated_mb = (0.0 if args.mock or args.backend == "codex_low"
+                                     else generate.torch.cuda.memory_allocated(0) / 1e6)
             if row.peak_vram_mb is not None:
                 row.combined_peak_vram_mb = row.qwen_allocated_mb + row.peak_vram_mb
             append_row(file, row.to_dict())
@@ -450,7 +477,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--mock", action="store_true", help="Use a scripted CPU-only simulation")
-    mode.add_argument("--backend", choices=["qwen3_local"])
+    mode.add_argument("--backend", choices=["qwen3_local", "codex_low"])
+    parser.add_argument("--remote-eval-ipc", help="Worker IPC directory on the evaluation host")
+    parser.add_argument("--remote-host", default="jtl110gpu2", help="SSH destination or 'local' for shared files")
+    parser.add_argument("--codex-accounts", default=",".join(ALLOWED_ACCOUNTS), type=parse_accounts)
     parser.add_argument("--kernelbench-dir", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--arms", nargs="+", default=list(ARMS), help="Arm names separated by spaces or commas")
@@ -467,7 +497,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     args.arms = [arm for group in args.arms for arm in group.split(",")]
     if not (args.mock or args.backend or args.run_baselines_only):
-        parser.error("Select --mock, --backend qwen3_local or --run-baselines-only")
+        parser.error("Select --mock, --backend qwen3_local, --backend codex_low or --run-baselines-only")
+    if args.backend == "codex_low":
+        if args.run_baselines_only:
+            parser.error("--backend codex_low cannot be combined with --run-baselines-only")
+        if not args.remote_eval_ipc or not args.remote_eval_ipc.strip():
+            parser.error("--backend codex_low requires --remote-eval-ipc")
     if len(set(args.arms)) != len(args.arms) or set(args.arms) - ARMS.keys():
         parser.error("Select unique arms from " + ", ".join(ARMS))
     if args.turns < 1 or args.max_new_tokens < 1:
