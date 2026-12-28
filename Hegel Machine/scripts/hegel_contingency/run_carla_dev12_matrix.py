@@ -3001,26 +3001,30 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     if scene.rear and executor.rear_mode == "candidate_conditioned":
         scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
     prior = receipt["front_prior_score"]
-    library = executor._verified_library(obs, scene)
-    immediate_ids = yield_decision = None
-    if (executor._unified_initiation_active() and previous_phase == "BASE"
+    library, unified_initiation, fallback_decel = executor._standard_library(obs, scene)
+    immediate_ids = replay_decision = None
+    if (unified_initiation and previous_phase == "BASE"
             and receipt.get("route_status") == "REQUEST" and receipt.get("bound")
             and receipt.get("guard_state") == "ACTIVE"):
-        # Replay the worker's masked choice. A feasible immediate contract
-        # blocks expansion even when a delayed option wins.
         executor.mask = receipt["mask"]
         wait_mode = receipt.get("wait_mode", executor.wait_mode)
-        decision = evaluate_action_consistent_trigger(
-            library, prior, mask=executor._allowed_standard_ids(), wait_mode=wait_mode)
-        if decision.contract_id is None and library.complete:
-            yields = executor._initiation_yield_grid()[1:]
-            if yields:
-                library = executor._verified_library(obs, scene, contracts=tuple(executor.grid) + yields)
-                library, candidates, allowed = executor._initiation_banks(library, yields)
-                immediate_ids = {r.contract_id for r in candidates.evaluations
-                                 if r.delay_s == 0. and r.contract_id in allowed}
-                yield_decision = evaluate_action_consistent_trigger(
-                    candidates, prior, mask=allowed, wait_mode=wait_mode)
+        thresholds = replace(executor.thresholds, **receipt.get("v5_initiation_thresholds", {}))
+        trigger_options = executor._standard_trigger_options(library.pools, thresholds, True, wait_mode)
+        decision = evaluate_action_consistent_trigger(library, prior, **trigger_options)
+        rearm_required = (receipt.get("handoff_rearm_required", executor._handoff_rearm_required)
+                          or receipt.get("trigger_reason") in ("handoff_rearm_required", "handoff_cooldown"))
+        expansion = executor._initiation_expansion(
+            obs, scene, library, prior, decision, fallback_decel=fallback_decel,
+            rearm_required=rearm_required, **trigger_options)
+        if expansion is not None:
+            _, library, candidates, allowed = expansion
+            immediate_ids = {r.contract_id for r in candidates.evaluations
+                             if r.delay_s == 0. and r.contract_id in allowed}
+            replay_decision = evaluate_action_consistent_trigger(
+                candidates, prior, mask=allowed, thresholds=thresholds, wait_mode=wait_mode)
+        elif fallback_decel is not None:
+            immediate_ids = executor._allowed_standard_ids()
+            replay_decision = decision
     pools, base = library.weighted_pools(prior)
     now = pools[0.]
     full_immediate = [now[r.policy_id] for r in library.evaluations
@@ -3033,12 +3037,12 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     result = dict(diagnostic_scope=scope, mask=[q for q, _ in immediate], j_base=base,
                   j_imm=max((u for _, u in immediate), default=None),
                   j_000=best[0.], j_025=best[.25], j_050=best[.5])
-    if yield_decision is not None:
+    if replay_decision is not None:
         result.update(j_imm_full=max((u for _, u in full_immediate), default=None),
-                      library_complete=library.complete, w_wait_full=yield_decision.w_wait_full)
+                      library_complete=library.complete, w_wait_full=replay_decision.w_wait_full)
         for key in telemetry._WAIT_FIELDS:
             if key not in result:
-                result[key] = getattr(yield_decision, key)
+                result[key] = getattr(replay_decision, key)
     if anchor:
         evaluations = []
         for row in library.evaluations:
@@ -3064,7 +3068,7 @@ def _bank_diagnostics(request):
             or any(config.get(k) for k in physical_flags)):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical
         # options alone, without reopening any model, tree or support files.
-        keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode",
+        keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode", "thresholds",
                 "monitor_version", "conditional_recovery", "action_consistent", "clean_projection",
                 "require_full_history", "wait_mode", *physical_flags)
         keys += tuple(f.name for f in fields(TrackSConfig))

@@ -59,6 +59,7 @@ from .triggers import (
 
 
 _ALIASES = {"B3_fixture_rule": "B3", "Bsim_fixture": "Bsim", "Bretrieval_fixture": "Bretrieval"}
+_UNSET = object()
 
 
 class _ArmRegistry(tuple):
@@ -1347,6 +1348,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._v5_enabled = any(v5.values())
         self._track_memory: list[dict] = []
         self._measured_brake_decel: float | None = None
+        self._measured_brake_gear: int | None = None
         self._v5_last_issued_gain: float | None = None
         self._locus_veto_latched = False
         self._fallback_hidden_veto = False
@@ -1541,13 +1543,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if dv_dt <= -.5:
             estimate = min(self.config.ego_brake_mps2, max(3.5, -dv_dt / applied.brake))
             prior = self._measured_brake_decel
+            if self._measured_brake_gear is not None and applied.gear != self._measured_brake_gear:
+                prior = None
             self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
+            self._measured_brake_gear = applied.gear
 
     def _front_stop_decel(self) -> float | None:
         if not self.enable_v5_hidden_physics:
             return None
         gear_zero = self.last_applied.gear == 0
         measured = self._measured_brake_decel
+        if self._measured_brake_gear is not None and self.last_applied.gear != self._measured_brake_gear:
+            measured = None
         degraded = measured is not None and measured < 4.8
         if not gear_zero and not degraded:
             return None
@@ -1826,21 +1833,22 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                              previous=previous, rear_mode=self.rear_mode,
                                              lane_verifier_version=geometry)
 
-    def _library_physics(self):
+    def _library_physics(self, front_stop_decel=_UNSET):
         """Only a degraded stop envelope rules out rolling past a hidden crossing."""
-        front_stop_decel = self._front_stop_decel()
+        if front_stop_decel is _UNSET:
+            front_stop_decel = self._front_stop_decel()
         return dict(conditional_recovery=self.conditional_recovery, front_stop_decel=front_stop_decel,
                     allow_hidden_rolling=not (self.enable_v5_hidden_physics and front_stop_decel is not None))
 
     @_timed_step_phase("library_ms")
-    def _verified_library(self, obs, scene, *, contracts=None):
+    def _verified_library(self, obs, scene, *, contracts=None, front_stop_decel=_UNSET):
         """The same grid, physical verification and side filter for execution and replay."""
         arm = self.policy
         if arm in _NO_REAR and self.rear_mode == "hard_stop_legacy":
             scene = replace(scene, rear=None)
         if contracts is None:
             contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else self.grid
-        physics = self._library_physics()
+        physics = self._library_physics(front_stop_decel)
         library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward", **physics)
         if arm == "Bforward":
             # Compare identical observations, including after any control
@@ -1871,10 +1879,46 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _allowed_standard_ids(self):
         return {q.contract_id for i, q in enumerate(self.grid[1:]) if self.mask & (1 << i)}
 
+    def _standard_trigger_options(self, pools, thresholds, guard_active, wait_mode):
+        # Use only the presently authorized mask at each prospective delay.
+        mask, policy_masks = self.mask, None
+        if self.library_version == "v3" and mask is not None:
+            # The integer interface is limited to 28 bits. Named contracts apply to every delay.
+            mask = self._allowed_standard_ids()
+        elif wait_mode == "policy_wait" and mask is not None:
+            policy_masks = {d: mask for d in pools if d > 0.}
+        return dict(mask=mask, thresholds=thresholds, guard_active=guard_active,
+                    wait_mode=wait_mode, policy_wait_masks=policy_masks)
+
     def _unified_initiation_active(self):
         """Keep standalone initiation available, but leave healthy V5 approaches on the standard grid."""
         return self.enable_v5_unified_initiation and (
             not self.enable_v5_hidden_physics or self._front_stop_decel() is not None)
+
+    def _standard_library(self, obs, scene):
+        """Route on the V4.2 grid when degraded braking is reserved for yield fallback."""
+        unified = self._unified_initiation_active()
+        if unified and self.enable_owned_revision and self.enable_v5_hidden_physics:
+            return self._verified_library(obs, scene, front_stop_decel=None), unified, self._front_stop_decel()
+        return self._verified_library(obs, scene), unified, None
+
+    def _initiation_expansion(self, obs, scene, library, prior, decision, *, fallback_decel,
+                              rearm_required, **trigger_options):
+        """Probe degraded feasibility without changing nominal scores or immediate rows."""
+        if fallback_decel is not None:
+            if rearm_required or decision.activate:
+                return None
+            library = self._verified_library(obs, scene, front_stop_decel=fallback_decel)
+            decision = evaluate_action_consistent_trigger(library, prior, **trigger_options)
+        if not library.complete or decision.contract_id is not None:
+            return None
+        yields = self._initiation_yield_grid()[1:]
+        if not yields:
+            return None
+        # Keep the standard delayed alternatives under the same physics as the yields.
+        expanded = self._verified_library(obs, scene, contracts=tuple(self.grid) + yields,
+                                          front_stop_decel=fallback_decel if fallback_decel is not None else _UNSET)
+        return yields, *self._initiation_banks(expanded, yields)
 
     def _initiation_yield_grid(self):
         # The trigger's built-in straight-ahead tie breaker knows only V2 IDs.
@@ -1920,7 +1964,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return None
         arm = self.policy
         contract_map = {q.contract_id: q for q in self.grid}
-        library = self._verified_library(obs, scene)
+        library, unified_initiation, fallback_decel = self._standard_library(obs, scene)
         prior = self.front_prior_score
         pools = self._score_library(library, prior)
         if self.action_consistent:
@@ -1929,21 +1973,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 thresholds = self._route(obs, scene, self.j_000 - self.j_050 if library.complete else None,
                                          library)
                 self._active_thresholds = thresholds
-            # Use only the presently authorized mask at each prospective delay.
             # Keep full-bank diagnostics even on PASS and already-owned ticks.
-            mask, policy_masks = self.mask, None
-            if self.library_version == "v3" and mask is not None:
-                # The trigger's integer interface is limited to 28 bits. Its
-                # named-contract interface applies to every delay by default.
-                mask = self._allowed_standard_ids()
-            elif self.wait_mode == "policy_wait" and self.mask is not None:
-                policy_masks = {d: self.mask for d in pools if d > 0.}
-            decision = evaluate_action_consistent_trigger(
-                library, prior, mask=mask, thresholds=thresholds, guard_active=guard == "ACTIVE",
-                wait_mode=self.wait_mode, policy_wait_masks=policy_masks)
+            trigger_options = self._standard_trigger_options(pools, thresholds, guard == "ACTIVE", self.wait_mode)
+            decision = evaluate_action_consistent_trigger(library, prior, **trigger_options)
             self.library_complete = library.complete
             self._wait_decision = decision
-            unified_initiation = self._unified_initiation_active()
             if arm == "HEGEL_TREE":
                 if self.route_status != "REQUEST":
                     self.trigger_reason = "tree_" + self.route_status.lower()
@@ -1954,15 +1988,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if not self.tree.ownership.can_start:
                     self.trigger_reason = "maneuver_owned"
                     return None
-                if (unified_initiation and guard == "ACTIVE"
-                        and decision.contract_id is None and library.complete):
-                    yields = self._initiation_yield_grid()[1:]
-                    if yields:
-                        # Routing uses the standard grid. Preserve its delayed
-                        # alternatives when adding the authorized yield contracts.
+                if unified_initiation and guard == "ACTIVE":
+                    expansion = self._initiation_expansion(
+                        obs, scene, library, prior, decision, fallback_decel=fallback_decel,
+                        rearm_required=self._handoff_rearm_required, **trigger_options)
+                    if expansion is not None:
+                        yields, library, candidates, allowed = expansion
                         contract_map.update((q.contract_id, q) for q in yields)
-                        library = self._verified_library(obs, scene, contracts=tuple(self.grid) + yields)
-                        library, candidates, allowed = self._initiation_banks(library, yields)
                         pools = self._score_library(library, prior)
                         decision = evaluate_action_consistent_trigger(
                             candidates, prior, mask=allowed, thresholds=thresholds,
@@ -2655,6 +2687,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self._update_brake_decel(obs, dt)
                 state["v5_brake_window"] = tuple(self._v5_brake_window)
                 state["v5_measured_brake_decel"] = self._measured_brake_decel
+                state["v5_measured_brake_gear"] = self._measured_brake_gear
         brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
         degraded_brake = brake_gain is not None
         latch_active = self.enable_v5_locus_latch and (not self.enable_v5_hidden_physics or degraded_brake)
@@ -2796,7 +2829,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             bounded_command = prep.command(obs, base_plan, self.config,
                                            queued_dv=self._queued_braking_dv(obs), brake_gain=brake_gain)
             matched_hold = scene is not None and scene.occluder is not None and bounded_command == base_plan
-            complete = complete or scene is None or scene.occluder is None or matched_hold
+            clear = scene is None or scene.occluder is None
+            if extended_owned and not clear:
+                visible, van = _front(obs)
+                clear = visible is None and van is not None and van["gap_m"] <= 0.
+            complete = complete or clear or matched_hold
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
         self.continuation_mode = prep.continuation_mode if prep else self._recovery_mode
         proposed = base_plan
@@ -2852,16 +2889,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         rear_ok = not stale_control and self._command_rear_check(
             obs, scene, prep, checked, ramp is not None, ramp_profiles)
         stop_options = dict(front_stop_decel=brake_gain) if self.enable_v5_hidden_physics else {}
+        hidden_crossing = scene is not None and scene.occluder is not None and scene.obstacle is not None
         if bounded:
             # The retired quintic no longer owns either longitudinal or
             # lateral motion. Check the straight command and its stop.
             front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False, **stop_options)
-            if front_ok and ramp is None and not stale_control:
+            # Only a hidden crossing needs a strictly better stop than BASE.
+            if front_ok and ramp is None and not stale_control and hidden_crossing:
                 front_ok, = self._protective_front_checks(
                     obs, scene, base_plan, (_command_accel(checked, self.config),), **stop_options)
         else:
             front_ok = self._front_solid_check(obs, scene, prep)
-        hidden_crossing = scene is not None and scene.occluder is not None and scene.obstacle is not None
         hidden_stop_due = (degraded_brake and (extended_owned or not self.enable_owned_revision)
                            and hidden_crossing and prep is not None and not bounded and prep.stop_due(obs, self.config))
         if front_ok and self._use_v42_fifos and prep is not None and not bounded:
@@ -2954,7 +2992,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # Fallback clears the preparation, so later ticks cannot repeat its front check.
             self._fallback_hidden_veto = degraded_brake and fallback and (not front_ok or self._fallback_hidden_veto)
             state["v5_fallback_hidden_veto"] = self._fallback_hidden_veto
-        if latch_active:
+        prior_extended = prior_prep is not None and prior_prep.contract.delta_v > 3.
+        if latch_active and (prior_extended or not self.enable_owned_revision):
             # A protective hold can stay COMMITTED after the original veto.
             if owned and prior_prep is not None and (
                     handoff_reason is not None or not original_physical_ok
@@ -3100,6 +3139,14 @@ class UnifiedPolicyWorkerServer(PolicyWorkerServer):
     def _response(self, receipt):
         e = self.executor
         reply = super()._response(receipt)
+        if e.enable_v5_unified_initiation and e.enable_owned_revision and e.enable_v5_hidden_physics:
+            # Diagnostic replay has no tree or ownership tracker. Capture the routed gain gates
+            # and the cooldown even on ticks where there was no candidate to suppress.
+            if e._active_thresholds != e.thresholds:
+                reply["v5_initiation_thresholds"] = dict(gamma_b=e._active_thresholds.gamma_b,
+                                                          gamma_d=e._active_thresholds.gamma_d)
+            if e._handoff_rearm_required:
+                reply["handoff_rearm_required"] = True
         if e.route_status == "UNSUPPORTED_LEAF_PASS":
             reply.update(command_guard_state=receipt.guard_state, guard_state="INSUFFICIENT_SUPPORT")
         if e.arm != "B0" and (e.arm != "B0_emg" or e.monitor_version == "predictive_v1"):
