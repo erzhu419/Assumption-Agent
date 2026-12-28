@@ -444,9 +444,9 @@ def _outcome(episode, family, regime, row, burden=0.):
     if (profile.raw_events is None or type(events) is not list
             or type(count) is not int or count != profile.event_count
             or event_digest != profile.raw_events_digest or make_packet_digest(events) != event_digest
-            or first is not None and (not events or not 0 <= first < row["n_ticks"]
-                                      or profile.followup_ticks != row["n_ticks"] - first - 1)
-            or any(event[0] >= row["n_ticks"] for event in profile.raw_events)
+            or first is not None and (not events or not 0 <= first <= row["n_ticks"]
+                                      or profile.followup_ticks != max(0, row["n_ticks"] - first - 1))
+            or any(event[0] > row["n_ticks"] for event in profile.raw_events)
             or type(row["legal"]) is not bool or row["safe"] and not row["legal"]
             or type(row["rescue_eligible"]) is not bool or row["rescue_eligible"] and first is None):
         raise ValueError("missing or inconsistent eligibility and contact clock")

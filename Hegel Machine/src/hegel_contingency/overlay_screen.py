@@ -1337,7 +1337,7 @@ class OverlayPanelV3(OverlayPanel):
         geometry = set(_EGO_OPTIONAL)
         end = decisions[-1]["applied_frame"]
         if (any(type(run.get(k)) is not list for k in ("collisions", "scene_contacts"))
-                or any(c["frame"] >= end for k in ("collisions", "scene_contacts") for c in run[k])):
+                or any(c["frame"] > end for k in ("collisions", "scene_contacts") for c in run[k])):
             raise ValueError("incomplete or out-of-horizon v3 contact log")
         if (run["follower_cohort"] != self.registration["follower_cohort"]
                 or run.get("include_lane_geometry") is not True
@@ -1348,6 +1348,12 @@ class OverlayPanelV3(OverlayPanel):
                           attempt_uid=row["attempt_uid"], trajectory_payload_digest=digest)
         _check_trajectory_bounds(trajectory, row["safe"])
         events = extract_contact_profile(run).raw_events
+        if row["safe"] and events:
+            raise ValueError("collision marked safe")
+        snapshots = run.get("snapshots")
+        if (not snapshots or not isinstance(snapshots[-1], Mapping)
+                or type(snapshots[-1].get("frame")) is not int or snapshots[-1]["frame"] != end):
+            raise ValueError("missing snapshot at the last applied frame")
         trajectory["trajectory_source_digest"] = _trajectory_source_digest(trajectory, events)
         return trajectory
 

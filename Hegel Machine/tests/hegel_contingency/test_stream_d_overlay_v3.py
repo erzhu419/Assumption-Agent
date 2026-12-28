@@ -176,6 +176,7 @@ class StreamD(unittest.TestCase):
                         rear_speed_error_mps=0., rear_prebrake_error_mps=0., ego_brake_frame=None, rear_brake_frame=None)
         collision = dict(frame=start + 75, actor_id=1, other_actor_id=2)
         run = dict(template, timeline=timeline, include_lane_geometry=True, follower_cohort=cohort,
+                   snapshots=[dict(frame=template["decisions"][-1]["applied_frame"])],
                    seed=matrix.fixtures.SEED + root["root_id"],
                    source_manifest_digest=root["source_manifest_digest"], collisions=[collision] if hit else [],
                    scene_contacts=[], **{k: root[k] for k in ("criticality_stratum", "criticality_profile")
@@ -310,11 +311,15 @@ class StreamD(unittest.TestCase):
         with patch.object(matrix, "iter_jsonl", return_value=[row]), self.assertRaisesRegex(ValueError, "lane geometry"):
             screen.OverlayPanelV3(S, self.designs[S], self.reg).load(self.files[S, "B5"], ["B5"])
 
-        for contacts in (None, [dict(frame=row["run"]["decisions"][-1]["applied_frame"])]):
-            row = self._expand(S, "B5", 0, "E")
+        panel = screen.OverlayPanelV3(S, self.designs[S], self.reg)
+        row = self._expand(S, "B5", 0, "E")
+        end = row["run"]["decisions"][-1]["applied_frame"]
+        row["run"]["scene_contacts"] = [dict(frame=end)]
+        self.assertEqual(panel._observed_trajectory(row, "a"*64)["last_applied_frame"], end)
+        for contacts in (None, [dict(frame=end + 1)]):
             row["run"]["scene_contacts"] = contacts
             with self.assertRaisesRegex(ValueError, "contact log"):
-                screen.OverlayPanelV3(S, self.designs[S], self.reg)._observed_trajectory(row, "a"*64)
+                panel._observed_trajectory(row, "a"*64)
 
     def _registration_for_invalid_cohort(self, cohort, bypass):
         # Model an older issuer that accepted the bad geometry. Generate ALL
@@ -396,14 +401,14 @@ class StreamD(unittest.TestCase):
             elif mode == "zeroed":
                 profile.update(raw_events_digest="0"*64, event_digest="0"*64)
             elif mode == "late":
-                profile["raw_events"].append([157, "cross", 2, None])
+                profile["raw_events"].append([arm["n_ticks"] + 1, "cross", 2, None])
                 profile.update(raw_events_digest=make_packet_digest(profile["raw_events"]), event_count=2,
                                events=profile["raw_events"], n_events=2, event_digest=make_packet_digest(profile["raw_events"]))
             elif mode == "bounds":
                 arm["last_applied_frame"] += 1
             elif mode == "attempt":
                 arm["attempt_uid"] = ""
-            arm["trajectory_digest"] = make_packet_digest({k: v for k, v in arm.items() if k != "trajectory_digest"})
+            self._rehash_arm(arm, update_source=mode == "late")
 
         for mode in ("clock", "stripped", "zeroed", "late", "bounds", "attempt"):
             bad = deepcopy(self.rep)
