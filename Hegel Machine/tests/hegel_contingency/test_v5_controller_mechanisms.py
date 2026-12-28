@@ -337,7 +337,17 @@ def test_grid_and_unsaturated_yields_keep_exact_quintic(gear):
     gain = 3.8 if gear == 0 else _CONFIG.ego_brake_mps2
     levels = (4.5,) if gear == 0 else (4.5, 5.5, 6.5, 8.)
     yields = tuple(lattice.PreventiveContract(f"dv{dv:g}/y0/yield", dv, 0., 1.) for dv in levels)
-    for q in lattice.GRID_V3 + yields:
+    _assert_quintic_braking(e, base, gain, lattice.GRID_V3 + yields)
+
+
+def test_grid_keeps_exact_quintic_at_minimum_measured_brake_gain():
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
+    e._measured_brake_decel = 3.5
+    _assert_quintic_braking(e, _BASE, 3.5, lattice.GRID_V3)
+
+
+def _assert_quintic_braking(e, base, gain, contracts):
+    for q in contracts:
         prep = arms._Preparation(q, 0, 16., 0., 0.)
         duration = 2.5 * q.duration_fraction
         for tick in range(51):
@@ -345,7 +355,8 @@ def test_grid_and_unsaturated_yields_keep_exact_quintic(gear):
             start, end = arms._quintic(t / duration), arms._quintic((t + DT) / duration)
             obs = _observation(tick=tick, speed_mps=16. - q.delta_v * start)
             command = e._owned_command(obs, None, prep, base)
-            assert command.brake == q.delta_v * (end - start) / DT / gain, (q.contract_id, tick)
+            # The dv3 early quintic peaks at 3.75 m/s², above the minimum gain.
+            assert command.brake == min(1., q.delta_v * (end - start) / DT / gain), (q.contract_id, tick)
 
 
 @pytest.mark.parametrize("dv", [5.5, 6.5, 8.])
@@ -365,6 +376,42 @@ def test_saturated_yield_tracks_jerk_limited_drop_with_degraded_brake(dv):
         assert speed == pytest.approx(prep.v0 - drop, abs=1.e-12)
         previous = accel
     assert speed == pytest.approx(prep.v0 - dv, abs=1.e-12)
+
+
+def test_saturated_yield_limits_jerk_across_brake_gain_update():
+    q = lattice.PreventiveContract("dv5.5/y0/yield", 5.5, 0., 1.)
+    prep = arms._Preparation(q, 0, 16., 0., 0.)
+    speed, previous = prep.v0, 0.
+    j_max = lattice.KinematicEnvelope().j_max
+    for tick in range(50):
+        gain = 3.5 if tick < 31 else 3.8
+        obs = _observation(tick=tick, speed_mps=speed)
+        command = prep.command(obs, _BASE, _CONFIG, brake_gain=gain, prev_accel=previous)
+        accel = 3. * command.throttle - gain * command.brake
+        assert abs(accel - previous) / DT <= j_max + 1.e-9, tick
+        speed += accel * DT
+        previous = accel
+
+
+def test_standalone_hidden_physics_checks_executable_yield_against_new_follower():
+    config = replace(_CONFIG, rear_buffer_m=1.5)
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", config, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True,
+        enable_owned_revision=False, enable_protective_handoff=False)
+    q = lattice.PreventiveContract("dv6.5/y0/yield", 6.5, 0., 1.)
+    prep = arms._Preparation(q, 0, 16., 0., 0., override_s=1.55)
+    # The follower first appears after six commands, before the ego speed responds.
+    for tick in range(6):
+        obs = _observation(tick=tick, speed_mps=prep.v0)
+        e.advance(e._owned_command(obs, None, prep, _BASE))
+    obs = replace(_approach(tick=6, gap=37., speed=prep.v0, accel=0.),
+                  visible_rear_tracks=(_track("vehicle", 5., 0., 3.),))
+    scene = arms.observation_to_scene_geometry(obs, config, rear_mode=e.rear_mode)
+    command = e._owned_command(obs, scene, prep, _BASE)
+    assert e._rear_check(obs, scene, prep, False)
+    assert e.rear_margin_m == pytest.approx(.109, abs=.001)
+    assert e._command_rear_check(obs, scene, prep, command) is False
+    assert e.rear_feasible is False and e.rear_margin_m < 0.
 
 
 def test_preventive_brake_gain_matches_yield_and_preserves_stronger_base():
@@ -1608,8 +1655,10 @@ def test_lagged_yield_stays_committed_through_tick_74_and_replays(tmp_path):
     for tick in ticks[59:]:
         assert tick["receipt"]["phase"] == "COMMITTED"
         assert tick["receipt"]["selected_contract_id"] == "dv5.5/y0/yield"
-    assert ticks[64]["receipt"]["u_selected"]["brake"] < 1.
-    assert all(t["receipt"]["u_selected"]["brake"] == 1. for t in ticks[65:])
+    # Lag adds feedback to the rising ramp. The jerk limit holds it just below full brake at tick 65.
+    ramp = [3.8 * t["receipt"]["u_selected"]["brake"] for t in ticks[60:66]]
+    assert ramp == pytest.approx([1.2975 + i * 10. * DT for i in range(6)])
+    assert all(t["receipt"]["u_selected"]["brake"] == 1. for t in ticks[66:])
 
 
 def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):

@@ -1137,16 +1137,20 @@ class _Preparation:
                 command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
             return command
         if (brake_gain is not None and 0. < brake_gain < config.ego_brake_mps2
-                and q.delta_v > 0. and 1.875 * q.delta_v / duration > brake_gain):
+                and q.delta_v > 3. and 1.875 * q.delta_v / duration > brake_gain):
             # The quintic peak exceeds the available brake. Keep the lateral clock unchanged.
             drop_start = _trapezoid_dv(elapsed, q.delta_v, brake_gain, j_max)
             drop_end = _trapezoid_dv(elapsed + DT, q.delta_v, brake_gain, j_max)
             target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - drop_start)
             feedforward = anchor - (drop_end - drop_start) / DT
+            accel = feedforward + .95 * (target - obs.ego["speed_mps"])
+            if prev_accel is not None:
+                step = j_max * DT
+                accel = min(prev_accel + step, max(prev_accel - step, accel))
         else:
             target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
             feedforward = anchor - q.delta_v * (end - start) / DT
-        accel = feedforward + .95 * (target - obs.ego["speed_mps"])
+            accel = feedforward + .95 * (target - obs.ego["speed_mps"])
         command = (_limit_accel(base, accel, config, brake_gain=brake_gain)
                    if q.delta_v or elapsed >= _HORIZON else base)
         if q.lateral and not self.lateral_dropped:
@@ -2329,7 +2333,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if not self._rear_check(obs, scene, None if bounded else prep, recovering, ramp_profiles):
             return False
         # A ramp out of a hidden veto must also clear a held or delayed first command.
-        if (not (self.enable_owned_revision or self.enable_protective_handoff or self._fallback_hidden_veto)
+        if (not (self.enable_owned_revision or self.enable_protective_handoff
+                 or self.enable_v5_hidden_physics or self._fallback_hidden_veto)
                 or (prep is None and not recovering) or not obs.visible_rear_tracks):
             return True
         if not recovering and scene is None:
