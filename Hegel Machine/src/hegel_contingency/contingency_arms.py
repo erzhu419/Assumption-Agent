@@ -1353,6 +1353,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._locus_veto_latched = False
         self._v5_degraded_monitor_latched = False
         self._fallback_hidden_veto = False
+        self._v5_extended_fallback = False
         self._locus_absent_ticks = 0
         self._last_occluder_gap: float | None = None
         enable_protective_handoff = enable_protective_handoff or enable_v5_locus_latch
@@ -2059,7 +2060,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.trigger_reason = "no_immediate_contract"
         return candidate if self.trigger_activate else None
 
-    def _offer(self, obs, base, proposed, selected, reason, guard, state, *, issued_gain=None):
+    def _offer(self, obs, base, proposed, selected, reason, guard, state):
         if self._use_v42_fifos:
             state.update(v42_pending_accels=tuple(self._v42_pending_accels),
                          v42_applied_accels=tuple(self._v42_applied_accels),
@@ -2068,7 +2069,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._v42_pending_accels.append(self._v42_last_issued_accel)
             if self.enable_v5_hidden_physics:
                 state["v5_last_issued_gain"] = self._v5_last_issued_gain
-                self._v5_last_issued_gain = issued_gain or self.config.ego_brake_mps2
+                self._v5_last_issued_gain = self._front_stop_decel() or self.config.ego_brake_mps2
         if self._record_v42:
             self._record_diagnostics(obs, base, proposed, selected, reason, guard)
         # Commit the full decision without duplicating it in every logged step.
@@ -2228,7 +2229,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     @_timed_step_phase("monitor_ms")
     def _shared_predictive_monitor(self, obs, base_plan, candidate_command, scene, prep=None, *,
-                                   include_hidden: bool = False):
+                                   include_hidden: bool = False, degraded_hidden: bool = True):
         """Apply one shared longitudinal arbitration after all preventive choices."""
         config = self.config
         record = dict(monitor_version=self.monitor_version, prefilter_triggered=False,
@@ -2255,7 +2256,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return candidate_command, record
         if v42_monitor:
             fast, slow = self._v42_delay_bounds(obs)
-            horizon = _v42_sweep_horizon(obs, self.previous, config, fast, scene, include_hidden=include_hidden,
+            split_hidden = include_hidden and weaker_stop and not degraded_hidden
+            horizon = _v42_sweep_horizon(obs, self.previous, config, fast, scene,
+                                         include_hidden=include_hidden and not split_hidden,
                                          prep=prep, profile=profile, front_stop_decel=front_stop_decel)
         accel = 3. * candidate_command.throttle - brake * candidate_command.brake
         # A lone nonclosing lead may pass the broad gap check on first sight.
@@ -2273,9 +2276,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         shifted = v42_geometry and prep is not None and prep.effective_lateral != 0.
         if v42_monitor:
             front = self._executable_front_margins(
-                obs, scene, targets, fast, slow, horizon=horizon, include_hidden=include_hidden,
+                obs, scene, targets, fast, slow, horizon=horizon, include_hidden=include_hidden and not split_hidden,
                 v42_geometry=v42_geometry, prep=prep, profile=profile, coasting=accel == 0.,
                 front_stop_decel=front_stop_decel)
+            if split_hidden:
+                # Standard fallback keeps V4.2 crossing physics while visible obstacles retain weak braking.
+                hidden_horizon = _v42_sweep_horizon(
+                    obs, self.previous, config, fast, scene, include_hidden=True,
+                    prep=prep, profile=profile, front_stop_decel=None)
+                hidden = self._executable_front_margins(
+                    obs, scene, targets, fast, slow, horizon=hidden_horizon, include_hidden=True, hidden_only=True,
+                    v42_geometry=v42_geometry, prep=prep, profile=profile, coasting=accel == 0.,
+                    front_stop_decel=None)
+                front = [min(v, h) for v, h in zip(front, hidden, strict=True)]
             rear = _executable_rear_margins(obs, config, targets, slow, self._prior_rear_history,
                                             *self._v42_rear_fifos())
         else:
@@ -2574,11 +2587,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if previous is None and self._queued_accels:
             previous = _command_accel(self.last_applied, self.config)
         brake_gain = self._owned_front_stop_decel(prep)
-        # Convert the nominal FIFO value with the gain at issue, even after the brake recovers.
+        # Standard V5_full preparations keep the nominal V4.2 reference through revisions.
+        use_physical_gain = not (self._v5_fallback_mode() and prep.contract.delta_v <= 3.)
         gain = (self._v5_last_issued_gain
                 if self._v42_last_issued_accel is not None and self._v5_last_issued_gain is not None
                 else brake_gain)
-        if previous is not None and gain is not None and gain < self.config.ego_brake_mps2:
+        if use_physical_gain and previous is not None and gain is not None and gain < self.config.ego_brake_mps2:
             previous = _weak_accel(previous, gain / self.config.ego_brake_mps2)
         return prep.command(obs, base, self.config, average_anchor=average_anchor,
                             prev_accel=previous, brake_gain=brake_gain,
@@ -3035,6 +3049,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._fallback_hidden_veto = degraded_brake and fallback and (
                 (prior_degraded and not front_ok) or self._fallback_hidden_veto)
             state["v5_fallback_hidden_veto"] = self._fallback_hidden_veto
+            # A first-tick side or rear veto can discard the yield before ownership starts.
+            self._v5_extended_fallback = degraded_brake and fallback and (
+                prior_degraded or self._v5_extended_fallback)
+            state["v5_extended_fallback"] = self._v5_extended_fallback
         if latch_active and (prior_extended or not self.enable_owned_revision):
             # A protective hold can stay COMMITTED after the original veto.
             if owned and prior_prep is not None and (
@@ -3049,8 +3067,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      or (self._v5_enabled and not prior_extended and fallback))):
             self._handoff_rearm_required = True
         if self.enable_v5_locus_latch:
-            state.update(v5_locus_veto_latched=self._locus_veto_latched,
-                         v5_locus_absent_ticks=self._locus_absent_ticks,
+            state["v5_locus_veto_latched"] = self._locus_veto_latched
+        if self.enable_v5_locus_latch or self.enable_v5_hidden_physics:
+            state.update(v5_locus_absent_ticks=self._locus_absent_ticks,
                          v5_last_occluder_gap=self._last_occluder_gap)
         if self._handoff_rearm_required:
             state["handoff_rearm_required"] = True
@@ -3099,14 +3118,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # A rear or side veto can restore even a coasting BASE command.
             # A due STOP also needs clearance for throttle held beyond the first tick.
             check_throttle = hidden_stop_due and selected.throttle > 0.
+            degraded_hidden_fallback = prior_degraded or self._v5_extended_fallback or self._fallback_hidden_veto
             check_fallback = fallback and (
-                prior_degraded or _command_accel(selected, self.config) < 0.
-                or self._fallback_hidden_veto
+                degraded_hidden_fallback or _command_accel(selected, self.config) < 0.
                 or (latch_active and ((not front_ok and (prior_extended or not self.enable_owned_revision))
                                       or self._locus_veto_latched)))
             include_hidden = self._use_v42_fifos and hidden_crossing and (check_fallback or check_throttle)
             selected, self.monitor_record = self._shared_predictive_monitor(
-                monitor_obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden)
+                monitor_obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden,
+                degraded_hidden=degraded_hidden_fallback or hidden_stop_due or not self._v5_fallback_mode())
             self.emergency_active = self.monitor_record["override_applied"]
             if self.emergency_active:
                 reason = "visible_emergency"
@@ -3152,8 +3172,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      recovery={**asdict(machine), "phase": phase.value, "side": self._recovery_side},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
-        return self._offer(obs, base_plan, proposed, selected, reason, command_guard, state,
-                           issued_gain=owned_brake_gain)
+        return self._offer(obs, base_plan, proposed, selected, reason, command_guard, state)
 
 
 class UnifiedPolicyWorkerServer(PolicyWorkerServer):

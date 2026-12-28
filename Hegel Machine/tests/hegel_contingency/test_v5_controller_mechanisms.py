@@ -12,7 +12,7 @@ from hegel_contingency.contracts import Command
 from hegel_contingency.guard import ManeuverPhase
 from hegel_contingency.ipc_protocol import make_step
 from hegel_contingency.receipts import canonical_digest
-from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation
+from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation, TrackSPlanner
 from hegel_contingency.tree_compile import compile_tree
 from hegel_contingency.triggers import evaluate_action_consistent_trigger
 
@@ -451,6 +451,23 @@ def test_executor_limits_yield_jerk_across_brake_gain_update(owned, initial, upd
         speed += accel * DT
         previous = accel
     assert peak == pytest.approx(lattice.KinematicEnvelope().j_max, abs=1.e-9)
+
+
+def test_extended_yield_limits_jerk_after_red_light_base_braking(tmp_path):
+    e = _ready_tree(tmp_path, action=dict(_FIRM, duration="EARLY"), **_V5_FULL)
+    planner = TrackSPlanner(_CONFIG)
+    red = _observation(tick=30, speed_mps=16., red_light_stop_dist_m=26.1486)
+    previous = _step(e, red, base=planner.propose(red)).u_selected
+    assert e.machine.phase == ManeuverPhase.BASE and previous.brake == pytest.approx(.627460)
+    planner.apply_feedback(previous)
+
+    obs = _approach(31, 32.5, 3.85, 16., 0., red_light_stop_dist_m=25.589)
+    command = _step(e, obs, base=planner.propose(obs)).u_selected
+    assert e.machine.phase == ManeuverPhase.PREPARING and e.selected_contract_id == "dv8/y0/yield"
+    assert previous.gear == command.gear == 0
+    jerk = 3.8 * abs(command.brake - previous.brake) / DT
+    assert jerk <= lattice.KinematicEnvelope().j_max
+    assert jerk == pytest.approx(2.65, abs=.01)
 
 
 @pytest.mark.parametrize("options", [
@@ -1145,6 +1162,65 @@ def test_coasting_fallback_after_rear_veto_still_checks_hidden_crossing(tmp_path
     assert not e._fallback_hidden_veto and monitor.call_args.kwargs["include_hidden"]
     assert monitor.call_args.args[2] == Command(0., 0., 0.)
     assert receipt.u_selected.brake == 1.
+
+
+def _coasting_tree(tmp_path, action, options, **ego):
+    # Fill both actuator queues as well as the front history before initiation.
+    config = _tree_config(tmp_path, action, **asdict(_CONFIG), **options)
+    e = arms.UnifiedContingencyExecutor.from_reset_config(config)
+    for tick in range(30):
+        _step(e, _observation(tick=tick, **ego), base=Command(0., 0., 0.))
+    return e
+
+
+@pytest.mark.parametrize("stale", [True, False], ids=["stale_rear", "follower"])
+def test_extended_first_tick_side_veto_keeps_hidden_stop_through_fallback(tmp_path, stale):
+    e = _coasting_tree(tmp_path, dict(_FIRM, duration="EARLY"), _V5_FULL,
+                       speed_mps=16., speed_limit_mps=16., lateral_offset_m=-.1)
+    base = Command(0., .005, 0.)  # Correct the offset toward the blocked side.
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        for tick, gap in ((30, 33.2), (31, 32.4)):
+            obs = _approach(tick, gap, 3.85, 16., 0., lateral_offset_m=-.1, speed_limit_mps=16.,
+                            blocked=True, rears=(12.,) if tick == 31 and not stale else ())
+            if tick == 31 and stale:
+                obs = replace(obs, packets=tuple(replace(p, capture_ns=p.capture_ns - 10_000_000)
+                                                 if p.sensor == "rear" else p for p in obs.packets))
+            receipt = _step(e, obs, base=base)
+            assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e.preparation is None
+            if tick == 30:
+                assert e._wait_decision.contract_id == "dv8/y0/yield"
+                assert e._physical_checks["front_ok"] and not e._physical_checks["side_ok"]
+            assert not e._locus_veto_latched and not e._fallback_hidden_veto
+            assert monitor.call_args.kwargs["include_hidden"] and receipt.u_selected.brake == 1.
+    assert e._v5_extended_fallback and e.monitor_record["front_margin_m"] == pytest.approx(.499)
+    _step(e, _observation(tick=32))
+    assert e.machine.phase == ManeuverPhase.RECOVERING and not e._v5_extended_fallback
+
+
+@pytest.mark.parametrize("visible", [None, "pedestrian", "occluder"])
+def test_standard_braking_fallback_uses_nominal_hidden_and_weak_visible_stops(tmp_path, visible):
+    obs = _approach(31, 24.35, speed=13.01, accel=.2, rears=(12.,))
+    if visible:
+        # A pedestrian reveals the crossing. A second solid keeps both sweeps active.
+        obs = replace(obs, visible_front_tracks=(*obs.visible_front_tracks, _track(visible, 26.51, 0.)))
+
+    def run(options):
+        e = _coasting_tree(tmp_path, _FIRM, options)
+        _step(e, _approach(30, 25., speed=13., accel=0.))
+        assert e.selected_contract_id == "dv3/y0/full"
+        receipt = _step(e, obs, base=Command(0., 0., .1))
+        assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["rear_ok"]
+        assert not e._v5_extended_fallback and not e._fallback_hidden_veto
+        return receipt.u_selected, e.monitor_record
+
+    command, record = run(_V5_FULL)
+    if visible:
+        # Full 3.8 m/s² braking after the delay clears the visible actor by only 2 cm.
+        assert command.brake == 1. and record["front_margin_m"] == pytest.approx(.021, abs=.001)
+    else:
+        assert (command, record) == run(_V42)
+        assert command.brake == .5 and record["rear_margin_m"] == pytest.approx(1.460, abs=.001)
+        assert not record["unresolved_conflict"]
 
 
 @pytest.mark.parametrize("gear,gap,stop_clear", [(0, 20.6, False), (1, 12.3, False),
@@ -1866,7 +1942,7 @@ def test_v5_full_standard_initiation_preserves_v42_commitment_and_revision(tmp_p
         before, after = (_step(e, obs, base=witness.BASE) for e in (reference, current))
         assert replace(after, trace_digest=before.trace_digest) == before, tick
         assert current.last_applied.gear == 0 and current._front_stop_decel() == 3.8
-        assert current._v5_last_issued_gain == config.ego_brake_mps2
+        assert current._v5_last_issued_gain == 3.8
         assert current.machine.phase == reference.machine.phase == (
             ManeuverPhase.PREPARING if tick == 58 else ManeuverPhase.COMMITTED), tick
         assert current.selected_contract_id == reference.selected_contract_id == (
@@ -2114,7 +2190,8 @@ def test_independent_reset_flags_bind_only_enabled_state(name):
     expected = {
         "enable_track_memory": {"v5_track_memory"},
         "enable_v5_hidden_physics": {"v5_measured_brake_decel", "v5_measured_brake_gear", "v5_brake_window",
-                                     "v5_degraded_monitor_latched", "v5_fallback_hidden_veto", "v5_last_issued_gain"},
+                                     "v5_degraded_monitor_latched", "v5_fallback_hidden_veto", "v5_last_issued_gain",
+                                     "v5_extended_fallback", "v5_locus_absent_ticks", "v5_last_occluder_gap"},
         "enable_v5_locus_latch": {"v5_locus_veto_latched", "v5_locus_absent_ticks", "v5_last_occluder_gap"},
         "enable_v5_unified_initiation": set(),
     }
@@ -2122,6 +2199,19 @@ def test_independent_reset_flags_bind_only_enabled_state(name):
     assert hasattr(e, "_v5_brake_window") is (name == "enable_v5_hidden_physics")
     with pytest.raises(ValueError, match=name):
         factory(dict(arm="B0", **{name: True}))
+
+
+def test_standalone_hidden_physics_binds_locus_history_in_causal_state_digest():
+    digests = set()
+    for gap, tick in ((24., 29), (25., 29), (24., 28)):
+        e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
+        # Vary only the remembered gap or absence count, keeping all other inputs identical.
+        e._observe_locus(_approach(tick, gap))
+        if tick == 28:
+            e._observe_locus(_observation(tick=29))
+        _step(e, _observation(tick=30))
+        digests.add(e.decision_state_digest)
+    assert len(digests) == 3
 
 
 def test_degraded_monitor_latch_bound_in_causal_state_digest():
