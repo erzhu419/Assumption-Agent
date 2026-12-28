@@ -3014,8 +3014,7 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
         rearm_required = (receipt.get("handoff_rearm_required", executor._handoff_rearm_required)
                           or receipt.get("trigger_reason") in ("handoff_rearm_required", "handoff_cooldown"))
         expansion = executor._initiation_expansion(
-            obs, scene, library, prior, decision, fallback_decel=fallback_decel,
-            rearm_required=rearm_required, **trigger_options)
+            obs, scene, library, decision, fallback_decel=fallback_decel, rearm_required=rearm_required)
         if expansion is not None:
             _, library, candidates, allowed = expansion
             immediate_ids = {r.contract_id for r in candidates.evaluations

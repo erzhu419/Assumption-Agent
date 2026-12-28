@@ -1902,15 +1902,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return self._verified_library(obs, scene, front_stop_decel=None), unified, self._front_stop_decel()
         return self._verified_library(obs, scene), unified, None
 
-    def _initiation_expansion(self, obs, scene, library, prior, decision, *, fallback_decel,
-                              rearm_required, **trigger_options):
+    def _initiation_expansion(self, obs, scene, library, decision, *, fallback_decel, rearm_required):
         """Probe degraded feasibility without changing nominal scores or immediate rows."""
         if fallback_decel is not None:
             if rearm_required or decision.activate:
                 return None
-            library = self._verified_library(obs, scene, front_stop_decel=fallback_decel)
-            decision = evaluate_action_consistent_trigger(library, prior, **trigger_options)
-        if not library.complete or decision.contract_id is not None:
+            # A STOP anywhere on the standard grid rules out fallback, even outside the leaf mask.
+            degraded_lib = self._verified_library(obs, scene, front_stop_decel=fallback_decel)
+            any_std_stop = any(r.delay_s == 0. and r.contract_id != BASE
+                               and r.status == Feasibility.FEASIBLE and r.continuation_mode == "STOP"
+                               for r in degraded_lib.evaluations)
+            if not degraded_lib.complete or any_std_stop:
+                return None
+        elif not library.complete or decision.contract_id is not None:
             return None
         yields = self._initiation_yield_grid()[1:]
         if not yields:
@@ -1990,8 +1994,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     return None
                 if unified_initiation and guard == "ACTIVE":
                     expansion = self._initiation_expansion(
-                        obs, scene, library, prior, decision, fallback_decel=fallback_decel,
-                        rearm_required=self._handoff_rearm_required, **trigger_options)
+                        obs, scene, library, decision, fallback_decel=fallback_decel,
+                        rearm_required=self._handoff_rearm_required)
                     if expansion is not None:
                         yields, library, candidates, allowed = expansion
                         contract_map.update((q.contract_id, q) for q in yields)
@@ -2215,7 +2219,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         brake = config.ego_brake_mps2
         # Keep B0_emg's shared prefix, but retain weak braking after a veto returns control to BASE.
         front_stop_decel = (self._front_stop_decel()
-                            if prep is not None or include_hidden or self._locus_veto_latched else None)
+                            if (prep is not None or include_hidden
+                                or self._locus_veto_latched or self._handoff_rearm_required)
+                            else None)
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
         v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
@@ -2750,9 +2756,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._handoff_rearm_required = False
         machine = self.machine
         if latch_active and self._locus_veto_latched and machine.phase == ManeuverPhase.BASE:
-            row = self._immediate.get(candidate.contract_id) if candidate is not None else None
-            if (row is not None and row.status == Feasibility.FEASIBLE
-                    and row.continuation_mode == "STOP" and row.front_margin > 0.):
+            clear_row = self._immediate.get(candidate.contract_id) if candidate is not None else None
+            if (clear_row is not None and degraded_brake and self.enable_v5_unified_initiation
+                    and self.enable_owned_revision and candidate.delta_v <= 3. and scene is not None):
+                # Standard initiation uses nominal scores. Recheck only the proposed STOP for rearm.
+                check_lib = self._verified_library(obs, scene, contracts=(self.grid[0], candidate),
+                                                   front_stop_decel=brake_gain)
+                clear_row = next((r for r in check_lib.evaluations
+                                  if r.delay_s == 0. and r.contract_id == candidate.contract_id), None)
+            if (clear_row is not None and clear_row.status == Feasibility.FEASIBLE
+                    and clear_row.continuation_mode == "STOP" and clear_row.front_margin > 0.):
                 self._locus_veto_latched = False
             else:
                 self.trigger_activate = False
@@ -2829,11 +2842,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             bounded_command = prep.command(obs, base_plan, self.config,
                                            queued_dv=self._queued_braking_dv(obs), brake_gain=brake_gain)
             matched_hold = scene is not None and scene.occluder is not None and bounded_command == base_plan
-            clear = scene is None or scene.occluder is None
-            if extended_owned and not clear:
-                visible, van = _front(obs)
-                clear = visible is None and van is not None and van["gap_m"] <= 0.
-            complete = complete or clear or matched_hold
+            # The hidden crossing is still ahead at the van's rear bumper.
+            complete = complete or scene is None or scene.occluder is None or matched_hold
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
         self.continuation_mode = prep.continuation_mode if prep else self._recovery_mode
         proposed = base_plan
@@ -2999,11 +3009,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     handoff_reason is not None or not original_physical_ok
                     or (bounded and phase in (ManeuverPhase.PHYSICAL_FALLBACK, ManeuverPhase.RECOVERING))):
                 self._locus_veto_latched = True
-        # In V4 a revision consumes this window even on a pure lane or side veto.
+        # V5 also consumes the active window on an unrevised standard fallback.
         elif (v42 and owned and prior_prep is not None and command_guard == "ACTIVE"
                 and phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK)
                 and (handoff_reason or prior_prep.revision is not None
-                     or prior_prep.lateral_dropped or bounded)):
+                     or prior_prep.lateral_dropped or bounded
+                     or (self._v5_enabled and not prior_extended and fallback))):
             self._handoff_rearm_required = True
         if self.enable_v5_locus_latch:
             state.update(v5_locus_veto_latched=self._locus_veto_latched,
