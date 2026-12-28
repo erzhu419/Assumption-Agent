@@ -42,7 +42,7 @@ from .locus_features import (
 )
 from .receipts import CommandReceipt, canonical_digest
 from .revision_verifier import (
-    _rear_switches, _reveal,
+    V5_YIELD_LEVELS, _rear_switches, _reveal,
     RevisionOverlay, combined_profile, evaluate_owned_revision_bank, front_box_bounds, is_strengthening,
     is_yield_authority, revised_front_contact, revised_lane_ok,
     revised_monitor_windows, revised_rear_gap,
@@ -1812,7 +1812,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                           if self.mask & (1 << i) and q.delta_v == 3.}, key=abs)
         return (self.grid[0],) + tuple(
             PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.)
-            for dv in (4.5, 5.5, 6.5, 8.) for lat in offsets)
+            for dv in V5_YIELD_LEVELS for lat in offsets)
+
+    def _initiation_masks(self, library, yields):
+        """Reserve 1.5 m for short-term drift when possible, only for immediate yields."""
+        standard = self._allowed_standard_ids()
+        yield_ids = {q.contract_id for q in yields}
+        feasible = [r for r in library.evaluations if r.delay_s == 0. and r.contract_id in yield_ids
+                    and r.policy_id in library.pools[0.]]
+        robust = {r.contract_id for r in feasible if r.front_margin >= 1.5}
+        immediate = robust or {r.contract_id for r in feasible if r.front_margin > 0.}
+        return standard | immediate, standard | yield_ids
 
     def _lattice(self, obs, scene, guard, ttc):
         if scene is None:
@@ -1862,11 +1872,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                         # alternatives when adding the authorized yield contracts.
                         contract_map.update((q.contract_id, q) for q in yields)
                         library = self._verified_library(obs, scene, contracts=tuple(self.grid) + yields)
-                        self._score_library(library, prior)
-                        allowed = self._allowed_standard_ids() | {q.contract_id for q in yields}
+                        pools = self._score_library(library, prior)
+                        immediate, waiting = self._initiation_masks(library, yields)
+                        # Named masks also govern delayed policies. Narrow only the
+                        # immediate rows seen by the trigger, keeping every wait.
+                        candidates = replace(library, evaluations=tuple(
+                            r for r in library.evaluations if r.delay_s or r.contract_id in immediate))
                         decision = evaluate_action_consistent_trigger(
-                            library, prior, mask=allowed, thresholds=thresholds,
+                            candidates, prior, mask=waiting, thresholds=thresholds,
                             guard_active=guard == "ACTIVE", wait_mode=self.wait_mode)
+                        # Causal anchor diagnostics use the unrestricted immediate bank.
+                        decision = replace(decision, j_imm_full=max(
+                            (pools[0.][r.policy_id][1] for r in self._immediate.values()
+                             if r.contract_id != BASE and r.policy_id in pools[0.]), default=None))
                         self.library_complete = library.complete
                         self._wait_decision = decision
             self.physically_feasible = decision.contract_id is not None
@@ -2636,12 +2654,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             allowed = tuple(q for i, q in enumerate(self.grid[1:])
                             if self.mask & (1 << i) and not (prep.lateral_dropped and q.lateral)
                             and (is_strengthening(prep.contract, q)
-                                 or (self.revision_yield_bank and is_yield_authority(prep.contract, q))))
+                                 or (self.revision_yield_bank and is_yield_authority(
+                                     prep.contract, q, allow_v5_yield_escalation=self.enable_v5_unified_initiation))))
             if allowed and elapsed < min(scene.T - scene.ego.sigma, prep.handback_s):
                 self._revision_decision = evaluate_owned_revision_bank(
                     scene, prep, elapsed, allowed, leaf_path=self.authority_path, prior=self.front_prior_score,
                     thresholds=self._active_thresholds, revision_cost=self.revision_cost,
                     allow_yield_bank=self.revision_yield_bank,
+                    allow_v5_yield_escalation=self.enable_v5_unified_initiation,
                     front_stop_decel=self._front_stop_decel(),
                     owned_continuation_mode=prep.continuation_mode,
                     extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene),

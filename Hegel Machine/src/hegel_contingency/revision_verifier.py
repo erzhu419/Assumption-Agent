@@ -15,6 +15,9 @@ from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
 
 
+V5_YIELD_LEVELS = (4.5, 5.5, 6.5, 8.)
+
+
 @dataclass(frozen=True, slots=True)
 class RevisionOverlay:
     """Increments on the owned reference, starting at absolute actuation time."""
@@ -36,8 +39,12 @@ def is_strengthening(owned: lattice.PreventiveContract, target: lattice.Preventi
             and (target.delta_v > owned.delta_v or (owned.lateral == 0. and target.lateral != 0.)))
 
 
-def is_yield_authority(owned: lattice.PreventiveContract, target: lattice.PreventiveContract) -> bool:
-    """A leaf's FIRM/FULL request authorizes yield escalation only when it strictly strengthens braking."""
+def is_yield_authority(owned: lattice.PreventiveContract, target: lattice.PreventiveContract, *,
+                       allow_v5_yield_escalation: bool = False) -> bool:
+    """V5 lets either FIRM duration authorize a stronger full-duration yield."""
+    if allow_v5_yield_escalation:
+        return (target.delta_v == 3. and owned.lateral * target.lateral >= 0.
+                and owned.delta_v < V5_YIELD_LEVELS[-1])
     return (owned.delta_v < target.delta_v and target.delta_v == 3.
             and target.duration_fraction == 1. and owned.lateral * target.lateral >= 0.)
 
@@ -1084,10 +1091,13 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                  thresholds=TriggerThresholds(), revision_cost=0., eps_exec=1.e-9,
                                  conditional_recovery=False, side_clear_fn=None,
                                  owned_continuation_mode=None, extra_front_obstacles=(),
-                                 allow_yield_bank: bool = False, front_stop_decel: float | None = None):
+                                 allow_yield_bank: bool = False, front_stop_decel: float | None = None,
+                                 allow_v5_yield_escalation: bool = False):
     """Verify KEEP and standard requests before considering a braking/yield fallback."""
     if type(allow_yield_bank) is not bool:
         raise ValueError("allow_yield_bank must be boolean")
+    if type(allow_v5_yield_escalation) is not bool:
+        raise ValueError("allow_v5_yield_escalation must be boolean")
     if (not 0. <= prior <= 1. or not math.isfinite(revision_cost) or revision_cost < 0.
             or not math.isfinite(eps_exec) or eps_exec < 0. or prep.revision is not None):
         raise ValueError("invalid revision inputs")
@@ -1217,7 +1227,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
     for target in contracts:
         if prep.lateral_dropped and target.lateral:
             continue
-        if allow_yield_bank and is_yield_authority(prep.contract, target):
+        if allow_yield_bank and is_yield_authority(
+                prep.contract, target, allow_v5_yield_escalation=allow_v5_yield_escalation):
             laterals.add(target.lateral)
         if is_strengthening(prep.contract, target):
             propose(target)
@@ -1229,9 +1240,12 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             or standard.best_eval is not None):
         return standard
     lats = sorted(laterals, key=lambda lat: (abs(lat), lat))
-    levels = (4., 5., 5.5, 6., 6.5)
-    if front_stop_decel is not None and front_stop_decel < 5.:
-        levels += (7.5, 8.)
+    if allow_v5_yield_escalation:
+        levels = V5_YIELD_LEVELS
+    else:
+        levels = (4., 5., 5.5, 6., 6.5)
+        if front_stop_decel is not None and front_stop_decel < 5.:
+            levels += (7.5, 8.)
     for dv in levels:
         if dv > prep.contract.delta_v:
             for lat in lats:

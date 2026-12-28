@@ -879,7 +879,10 @@ def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_pa
     assert e.selected_contract_id == "dv4.5/y0/yield" and e.machine.phase == ManeuverPhase.PREPARING
     assert e.preparation.revision is None and receipt.u_selected.brake > 0.
     row = e._immediate[e.selected_contract_id]
-    assert row.reason == "verified" and row.continuation_mode == "STOP" and row.front_margin > .3
+    assert row.reason == "verified" and row.continuation_mode == "STOP" and .3 < row.front_margin < 1.5
+    # Larger margins on dynamically infeasible yields cannot displace the sole verified yield.
+    for key in ("dv5.5/y0/yield", "dv6.5/y0/yield", "dv8/y0/yield"):
+        assert e._immediate[key].front_margin >= 1.5 and e._immediate[key].reason == "dynamics"
     decision = e._wait_decision
     assert decision.wait_mode == wait_mode and decision.activate and _code(e) == "ACTIVATE"
     assert (e.j_base, e.j_imm, e.vop_b0, e.vop_d, e.w_wait_full) == (
@@ -889,17 +892,79 @@ def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_pa
     assert not any(key.endswith("/yield") for key in e._immediate)
 
 
-@pytest.mark.parametrize("gear,speed,immediate", [
-    (0, 17., "dv5.5/y0/yield"), (0, 13., "dv2/y0/early"), (1, 17., "dv3/y0/early"),
+@pytest.mark.parametrize("wait_mode", ["full_wait", "masked_wait", "policy_wait"])
+def test_yield_margin_filters_only_the_immediate_start(tmp_path, wait_mode):
+    e = _ready_tree(tmp_path, action=_FIRM, wait_mode=wait_mode, enable_v5_hidden_physics=True,
+                    enable_v5_unified_initiation=True)
+    _step(e, _approach(gap=36.5, speed=17., accel=0.))
+    assert 0. < e._immediate["dv4.5/y0/yield"].front_margin < 1.5
+    assert e.selected_contract_id == "dv5.5/y0/yield"
+    assert e._immediate[e.selected_contract_id].front_margin >= 1.5
+    decision = e._wait_decision
+    assert decision.j_imm_full > decision.u_imm
+    assert decision.best_wait_policy_id == "dv4.5/y0/yield@0.25"
+    assert decision.best_wait_allowed_by_leaf
+    assert decision.executable_wait_utility == decision.masked_wait_utility == decision.full_wait_utility
+
+
+@pytest.mark.parametrize("duration", ["EARLY", "FULL"])
+def test_owned_extended_yield_strengthens_on_either_firm_leaf(tmp_path, duration):
+    e = _ready_tree(tmp_path, action=dict(_FIRM, duration=duration), enable_owned_revision=True,
+                    revision_yield_bank=True, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    owned = lattice.PreventiveContract("dv4.5/y0/yield", 4.5, 0., 1.)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.owner_leaf = e.tree.ownership.update("COMMITTED", "")
+    e.preparation = arms._Preparation(owned, 1_400_000_000, 16., 0., 0., override_s=1.55)
+    obs = _approach(30, 32., 3.85, speed=16., accel=0.)
+    target = next(q for q in e.grid if q.contract_id == f"dv3/y0/{duration.lower()}")
+    for flags in (dict(allow_yield_bank=True), dict(allow_v5_yield_escalation=True)):
+        bank = revision_verifier.evaluate_owned_revision_bank(
+            _scene(obs), e.preparation, .1, (target,), leaf_path="", prior=.5, front_stop_decel=4.2,
+            conditional_recovery=True, **flags)
+        assert bank.keep_eval.reason == "front" and not bank.evaluations
+
+    _step(e, obs)
+    assert target.contract_id in e._allowed_standard_ids()
+    bank = e._revision_decision
+    assert bank.keep_eval.reason == "front" and bank.activate
+    assert [(r.target.delta_v, r.target.lateral, r.target.duration_fraction)
+            for r in bank.evaluations if r.delay_s == 0.] == [(5.5, 0., 1.), (6.5, 0., 1.), (8., 0., 1.)]
+    assert e.revision_applied and e.tree.ownership.revision_count == 1
+    assert e.preparation.contract == owned and e.preparation.revision.delta_v == 2.
+    assert e.selected_contract_id == "dv6.5/y0/yield" and bank.best_eval.front_margin > 0.
+    assert e.machine.phase == ManeuverPhase.COMMITTED and e._physical_checks["front_ok"]
+
+
+@pytest.mark.parametrize("dv,levels", [(3., [4.5, 5.5, 6.5, 8.]), (5.5, [6.5, 8.]), (6.5, [8.]), (8., [])])
+def test_yield_escalation_respects_direction_dropped_shift_and_ceiling(dv, levels):
+    scene = _scene(_approach(30, 22., 3.85, speed=16., accel=0.))
+    owned = lattice.PreventiveContract("owned", dv, .15, 1.)
+    targets = [q for q in lattice.GRID_V3 if q.delta_v == 3. and abs(q.lateral) == .15]
+    for dropped in (False, True):
+        prep = arms._Preparation(owned, 1_400_000_000, 16., 0., 0., override_s=1.55, lateral_dropped=dropped)
+        bank = revision_verifier.evaluate_owned_revision_bank(
+            scene, prep, .1, targets, leaf_path="", prior=.5, front_stop_decel=4.2, conditional_recovery=True,
+            side_clear_fn=lambda _: True, allow_yield_bank=True, allow_v5_yield_escalation=True)
+        assert bank.keep_eval.reason == "front"
+        expected = [] if dropped else [(level, .15) for level in levels]
+        assert [(r.target.delta_v, r.target.lateral) for r in bank.evaluations if r.delay_s == 0.] == expected
+
+
+@pytest.mark.parametrize("gear,speed,gap,immediate,reason", [
+    (0, 17., 35., "dv6.5/y0/yield", "insufficient_base_gain"),
+    (0, 16., 31., "dv6.5/y0/yield", "threshold_met"),
+    (0, 13., 35., "dv2/y0/early", "delayed_option_superior"),
+    (1, 17., 35., "dv3/y0/early", "delayed_option_superior"),
 ])
-def test_early_leaf_extends_only_an_empty_immediate_bank_in_worker_and_replay(tmp_path, gear, speed, immediate):
+def test_early_leaf_extends_only_an_empty_immediate_bank_in_worker_and_replay(
+        tmp_path, gear, speed, gap, immediate, reason):
     config = _tree_config(tmp_path, dict(_FIRM, duration="EARLY"), **asdict(_CONFIG),
                           enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
     worker = matrix._tree_worker()
     worker.handle(dict(cmd="reset", episode_id="early", mode="contingency", config=config))
     ticks = []
     for tick in range(31):
-        obs = _observation(tick=tick) if tick < 30 else _approach(tick, 35., speed=speed, accel=0.)
+        obs = _observation(tick=tick) if tick < 30 else _approach(tick, gap, speed=speed, accel=0.)
         step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
         offer = worker.handle(step)
         applied = dict(offer["u_selected"], gear=gear)
@@ -908,11 +973,13 @@ def test_early_leaf_extends_only_an_empty_immediate_bank_in_worker_and_replay(tm
     e = worker.executor
     assert e._allowed_standard_ids() == {"dv2/y0/early", "dv3/y0/early"}
     assert e._wait_decision.contract_id == immediate
+    assert e.trigger_reason == reason
+    assert e.selected_contract_id == (immediate if reason == "threshold_met" else None)
     yields = e._initiation_yield_grid()[1:]
     assert [q.delta_v for q in yields] == [4.5, 5.5, 6.5, 8.]
     assert all(q.duration_fraction == 1. and q.lateral == 0. for q in yields)
     if immediate.endswith("/yield"):
-        assert e.selected_contract_id == immediate and e._immediate[immediate].front_margin > 0.
+        assert e._immediate[immediate].front_margin >= 1.5
         assert e.j_imm > e.j_base
     else:
         assert not any(key.endswith("/yield") for key in e._immediate)
@@ -1061,6 +1128,18 @@ def test_cli_and_batch_switches_round_trip_into_worker_settings(tmp_path):
             _batch(tmp_path, arm=arm, enable_v5_hidden_physics=True)
 
 
+def _round_trip_trace_and_seal(config, ack, ticks, manifest):
+    arm = config["arm"]
+    run = dict(ack, config=config, decisions=ticks)
+    recorded = json.loads(json.dumps(run))
+    trace = matrix._trace(recorded["decisions"], arm, tree_sha256=ack["tree_sha256"],
+                          settings_digest=ack["settings_digest"], causal_config=recorded["config"])
+    assert [t.receipt.trace_digest for t in trace] == [t["receipt"]["trace_digest"] for t in ticks]
+    expected = matrix._recorded_seal(arm, run, manifest).digest()
+    assert matrix._recorded_seal(arm, recorded, manifest).digest() == expected
+    return trace
+
+
 def test_standalone_hidden_fallback_trace_and_recorded_seal(tmp_path):
     config = _tree_config(tmp_path, **asdict(_CONFIG), enable_v5_hidden_physics=True)
     arm = config["arm"]
@@ -1079,15 +1158,79 @@ def test_standalone_hidden_fallback_trace_and_recorded_seal(tmp_path):
         offer = worker.handle(step)
         receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
         ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
-    run = dict(ack, config=config, decisions=ticks)
-    recorded = json.loads(json.dumps(run))
-    trace = matrix._trace(recorded["decisions"], arm, tree_sha256=ack["tree_sha256"],
-                          settings_digest=ack["settings_digest"], causal_config=recorded["config"])
-    assert [t.receipt.trace_digest for t in trace] == [t["receipt"]["trace_digest"] for t in ticks]
+    trace = _round_trip_trace_and_seal(config, ack, ticks, manifest)
     assert all(t.receipt.u_selected.brake == 1. for t in trace[31:33])
     assert [t["receipt"]["phase"] for t in ticks[31:]] == ["PHYSICAL_FALLBACK"] * 2 + ["RECOVERING"]
-    expected = matrix._recorded_seal(arm, run, manifest).digest()
-    assert matrix._recorded_seal(arm, recorded, manifest).digest() == expected
+
+
+def _yield_approach_replay(tmp_path, initial_gap, last_tick):
+    config = _tree_config(tmp_path, _FIRM, **asdict(_CONFIG), enable_owned_revision=True,
+                          enable_protective_handoff=True, revision_yield_bank=True,
+                          enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    manifest = matrix.policy_seal(config["arm"], config)
+    worker = matrix._tree_worker()
+    ack = worker.handle(dict(cmd="reset", episode_id="yield", mode="contingency", config=config))
+    ticks = []
+    for tick in range(last_tick + 1):
+        obs = (_observation(tick=tick) if tick < 58 else
+               _approach(tick, initial_gap - .8*(tick - 58), 3.85, speed=16., accel=0.))
+        step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
+        offer = worker.handle(step)
+        receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
+                          replay=tick == 58, anchor=tick == 58))
+    _round_trip_trace_and_seal(config, ack, ticks, manifest)
+    bank = list(matrix._bank_diagnostics(dict(config=config, ticks=ticks)))[58]
+    for key in ("j_imm", "j_base", "j_000", "j_025", "j_050"):
+        assert bank[key] == ticks[58]["receipt"][key]
+    return worker.executor, ticks, bank
+
+
+def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):
+    # Synthetic approach matching the first two margins and utility ordering at 21/E.
+    e, ticks, bank = _yield_approach_replay(tmp_path, 35.9045, 60)
+    first = ticks[58]["receipt"]
+    rows = {r["contract_id"]: r for r in bank["full_bank"]["evaluations"] if r["delay_s"] == 0.}
+    thin, robust = rows["dv4.5/y0/yield"], rows["dv5.5/y0/yield"]
+    assert thin["front_margin"] == pytest.approx(.156, abs=.001)
+    assert robust["front_margin"] == pytest.approx(2.410, abs=.001)
+    assert bank["mask"] == ["dv5.5/y0/yield", "dv6.5/y0/yield", "dv8/y0/yield"]
+    now = bank["full_bank"]["pools"]["0.0"]
+    assert now[thin["policy_id"]] == first["j_imm_full"] > first["j_imm"] == now[robust["policy_id"]]
+    assert first["selected_contract_id"] == robust["contract_id"]
+    assert [t["receipt"]["phase"] for t in ticks[58:]] == ["PREPARING", "COMMITTED", "COMMITTED"]
+    assert e._physical_checks["front_ok"] and e.preparation.revision is None
+    assert thin["reveal_time"] == robust["reveal_time"]
+    old = lattice.PreventiveContract(thin["contract_id"], 4.5, 0., 1.)
+    for tick in (59, 60):
+        scene = _scene(TrackSObservation.from_step(ticks[tick]["observation"]))
+        assert lattice.committed_front_contact(
+            scene, old, (tick - 58)*DT, 0., 0., e.preparation.override_s,
+            conditional_recovery=True, front_stop_decel=4.2) is (tick == 60)
+
+
+def test_same_approach_in_healthy_gear_keeps_v42_standard_decisions(tmp_path):
+    options = dict(action=_FIRM, enable_owned_revision=True, enable_protective_handoff=True)
+    previous = _ready_tree(tmp_path, **options)
+    current = _ready_tree(tmp_path, **options, revision_yield_bank=True, **dict.fromkeys(_V5_OFF, True))
+    base = replace(_BASE, gear=1)
+    for e in (previous, current):
+        e.last_applied = base
+    for tick in (30, 31, 32):
+        obs = _approach(tick, 35.9045 - .8*(tick - 30), 3.85, speed=16., accel=0.)
+        before, after = (_step(e, obs, base=base) for e in (previous, current))
+        assert current._front_stop_decel() is None and current.selected_contract_id == "dv2/y0/full"
+        assert current._immediate == previous._immediate and current.telemetry() == previous.telemetry()
+        # The trace digest binds the different reset flags.
+        assert replace(after, trace_digest=before.trace_digest) == before
+
+
+def test_buffered_yield_can_later_revise_and_replay(tmp_path):
+    e, ticks, bank = _yield_approach_replay(tmp_path, 37.5, 67)
+    assert "dv4.5/y0/yield" in bank["mask"]
+    assert ticks[58]["receipt"]["selected_contract_id"] == "dv4.5/y0/yield"
+    assert e.revision_applied and e.selected_contract_id == "dv6.5/y0/yield"
+    assert e.machine.phase == ManeuverPhase.COMMITTED and e._physical_checks["front_ok"]
 
 
 def test_all_flags_replay_latched_guard_exit_and_diagnostic_bank(tmp_path):
