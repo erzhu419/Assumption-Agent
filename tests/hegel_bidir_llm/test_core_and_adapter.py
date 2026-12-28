@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hegel_bidir_llm import runner
+from hegel_bidir_llm import checkpoint, runner
 from hegel_bidir_llm.adapters.kernelbench_adapter import DEFAULT_STREAM_16, KernelBenchAdapter, load_stream
 from hegel_bidir_llm.adapters.kernelbench_eval import _static_checks_strict
 from hegel_bidir_llm.checkpoint import load_trials
@@ -255,6 +255,133 @@ def timed_adapter(monkeypatch):
     monkeypatch.setattr(adapter, "evaluate", evaluate)
     monkeypatch.setattr(adapter, "extract_schedule_signature", lambda code: SCHEDULE, raising=False)
     return adapter
+
+
+@pytest.mark.parametrize("crash,success", [
+    ("before_commit", False), ("before_commit", True), ("first_success", True),
+    ("after_first_receipt", True), ("during_first", True), ("during_retry", False),
+    ("during_both", False),
+])
+def test_durable_attempts_never_dispatch_twice(tmp_path, monkeypatch, timed_adapter, crash, success):
+    arm = "arm_expB_C_carry"
+    jobs = [(1, arm, TASK.task_id)]
+    attempts, generations, trials = (tmp_path / name for name in
+                                      ("eval_attempts.jsonl", "generations.jsonl", "trials.jsonl"))
+    calls, generated = [], []
+    passed = timed_adapter.evaluate(CLEAN, TASK, "fixture")
+    failed = EvalFeedback(False, "infrastructure_error", "first failure", is_infra_error=True,
+                          wall_eval_s=1.25)
+    retry = passed if success else replace(failed, error_message="second failure", wall_eval_s=2.5)
+
+    def generate(prompt, seed):
+        generated.append(seed)
+        return f"```python\n{CLEAN}\n```", 40, False, 1
+
+    def evaluate(code, task, job_id):
+        assert code == CLEAN and task == TASK
+        events = [json.loads(line) for line in attempts.read_text().splitlines()]
+        assert events[-1]["status"] == "started" and events[-1]["job_id"] == job_id
+        assert events[-1]["attempt_idx"] == len(calls)
+        calls.append(job_id)
+        if crash == "during_both" or crash == ("during_first" if len(calls) == 1 else "during_retry"):
+            raise RuntimeError("interrupted")
+        if len(calls) == 1:
+            return passed if crash == "first_success" else failed
+        return retry
+
+    def controller(rows):
+        journal = checkpoint.GenerationLog(generations, jobs, 1, 0, rows, timed_adapter)
+        log = checkpoint.EvalAttemptLog(attempts, rows, journal)
+        return ContinualController(timed_adapter, arm, generate, turns=1, generation_hook=journal,
+                                   eval_attempt_hook=log, infra_retry_once=True)
+
+    def no_commit(row):
+        raise RuntimeError("interrupted")
+
+    original = checkpoint.append_row
+
+    def stop_after_first(file, data):
+        original(file, data)
+        if crash == "after_first_receipt" and data.get("status") == "completed":
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(timed_adapter, "evaluate", evaluate)
+    with monkeypatch.context() as mp:
+        mp.setattr(checkpoint, "append_row", stop_after_first)
+        for _ in range(2 if crash == "during_both" else 1):
+            with pytest.raises(RuntimeError, match="interrupted"):
+                controller([]).run_task(TASK, 1, on_trial=no_commit)
+    assert not trials.exists()
+    if crash.startswith("during_"):
+        with attempts.open("ab") as file:
+            file.write(b'{"status": "comp')  # Also recover a torn completion.
+    with trials.open("a") as file:
+        controller([]).run_task(TASK, 1, on_trial=lambda row: original(file, row.to_dict()))
+    row, = load_trials(trials, jobs, 1, 0, allow_mock=True)
+    assert controller([row]).run_task(TASK, 1, completed=[row]) == [row]
+    job = arm + "_t1_1"
+    retried = crash != "first_success"
+    assert generated == [100001] and row.eval_retried is retried
+    assert calls == ([job, job + "_retry1"] if retried else [job])
+    interrupted = EvalFeedback(False, "infrastructure_error", "Evaluation interrupted before receipt",
+                               is_infra_error=True)
+    first = interrupted if crash in ("during_first", "during_both") else failed
+    final = interrupted if crash in ("during_retry", "during_both") else retry
+    expected = replace(final, wall_eval_s=first.wall_eval_s + final.wall_eval_s) if retried else passed
+    assert row.feedback() == expected
+    assert passed.wall_eval_s == 0.5 and failed.wall_eval_s == 1.25
+    events = [json.loads(line) for line in attempts.read_text().splitlines()]
+    assert [e["status"] for e in events] == ["started", "completed"] * len(calls)
+    assert all(e["artifact_sha256"] == hashlib.sha256(CLEAN.encode()).hexdigest() for e in events)
+
+
+def test_attempt_log_validates_keys_verdict_and_trial_totals(tmp_path):
+    adapter = runner.MockAdapter(0)
+    arm = "arm4_warn"
+    jobs = [(1, arm, TASK.task_id)]
+    attempts, generations = tmp_path / "eval_attempts.jsonl", tmp_path / "generations.jsonl"
+    journal = checkpoint.GenerationLog(generations, jobs, 3, 0, [], adapter)
+    log = checkpoint.EvalAttemptLog(attempts, [], journal)
+    rows = ContinualController(adapter, arm, adapter.generate, turns=3, generation_hook=journal,
+                               eval_attempt_hook=log, infra_retry_once=True).run_task(TASK, 1)
+    assert rows[1].t_minus_matched and rows[2].lint_skipped
+    journal = checkpoint.GenerationLog(generations, jobs, 3, 0, rows, adapter)
+    checkpoint.EvalAttemptLog(attempts, rows, journal)
+    for change in (dict(eval_retried=True), dict(eval_s=5), dict(normalized_signature="wrong")):
+        with pytest.raises(ValueError, match="committed trial"):
+            checkpoint.EvalAttemptLog(attempts, [replace(rows[0], **change), *rows[1:]], journal)
+    events = [json.loads(line) for line in attempts.read_text().splitlines()]
+    assert len(events) == 4
+    for corrupt in (events[:-1], events + events, [events[0], events[0], *events[2:]],
+                    [dict(events[0], artifact_sha256="wrong"), *events[1:]],
+                    [dict(events[0], task_idx=True), *events[1:]],
+                    [dict(events[0], job_id="wrong"), *events[1:]],
+                    [events[0], dict(events[1], wall_eval_s=5), *events[2:]]):
+        attempts.write_text("".join(json.dumps(event) + "\n" for event in corrupt))
+        with pytest.raises(ValueError, match="evaluation"):
+            checkpoint.EvalAttemptLog(attempts, rows, journal)
+
+
+def test_legacy_prefix_only_exempts_the_original_trials(tmp_path):
+    adapter = runner.MockAdapter(0)
+    arm = "arm4_warn"
+    jobs = [(1, arm, TASK.task_id)]
+    attempts, generations = tmp_path / "eval_attempts.jsonl", tmp_path / "generations.jsonl"
+    journal = checkpoint.GenerationLog(generations, jobs, 2, 0, [], adapter)
+    first = ContinualController(adapter, arm, adapter.generate, turns=1, generation_hook=journal)
+    legacy = first.run_task(TASK, 1)
+    assert not attempts.exists()
+    journal = checkpoint.GenerationLog(generations, jobs, 2, 0, legacy, adapter)
+    log = checkpoint.EvalAttemptLog(attempts, legacy, journal, legacy_trials=1)
+    resumed = ContinualController(adapter, arm, adapter.generate, turns=2, generation_hook=journal,
+                                  eval_attempt_hook=log, infra_retry_once=True)
+    rows = resumed.run_task(TASK, 1, completed=legacy)
+    assert [json.loads(line)["turn"] for line in attempts.read_text().splitlines()] == [2, 2]
+    journal = checkpoint.GenerationLog(generations, jobs, 2, 0, rows, adapter)
+    checkpoint.EvalAttemptLog(attempts, rows, journal, legacy_trials=1)
+    for count in (0, 2, True):
+        with pytest.raises(ValueError):
+            checkpoint.EvalAttemptLog(attempts, rows, journal, legacy_trials=count)
 
 
 @pytest.mark.parametrize("arm", ["arm4_reset", "arm4S_reset"])
@@ -1701,10 +1828,14 @@ def test_baseline_worker_seed_and_provenance(cpu_verify, output, monkeypatch):
     module = SimpleNamespace(Model=Reference, get_init_inputs=lambda: (), get_inputs=lambda: [torch.ones(2)])
     monkeypatch.setattr(worker, "_load_module", lambda *_: module)
     monkeypatch.setattr(torch, "compile", lambda model: model)
-    monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "test-device")
+    runtime = dict(device_name="test-device", torch_version="test-torch", triton_version="test-triton",
+                   cuda_version="test-cuda", gpu_uuid="test-gpu")
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(worker, "_runtime_metadata", lambda _: runtime)
     path = output / "baseline.py"
     path.write_bytes(b"# CPU baseline\r\n")
     result = worker._baseline(path)
     assert seeds == [42]
+    assert runtime.items() <= result.items()
     assert all(result[k] == v for k, v in _provenance(path).items())
     assert result["roofline_regime"] == "memory_bound"

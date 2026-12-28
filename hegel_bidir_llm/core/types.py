@@ -168,6 +168,11 @@ class TrialRecord(_VerificationScope):
     llm_attempts: int = 1
     llm_input_tokens: int = 0
     llm_cached_input_tokens: int = 0
+    prior_task_advice_shown: bool = False
+    donor_advice_shown: bool = False
+    displayed_pitfall_chars: int = 0
+    displayed_rule_ids: tuple[str, ...] = ()
+    eval_retried: bool = False
 
     @property
     def wall_eval_s(self) -> float:

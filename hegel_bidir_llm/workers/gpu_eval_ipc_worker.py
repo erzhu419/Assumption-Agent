@@ -19,11 +19,14 @@ from hegel_bidir_llm.core.types import EvalFeedback, TaskSpec
 from hegel_bidir_llm.workers import compute_verifier_revision, write_json
 
 
-def _device_info() -> tuple[str, str, str]:
-    import torch
-    import triton
+_DEVICE_FIELDS = ("device_name", "torch_version", "triton_version", "cuda_version", "gpu_uuid")
 
-    return torch.cuda.get_device_name(0), torch.__version__, triton.__version__
+
+def _device_info() -> tuple[str, str, str, str, str]:
+    import torch
+
+    runtime = kernelbench_eval._runtime_metadata(torch)
+    return tuple(runtime[field] for field in _DEVICE_FIELDS)
 
 
 class _InvalidReference(ValueError):
@@ -74,34 +77,24 @@ def _log(ipc: Path, message: str) -> None:
         log.write(f"{time.time():.3f} {message}\n")
 
 
-def _write_feedback(path: Path, feedback: EvalFeedback) -> None:
+def _write_feedback(path: Path, feedback: EvalFeedback, runtime: dict) -> None:
     write_json(path, {
-        **asdict(feedback), "edge_qualified": feedback.edge_qualified,
+        **asdict(feedback), **runtime, "edge_qualified": feedback.edge_qualified,
         "verifier_sha256": compute_verifier_revision(),
     })
 
 
-def _claim_request(path: Path) -> bytes | None:
+def _process(path: Path, args: argparse.Namespace, runtime: dict) -> None:
+    start = time.monotonic()
+    # The unique request filename identifies this attempt, even for malformed JSON.
+    response = args.ipc_dir / "resp" / path.name
     claimed = path.with_suffix(".processing")
     try:
         path.rename(claimed)
     except FileNotFoundError:
-        return None
+        return
     try:
-        return claimed.read_bytes()
-    finally:
-        claimed.unlink(missing_ok=True)
-
-
-def _process(path: Path, args: argparse.Namespace) -> None:
-    start = time.monotonic()
-    # The unique request filename identifies this attempt, even for malformed JSON.
-    response = args.ipc_dir / "resp" / path.name
-    try:
-        raw = _claim_request(path)
-        if raw is None:
-            return
-        req = json.loads(raw)
+        req = json.loads(claimed.read_bytes())
         if req.get("req_id", path.stem) != path.stem:
             raise ValueError("Mismatched request ID")
         task = _task(req, args.kernelbench_dir)
@@ -110,7 +103,7 @@ def _process(path: Path, args: argparse.Namespace) -> None:
             feedback = _mock_feedback(task)
         else:
             feedback = kernelbench_eval.evaluate_candidate(code, task, job_id)
-        _write_feedback(response, feedback)
+        _write_feedback(response, feedback, runtime)
     except Exception as exc:
         message = str(exc) if isinstance(exc, _InvalidReference) else "IPC worker request failed"
         _log(args.ipc_dir, f"{path.name!r} {message} ({type(exc).__name__})")
@@ -118,7 +111,14 @@ def _process(path: Path, args: argparse.Namespace) -> None:
             False, "evaluator_error", message, "remote_ipc", is_infra_error=True,
             wall_eval_s=time.monotonic() - start,
         )
-        _write_feedback(response, feedback)
+        _write_feedback(response, feedback, runtime)
+    finally:
+        # Cancellation removes the claim before removing any existing reply.
+        # If publication raced with cancellation, discard the late reply here.
+        try:
+            claimed.unlink()
+        except FileNotFoundError:
+            response.unlink(missing_ok=True)
 
 
 def _serve(args: argparse.Namespace) -> None:
@@ -138,22 +138,23 @@ def _serve(args: argparse.Namespace) -> None:
     ready.unlink(missing_ok=True)
     done.unlink(missing_ok=True)
     stop.unlink(missing_ok=True)
-    device, torch_version, triton_version = ("mock", "mock", "mock") if args.mock_eval else _device_info()
+    info = ("mock",) * len(_DEVICE_FIELDS) if args.mock_eval else _device_info()
+    runtime = dict(zip(_DEVICE_FIELDS, info, strict=True))
     status = {
-        "pid": os.getpid(), "device_name": device, "torch_version": torch_version,
-        "triton_version": triton_version, "started_at": time.time(),
+        "pid": os.getpid(), **runtime, "started_at": time.time(),
         "verifier_sha256": compute_verifier_revision(),
     }
     write_json(ready, {**status, "status": "ready"})
     deadline = time.monotonic() + args.idle_timeout_s
     while not stop.exists() and time.monotonic() < deadline:
-        pending = sorted(requests.glob("*.json"))
+        # Fixed-width nanosecond timestamps sort FIFO, with a random UUID tie-break.
+        pending = sorted(requests.glob("*.json"), key=lambda path: path.name)
         if not pending:
             time.sleep(min(args.poll_s, max(0.0, deadline - time.monotonic())))
         for path in pending:
             if stop.exists():
                 break
-            _process(path, args)
+            _process(path, args, runtime)
             deadline = time.monotonic() + args.idle_timeout_s
     ready.unlink(missing_ok=True)
     write_json(done, {**status, "status": "done", "finished_at": time.time()})

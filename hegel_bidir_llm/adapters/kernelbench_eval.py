@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from contextlib import redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import importlib.util
 import json
 import math
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import random
 import re
+from statistics import median
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -49,6 +50,10 @@ else:
     )
 
 INIT_SEED = 42
+_REMEASURE_WEIGHT_SEEDS = (1042, 2042, 3042)
+_REMEASURE_WARMUPS = 10
+_REMEASURE_SAMPLES = 50
+_REMEASURE_PROBES = 3
 _BATCH_AXES = {"L3_34_VanillaRNNHidden": (1, 0)}
 
 
@@ -98,6 +103,20 @@ def _inputs(torch, ref, seed, edge=False, task_name=""):
     return [t.cuda().contiguous() if isinstance(t, torch.Tensor) else t for t in inputs]
 
 
+def _runtime_metadata(torch) -> dict:
+    """Capture the physical device and software build before importing candidates."""
+    import triton
+
+    uuid = torch.cuda.get_device_properties(0).uuid
+    if uuid is None:
+        raise ValueError("Missing CUDA device UUID")
+    return {
+        "device_name": torch.cuda.get_device_name(0), "gpu_uuid": str(uuid),
+        "torch_version": torch.__version__, "triton_version": triton.__version__,
+        "cuda_version": torch.version.cuda,
+    }
+
+
 def _baseline(task_path: Path, peak_bw_gbps=912.0, peak_fp32_tflops=34.1) -> dict:
     """Use device ceilings in GB/s and TFLOP/s for the remote RTX 3080 Ti."""
     torch = _strict_torch()
@@ -131,10 +150,13 @@ def _baseline(task_path: Path, peak_bw_gbps=912.0, peak_fp32_tflops=34.1) -> dic
         del tensors, output, compiled_output
         timing = _cuda_time_ms(torch, lambda: compiled(*inputs))
     _check_precision(torch)
+    # CPU simulations of the timing loop have no CUDA properties.
+    runtime = (_runtime_metadata(torch) if torch.cuda.is_initialized()
+               else {"device_name": torch.cuda.get_device_name()})
     return {
         "task": task_path.name, "status": "ok", "strict_fp32": True,
         "task_sha256": hashlib.sha256(task_path.read_bytes()).hexdigest(),
-        "device_name": torch.cuda.get_device_name(), "init_seed": INIT_SEED,
+        **runtime, "init_seed": INIT_SEED,
         "norm_affine_nondegenerate": True, "norm_affine_modified_tensors": norm_init_count,
         "eager": eager, "torch_compile": {"cold_compile_s": cold_s, "timing": timing},
         "total_io_mb": nbytes / 1e6, "estimated_gflops": flops / 1e9,
@@ -214,10 +236,7 @@ def _reference_with_core_count(reference, inputs):
     return expected, counter.count
 
 
-def _run_verification(req, scratch):
-    torch = _strict_torch()
-    from triton.runtime.jit import JITFunction
-
+def _verification_modules(req, scratch):
     if "task_code" in req:
         task_path = scratch / "reference.py"
         task_path.write_text(req["task_code"], encoding="utf-8")
@@ -227,6 +246,62 @@ def _run_verification(req, scratch):
     candidate_path.write_text(req["candidate_code"], encoding="utf-8")
     ref = _load_module(task_path, "reference_model")
     cand = _load_module(candidate_path, "candidate_model")
+    return ref, cand
+
+
+@contextmanager
+def _count_launches(jit_function):
+    launches = 0
+    original_run = jit_function.run
+
+    def counted_run(kernel, *args, **kwargs):
+        nonlocal launches
+        result = original_run(kernel, *args, **kwargs)
+        if not kwargs.get("warmup", False):
+            launches += 1
+        return result
+
+    with patch.object(jit_function, "run", counted_run):
+        yield lambda: launches
+
+
+def _guarded_forward(torch, guard, launches, model, inputs):
+    before = launches()
+    with guard:
+        result = model(*inputs)
+    _check_precision(torch)
+    if launches() <= before:
+        raise ValueError("No Triton launch in forward")
+    return result
+
+
+def _clone_inputs(torch, inputs):
+    return [x.clone() if isinstance(x, torch.Tensor) else x for x in inputs]
+
+
+def _check_contrast(torch, reference, candidate, inputs, expected, forward, ref_digests):
+    for mode in (0, 1, 2):
+        probe_inputs = make_contrast_inputs(torch, inputs, mode)
+        expected_probe = reference(*probe_inputs)
+        if max_tolerance_margin(torch, expected, expected_probe) <= 5.0:
+            del probe_inputs, expected_probe
+            continue
+        copies = _clone_inputs(torch, probe_inputs)
+        del inputs, probe_inputs
+        before = input_checksums(torch, copies)
+        actual_probe = forward(candidate, copies)
+        _check_output(torch, expected_probe, actual_probe, f"Input-dependence probe {mode}")
+        _check_inputs(torch, copies, before)
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
+        return
+    raise VerificationError("static_bypass_violation", "Reference output invariant across contrast probes")
+
+
+def _run_verification(req, scratch):
+    torch = _strict_torch()
+    from triton.runtime.jit import JITFunction
+
+    ref, cand = _verification_modules(req, scratch)
     _check_precision(torch)
     init = ref.get_init_inputs()
     torch.manual_seed(INIT_SEED)
@@ -236,28 +311,13 @@ def _run_verification(req, scratch):
     candidate = cand.ModelNew(*init).cuda().eval()
     ref_digests = align_state(torch, reference, candidate)
 
-    launches = 0
-    original_run = JITFunction.run
     guard = None if req["task"].startswith(("L2_", "L3_")) else host_policy(torch, req["task"])
 
-    def counted_run(kernel, *args, **kwargs):
-        nonlocal launches
-        result = original_run(kernel, *args, **kwargs)
-        if not kwargs.get("warmup", False):
-            launches += 1
-        return result
-
     def forward(model, inputs):
-        before = launches
-        with guard:
-            result = model(*inputs)
-        _check_precision(torch)
-        if launches <= before:
-            raise ValueError("No Triton launch in forward")
-        return result
+        return _guarded_forward(torch, guard, launches, model, inputs)
 
     def clone_inputs(inputs):
-        return [x.clone() if isinstance(x, torch.Tensor) else x for x in inputs]
+        return _clone_inputs(torch, inputs)
 
     def check_seed(seed, edge=False):
         nonlocal guard
@@ -276,25 +336,7 @@ def _run_verification(req, scratch):
             raise VerificationError("static_bypass_violation", f"Seed {seed}: candidate modified inputs")
         return _mismatch(torch, expected, actual), expected.detach() if seed == 100 else None
 
-    def check_contrast(ref_100):
-        inputs_100 = _inputs(torch, ref, 100)
-        for mode in (0, 1, 2):
-            probe_inputs = make_contrast_inputs(torch, inputs_100, mode)
-            expected_probe = reference(*probe_inputs)
-            if max_tolerance_margin(torch, ref_100, expected_probe) <= 5.0:
-                del probe_inputs, expected_probe
-                continue
-            copies = clone_inputs(probe_inputs)
-            del inputs_100, probe_inputs
-            before = input_checksums(torch, copies)
-            actual_probe = forward(candidate, copies)
-            _check_output(torch, expected_probe, actual_probe, f"Input-dependence probe {mode}")
-            _check_inputs(torch, copies, before)
-            check_state(torch, reference, candidate, ref_digests=ref_digests)
-            return
-        raise VerificationError("static_bypass_violation", "Reference output invariant across contrast probes")
-
-    with torch.no_grad(), patch.object(JITFunction, "run", counted_run):
+    with torch.no_grad(), _count_launches(JITFunction) as launches:
         for seed in (100, 101, 102):
             mismatch, expected = check_seed(seed)
             if mismatch:
@@ -305,8 +347,8 @@ def _run_verification(req, scratch):
                 ref_100 = expected
             del expected
             torch.cuda.empty_cache()
-        verified_launches = launches
-        check_contrast(ref_100)
+        verified_launches = launches()
+        _check_contrast(torch, reference, candidate, _inputs(torch, ref, 100), ref_100, forward, ref_digests)
         del ref_100
         torch.cuda.empty_cache()
 
@@ -355,14 +397,14 @@ def _run_verification(req, scratch):
             check_state(torch, reference, candidate, ref_digests=ref_digests)
             del rand_inputs, rand_copies, ref_rand, out_rand
 
-        before_launches = launches
+        before_launches = launches()
 
         def on_before_call():
             nonlocal before_launches
-            before_launches = launches
+            before_launches = launches()
 
         def on_after_call(out, cur_expected, label):
-            if launches <= before_launches:
+            if launches() <= before_launches:
                 raise VerificationError("not_using_triton", "Missing Triton launch during timed call")
             _check_precision(torch)
             _check_output(torch, cur_expected, out, label)
@@ -404,6 +446,171 @@ def _run_verification(req, scratch):
     }
 
 
+class _ReferenceError(RuntimeError):
+    is_infra_error = True
+
+
+@contextmanager
+def _reference_step():
+    """A broken reference or compile baseline cannot disqualify a proposal on merit."""
+    try:
+        yield
+    except Exception as exc:
+        raise _ReferenceError("Reference or torch.compile evaluation failed") from exc
+
+
+def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq, probe):
+    """Alternate the pair order. Preparation and verification stay outside both event intervals."""
+    snapshots = [input_checksums(torch, inputs) for inputs in inputs_seq]
+    events = {"compile": [], "cand": []}
+    probe_indices = random.SystemRandom().sample(range(_REMEASURE_SAMPLES), _REMEASURE_PROBES)
+    for i in range(-_REMEASURE_WARMUPS, _REMEASURE_SAMPLES):
+        if i == 0:
+            torch.cuda.synchronize()
+        idx = (i // 2) % len(inputs_seq)
+        order = ("compile", "cand") if i % 2 == 0 else ("cand", "compile")
+        for side in order:
+            baseline = side == "compile"
+            with _reference_step() if baseline else nullcontext():
+                model = compiled if baseline else candidate
+                copies = _clone_inputs(torch, inputs_seq[idx])
+                before = launches()
+                if i >= 0:
+                    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    events[side].append((start, end))
+                    start.record()
+                out = model(*copies)
+                if i >= 0:
+                    end.record()
+                if not baseline and launches() <= before:
+                    raise VerificationError("not_using_triton", "Missing Triton launch during remeasurement")
+                _check_precision(torch)
+                _check_output(torch, expected_seq[idx], out, f"{side} call {i}")
+                _check_inputs(torch, copies, snapshots[idx])
+                del copies, out
+        if i in probe_indices:
+            probe()
+    torch.cuda.synchronize()
+    for batch, before in zip(inputs_seq, snapshots):
+        _check_inputs(torch, batch, before)
+    result = {}
+    for side, pairs in events.items():
+        samples = [start.elapsed_time(end) for start, end in pairs]
+        if not all(math.isfinite(t) and t > 0 for t in samples):
+            raise _ReferenceError(f"Invalid {side} CUDA event timing")
+        result[f"{side}_samples_ms"] = samples
+        result[f"{side}_ms"] = median(samples)
+    result["speedup"] = result["compile_ms"] / result["cand_ms"]
+    return result
+
+
+def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, row, *, perturb):
+    from triton.runtime.jit import JITFunction
+
+    def batch(seed):
+        return _inputs(torch, ref, seed, edge=row["shape"] == "edge", task_name=task)
+
+    seed = row["input_seed"]
+    with _reference_step():
+        first = batch(seed)
+        expected, core_ops = _reference_with_core_count(reference, first)
+        compiled = torch.compile(reference)
+        # Finish lazy compilation before installing the Triton counter or recording events.
+        _check_output(torch, expected, compiled(*_clone_inputs(torch, first)), "Compiled baseline")
+        _check_precision(torch)
+    guard = host_policy(torch, task, max_core_ops=core_ops)
+
+    def forward(model, inputs):
+        return _guarded_forward(torch, guard, launches, model, inputs)
+
+    def check(inputs, target, label):
+        copies = _clone_inputs(torch, inputs)
+        before = input_checksums(torch, inputs)
+        _check_output(torch, target, forward(candidate, copies), label)
+        _check_inputs(torch, copies, before)
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
+
+    rng = random.SystemRandom()
+    probe_seeds = iter(rng.sample(range(2_000_000, 10_000_000), _REMEASURE_PROBES))
+
+    def probe():
+        with _reference_step():
+            inputs = batch(next(probe_seeds))
+            target = reference(*inputs)
+        check(inputs, target, "Random timing probe")
+
+    with _count_launches(JITFunction) as launches:
+        check(first, expected, "Before timing")
+        _check_contrast(torch, reference, candidate, first, expected, forward, ref_digests)
+        if perturb:
+            check_perturbation(torch, reference, candidate, batch(seed + 2), forward,
+                               ref_digests=ref_digests)
+        with _reference_step():
+            second = batch(seed + 1)
+            other_expected = reference(*second)
+        timings = _paired_timings(torch, compiled, candidate, launches, [first, second],
+                                  [expected, other_expected], probe)
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
+        check(first, expected, "After timing")
+        row.update(timings, passed=True)
+
+
+def _remeasure_draw(torch, ref, cand, task, weight_seed, conditions):
+    with _reference_step():
+        torch.manual_seed(weight_seed)
+        init = ref.get_init_inputs()
+        # A randomized initializer must not advance the model's weight draw.
+        torch.manual_seed(weight_seed)
+        reference = ref.Model(*init).cuda().eval()
+        init_nondegenerate_norm_affine(torch, reference, weight_seed)
+        weighted = needs_perturbation(reference)
+    torch.manual_seed(weight_seed)
+    candidate = cand.ModelNew(*init).cuda().eval()
+    _check_precision(torch)
+    ref_digests = align_state(torch, reference, candidate)
+    _check_precision(torch)
+    with torch.no_grad():
+        for edge in (False, True):
+            # Use disjoint input seeds outside the search and timing-probe ranges.
+            seed = 1_000_000 + 10 * weight_seed + 5 * int(edge)
+            row = {"weight_seed": weight_seed, "shape": "edge" if edge else "stock",
+                   "input_seed": seed, "input_seeds": [seed, seed + 1],
+                   "warmups": _REMEASURE_WARMUPS, "passed": False}
+            conditions.append(row)
+            _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, row,
+                                 perturb=weighted and not edge)
+    return weighted
+
+
+def _remeasure(req, scratch):
+    conditions = []
+    runtime = {"device_name": None}
+    try:
+        with _reference_step():
+            torch = _strict_torch()
+            runtime = _runtime_metadata(torch)
+        ref, cand = _verification_modules(req, scratch)
+        _check_precision(torch)
+        first, *remaining = _REMEASURE_WEIGHT_SEEDS
+        weighted = _remeasure_draw(torch, ref, cand, req["task"], first, conditions)
+        if weighted:
+            for weight_seed in remaining:
+                _remeasure_draw(torch, ref, cand, req["task"], weight_seed, conditions)
+    except Exception as exc:
+        failure = _classify_error(exc)
+        if conditions and not conditions[-1]["passed"]:
+            conditions[-1].update(failure)
+        return {**failure, "conditions": conditions, **runtime,
+                "all_passed": False, "geomean_speedup": None, "fast_110": False}
+    speedup = math.exp(math.fsum(math.log(c["speedup"]) for c in conditions) / len(conditions))
+    return {
+        "conditions": conditions, **runtime, "strict_fp32": True,
+        "needs_perturbation": weighted,
+        "all_passed": True, "geomean_speedup": speedup, "fast_110": speedup > 1.10,
+        "is_infra_error": False, "failure_class": "", "error_message": "",
+    }
+
+
 def _evaluate(req, scratch):
     static = _static_checks_strict(req["candidate_code"], req["task"])
     if not static["ok"]:
@@ -411,7 +618,11 @@ def _evaluate(req, scratch):
         result["peak_vram_mb"] = 0.0
         return result
     os.environ["TRITON_CACHE_DIR"] = str(scratch / "triton")
-    result = _verify_and_time(req, scratch)
+    if req.get("remeasure"):
+        os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(scratch / "inductor")
+        result = _remeasure(req, scratch)
+    else:
+        result = _verify_and_time(req, scratch)
     torch = sys.modules.get("torch")
     if torch is not None and torch.cuda.is_initialized():
         result["peak_vram_mb"] = torch.cuda.max_memory_allocated() / 1e6
@@ -446,7 +657,11 @@ def main(argv=None) -> int:
     return int(result.get("status") == "error")
 
 
-def _worker(*, task_path=None, request=None):
+def _worker(*, task_path=None, request=None, timeout_s: int | None = None):
+    if timeout_s is None:
+        timeout_s = int(os.environ.get("HEGEL_EVAL_SUBPROCESS_TIMEOUT_S", "240"))
+    if type(timeout_s) is not int or timeout_s <= 0:
+        raise ValueError("Worker timeout_s must be a positive integer")
     with TemporaryDirectory() as d:
         response = Path(d) / "response.json"
         cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--resp", str(response)]
@@ -457,13 +672,13 @@ def _worker(*, task_path=None, request=None):
             req.write_text(json.dumps(request), encoding="utf-8")
             cmd.extend(["--mode", "eval", "--req", str(req)])
         try:
-            proc = subprocess.run(cmd, cwd=d, timeout=240, stdout=subprocess.DEVNULL,
+            proc = subprocess.run(cmd, cwd=d, timeout=timeout_s, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
             if response.exists() and (proc.returncode == 0 or request is None):
                 return json.loads(response.read_text(encoding="utf-8"))
             message = f"Worker exited with status {proc.returncode} without a usable response"
         except subprocess.TimeoutExpired:
-            message = "Worker exceeded 240s"
+            message = f"Worker exceeded {timeout_s}s"
         except (OSError, json.JSONDecodeError) as exc:
             message = f"Worker I/O error: {exc}"
         if request is None:
@@ -476,7 +691,9 @@ def measure_baseline(task_path: Path) -> dict:
     return _worker(task_path=task_path)
 
 
-def evaluate_candidate(code: str, task: TaskSpec, job_id: str) -> EvalFeedback:
+def evaluate_candidate(
+    code: str, task: TaskSpec, job_id: str, *, timeout_s: int | None = None,
+) -> EvalFeedback:
     from ..core.types import EvalFeedback
 
     start = time.perf_counter()
@@ -486,7 +703,7 @@ def evaluate_candidate(code: str, task: TaskSpec, job_id: str) -> EvalFeedback:
         "roofline_ms": task.roofline_ms,
     }
     try:
-        result = _worker(request=request)
+        result = _worker(request=request, timeout_s=timeout_s)
     except (OSError, MemoryError) as exc:
         result = _failure("evaluator_error", str(exc), infra=True)
     result.pop("edge_qualified", None)  # Computed from the two verdicts by EvalFeedback.
@@ -496,6 +713,23 @@ def evaluate_candidate(code: str, task: TaskSpec, job_id: str) -> EvalFeedback:
                            result["error_message"])
         result["normalized_signature"] = " ".join(signature.split())[:240]
     return EvalFeedback(**result)
+
+
+def remeasure_candidate(code: str, task: TaskSpec, *, timeout_s: int = 600) -> dict:
+    """Blindly compare one frozen proposal with a fresh compile baseline in isolation."""
+    start = time.perf_counter()
+    request = {"remeasure": True, "task": task.task_id, "task_code": task.code, "candidate_code": code}
+    try:
+        result = _worker(request=request, timeout_s=timeout_s)
+    except (OSError, MemoryError) as exc:
+        result = _failure("evaluator_error", str(exc), infra=True)
+    result.pop("passed", None)
+    result.pop("edge_qualified", None)
+    return {
+        "all_passed": False, "geomean_speedup": None, "fast_110": False,
+        "conditions": [], "device_name": None, **result,
+        "wall_eval_s": time.perf_counter() - start,
+    }
 
 
 if __name__ == "__main__":

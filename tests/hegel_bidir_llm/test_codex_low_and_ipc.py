@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -39,6 +40,10 @@ BLOCK = f"```python\n{CLEAN}\n```"
 MESSAGE = {"type": "item.completed", "item": {"type": "agent_message", "text": BLOCK}}
 USAGE = {"type": "turn.completed", "usage": {"output_tokens": 19}}
 BASELINES = {TASK.task_id: (3.0, 2.0, 0.5)}
+RUNTIME = {
+    "device_name": "test-device", "torch_version": "torch-test", "triton_version": "triton-test",
+    "cuda_version": "cuda-test", "gpu_uuid": "gpu-test",
+}
 LIVE_PASS = EvalFeedback(
     True, "pass_faster_than_compile", median_ms=1.0, speedup_vs_eager=3.0,
     speedup_vs_compile=2.0, over_roofline=2.0, edge_shape_ok=True, triton_launch_count=3,
@@ -413,7 +418,7 @@ def test_mock_worker_cli_round_trip_and_stop(tmp_path):
             verifier = b"".join((sources / f"kernelbench_{name}.py").read_bytes()
                                 for name in ("policy", "checks", "eval"))
             assert ready["verifier_sha256"] == compute_verifier_revision() == hashlib.sha256(verifier).hexdigest()
-            assert ready["device_name"] == ready["torch_version"] == ready["triton_version"] == "mock"
+            assert all(ready[key] == "mock" for key in RUNTIME)
             assert ready["started_at"] and not stale.exists() and active.exists()
             assert not (ipc / "STOP").exists()
             adapter = RemoteKernelBenchAdapter("local", str(ipc), timeout_s=3, poll_s=0.01, allow_mock=True)
@@ -428,7 +433,8 @@ def test_mock_worker_cli_round_trip_and_stop(tmp_path):
             stdout, stderr = process.communicate(timeout=5)
     assert process.returncode == 0 and not stdout and not stderr
     assert not (ipc / "READY.json").exists()
-    assert json.loads((ipc / "DONE.json").read_text())["status"] == "done"
+    done = json.loads((ipc / "DONE.json").read_text())
+    assert done["status"] == "done" and all(done[key] == "mock" for key in RUNTIME)
 
 
 def test_mock_worker_idle_timeout(tmp_path):
@@ -441,15 +447,16 @@ def local_worker(monkeypatch, tmp_path):
     ipc = tmp_path / "ipc"
     root = tmp_path / "bench"
     root.mkdir()
-    monkeypatch.setattr(worker, "_device_info", lambda: ("test-device", "torch-test", "triton-test"))
+    monkeypatch.setattr(worker, "_device_info", lambda: tuple(RUNTIME.values()))
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(worker.main, _worker_args(ipc, root))
         try:
-            assert _wait_for_json(ipc / "READY.json")["device_name"] == "test-device"
+            assert RUNTIME.items() <= _wait_for_json(ipc / "READY.json").items()
             yield ipc, root
         finally:
             (ipc / "STOP").touch()
             assert future.result(timeout=5) == 0
+            assert RUNTIME.items() <= _wait_for_json(ipc / "DONE.json").items()
 
 
 def test_malformed_request_and_bad_inline_hash_are_infrastructure_errors(local_worker, monkeypatch):
@@ -464,6 +471,7 @@ def test_malformed_request_and_bad_inline_hash_are_infrastructure_errors(local_w
         temp.rename(ipc / f"req/{name}.json")
         answer = _wait_for_json(ipc / f"resp/{name}.json")
         assert answer["verifier_sha256"] == compute_verifier_revision()
+        assert RUNTIME.items() <= answer.items()
         assert answer["is_infra_error"] and not answer["passed"] and not answer["edge_qualified"]
     assert "SHA-256" in answer["error_message"]
     assert not list((ipc / "req").iterdir())
@@ -525,7 +533,7 @@ def test_live_worker_revision_must_match_before_submission(tmp_path, revision):
 @pytest.mark.parametrize("revision", [None, "0" * 64])
 def test_live_worker_revision_must_match_after_submission(tmp_path, monkeypatch, revision):
     expected = "a" * 64
-    worker.write_json(tmp_path / "READY.json", {"verifier_sha256": expected})
+    worker.write_json(tmp_path / "READY.json", {**RUNTIME, "verifier_sha256": expected})
     adapter = RemoteKernelBenchAdapter("local", str(tmp_path), expected_verifier_sha256=expected)
 
     def reply(path, payload, deadline):
@@ -542,14 +550,81 @@ def test_live_worker_revision_must_match_after_submission(tmp_path, monkeypatch,
     assert result.median_ms is None
 
 
-def test_worker_pass_includes_verifier_revision(tmp_path):
+def test_worker_pass_includes_verifier_revision_and_runtime(tmp_path):
     path = tmp_path / "response.json"
-    worker._write_feedback(path, LIVE_PASS)
-    assert json.loads(path.read_text())["verifier_sha256"] == compute_verifier_revision()
+    worker._write_feedback(path, LIVE_PASS, RUNTIME)
+    response = json.loads(path.read_text())
+    assert response["verifier_sha256"] == compute_verifier_revision()
+    assert RUNTIME.items() <= response.items()
+
+
+def test_device_info_and_failed_remeasurement_share_runtime(monkeypatch):
+    properties = Mock(return_value=SimpleNamespace(uuid=RUNTIME["gpu_uuid"]))
+    torch = SimpleNamespace(
+        cuda=SimpleNamespace(get_device_name=lambda index: RUNTIME["device_name"],
+                             get_device_properties=properties),
+        version=SimpleNamespace(cuda=RUNTIME["cuda_version"]), __version__=RUNTIME["torch_version"],
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "triton", SimpleNamespace(__version__=RUNTIME["triton_version"]))
+    assert worker._device_info() == tuple(RUNTIME.values())
+    properties.assert_called_once_with(0)
+    monkeypatch.setattr(kernelbench_eval, "_strict_torch", lambda: torch)
+    monkeypatch.setattr(kernelbench_eval, "_verification_modules", Mock(side_effect=SyntaxError("bad")))
+    verdict = kernelbench_eval._remeasure({}, None)
+    assert not verdict["all_passed"] and not verdict["is_infra_error"]
+    assert RUNTIME.items() <= verdict.items()
+
+
+@pytest.mark.parametrize("field", list(RUNTIME))
+def test_live_adapter_pins_each_worker_runtime_and_rejects_drift(tmp_path, monkeypatch, field):
+    ready = tmp_path / "READY.json"
+    status = {**RUNTIME, "verifier_sha256": compute_verifier_revision()}
+    worker.write_json(ready, status)
+    response = {**asdict(LIVE_PASS), **status}
+
+    def reply(path, payload, deadline):
+        worker.write_json(tmp_path / "resp" / path.name, response)
+
+    submit = Mock(side_effect=reply)
+    on_pin = Mock()
+    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), on_runtime_pin=on_pin)
+    monkeypatch.setattr(adapter, "_submit", submit)
+    assert adapter.runtime_pin is None
+    assert adapter.evaluate(CLEAN, TASK, "initial") == LIVE_PASS
+    assert adapter.runtime_pin == RUNTIME
+    key = "device" if field == "device_name" else field
+    for value in (None, "  ", 42, "changed"):
+        changed = {**status, field: value}
+        if value is None:
+            changed.pop(field)
+        worker.write_json(ready, changed)
+        submit.reset_mock()
+        result = adapter.evaluate(CLEAN, TASK, "bad-status")
+        assert result.is_infra_error and key in result.error_message
+        submit.assert_not_called()
+
+        worker.write_json(ready, status)
+        response = {**asdict(LIVE_PASS), **changed}
+        result = adapter.evaluate(CLEAN, TASK, "bad-response")
+        assert result.is_infra_error and key in result.error_message
+        submit.assert_called_once()
+        assert not list((tmp_path / "resp").iterdir())
+    on_pin.assert_called_once_with(RUNTIME)
+    assert adapter.runtime_pin == RUNTIME
+    other = RemoteKernelBenchAdapter("local", str(tmp_path), **{f"expected_{key}": "changed"})
+    with pytest.raises(ValueError, match=key):
+        other._verify_device(time.monotonic() + 1)
+    assert other.runtime_pin is None
+    worker.write_json(ready, {**status, field: "changed"})
+    other._verify_device(time.monotonic() + 1)
+    with pytest.raises(ValueError, match=key):
+        adapter._verify_device(time.monotonic() + 1)
 
 
 def test_mock_ipc_allows_unversioned_feedback(tmp_path, monkeypatch):
-    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), allow_mock=True)
+    on_pin = Mock()
+    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), allow_mock=True, on_runtime_pin=on_pin)
     answer = worker._mock_feedback(TASK)
 
     def reply(path, payload, deadline):
@@ -558,6 +633,8 @@ def test_mock_ipc_allows_unversioned_feedback(tmp_path, monkeypatch):
 
     monkeypatch.setattr(adapter, "_submit", reply)
     assert adapter.evaluate(CLEAN, TASK, "job") == answer
+    assert adapter.runtime_pin is None
+    on_pin.assert_not_called()
 
 
 @pytest.mark.parametrize("ready", [None, "{", "[]", "{}", '{"device_name": "other-device"}'])
@@ -601,7 +678,7 @@ def test_reference_integrity_and_worker_error_recovery(monkeypatch, local_worker
 
 
 def test_ipc_timeout_and_unique_request_ids(tmp_path):
-    (tmp_path / "READY.json").write_text(json.dumps({"verifier_sha256": compute_verifier_revision()}))
+    worker.write_json(tmp_path / "READY.json", {**RUNTIME, "verifier_sha256": compute_verifier_revision()})
     adapter = RemoteKernelBenchAdapter("local", str(tmp_path), timeout_s=0.02, poll_s=1)
     for _ in range(2):
         feedback = adapter.evaluate(CLEAN, TASK, "../unsafe job")
@@ -616,6 +693,249 @@ def test_ipc_timeout_and_unique_request_ids(tmp_path):
         assert data["task_sha256"] == hashlib.sha256(TASK.code.encode()).hexdigest()
 
 
+def test_ipc_serves_timestamp_order_independent_of_arm(tmp_path, monkeypatch):
+    # Queue all three before the worker starts, simulating coarse filesystem mtimes.
+    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), timeout_s=0, allow_mock=True)
+    monkeypatch.setattr(time, "time_ns", Mock(side_effect=[101, 102, 103]))
+    for arm in ("R", "D", "C"):
+        assert adapter.evaluate(CLEAN, TASK, f"arm_expB_{arm}").is_infra_error
+    for path in (tmp_path / "req").glob("*.json"):
+        os.utime(path, (1, 1))
+    served = []
+    publish = worker._write_feedback
+
+    def record(path, feedback, runtime):
+        publish(path, feedback, runtime)
+        served.append(path.stem)
+        if len(served) == 3:
+            (tmp_path / "STOP").touch()
+
+    monkeypatch.setattr(worker, "_write_feedback", record)
+    assert worker.main([*_worker_args(tmp_path, KB), "--mock-eval", "--idle-timeout-s", "1"]) == 0
+    assert len(served) == 3
+    for stamp, arm, name in zip((101, 102, 103), "RDC", served, strict=True):
+        assert re.fullmatch(rf"{stamp:020d}_[0-9a-f]{{12}}_arm_expB_{arm}", name)
+        response = json.loads((tmp_path / "resp" / f"{name}.json").read_text())
+        assert response["passed"] and all(response[field] == "mock" for field in RUNTIME)
+
+
+def test_timeout_removes_only_own_pending_request_and_stale_reply(tmp_path, monkeypatch):
+    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), allow_mock=True,
+                                       cancel_pending_on_timeout=True)
+    for directory in ("req", "resp"):
+        worker.write_json(tmp_path / directory / "other.json", {})
+
+    def timeout(response, deadline):
+        worker.write_json(response, {})
+        raise TimeoutError
+
+    monkeypatch.setattr(adapter, "_receive", timeout)
+    for job in ("job", "job_retry1"):
+        assert adapter.evaluate(CLEAN, TASK, job).is_infra_error
+        for directory in ("req", "resp"):
+            assert [p.name for p in (tmp_path / directory).iterdir()] == ["other.json"]
+
+
+@pytest.mark.parametrize("state", ["queued", "finished", "processing", "offline", "claimed_at_timeout"])
+def test_ssh_retry_reconciles_only_the_timed_out_request(tmp_path, monkeypatch, state):
+    ipc = tmp_path / "shared IPC"
+    args = SimpleNamespace(ipc_dir=ipc, kernelbench_dir=KB, mock_eval=True)
+    adapter = RemoteKernelBenchAdapter("gpu", str(ipc), allow_mock=True,
+                                       cancel_pending_on_timeout=True)
+    requests, responses = ipc / "req", ipc / "resp"
+    requests.mkdir(parents=True)
+    responses.mkdir()
+    uploads, processed = [], []
+    faults = [subprocess.TimeoutExpired(["ssh"], 1)]
+    if state != "claimed_at_timeout":
+        faults.append(TimeoutError())
+
+    def serve(path):
+        processed.append(path.stem)
+        worker._process(path, args, RUNTIME)
+
+    def ssh(deadline, command, *, input_text=None):
+        if input_text is not None:
+            # No second upload while any previous attempt is pending or in flight.
+            assert not list(requests.iterdir()) and not list(responses.iterdir())
+            uploads.append(json.loads(input_text)["req_id"])
+        elif faults:
+            raise faults.pop(0)  # Poll, cleanup, and optionally retry cleanup.
+        # Exercise the actual quoted SSH command without a remote connection.
+        result = subprocess.run(["sh", "-c", command], input=input_text, check=True,
+                                text=True, capture_output=True)
+        if input_text is not None:
+            path = requests / f"{uploads[-1]}.json"
+            if state == "claimed_at_timeout":
+                path.rename(path.with_suffix(".processing"))
+            elif len(uploads) == 2:
+                serve(path)
+        return result.stdout
+
+    monkeypatch.setattr(adapter, "_ssh", ssh)
+    first = adapter.evaluate(CLEAN, TASK, "job")
+    old, = uploads
+    request = requests / f"{old}.json"
+    assert first.is_infra_error and adapter._unconfirmed == {"job": old}
+    if state != "claimed_at_timeout":
+        assert request.is_file() and f"queue cleanup failed; req_id={old}" in first.error_message
+    if state == "finished":
+        serve(request)
+    elif state == "processing":
+        request.rename(request.with_suffix(".processing"))
+    elif state == "offline":
+        faults.append(OSError("disconnected"))
+
+    retry = adapter.evaluate(CLEAN, TASK, "job_retry1")
+    if state in ("processing", "claimed_at_timeout", "offline"):
+        assert retry.is_infra_error and adapter._unconfirmed == {"job": old}
+        assert uploads == [old] and not processed
+        if state != "offline":
+            assert retry.error_message == "Previous request still processing on worker"
+            assert request.with_suffix(".processing").exists()
+        else:
+            assert request.exists()
+    else:
+        assert retry == worker._mock_feedback(TASK) and not adapter._unconfirmed
+        assert len(uploads) == (2 if state == "queued" else 1)
+        assert processed == [uploads[-1]]
+        assert not list(requests.iterdir()) and not list(responses.iterdir())
+
+
+@pytest.mark.parametrize("arrival", ["deadline", "during_retry_cleanup", "wrong_runtime", "bad_certificate"])
+def test_ipc_reconciles_and_validates_late_worker_reply(monkeypatch, arrival):
+    # An in-memory queue lets the worker win the claim exactly at unlink.
+    files = {}
+
+    class MemoryPath(type(Path())):
+        def exists(self):
+            return self in files
+
+        is_file = exists
+
+        def read_text(self, encoding=None):
+            if self not in files:
+                raise FileNotFoundError
+            return files[self]
+
+        def read_bytes(self):
+            return self.read_text().encode()
+
+        def rename(self, target):
+            files[target] = files.pop(self)
+
+        def unlink(self, missing_ok=False):
+            if self in files and self.parent.name == "req" and self.suffix == ".json":
+                worker._process(self, args, RUNTIME)
+            if self not in files and not missing_ok:
+                raise FileNotFoundError
+            files.pop(self, None)
+
+    ipc = MemoryPath("ipc")
+    args = SimpleNamespace(ipc_dir=ipc, kernelbench_dir=KB, mock_eval=False)
+    adapter = RemoteKernelBenchAdapter("local", str(ipc), timeout_s=0, cancel_pending_on_timeout=True)
+    adapter.remote_ipc_dir = ipc
+    ready = ipc / "READY.json"
+    files[ready] = json.dumps({**RUNTIME, "verifier_sha256": compute_verifier_revision()})
+    answer = replace(LIVE_PASS, triton_launch_count=0) if arrival == "bad_certificate" else LIVE_PASS
+    evaluate = Mock(return_value=answer)
+    monkeypatch.setattr(kernelbench_eval, "evaluate_candidate", evaluate)
+    monkeypatch.setattr(worker, "write_json", lambda path, data: files.update({path: json.dumps(data)}))
+
+    def submit(path, payload, deadline):
+        files[path] = json.dumps(payload)
+        if arrival != "during_retry_cleanup":
+            runtime = dict(RUNTIME, gpu_uuid="changed") if arrival == "wrong_runtime" else RUNTIME
+            worker._process(path, args, runtime)
+
+    upload = Mock(side_effect=submit)
+    monkeypatch.setattr(adapter, "_submit", upload)
+    if arrival == "during_retry_cleanup":
+        adapter.remote_host = "gpu"
+        adapter.timeout_s = 3
+        monkeypatch.setattr(adapter, "_ssh", Mock(side_effect=[
+            files[ready], subprocess.TimeoutExpired(["ssh"], 1), TimeoutError(),
+        ]))
+    result = adapter.evaluate(CLEAN, TASK, "job")
+    if arrival == "during_retry_cleanup":
+        assert result.is_infra_error and "job" in adapter._unconfirmed
+        adapter.remote_host = "local"  # Restore direct access to the same queue.
+        result = adapter.evaluate(CLEAN, TASK, "job_retry1")
+    if arrival in ("wrong_runtime", "bad_certificate"):
+        assert result.is_infra_error and not result.passed
+        assert ("gpu_uuid" if arrival == "wrong_runtime" else "certificate") in result.error_message
+    else:
+        assert result == LIVE_PASS and not adapter._unconfirmed
+    upload.assert_called_once()
+    evaluate.assert_called_once()
+    assert list(files) == [ready]
+
+
+def test_cancelled_inflight_request_discards_late_reply(tmp_path, monkeypatch):
+    adapter = RemoteKernelBenchAdapter("local", str(tmp_path), timeout_s=0, allow_mock=True)
+    assert adapter.evaluate(CLEAN, TASK, "job").is_infra_error
+    request, = (tmp_path / "req").glob("*.json")
+    response = tmp_path / "resp" / request.name
+
+    def cancel_during_evaluation(task):
+        with pytest.raises(ValueError, match="still processing"):
+            adapter._cancel_pending(request, response)
+        # Only an explicit external cancellation should revoke the worker's claim.
+        request.with_suffix(".processing").unlink()
+        return LIVE_PASS
+
+    cancel = Mock(side_effect=cancel_during_evaluation)
+    monkeypatch.setattr(worker, "_mock_feedback", cancel)
+    args = SimpleNamespace(ipc_dir=tmp_path, kernelbench_dir=KB, mock_eval=True)
+    worker._process(request, args, RUNTIME)
+    cancel.assert_called_once()
+    assert not response.exists() and not list(request.parent.iterdir())
+
+
+@pytest.mark.parametrize("state", ["uploading", "claimed", "finished"])
+def test_ssh_timeout_cleans_upload_claim_and_response(tmp_path, monkeypatch, state):
+    ipc = tmp_path / "ipc path"
+    adapter = RemoteKernelBenchAdapter("gpu", str(ipc), allow_mock=True,
+                                       cancel_pending_on_timeout=True)
+
+    def timeout_upload(deadline, command, *, input_text=None):
+        if input_text is not None:
+            payload = json.loads(input_text)
+            req_id = payload["req_id"]
+            if state == "finished":
+                worker._write_feedback(ipc / "resp" / f"{req_id}.json", worker._mock_feedback(TASK), RUNTIME)
+            else:
+                suffix = ".tmp" if state == "uploading" else ".processing"
+                worker.write_json(ipc / "req" / (req_id + suffix), payload)
+            raise subprocess.TimeoutExpired(["ssh"], 1)
+        return subprocess.run(["sh", "-c", command], check=True, text=True, capture_output=True).stdout
+
+    ssh = Mock(side_effect=timeout_upload)
+    monkeypatch.setattr(adapter, "_ssh", ssh)
+    result = adapter.evaluate(CLEAN, TASK, "job")
+    upload, _ = ssh.call_args_list  # One SSH command for all reconciliation checks.
+    name = json.loads(upload.kwargs["input_text"])["req_id"]
+    assert result.is_infra_error is (state != "finished")
+    if state == "claimed":
+        assert adapter._unconfirmed == {"job": name}
+        assert (ipc / "req" / f"{name}.processing").is_file()
+    else:
+        assert not adapter._unconfirmed and not any(path.is_file() for path in ipc.rglob("*"))
+
+
+def test_ssh_lost_reply_deletion_ack_does_not_repeat_completed_work(monkeypatch):
+    adapter = RemoteKernelBenchAdapter("gpu", "/ipc", allow_mock=True, cancel_pending_on_timeout=True)
+    answer = worker._mock_feedback(TASK)
+    # Upload and poll succeed. The delete reaches the worker, but its acknowledgement
+    # and the first cleanup check time out. Retry finds an empty queue.
+    ssh = Mock(side_effect=["", json.dumps(asdict(answer)), TimeoutError(), TimeoutError(), "cancelled"])
+    monkeypatch.setattr(adapter, "_ssh", ssh)
+    assert adapter.evaluate(CLEAN, TASK, "job").is_infra_error
+    assert adapter.evaluate(CLEAN, TASK, "job_retry1") == answer
+    assert sum("input_text" in call.kwargs for call in ssh.call_args_list) == 1
+    assert not adapter._unconfirmed and not adapter._unacknowledged_replies
+
+
 @pytest.mark.parametrize("mock_worker", [False, True])
 def test_ssh_atomic_stdin_upload_with_spaces_poll_and_cleanup(monkeypatch, mock_worker):
     commands = []
@@ -623,7 +943,7 @@ def test_ssh_atomic_stdin_upload_with_spaces_poll_and_cleanup(monkeypatch, mock_
     answer = EvalFeedback(False, "shape_or_dtype_mismatch", prescreen_hit_rules=("a",))
     if mock_worker:
         answer = EvalFeedback(True, "pass_mock", edge_shape_ok=True)
-    response = json.dumps({**asdict(answer), "edge_qualified": True, "extra": "ignored",
+    response = json.dumps({**RUNTIME, **asdict(answer), "edge_qualified": True, "extra": "ignored",
                            "verifier_sha256": compute_verifier_revision()})
 
     def run(cmd, **kwargs):
@@ -635,7 +955,7 @@ def test_ssh_atomic_stdin_upload_with_spaces_poll_and_cleanup(monkeypatch, mock_
         if args[:2] == ["cat", "--"]:
             assert args == ["cat", "--", "/work dir/READY.json"]
             commands.append("ready")
-            stdout = json.dumps({"status": "ready", "device_name": "test-device",
+            stdout = json.dumps({"status": "ready", **RUNTIME,
                                  "verifier_sha256": compute_verifier_revision()})
         elif args[:2] == ["cat", ">"]:
             commands.append("upload")
