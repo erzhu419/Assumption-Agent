@@ -281,8 +281,10 @@ class NeutralV3Env:
             calls = len(cmd.ids) if cmd.op == "I" else 2 if cmd.op == "S" else 1
             if self.primitive_calls + calls + int(cmd.op not in ("A", "S")) > MAX_PRIMITIVE_CALLS:
                 raise ValueError("Primitive call limit exceeded")
-            self.primitive_calls += calls
+            # Validation must leave the terminal primitive available. A paid
+            # negative verifier reply is still an executed, charged primitive.
             r = self._apply(cmd)
+            self.primitive_calls += calls
         except ValueError as exc:
             raw = wire if type(wire) is str else repr(wire)
             self._audit += (AuditEntry(t, raw, None, error=str(exc)),)
@@ -307,7 +309,8 @@ class NeutralV3Env:
         observed, inspected, receipts = r.observed, r.inspected, r.receipts
         probe = _probe(ep, k, cmd.query) if op == "O" else None
         cost = _price(cmd, ep, probe)
-        if cost > r.remaining:
+        reserve = F() if op in ("A", "S") else ABSTAIN
+        if cost + reserve > r.remaining:
             raise ValueError("Insufficient episode budget")
         value = None
         if op == "I":

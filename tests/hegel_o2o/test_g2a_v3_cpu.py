@@ -271,13 +271,47 @@ def test_p0_5_recall_tariffs_and_feedback(scope, ops, cost, value):
 def test_budget_rejection_changes_only_the_host_audit(scope):
     env = _at(scope, 5)
     ep = scope.episodes[5]
-    for _ in range(2):
-        env.step(observe(diagnostic(ep.public)))
-    before = env.reply
-    assert before.remaining == F(4, 100)
+    probe = observe(diagnostic(ep.public))
+    env.step(probe)
+    before, calls = env.reply, env.primitive_calls
+    assert before.remaining == F(132, 100)
     with pytest.raises(ValueError, match="budget"):
-        env.step(lift(ep.law))
+        env.step(probe)  # Would leave 4 cents, below the 8-cent A tariff.
     assert env.reply == before and env.audit[-1].error
+    assert env.primitive_calls == calls
+    env.step(lift(ep.law))
+    env.step(command("S"))
+    assert env.scores[-1].held_out == 1
+
+
+@pytest.mark.parametrize("y", [7, 8])
+def test_every_paid_write_reserves_abstention(worlds, y):
+    env = _at(worlds[0], 0)
+    wire = command("P", K, y)
+    for _ in range(5):
+        assert env.step(wire).value is (y == 7)
+    before, calls = env.reply, env.primitive_calls
+    assert before.remaining == F(1, 5)
+    with pytest.raises(ValueError, match="budget"):
+        env.step(wire)
+    assert env.reply == before and env.primitive_calls == calls
+    env.step(command("A"))
+    assert len(env.scores) == 1 and env.scores[0].cost == F(108, 100)
+    assert env.begin_episode().episode.t == 1
+
+
+def test_unaffordable_submit_preserves_final_abstention(worlds):
+    env = _at(worlds[0], 0)
+    for _ in range(7):
+        env.step(command("I", K, 2, 5, 9))
+    env.step(command("V", K))
+    assert env.primitive_calls == 30 and env.reply.remaining == F(2, 25)
+    with pytest.raises(ValueError, match="budget"):
+        env.step(command("S"))
+    assert env.primitive_calls == 30
+    env.step(command("A"))
+    assert len(env.scores) == 1 and env.scores[0].cost == F(6, 5)
+    assert env.begin_episode().episode.t == 1
 
 
 def test_p0_5_backed_abstention_requires_clamp_and_actual_evidence(scope):
