@@ -48,6 +48,9 @@ if TYPE_CHECKING:
 _SFT_ROWS = 8192
 _SFT_BATCH = 32
 _SFT_WARMUP = 16
+_CANARY_SFT_UPDATES = 8
+_CANARY_WARMUP = 4
+_CANARY_EVAL_WORLDS = 32
 _PREF_PAIRS = 128
 _PAIRS_PER_UPDATE = 2
 _SFT_IDENTITY = ("dataset_sha256", "preference_sha256", "world_ids_sha256", "b0_sha256",
@@ -162,15 +165,22 @@ def g2a_generate_batch(bundle, prompts: Sequence[str], *, mask: _V3SyntaxMask | 
                 cache = getattr(result, "past_key_values", None)
                 logits = base.get_output_embeddings()(result.last_hidden_state[:, -1])
                 del result
-                logps = _distribution(logits, grammar, [(states[i], step) for i in active],
-                                      temperature)
-                if greedy:
-                    selected = logps.argmax(-1, keepdim=True)
+                if greedy and not return_logprobs:
+                    if grammar is not None:
+                        keep = torch.stack([grammar.step_mask(logits.size(-1), states[i], step, device=logits.device)
+                                            for i in active])
+                        logits = logits.masked_fill(~keep, -torch.inf)
+                    selected = logits.argmax(-1, keepdim=True)
                 else:
-                    probs = logps.exp()
-                    selected = torch.stack([torch.multinomial(p, 1, generator=generators[i])
-                                            for i, p in zip(active, probs, strict=True)])
-                values = logps.gather(-1, selected).flatten()
+                    logps = _distribution(logits, grammar, [(states[i], step) for i in active],
+                                          temperature)
+                    if greedy:
+                        selected = logps.argmax(-1, keepdim=True)
+                    else:
+                        probs = logps.exp()
+                        selected = torch.stack([torch.multinomial(p, 1, generator=generators[i])
+                                                for i, p in zip(active, probs, strict=True)])
+                    values = logps.gather(-1, selected).flatten()
                 keep = []
                 for j, token in enumerate(selected.flatten().tolist()):
                     i = active[j]
@@ -857,7 +867,7 @@ def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bu
     """Qualify with one full cosine cycle. Preserve it exactly on continuation."""
     start = time.perf_counter()
     with training.sync_errors():
-        if (type(epochs) is not int or epochs not in (1, 2)
+        if (type(epochs) is not int or epochs not in (1, 2) or type(micro_batch_size) is not int
                 or min(global_batch_size, micro_batch_size) < 1 or warmup_steps < 0
                 or not 0 <= design_b_weight < math.inf or not 0 < beta_dpo < math.inf
                 or any(type(n) is not int or n < 1 for n in save_milestones)
@@ -873,7 +883,7 @@ def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bu
                             train_blocks=train_blocks, precision=precision, seed=seed)
     with training.sync_errors():
         if report and schedule != (
-                report["sft_epochs"], _SFT_BATCH, 1e-4, _SFT_WARMUP, .06, .1, 1, 1.):
+                report["sft_epochs"], _SFT_BATCH, 1e-4, _SFT_WARMUP, .06, .1, report["micro_batch_size"], 1.):
             raise ValueError("SFT settings disagree with the B0 qualification")
         source = None
         if resume_from is not None:
@@ -1202,7 +1212,7 @@ def _replay_backward(bundle, trajectory, advantages, scaler, *, weight, temperat
             gaps.append((actor.detach() - actor.new_tensor(d.turn.sampled_logprobs)).abs())
             # The same cached support as step_mask, including any configured stop IDs.
             for state, _ in _actor_cursors(grammar, d.turn.actor_ids):
-                selectable.append(sum(0 <= i < vocab_size for i in grammar._allowed(state)) > 1)
+                selectable.append(sum(0 <= i < vocab_size for i in grammar._allowed_for(state)) > 1)
         loss = torch.stack(terms).sum() / length_norm
         scaler.scale(weight * loss).backward()
         losses.append(loss.detach())
@@ -1321,7 +1331,8 @@ def _sft_source(bundle, path, arm, report, seed, synthetic, *, training_mode):
                                mode="rloo_init" if training_mode else "inference", allow_unpinned_model=synthetic)
         if sft["sft_updates"] != sft["sft_target_updates"] or seed != sft["seed"]:
             raise ValueError("Expected the completed step_0 for this training seed")
-        if report and (sft["b0_sha256"] != report["b0_sha256"] or sft["epochs"] != report["sft_epochs"]):
+        if report and (sft["b0_sha256"] != report["b0_sha256"] or sft["epochs"] != report["sft_epochs"]
+                       or sft["micro_batch_size"] != report["micro_batch_size"]):
             raise ValueError("SFT adapter differs from B0 qualification")
     if any(other != sft for other in training.gather(sft)):
         raise ValueError("Ranks loaded different SFT adapters")
@@ -1431,7 +1442,8 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
     report = _qualification(arm, b0_report, prior_gpu_hours, allow_unpinned_model,
                             train_blocks=train_blocks, precision=precision, seed=seed)
     with training.sync_errors():
-        if (not 1 <= groups_per_update <= 4 or replay_micro_batch_size < 1 or group_size < 2
+        if (not 1 <= groups_per_update <= 4 or group_size < 2
+                or type(replay_micro_batch_size) is not int or replay_micro_batch_size < 1
                 or type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS
                 or not 0 < length_norm < math.inf or not 0 <= kl_coef < math.inf
                 or not 0 <= sft_anchor_weight < math.inf
@@ -1521,7 +1533,7 @@ def _audit_teachers(data, grammar):
             actions += 1
             if text not in checked:
                 _, tokens = _label(grammar, prefix, text)
-                if any(tokens[i] not in grammar._allowed(state)
+                if any(tokens[i] not in grammar._allowed_for(state)
                        for state, i in _actor_cursors(grammar, tokens)):
                     raise ValueError("Teacher token masked out during replay")
                 checked[text] = len(tokens)
@@ -1613,24 +1625,24 @@ def _canary_rows(rows, batch_size, updates):
 def _canary_sft(bundle, data, path, micro_batch_size):
     import torch
 
-    batch_size, updates = _SFT_BATCH, 4
+    batch_size, updates = _SFT_BATCH, _CANARY_SFT_UPDATES
     with training.sync_errors():
         rows = _canary_rows(data.sft_rows, batch_size, updates)
         examples, prefs = _supervision(_grammar(bundle), rows, data.preference_pairs[:_PAIRS_PER_UPDATE * updates])
-        optim = _sft_optimizer(bundle, 1e-4, _SFT_ROWS // batch_size, _SFT_WARMUP)
+        optim = _sft_optimizer(bundle, 1e-4, _SFT_ROWS // batch_size, _CANARY_WARMUP)
         if not optim[1].is_enabled() and bundle.device.type == "cpu":
             # Exercise real scaling and backoff with CPU test doubles.
             optim = optim[0], torch.amp.GradScaler("cpu", init_scale=1024.), optim[2]
     skipped = _overflow_probe(bundle, optim)
 
     def update(step):
-        # Only miniature CPU banks wrap. The live bank supplies 128 distinct row indices.
+        # Only miniature CPU banks wrap. The live bank supplies 256 distinct row indices.
         def batch(items, width):
             return [items[i % len(items)] for i in range((step - 1) * width, step * width)]
 
         return _sft_step(bundle, optim, batch(examples, batch_size),
                          batch(prefs, _PAIRS_PER_UPDATE) if prefs else (),
-                         step=step, micro_batch_size=micro_batch_size)
+                         step=step, warmup_steps=_CANARY_WARMUP, micro_batch_size=micro_batch_size)
 
     first, seconds = _timed(bundle, lambda: update(1))
     stage = f"sft_{data.arm}"
@@ -1726,12 +1738,15 @@ def _greedy_batch(bundle, arm, records, *, max_new_tokens):
 
 
 def _eval_sample(worlds):
-    # Give each card the same mixture of four motifs with two traffic levels.
+    # Each contiguous quartet gives one world per rank after striding.
     sample = []
-    for i, motif in enumerate(sorted({w.motif for w in worlds})):
-        for rank in range(4):
-            traffic = ("short", "dense")[(i + rank) % 2]
-            sample.append(next(w for w in worlds if w.motif == motif and w.traffic == traffic and w not in sample))
+    for motif in sorted({w.motif for w in worlds}):
+        for traffic in ("short", "dense"):
+            sample.extend([w for w in worlds if w.motif == motif and w.traffic == traffic][:4])
+    if len({w.world_id for w in sample}) != _CANARY_EVAL_WORLDS:
+        raise ValueError("B0 evaluation requires four distinct worlds per motif and traffic level")
+    for w in sample:
+        _require_train_v3(w)
     return sample
 
 
@@ -1797,7 +1812,7 @@ def _measure_arm(bundle, data, directory, sources, evaluation, micro_batch_size,
             return tuple(map(sum, zip(*batches))) if batches else (0, 0, 0)
 
     def stress_decode():
-        # The 16-world timing below only gives four concurrent rows to each GPU.
+        # Check cached completion on long prompts separately from whole-world timing.
         with training.sync_errors():
             stats = {}
             g2a_generate_batch(bundle, stress_prompts, greedy=True, return_logprobs=False,
@@ -1853,7 +1868,8 @@ def _measurement_checks(report):
         sibling_isolation=all(m["sibling_leaks"] == 0 for m in rows),
         budget_version_replay=all(m["budget_version_mismatches"] == 0 for m in rows),
         canary_workload=all(
-            m["sft_updates"] == 4 and m["sft_rows"] == 4 * _SFT_BATCH and m["eval_episodes"] == 16 * H
+            m["sft_updates"] == _CANARY_SFT_UPDATES and m["sft_rows"] == _CANARY_SFT_UPDATES * _SFT_BATCH
+            and m["eval_episodes"] == _CANARY_EVAL_WORLDS * H
             and m["rloo"]["sampled_episodes"] == 44 and len(m["groups"]) == 4
             and _cached_decode_ok(report, m)
             and m["prefill_tokens_per_sec"] == m["prefill_tokens"] / m["prefill_seconds"] > 0
@@ -1870,6 +1886,12 @@ def _measurement_checks(report):
 _EXTENSION_FIELDS = {"extension_of", "initial_prior_gpu_hours", "failed_stage2", "restart_sha256_by_arm"}
 
 
+def _qualified_micro_batches(micro_batch_size, replay_micro_batch_size):
+    return (type(micro_batch_size) is int and micro_batch_size in (1, 2, 4)
+            and (_SFT_BATCH // 4) % micro_batch_size == 0
+            and type(replay_micro_batch_size) is int and replay_micro_batch_size in (1, 2, 4))
+
+
 def validate_b0_report(report) -> bool:
     """Recompute workload, both budget gates and the content digest before training."""
     try:
@@ -1880,8 +1902,9 @@ def validate_b0_report(report) -> bool:
                 or report["replay_tolerance"] != REPLAY_MAX_TOLERANCE
                 or report["replay_p95_tolerance"] != REPLAY_P95_TOLERANCE
                 or report["max_new_tokens"] != DEFAULT_ROLLOUT_MAX_NEW_TOKENS
-                or report["eval_batch_size"] != 8 or report["micro_batch_size"] != 1
-                or report["replay_micro_batch_size"] != 1 or report["prior_gpu_hours"] < DEFAULT_PRIOR_GPU_HOURS
+                or report["eval_batch_size"] != 8
+                or not _qualified_micro_batches(report["micro_batch_size"], report["replay_micro_batch_size"])
+                or report["prior_gpu_hours"] < DEFAULT_PRIOR_GPU_HOURS
                 or report["v3_origin_gpu_hours"] != DEFAULT_PRIOR_GPU_HOURS
                 or set(report["datasets"]) != set(NEURAL_ARMS) or set(report["arm_measurements"]) != set(NEURAL_ARMS)
                 or set(report["checks"]) != B0_REQUIRED_CHECKS or not _four_gpu_profile(report["cards"])
@@ -2000,8 +2023,9 @@ def run_b0_canary(*, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None, 
                 or min(micro_batch_size, replay_micro_batch_size, eval_batch_size) < 1
                 or type(max_new_tokens) is not int or not 1 <= max_new_tokens <= MAX_GEN_TOKENS):
             raise ValueError("Invalid canary profile")
-        if not allow_unpinned_model and (precision, eval_batch_size, micro_batch_size, replay_micro_batch_size,
-                                         train_blocks, max_new_tokens) != ("fp16", 8, 1, 1, TRAIN_BLOCKS, 96):
+        if not allow_unpinned_model and (
+                (precision, eval_batch_size, train_blocks, max_new_tokens) != ("fp16", 8, TRAIN_BLOCKS, 96)
+                or not _qualified_micro_batches(micro_batch_size, replay_micro_batch_size)):
             raise ValueError("Canary profile must match production training")
         loaded = bundle is None
         with training.sync_errors():

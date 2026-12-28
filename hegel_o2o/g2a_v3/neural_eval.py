@@ -768,8 +768,10 @@ def _checkpoint(stamp):
 def _stamp_ok(stamp, arm, step, b0):
     if b0["sft_epochs"] == 2 and not b0.get("extension_of"):
         return False
+    if b0.get("micro_batch_size") not in (1, 2, 4) or b0.get("replay_micro_batch_size") not in (1, 2, 4):
+        return False
     bank = b0["datasets"][arm]
-    schedule = dict(micro_batch_size=1, design_b_weight=.06, beta_dpo=.1, max_grad_norm=1.)
+    schedule = dict(micro_batch_size=b0["micro_batch_size"], design_b_weight=.06, beta_dpo=.1, max_grad_norm=1.)
     if step == 0:
         schedule.update(lr=1e-4, schedule="cosine_per_epoch", warmup_steps=16)
     elif (step == 8 and stamp["temperature"] in (.60, .75)
@@ -777,7 +779,8 @@ def _stamp_ok(stamp, arm, step, b0):
           and re.fullmatch("[a-f0-9]{64}", stamp.get("temp_calibration_sha256") or "")):
         schedule.update(lr=3e-6, schedule="cosine", warmup_steps=0, updates=8, groups_per_update=4,
                         group_size=4, length_norm=64, sft_anchor_weight=.10, kl_coef=.01,
-                        max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS, sft_lr=1e-4, replay_micro_batch_size=1)
+                        max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS, sft_lr=1e-4,
+                        replay_micro_batch_size=b0["replay_micro_batch_size"])
     else:
         return False
     return (all(stamp[k] == v for k, v in schedule.items())

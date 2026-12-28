@@ -383,6 +383,7 @@ class G2aV3NeuralSession:
 
 _MAX_DIGITS = 12
 _MAX_EXPRESSION_DEPTH = 4
+_UNCHECKED_WIRE_BYTES = 480
 _WIRE_CHARS = frozenset(' 0123456789IOEVPLRSAx"+-*/[],')
 _SPACE_ALLOWED = frozenset((
     "quote", "after_op", "node", "after_node", "index", "expr", "op_quote",
@@ -541,7 +542,8 @@ def _wire_char(cursor, c):
     size, state = (0, "") if cursor == "" else cursor
     state = _transition(state, c)
     size += 1
-    if state is None or size > 512 or (size > 480 and size + _remaining_bytes(state) > 512):
+    if (state is None or size > 512
+            or (size > _UNCHECKED_WIRE_BYTES and size + _remaining_bytes(state) > 512)):
         return None
     return "done" if state == "done" else (size, state)
 
@@ -560,7 +562,9 @@ class _V3SyntaxMask:
         self.tokenizer = tokenizer
         self._pieces = None
         self._trie = {}
+        self._max_piece_len = 0
         self._allowed = lru_cache(maxsize=4096)(self._walk)
+        self._allowed_unbounded = lru_cache(maxsize=4096)(self._walk_unbounded)
         self._tensor = lru_cache(maxsize=512)(self._tensor_mask)
         self._decode = lru_cache(maxsize=256)(self._piece)
 
@@ -601,6 +605,7 @@ class _V3SyntaxMask:
                 if (not piece or i in self.stop_ids or i in self._special
                         or not _WIRE_CHARS.issuperset(piece)):
                     continue
+                self._max_piece_len = max(self._max_piece_len, len(piece))
                 branch = self._trie
                 for c in piece:
                     branch = branch.setdefault(c, {})
@@ -642,7 +647,7 @@ class _V3SyntaxMask:
                 return False
         return state == "done" and "".join(pieces) == text
 
-    def _walk(self, state):
+    def _walk_trie(self, state, transition):
         if state == "done":
             return tuple(sorted(self.stop_ids))
         if self._pieces is None:
@@ -654,10 +659,29 @@ class _V3SyntaxMask:
                 if not c:
                     allowed.extend(child)
                     continue
-                following = _wire_char(current, c)
+                following = transition(current, c)
                 if following is not None:
                     todo.append((following, child))
         return tuple(sorted(allowed))
+
+    def _walk(self, cursor):
+        return self._walk_trie(cursor, _wire_char)
+
+    def _walk_unbounded(self, state):
+        # All pieces fit, so an initial byte count of zero can be omitted.
+        return self._walk_trie(state, _transition)
+
+    def _allowed_for(self, cursor):
+        if cursor == "done":
+            return tuple(sorted(self.stop_ids))
+        if cursor is None:
+            return ()
+        if self._pieces is None:
+            _ = self.pieces
+        size, state = (0, "") if cursor == "" else cursor
+        if size + self._max_piece_len <= _UNCHECKED_WIRE_BYTES:
+            return self._allowed_unbounded(state)
+        return self._allowed(cursor)
 
     @staticmethod
     def _tensor_mask(size, allowed, device):
@@ -670,7 +694,7 @@ class _V3SyntaxMask:
 
     def step_mask(self, vocab_size, state, step, *, device=None):
         """Boolean keep mask. Padding outside the tokenizer is always blocked."""
-        allowed = tuple(i for i in self._allowed(state) if 0 <= i < vocab_size)
+        allowed = tuple(i for i in self._allowed_for(state) if 0 <= i < vocab_size)
         if device is not None:
             return self._tensor(vocab_size, allowed, device)
         mask = [False] * vocab_size

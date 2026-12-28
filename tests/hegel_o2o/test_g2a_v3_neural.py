@@ -16,7 +16,7 @@ from hegel_o2o.g2a_v3 import (
 from hegel_o2o.g2a_v3 import neural_data as data, neural_eval as ev, neural_protocol as protocol
 from hegel_o2o.g2a_v3.env import parse_command
 from hegel_o2o.g2a_v3.neural_data import advance_teacher_episode, arm_teacher
-from hegel_o2o.g2a_v3.types import ABSTAIN
+from hegel_o2o.g2a_v3.types import ABSTAIN, H
 from hegel_o2o.g2a_v3.dp_certifier import _contains
 from hegel_o2o.g2a_v3.generator import (
     EXCEPTION, EXPIRED, INVALID, LINEAGE_FAMILIES, SCOPE, STATIONARY, paired_world,
@@ -454,13 +454,51 @@ def test_v3_grammar_exact_scalars_arity_depth_degree_and_merged_token_replay():
     assert mask.advance(mask.start, '["L",14,["/",1,"' + "0" * 12) is None
 
 
-def test_cpu_training_replay_and_exact_continuation(tmp_path):
+def test_mask_state_cache_matches_bounded_walk_through_byte_limit():
+    import torch
+
+    class Codec:
+        eos_token_id = 0
+        all_special_ids = (0, 1)
+        pieces = (" " * 32, " " * 64, *map(chr, range(2, 128)), '["', '"]', ',"x"]', '1]]]', " " * 10, "z" * 20)
+        vocab_size = len(pieces)
+
+        def decode(self, ids, **kwargs):
+            return "".join(self.pieces[i] for i in ids)
+
+    mask = _V3SyntaxMask(Codec())
+    vocab = Codec.vocab_size + 3
+    nested = '["L",14,["/",["+",["*","x","x"],-22],"3/4"]]'
+    for command_text in ('["A"]', '["I",0,1,2,3,4,99]', nested):
+        # Include every prefix length from 0 to 512, with different required closing suffixes.
+        for width in (len(command_text), 240, 512):
+            text = "[" + " " * (width - len(command_text)) + command_text[1:]
+            cursor = mask.start
+            for step in range(len(text) + 1):
+                actual = mask.step_mask(vocab, cursor, step)
+                allowed = set(mask._walk(cursor))
+                expected = tuple(i in allowed for i in range(vocab))
+                assert actual == expected
+                assert torch.equal(mask.step_mask(vocab, cursor, step, device="cpu"), torch.tensor(expected))
+                if step < len(text):
+                    cursor = mask.advance(cursor, text[step])
+                    assert cursor is not None
+            assert cursor == "done"
+    assert mask._max_piece_len == 10
+    # The same parser state at 470 bytes still fits. One byte later it must use the bounded walk.
+    for size, cache in ((470, mask._allowed_unbounded), (471, mask._allowed)):
+        hits = cache.cache_info().hits
+        mask.step_mask(vocab, mask.advance("", "[" + " " * (size - 1)), 0)
+        assert cache.cache_info().hits == hits + 1
+
+
+@pytest.fixture
+def bundle():
     from types import SimpleNamespace
 
     import torch
     from torch import nn
     from hegel_o2o._g1_model import ModelBundle
-    from hegel_o2o.g2a_v3 import neural_train as train
 
     class Tokens:
         pad_token_id, eos_token_id, vocab_size = 0, 1, 128
@@ -494,10 +532,56 @@ def test_cpu_training_replay_and_exact_continuation(tmp_path):
             cache = input_ids if past is None else torch.cat((past, input_ids), dim=1)
             return SimpleNamespace(last_hidden_state=self.lora[self.active](input_ids), past_key_values=cache)
 
-    def bundle():
+    def make_bundle():
         model = Model()
         weights = {k: v for k, v in model.named_parameters() if ".default." in k}
         return ModelBundle(model, weights, Tokens(), {}, torch.float32)
+
+    return make_bundle
+
+
+def test_greedy_masked_argmax_matches_logprobs_without_normalizing(bundle, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    actor = bundle()
+    prompts = ["one", "longer"]
+    expected = train.g2a_generate_batch(actor, prompts, greedy=True, return_logprobs=True)
+    assert all(t.sampled_logprobs and t.text == '["A"]' for t in expected)
+    monkeypatch.setattr(train, "_distribution", lambda *args: pytest.fail("Unexpected greedy normalization"))
+    actual = train.g2a_generate_batch(actor, prompts, greedy=True, return_logprobs=False)
+    assert actual == [replace(turn, sampled_logprobs=()) for turn in expected]
+
+
+def test_sft_microbatch_preserves_global_mean_gradients_and_adapter(bundle):
+    import torch
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    reference = bundle()
+    grammar = train._grammar(reference)
+    actions = ('["A"]', '["S"]', '["I",3,7]', '["L",14,["+",1,"x"]]')
+    batch = [train._label(grammar, tuple(map(ord, str(i))), actions[i % 4]) for i in range(32)]
+    scores = train.g2a_score_batch(reference, batch, temperature=1.)
+    mean_loss = -torch.stack([score.mean() for score in scores]).mean()
+    mean_loss.backward()
+    target = next(iter(reference.trainable.values()))
+    assert target.grad.norm() > 0
+    weights = []
+    for micro in (1, 2):
+        actor = bundle()
+        param = next(iter(actor.trainable.values()))
+        optim = train._sft_optimizer(actor, 1e-4, 256, 16)
+        loss = train._ce_backward(actor, optim[1], batch, micro)
+        torch.testing.assert_close(loss, mean_loss.detach())
+        torch.testing.assert_close(param.grad, target.grad, rtol=1e-5, atol=1e-7)
+        assert train._optimizer_step(optim, 1.)[0]
+        assert not torch.equal(param, target)
+        weights.append(param.detach())
+    torch.testing.assert_close(*weights, rtol=1e-6, atol=1e-8)
+
+
+def test_cpu_training_replay_and_exact_continuation(tmp_path, bundle):
+    import torch
+    from hegel_o2o.g2a_v3 import neural_train as train
 
     arm = "hegel_o2o_v3"
     threads = torch.get_num_threads()
@@ -511,18 +595,23 @@ def test_cpu_training_replay_and_exact_continuation(tmp_path):
             torch.testing.assert_close(score.detach(), torch.tensor(turn.sampled_logprobs), atol=1e-5, rtol=0)
         for name in NEURAL_ARMS:
             bank = train.build_g2a_training_datasets(name, train_blocks=1, sft_rows=32,
-                                                     pref_pairs=4, tokenizer=Tokens())
+                                                     pref_pairs=4, tokenizer=actor.tokenizer)
             train.save_g2a_dataset(bank, tmp_path / f"g2a_v3_train_{name}.json")
         canary = train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, train_blocks=1,
                                      bundle=bundle(), allow_unpinned_model=True,
-                                     micro_batch_size=4, replay_micro_batch_size=2)
+                                     micro_batch_size=2, replay_micro_batch_size=4)
         assert "error" not in canary
         assert not canary["B0_CANARY_PASS"] and not train.validate_b0_report(canary)
         for name in ("budget_version_replay", "sibling_isolation", "overflow_recovery", "checkpoint_parity",
                      "logprob_replay", "canary_workload", "generic_teacher_parity"):
             assert canary["checks"][name]
         assert set(canary["arm_measurements"]) == set(NEURAL_ARMS)
-        for measurement in canary["arm_measurements"].values():
+        for name, measurement in canary["arm_measurements"].items():
+            saved = torch.load(tmp_path / f"b0_sft_{name}.pt", map_location="cpu", weights_only=True)
+            assert saved["global_step"] == 1
+            assert saved["optimizer"]["param_groups"][0]["lr"] == 1e-4 * 2 / 4  # LR for update 2.
+            assert measurement["sft_updates"] == 8 and measurement["sft_rows"] == 8 * 32
+            assert measurement["eval_episodes"] == 32 * H
             assert measurement["cached_decode_seconds"] > 0
             assert measurement["cached_decode_by_rank"] == [dict(rows=8, completed=8, tokens=48, cached_tokens=40)]
         for name in ("sft_rows_per_sec", "sampled_episodes_per_sec", "eval_episodes_per_sec"):
@@ -717,6 +806,17 @@ def test_full_arm_native_banks_and_provenance(tmp_path, arm):
     path.write_text(json.dumps(payload))
     with pytest.raises(ValueError):
         data.load_g2a_dataset(path)
+
+
+def test_canary_eval_covers_each_train_stratum_once_per_rank():
+    from hegel_o2o.g2a_v3.neural_train import _eval_sample
+
+    sample = _eval_sample(data.train_worlds_v3())
+    assert len(sample) == len({w.world_id for w in sample}) == 32
+    assert all(w.split is Split.TRAIN and w.block < 8 for w in sample)
+    strata = {(m, t) for m in (SCOPE, EXPIRED, EXCEPTION, STATIONARY) for t in ("short", "dense")}
+    for rank in range(4):
+        assert {(w.motif, w.traffic) for w in sample[rank::4]} == strata
 
 
 def test_canary_requires_eight_cached_completions_on_every_rank():
@@ -1027,7 +1127,7 @@ def test_strided_shards_replay_and_forced_completion():
         ev._ordered(records, [rows, rows[:1]])
 
 
-def _b0_fixture(prior=data.DEFAULT_PRIOR_GPU_HOURS):
+def _b0_fixture(prior=data.DEFAULT_PRIOR_GPU_HOURS, *, micro_batch_size=1, replay_micro_batch_size=1):
     """Small CPU fixture with all fields rechecked by the production validator."""
     from hegel_o2o.g2a_v3 import neural_train as train
 
@@ -1036,7 +1136,7 @@ def _b0_fixture(prior=data.DEFAULT_PRIOR_GPU_HOURS):
                      max_action_tokens=22, max_memory_tokens=192, sft_rows=8192, pref_pairs=128,
                      teacher_actions=8448, train_worlds=512, generic_teacher_parity=True, generic_parity_worlds=512)
              for i, a in enumerate(NEURAL_ARMS)}
-    measurement = dict(sft_rows=128, sft_updates=4, sft_seconds=16, sft_rows_per_sec=8,
+    measurement = dict(sft_rows=256, sft_updates=8, sft_seconds=32, sft_rows_per_sec=8,
                        overflow_recovery=True, checkpoint_parity=True, budget_version_mismatches=0,
                        rollout_prompt_overflows=0, sibling_leaks=0, groups=[dict(tokens=8)] * 4,
                        prefill_tokens_per_sec=100, prefill_tokens=100, prefill_seconds=1,
@@ -1045,10 +1145,11 @@ def _b0_fixture(prior=data.DEFAULT_PRIOR_GPU_HOURS):
                        rloo=dict(sampled_episodes=44, p95_abs_sampling_replay_logprob_diff=.01,
                                  max_abs_sampling_replay_logprob_diff=.05),
                        rloo_seconds=44, sampled_episodes_per_sec=1, rollout_seconds=20, replay_update_seconds=24,
-                       eval_episodes=128, eval_seconds=128, eval_episodes_per_sec=1)
+                       eval_episodes=32 * H, eval_seconds=256, eval_episodes_per_sec=1)
     b0 = dict(protocol=protocol.PROTOCOL, renderer_version=protocol.RENDERER_VERSION,
               model_digests=protocol.LOCKED_G0_DIGESTS, seed=0, synthetic=False, precision="torch.float16",
-              sft_epochs=1, max_new_tokens=96, micro_batch_size=1, replay_micro_batch_size=1, eval_batch_size=8,
+              sft_epochs=1, max_new_tokens=96, micro_batch_size=micro_batch_size,
+              replay_micro_batch_size=replay_micro_batch_size, eval_batch_size=8,
               replay_tolerance=protocol.REPLAY_MAX_TOLERANCE, replay_p95_tolerance=protocol.REPLAY_P95_TOLERANCE,
               world_size=4, nvml_peak_gib_by_rank=[9.] * 4, nvml_peak_gib=9.,
               cards=[dict(uuid=str(i), source="NVML", name="RTX 2080 Ti", compute_capability="7.5")
@@ -1062,6 +1163,56 @@ def _b0_fixture(prior=data.DEFAULT_PRIOR_GPU_HOURS):
     b0.update(train._projection(b0))
     b0["b0_sha256"] = train._digest(b0)
     return b0
+
+
+def test_b0_rejects_shortened_canary_workloads():
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    for changes in (dict(sft_updates=4), dict(sft_rows=128, sft_seconds=16),
+                    dict(eval_episodes=16 * H, eval_seconds=128)):
+        b0 = _b0_fixture()
+        measurements = b0["arm_measurements"]
+        measurements[ev.HEGEL] = dict(measurements[ev.HEGEL], **changes)
+        assert not train._measurement_checks(b0)["canary_workload"]
+
+
+def test_b0_production_microbatch_profiles(tmp_path, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    def stop_before_hardware(device, report):
+        raise RuntimeError("Reached hardware checks")
+
+    monkeypatch.setattr(train, "_canary_monitor", stop_before_hardware)
+    for micro in (1, 2, 4):
+        for replay in (1, 2, 4):
+            profile = dict(micro_batch_size=micro, replay_micro_batch_size=replay)
+            assert train.validate_b0_report(_b0_fixture(**profile))
+            result = train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, **profile)
+            assert result["error"] == "RuntimeError: Reached hardware checks"
+    for field in ("micro_batch_size", "replay_micro_batch_size"):
+        for value in (3, 8, True, 2.0):
+            profile = {field: value}
+            assert not train.validate_b0_report(_b0_fixture(**profile))
+            result = train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, **profile)
+            assert "must match production training" in result["error"]
+
+
+def test_production_training_binds_both_b0_microbatches(tmp_path, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    def stop_before_model(*args):
+        raise RuntimeError("Reached model load")
+
+    monkeypatch.setattr(train.training, "world_size", lambda: 4)
+    monkeypatch.setattr(train.training, "gather", lambda value: [value] * 4)
+    monkeypatch.setattr(train, "_backbone", stop_before_model)
+    b0 = _b0_fixture(micro_batch_size=2, replay_micro_batch_size=4)
+    for launch, field in ((train.train_g2a_sft, "micro_batch_size"),
+                          (train.train_g2a_rloo, "replay_micro_batch_size")):
+        with pytest.raises(ValueError, match="settings disagree"):
+            launch(ev.HEGEL, output_dir=tmp_path, b0_report=b0)
+        with pytest.raises(RuntimeError, match="Reached model load"):
+            launch(ev.HEGEL, output_dir=tmp_path, b0_report=b0, **{field: b0[field]})
 
 
 def _stage2_fixture(b0, passed=True):

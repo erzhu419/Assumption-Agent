@@ -66,6 +66,13 @@ binary arithmetic through depth four and degree three, exact integers and
 rational strings with at most 12 digits per component, and nonzero scalar
 division. The host still checks availability, prices and execution.
 
+The mask caches allowed tokens by parser state when the prefix plus the
+longest ASCII piece in the trie fits within 480 bytes. Beyond that point
+the trie walk tracks the exact byte count and reserves room to finish
+within 512 bytes. Greedy decoding without log probabilities takes the
+argmax of the masked logits directly. Sampling, replay and requests for
+log probabilities retain the same FP32 log-softmax.
+
 Malformed and cut commands consume a decision without executing a partial
 action. Paid negative verifier replies retain their actual charges. A fourth
 consecutive identical attempt, 24 decisions, exhaustion of usable primitives
@@ -104,11 +111,20 @@ current projection aliases all 384 matched recall prompts. These CPU results
 qualify the representation for an extraction comparison. They establish no
 retention superiority at this budget.
 
-The hardware canary regenerates the three TRAIN banks and independently
-profiles prefill, four SFT updates, one rollout and replay update and 16
-greedy TRAIN worlds per arm. Under the same NVML monitor, each of four
-ranks also greedily decodes eight long TRAIN prompts per arm through their
-stop tokens. All eight rows must finish, with cached decoding after prefill.
+The B0 hardware canary regenerates the three TRAIN banks. For each arm it
+times prefill, eight SFT updates (256 rows), one RLOO rollout and replay
+update, and greedy evaluation on 32 TRAIN worlds (256 episodes). Only the
+canary uses four warmup updates. SFT timing counts each update once,
+including warmup. B0 separately probes overflow recovery and repeats
+update 2 from the step 1 checkpoint to verify exact restart.
+
+Each of the four motifs contributes four short and four dense worlds.
+Striding the sample across four ranks gives each rank one full evaluation
+batch of eight worlds covering all four motifs, four short and four dense.
+Under the same NVML monitor, each rank also greedily decodes eight long
+TRAIN prompts per arm through their stop tokens. All eight rows must
+finish, with cached decoding after prefill.
+
 Production requires four distinct NVML-backed RTX 2080 Ti cards,
 peak at most 9.50 GiB per card, the pinned Qwen3-4B NF4
 backbone, FP16 with GradScaler, synchronized overflow recovery, exact restart,
@@ -131,7 +147,17 @@ and execution decisions before continuing.
 
 ## Training and diagnostic decisions
 
-SFT uses global batch 32, microbatch one, 256 updates, cosine learning rate
+B0 qualifies `micro_batch_size` for SFT and `replay_micro_batch_size` for
+RLOO independently. Each must be in `{1, 2, 4}` and defaults to 1. Each
+production stage must match its corresponding value in the passing B0
+report. SFT divides each rank's eight rows into equal microbatches.
+
+For example, pass `--micro-batch-size 2 --replay-micro-batch-size 4` to
+B0 and match those values in SFT and RLOO. The production evaluator's
+`neural_eval._stamp_ok` binds both `micro_batch_size` and
+`replay_micro_batch_size` directly to the passing B0 report (`{1, 2, 4}`).
+
+Production SFT uses global batch 32, 256 updates, cosine learning rate
 0.0001, 16 warmup updates, gradient clipping at 1.0 and two matched pairs
 per update drawn cyclically. Design-B weight ramps to 0.06 with beta 0.1.
 Log CE, preference and total gradient norms separately, losses and NVML
