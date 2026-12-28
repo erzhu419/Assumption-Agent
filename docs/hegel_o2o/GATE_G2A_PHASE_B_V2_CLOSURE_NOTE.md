@@ -2,7 +2,7 @@
 
 **Status**: Formally closed on `TRAIN_DIAG` under the pre-registered `NO_RUN_2_4` stop-loss rule.  
 **Sealed Splits**: `DEV-128` (`0` runs), `G2a SEALED_CONFIRM` (`0` runs), `LOCKED_PILOT` (`0` runs), and unseen `D4` (`0` runs) remain **100% sealed**.  
-**Budget Accounting (`node007`, 4× RTX 2080 Ti 11 GB FP16)**:
+**Budget Accounting (4× RTX 2080 Ti 11 GB FP16)**:
 - Run 2.2 Production (`8377294f7`, `g2a_v2_r2`, `ast`): `30.8612 GPU-h`
 - Run 2.3 Production (`6df9f41d3`, `g2a_v2_r3`, `ast`, stopped immediately on Stage 2 FAIL): `23.9021 GPU-h`
 - **Cumulative Run 2 Production Spend**: **`54.7633 / 88.0000 GPU-h`** (**`33.2367 GPU-h` preserved** by halting immediately instead of running Stage 3 on a failed Stage 2 or launching a forbidden Run 2.4).
