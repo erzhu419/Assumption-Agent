@@ -21,7 +21,7 @@ from .types import Split, World
 
 NEURAL_ARMS = ("hegel_o2o_v3", "graph_current", "graph_generic_hist")
 PROTOCOL = "g2a_v3"
-RENDERER_VERSION = "g2a_v3_r1"
+RENDERER_VERSION = "g2a_v3_r2_symbolic"
 MAX_MEMORY_TOKENS = 192
 MAX_GEN_TOKENS = 384
 DEFAULT_ROLLOUT_MAX_NEW_TOKENS = 96

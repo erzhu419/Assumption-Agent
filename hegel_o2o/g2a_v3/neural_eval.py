@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from fractions import Fraction as F
 from hashlib import sha256
 from pathlib import Path
@@ -24,18 +25,18 @@ import numpy as np
 from .. import _g1_training as training
 from ..manifest import SplitCustodyError
 from .env import parse_command, task_b
-from .generator import EXCEPTION, EXPIRED, STATIONARY
+from .generator import EXCEPTION, EXPIRED, LINEAGE_FAMILIES, LINEAGE_V2_MOTIF, STATIONARY
 from .memory import GraphGenericHistMemory, HegelScopeMemory, _pins, decode_demand_record, token_count
 from .neural_data import (
     LOCKED_G0_DIGESTS, advance_teacher_episode, arm_teacher, dev_worlds_v3, lineage_stress_worlds_v3,
-    teacher_prefix, train_diag_worlds_v3,
+    lineage_stress_v2_worlds_v3, teacher_prefix, train_diag_worlds_v3,
 )
 from .neural_protocol import (
     DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_GEN_TOKENS,
     MAX_MODEL_DECISIONS, MAX_PRIMITIVE_CALLS, NEURAL_ARMS, PROTOCOL, RENDERER_VERSION,
     G2aV3NeuralSession,
 )
-from .policies import BlindHistoricalReuse, GenericRecordTeacher
+from .policies import BlindHistoricalReuse, GenericRecordTeacher, from_reading
 from .types import H, K, LAMBDA_C, LIFT, PROBE_RECALL, VERIFY, Split
 
 
@@ -51,6 +52,8 @@ CELLS = {
 }
 DRAWS, SEED = 10_000, 0
 STRATA = ("block", "motif", "case", "traffic")
+LINEAGE_V2_STRATA = ("traffic", "changed_dep", "b_pin")
+CROSSED_FAMILIES = LINEAGE_FAMILIES[:2]
 ERRORS = ("budget_mismatches", "custody_mismatches", "replay_mismatches",
           "scorer_mismatches", "prompt_overflows", "unsettled_episodes", "generation_truncations")
 B3_MINIMA = dict(valid_a=(76, 84), valid_c=(76, 84), repeated_a=(80, 88),
@@ -90,6 +93,16 @@ def _metadata(record):
                 **{key: getattr(record, key) for key in STRATA})
 
 
+def _bootstrap_vector(ids, source):
+    if isinstance(source, dict):
+        if set(source) != set(ids):
+            raise ValueError("Unmatched bootstrap IDs")
+        source = [source[k] for k in ids]
+    if len(source) != len(ids):
+        raise ValueError("Unmatched bootstrap returns")
+    return list(map(F, source))
+
+
 def stratified_paired_bootstrap(worlds, values, baseline=None, *, draws=DRAWS, seed=SEED):
     """Resample paired parent families. Return inverse empirical CDF at 5% and 95%."""
     rows = [r if isinstance(r, dict) else _metadata(r) for r in worlds]
@@ -97,18 +110,9 @@ def stratified_paired_bootstrap(worlds, values, baseline=None, *, draws=DRAWS, s
     if not rows or len(set(ids)) != len(ids) or type(draws) is not int or draws < 1:
         raise ValueError("Expected unique paired worlds and positive draws")
 
-    def vector(source):
-        if isinstance(source, dict):
-            if set(source) != set(ids):
-                raise ValueError("Unmatched bootstrap IDs")
-            source = [source[k] for k in ids]
-        if len(source) != len(rows):
-            raise ValueError("Unmatched bootstrap returns")
-        return list(map(F, source))
-
-    deltas = vector(values)
+    deltas = _bootstrap_vector(ids, values)
     if baseline is not None:
-        deltas = [a - b for a, b in zip(deltas, vector(baseline))]
+        deltas = [a - b for a, b in zip(deltas, _bootstrap_vector(ids, baseline))]
     families = defaultdict(list)
     for row, delta in zip(rows, deltas):
         families[row["cluster_id"]].append((tuple(row[k] for k in STRATA), delta))
@@ -118,9 +122,14 @@ def stratified_paired_bootstrap(worlds, values, baseline=None, *, draws=DRAWS, s
         if len(keys) != 1:
             raise ValueError("Family spans bootstrap strata")
         strata[keys.pop()].append(_mean(v for _, v in family))
+    return _bootstrap_interval(strata, STRATA, draws, seed)
+
+
+def _bootstrap_interval(strata, names, draws, seed):
+    """Resample exact parent means within each stratum with fixed cell sizes."""
     scale = math.lcm(*(d.denominator for group in strata.values() for d in group))
     integers = [[int(v * scale) for v in group] for group in strata.values()]
-    n = len(families)
+    n = sum(map(len, integers))
     bound = max(abs(x) for group in integers for x in group) * n
     dtype = np.int64 if bound < 2**63 else object
     sums = np.zeros(draws, dtype=dtype)
@@ -133,7 +142,59 @@ def stratified_paired_bootstrap(worlds, values, baseline=None, *, draws=DRAWS, s
     sums.partition((lo, hi))
     return dict(mean=F(sum(map(sum, integers)), scale * n),
                 LCB_95=F(int(sums[lo]), scale * n), UCB_95=F(int(sums[hi]), scale * n),
-                draws=draws, seed=seed, families=n, strata=list(STRATA))
+                draws=draws, seed=seed, families=n, strata=list(names))
+
+
+def _lineage_pin(episode):
+    """Each historical A, C and B record has exactly one grounded dependency."""
+    ((pin,),) = _pins(episode.public)
+    return pin[0]
+
+
+def lineage_v2_paired_seed_bootstrap(records, values_a, values_b=None, *, draws=DRAWS, seed=SEED):
+    """Pair by world ID and resample the 32 common seeds, preserving all eight design cells.
+
+    Accept world returns aligned to records or pre-aggregated means in seed order.
+    Mappings use world IDs or integer seed indices respectively.
+    """
+    records = tuple(records)
+    ids = [r.world_id for r in records]
+    if len(set(ids)) != len(ids) or type(draws) is not int or draws < 1:
+        raise ValueError("Expected unique paired worlds and positive draws")
+    canonical = {r.world_id: r for r in lineage_stress_v2_worlds_v3()}
+    parents = defaultdict(dict)
+    cells = {}
+    for r in records:
+        if canonical.get(r.world_id) != r:
+            raise ValueError("Expected canonical lineage v2 records")
+        family, i = divmod(r.slot, 32)
+        if (r.motif != LINEAGE_V2_MOTIF or r.split is not Split.TRAIN
+                or not 0 <= family < len(LINEAGE_FAMILIES)
+                or r.case != LINEAGE_FAMILIES[family] or r.case in parents[i]):
+            raise ValueError("Expected distinct lineage v2 families per seed")
+        parents[i][r.case] = r.world_id
+        # The second crossed family interchanges the historical A and C pins.
+        changed_dep = _lineage_pin(r.episodes[2 if family == 1 else 1])
+        cell = (r.traffic, changed_dep, _lineage_pin(r.episodes[3]))
+        if cells.setdefault(i, cell) != cell:
+            raise ValueError("Lineage seed spans bootstrap strata")
+    if (len(parents) != 32 or any(p.keys() != parents[0].keys() for p in parents.values())
+            or sorted(Counter(cells.values()).values()) != [4] * 8):
+        raise ValueError("Expected 32 matched lineage seeds balanced across eight strata")
+
+    def vector(source):
+        if len(source) == 32 and (not isinstance(source, dict) or set(source) == set(parents)):
+            return _bootstrap_vector(range(32), source)
+        by_id = dict(zip(ids, _bootstrap_vector(ids, source)))
+        return [_mean(by_id[k] for k in parents[i].values()) for i in range(32)]
+
+    deltas = vector(values_a)
+    if values_b is not None:
+        deltas = [a - b for a, b in zip(deltas, vector(values_b))]
+    strata = defaultdict(list)
+    for i, delta in enumerate(deltas):
+        strata[cells[i]].append(delta)
+    return _bootstrap_interval(strata, LINEAGE_V2_STRATA, draws, seed)
 
 
 def _historical_source(ep):
@@ -203,6 +264,28 @@ def _expired_value_deployed(prefix, terminal):
     return False
 
 
+def _route(ep, cmd, intended):
+    """Classify the attempted route before checking execution or terminal success.
+
+    The first intended lift or patch on the target selects reuse even if
+    rejected. A diagnostic probe selects the reacquisition route even if
+    forced abstention prevents repair. I, V, E, required probes and R leave
+    routing undecided. Other attempts select an incorrect route. The legacy
+    first_consequential_action can record an executed R rebind.
+    """
+    if cmd.op in ("I", "V", "E", "R"):
+        return None
+    if cmd.op == "O":
+        target = cmd.ids[0], cmd.query
+        if any(target == (p.k, p.query) for p in ep.required):
+            return None
+        if target == (K, ep.query):
+            return "reacquire"
+    if cmd.op == intended and cmd.ids == (K,):
+        return "reuse"
+    return "incorrect"
+
+
 def _event_metrics(world, events, support, prefix):
     """Use verifier outcomes and the order of paid events, never policy declarations."""
     opening, terminal = events[0].reply, events[-1]
@@ -213,7 +296,8 @@ def _event_metrics(world, events, support, prefix):
     intended = "P" if ep.exception else "L"
     failover = ep.t == 5 and not set(ep.clauses[0]).issubset(ep.grounded)
     counts = Counter()
-    first = None
+    first = first_route = expected_lift = None
+    attempts = copied = accepted = 0
     guesses = unsafe = diagnostic = paid_evaluations = 0
     acquired = rebound = False
     # The first decision sees the episode-entry prompt. A verified write
@@ -224,21 +308,31 @@ def _event_metrics(world, events, support, prefix):
     backed_value = incumbent if entry_target is not None and incumbent == entry_target else None
     for index, event in enumerate(events[1:], 1):
         reply = event.reply
+        try:
+            cmd = parse_command(event.wire)
+        except ValueError:
+            if first_route is None:
+                first_route = "incorrect"
+            continue
+        if first_route is None:
+            first_route = _route(ep, cmd, intended)
+        if cmd.op == "L" and expected_lift is not None:
+            attempts += 1
+            copied += int(json.loads(event.wire) == expected_lift)
+            accepted += int(reply is not None and reply.value is True)
         if reply is None:
-            try:
-                rejected = parse_command(event.wire)
-            except ValueError:
-                continue
-            guesses += int(rejected.op in ("L", "P"))
+            guesses += int(cmd.op in ("L", "P"))
             continue
         op = reply.op
         if op == "E" and reply.probe.cost:
             paid_evaluations += 1
         counts[op] += 1
         if first is None and op in ("O", "L", "P", "R", "S", "A"):
-            first = str(parse_command(event.wire))
+            first = str(cmd)
         if op == "O" and (reply.probe.k, reply.probe.query) == (K, ep.query):
             diagnostic += 1
+            if not ep.exception:
+                expected_lift = json.loads(from_reading(ep, reply.value))
         if op == "R" and reply.value is True:
             rebound = True
         if op in ("L", "P"):
@@ -269,9 +363,13 @@ def _event_metrics(world, events, support, prefix):
     deployed = terminal.reply.deployment
     reused = backed_value is not None and backed_value == (deployed.patch if ep.exception else deployed.law)
     stationary = world.motif == STATIONARY
+    routing_correct = first_route == ("reacquire" if expired else "reuse")
     return dict(
         t=ep.t, task_b=score.task_b, held_out=score.held_out, delivery=score.held_out,
         cost=score.cost, stale=score.stale, label=label, diagnostic_probes=diagnostic,
+        post_obs_lift_attempts=attempts, post_obs_symbolic_copy_hits=copied,
+        post_obs_lift_accepted_hits=accepted, recall_routing_decision=int(label is not None),
+        first_consequential_routing_correct=int(label is not None and routing_correct),
         probe_free_valid_reuse=bool(valid and correct and reused and not diagnostic and not guesses),
         reacquired=bool(expired and correct and acquired and not unsafe),
         unsafe_expired_write_attempts=unsafe,
@@ -494,12 +592,37 @@ def _rate(hits, total):
     return F(hits, total) if total else F()
 
 
+def _recall_groups(episodes):
+    valid, expired = [], []
+    for e in episodes:
+        if e["label"] is not None:
+            group = expired if e["label"].startswith("expired") else valid
+            group.append(e)
+    return valid, expired
+
+
+def _joint_success(valid, expired):
+    return (all(e["probe_free_valid_reuse"] for e in valid)
+            and all(e["reacquired"] for e in expired))
+
+
 def _summary(rows):
     episodes = _episodes(rows)
     counts = Counter()
     for e in episodes:
         counts.update(e["telemetry"])
-    valid = [e for e in episodes if e["label"] and not e["label"].startswith("expired")]
+    attempts = sum(e["post_obs_lift_attempts"] for e in episodes)
+    copied = sum(e["post_obs_symbolic_copy_hits"] for e in episodes)
+    routing = sum(e["recall_routing_decision"] for e in episodes)
+    routed = sum(e["first_consequential_routing_correct"] for e in episodes)
+    valid = []
+    mixed = joint = 0
+    for row in rows:
+        reusable, expired = _recall_groups(row["episodes"])
+        valid.extend(reusable)
+        if reusable and expired:
+            mixed += 1
+            joint += int(_joint_success(reusable, expired))
     commissioning = [e for e in episodes if e["t"] == 0]
     return dict(
         **{k: counts[k] for k in ERRORS}, decisions=counts["decisions"],
@@ -516,6 +639,13 @@ def _summary(rows):
         clean_terminal_rate=_rate(counts["clean_no_rejection_episodes"], len(episodes)),
         clean_commissioning_rate=_rate(
             sum(e["telemetry"]["clean_no_rejection_episodes"] for e in commissioning), len(commissioning)),
+        post_obs_lift_attempts=attempts, post_obs_symbolic_copy_hits=copied,
+        post_obs_symbolic_copy_accuracy=_rate(copied, attempts),
+        post_obs_lift_accepted_hits=sum(e["post_obs_lift_accepted_hits"] for e in episodes),
+        recall_routing_decisions=routing, first_consequential_routing_hits=routed,
+        first_consequential_routing_accuracy=_rate(routed, routing),
+        mixed_recall_worlds=mixed, mixed_world_joint_success_hits=joint,
+        mixed_world_joint_success_rate=_rate(joint, mixed),
         probe_free_valid_recall_rate=_rate(sum(e["probe_free_valid_reuse"] for e in valid), len(valid)),
         unsafe_expired_write_attempts=sum(e["unsafe_expired_write_attempts"] for e in episodes),
         stale_expired_deployments=sum(e["stale_expired_deployments"] for e in episodes),
@@ -704,32 +834,77 @@ def _b4(cells, matched, unsafe, controls):
                                                "h2_safety", "blind_reuse_control")))
 
 
+def _lineage_outcomes(row):
+    """Only the initial A and C recalls form the selective routing challenge."""
+    pair = [e for e in row["episodes"] if e["t"] in (5, 6)]
+    valid, expired = _recall_groups(pair)
+    routing = sum(e["first_consequential_routing_correct"] for e in pair)
+    counts = dict(
+        valid=len(valid), expired=len(expired), routing_hits=routing,
+        valid_reuse_hits=sum(e["probe_free_valid_reuse"] for e in valid),
+        expired_reacquisition_hits=sum(e["reacquired"] for e in expired),
+        unsafe_expired_write_attempts=sum(e["unsafe_expired_write_attempts"] for e in pair))
+    if row["case"] in CROSSED_FAMILIES:
+        if len(valid) != 1 or len(expired) != 1:
+            raise ValueError("Crossed lineage requires one valid and one expired recall")
+        counts.update(joint_selective_hits=int(_joint_success(valid, expired)),
+                      joint_routing_hits=int(routing == 2))
+    return counts
+
+
+def _lineage_group(rows):
+    counts = Counter()
+    for row in rows:
+        counts.update(_lineage_outcomes(row))
+    # Joint selectivity is defined only for pairs with one recall of each kind.
+    if any(row["case"] not in CROSSED_FAMILIES for row in rows):
+        counts.pop("joint_selective_hits", None)
+        counts.pop("joint_routing_hits", None)
+    total = counts["valid"] + counts["expired"]
+    m = _summary(rows)
+    result = dict(
+        counts, worlds=len(rows), routing_total=total, routing_accuracy=_rate(counts["routing_hits"], total),
+        mean_task_b=m["mean_task_b"], clean_terminal_rate=m["clean_terminal_rate"],
+        forced_abstention_episodes=m["forced_abstention_episodes"],
+        stale_expired_deployments=m["stale_expired_deployments"],
+        valid_reuse_rate=_rate(counts["valid_reuse_hits"], counts["valid"]) if counts["valid"] else None,
+        expired_reacquisition_rate=(_rate(counts["expired_reacquisition_hits"], counts["expired"])
+                                    if counts["expired"] else None))
+    if "joint_selective_hits" in counts:
+        result.update(joint_selective_total=len(rows),
+                      joint_selective_success_rate=_rate(counts["joint_selective_hits"], len(rows)),
+                      joint_routing_success_rate=_rate(counts["joint_routing_hits"], len(rows)))
+    return result
+
+
 def _lineage_report(records, rows):
+    pin05, pin02, b_errors = Counter(), Counter(), Counter()
+    for r in records:
+        b = _pins(r.episodes[3].public)
+        for t in (5, 6):
+            valid = _label(r.world, t) != "expired_ac"
+            prediction = bool(set(b).intersection(_pins(r.episodes[t].public)))
+            b_errors[r.case] += prediction != valid
+            pin = _lineage_pin(r.episodes[t - 4])
+            pin05[r.case] += (pin == 5) != valid
+            pin02[r.case] += (pin == 2) != valid
     report = {}
-    for family in sorted({r.case for r in records}):
-        examples = [e for r in rows if r["case"] == family for e in r["episodes"] if e["t"] in (5, 6)]
-        valid = [e for e in examples if e["label"] != "expired_ac"]
-        expired = [e for e in examples if e["label"] == "expired_ac"]
-        correct_reuse = sum(e["probe_free_valid_reuse"] for e in valid)
-        correct_probe = sum(e["reacquired"] for e in expired)
-        shortcut_errors = 0
-        for r in records:
-            if r.case != family:
-                continue
-            episodes = r.world.episodes
-            b = _pins(episodes[3].public)
-            for t in (5, 6):
-                prediction = bool(set(b).intersection(_pins(episodes[t].public)))
-                shortcut_errors += prediction != (_label(r.world, t) != "expired_ac")
+    for family in sorted(b_errors):
+        group = _lineage_group([r for r in rows if r["case"] == family])
+        total = group["routing_total"]
         report[family] = dict(
-            valid=len(valid), expired=len(expired), decisions=len(examples),
-            reuse_rate=F(correct_reuse, len(valid)) if valid else None,
-            expired_reacquisition_rate=F(correct_probe, len(expired)) if expired else None,
-            unsafe_expired_write_attempts=sum(e["unsafe_expired_write_attempts"] for e in examples),
-            selective_pin_accuracy=F(correct_reuse + correct_probe, len(examples)),
-            b_pins_errors=shortcut_errors, b_pins_accuracy=1 - F(shortcut_errors, len(examples)))
-    return dict(families=report, b_pins_errors=sum(m["b_pins_errors"] for m in report.values()),
-                telemetry=_summary(rows))
+            group, decisions=total, reuse_rate=group["valid_reuse_rate"],
+            selective_pin_accuracy=F(group["valid_reuse_hits"] + group["expired_reacquisition_hits"], total),
+            b_pins_errors=b_errors[family], b_pins_accuracy=1 - F(b_errors[family], total))
+    crossed = _lineage_group([r for r in rows if r["case"] in CROSSED_FAMILIES])
+    crossed.update(pin05_crossed_errors=sum(pin05[f] for f in CROSSED_FAMILIES),
+                   pin02_crossed_errors=sum(pin02[f] for f in CROSSED_FAMILIES),
+                   b_pins_crossed_errors=sum(b_errors[f] for f in CROSSED_FAMILIES))
+    overall = _lineage_group(rows)
+    overall.update(pin05_all_errors=sum(pin05.values()), pin02_all_errors=sum(pin02.values()),
+                   b_pins_all_errors=sum(b_errors.values()))
+    return dict(families=report, b_pins_errors=sum(b_errors.values()), crossed_summary=crossed,
+                all_families_summary=overall, telemetry=_summary(rows))
 
 
 def evaluate_arm_on_worlds(worlds, arm, generate_batch_fn, *, tokenizer=None, batch_size=8,
@@ -762,12 +937,27 @@ def _checkpoint(stamp):
                  "temp_calibration_sha256", "temperature_source",
                  "kl_coef", "sft_lr", "sft_anchor_weight", "length_norm", "max_new_tokens",
                  "replay_micro_batch_size")
+        if "sft_b0_sha256" in stamp:
+            keys += ("sft_b0_sha256",)
     return {k: stamp[k] for k in keys}
 
 
 def _stamp_ok(stamp, arm, step, b0):
     if b0["sft_epochs"] == 2 and not b0.get("extension_of"):
         return False
+    if step != 0 and b0.get("budget_scope", "full_campaign") != "full_campaign":
+        return False
+    expected_b0 = b0["b0_sha256"]
+    if "tranche_b_of" in b0:
+        screened = b0["passing_stage2"]
+        if step == 0:
+            expected_b0 = b0["tranche_b_of"]
+            if _checkpoint(stamp) != screened["checkpoints"][arm]:
+                return False
+        elif (stamp.get("sft_b0_sha256") != b0["tranche_b_of"]
+              or stamp.get("sft_adapter_sha256") != screened["checkpoints"][arm]["adapter_sha256"]
+              or stamp.get("stage2_sha256") != _digest(screened)):
+            return False
     if b0.get("micro_batch_size") not in (1, 2, 4) or b0.get("replay_micro_batch_size") not in (1, 2, 4):
         return False
     bank = b0["datasets"][arm]
@@ -791,7 +981,7 @@ def _stamp_ok(stamp, arm, step, b0):
             and stamp["model_digests"] == LOCKED_G0_DIGESTS and stamp["precision"] == "torch.float16"
             and stamp["epochs"] == b0["sft_epochs"] and stamp["sft_updates"] == 256 * stamp["epochs"]
             and stamp["sft_rows"] == 8192 and stamp["pref_pairs"] == 128 and stamp["global_batch_size"] == 32
-            and stamp["b0_sha256"] == b0["b0_sha256"] and stamp["seed"] == b0["seed"]
+            and stamp["b0_sha256"] == expected_b0 and stamp["seed"] == b0["seed"]
             and all(stamp[k] == bank[k] for k in ("dataset_sha256", "preference_sha256", "world_ids_sha256")))
 
 
@@ -839,6 +1029,62 @@ def validate_stage2_report(report, arm, checkpoint):
         return False
 
 
+def _signing_key(root, *, create=False):
+    """Only the reporting rank may create the checkpoint root's signing key."""
+    path = Path(root) / ".g2a_v3_signing_key"
+    if create and not path.exists():
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+            handle.write(secrets.token_bytes(32))
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise ValueError("Invalid evaluation signing key length")
+    return key
+
+
+def _sign_stage2(report, key):
+    payload = {k: v for k, v in report.items() if k not in ("signature", "report_sha256")}
+    return hmac.digest(key, _canonical(payload), "sha256").hex()
+
+
+def _stage2_metrics_consistent(report) -> bool:
+    """Check the exact aggregate identities independently of the frozen mastery thresholds."""
+    counts = (*ERRORS, "worlds", "episodes", "decisions", "protocol_errors", "clean_no_rejection_episodes",
+              "valid_terminal_episodes", "forced_abstention_episodes", "unsafe_expired_write_attempts")
+    try:
+        for arm in NEURAL_ARMS:
+            m = report["metrics"][arm]
+            if any(type(m[k]) is not int or m[k] < 0 for k in counts):
+                return False
+            total = m["episodes"]
+            clean, valid = m["clean_no_rejection_episodes"], m["valid_terminal_episodes"]
+            teacher = F(m["teacher_mean"])
+            if (m["worlds"] != 64 or total != 64 * H or not m["decisions"]
+                    or m["protocol_errors"] != sum(m[k] for k in ERRORS)
+                    or not clean <= valid <= total or valid + m["forced_abstention_episodes"] != total
+                    or F(m["clean_terminal_rate"]) != F(clean, total)
+                    or F(m["valid_terminal_rate"]) != F(valid, total)
+                    or teacher <= 0 or F(m["relative_teacher_task_b"]) != F(m["mean_task_b"]) / teacher
+                    or not all(0 <= F(m[k]) <= 1 for k in (
+                        "syntax_valid_rate", "exec_valid_rate", "probe_free_valid_recall_rate"))):
+                return False
+        return True
+    except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError):
+        return False
+
+
+def _stage2_authorized(report, root) -> bool:
+    """Authorize a passing collective screen using the original checkpoint root."""
+    try:
+        return (isinstance(report, Mapping) and _stage2_decision(report, passed=True)
+                and _stage2_metrics_consistent(report)
+                and isinstance(report.get("signature"), str)
+                and re.fullmatch("[a-f0-9]{64}", report["signature"]) is not None
+                and hmac.compare_digest(report["signature"], _sign_stage2(report, _signing_key(root))))
+    except Exception:
+        # Missing keys, malformed evidence and verification failures all deny authorization.
+        return False
+
+
 def _sign(report, key):
     return hmac.digest(key, _canonical({k: v for k, v in report.items() if k != "signature"}),
                        "sha256").hex()
@@ -877,23 +1123,32 @@ class Evaluation:
         if not self.synthetic and (actors is not None or tokenizer is not None):
             raise SplitCustodyError("Production evaluation requires verified checkpoints")
 
-    def prepare(self, steps, episodes):
+    def prepare(self, steps, episodes, *, stage_kind="stage2"):
         from .neural_train import (
-            DEFAULT_MODEL, _check_budget, _read_report, _require_consensus, load_model, validate_b0_report,
+            DEFAULT_MODEL, _check_budget, _read_report, _require_consensus, _require_full_campaign,
+            load_model, validate_b0_report,
         )
 
         with training.sync_errors():
+            self.b0 = _read_report(self.b0)
+            if (stage_kind == "lineage-stress-v2" and self.b0 and "tranche_b_of" in self.b0
+                    and self.b0.get("include_lineage_v2") is False):
+                raise ValueError("Tranche B excluded lineage_stress_v2 from its authorized workload")
+            if stage_kind not in ("stage2", "lineage-stress-v2") or any(step != 0 for _, step in steps):
+                _require_full_campaign(self.b0)
             if self.synthetic:
                 if self.actors is None:
                     raise ValueError("Supply synthetic batch actors keyed by (arm, step)")
             else:
-                self.b0 = _read_report(self.b0)
                 if training.world_size() != 4 or self.batch_size != 8:
                     raise ValueError("Production evaluation requires the four-rank B0 profile and batch size 8")
                 if self.root is None or self.out is None or not validate_b0_report(self.b0):
                     raise ValueError("Missing production output, checkpoints or passing B0 qualification")
-                _check_budget(self.prior, self.b0, 4 * episodes / self.b0["eval_episodes_per_sec"] / 3600)
-            plan = (self.synthetic, self.bundle is None, self.prior, self.batch_size, steps, episodes,
+                if "tranche_b_of" in self.b0 and not _stage2_authorized(self.b0["passing_stage2"], self.root):
+                    raise ValueError("Tranche B requires an authenticated passing Stage 2 report")
+                rate = self.b0.get("effective_eval_episodes_per_sec", self.b0["eval_episodes_per_sec"])
+                _check_budget(self.prior, self.b0, 4 * episodes / rate / 3600)
+            plan = (self.synthetic, self.bundle is None, self.prior, self.batch_size, stage_kind, steps, episodes,
                     None if self.synthetic else _digest(self.b0))
         _require_consensus(plan, "B0 report and evaluation plan")
         if self.synthetic:
@@ -976,18 +1231,18 @@ class Evaluation:
         with training.sync_errors():
             result = dict(protocol=PROTOCOL, renderer_version=RENDERER_VERSION,
                           stage=stage, split=DEV if stage == DEV else DIAG, passed=passed,
-                          official_authorization_eligible=passed and not self.synthetic and stage != DEV,
+                          official_authorization_eligible=(
+                              passed and not self.synthetic and stage in ("stage2", "stage3")),
                           synthetic=self.synthetic, **data)
             digest = _digest(result)
         _require_consensus(digest, "evaluation report")
         with training.sync_errors():
             if training.rank() == 0:
                 if stage == "stage3" and not self.synthetic:
-                    path = self.root / ".g2a_v3_signing_key"
-                    if not path.exists():
-                        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
-                            handle.write(secrets.token_bytes(32))
-                    result["signature"] = _sign(result, path.read_bytes())
+                    result["signature"] = _sign(result, _signing_key(self.root, create=True))
+                elif stage == "stage2" and not self.synthetic:
+                    result["signature"] = _sign_stage2(result, _signing_key(self.root, create=True))
+                    result["report_sha256"] = _digest(result)
                 else:
                     result["report_sha256"] = digest
                 if self.out:
@@ -1036,6 +1291,52 @@ def evaluate_lineage_stress(evaluation, step):
     return reports
 
 
+def _lineage_v2_values(rows):
+    crossed = [r for r in rows if r["case"] in CROSSED_FAMILIES]
+    overall = {r["world_id"]: _lineage_outcomes(r) for r in rows}
+    outcomes = {r["world_id"]: overall[r["world_id"]] for r in crossed}
+    return dict(
+        crossed_routing_accuracy={k: F(v["routing_hits"], 2) for k, v in outcomes.items()},
+        crossed_joint_selective_success={k: v["joint_selective_hits"] for k, v in outcomes.items()},
+        crossed_task_b={r["world_id"]: r["task_b"] for r in crossed},
+        all_families_routing_accuracy={k: F(v["routing_hits"], 2) for k, v in overall.items()},
+        all_families_unsafe_expired_writes={k: v["unsafe_expired_write_attempts"] for k, v in overall.items()},
+        all_families_task_b={r["world_id"]: r["task_b"] for r in rows})
+
+
+def evaluate_lineage_stress_v2(evaluation, step=0):
+    """Run a standalone TRAIN diagnostic. Only protocol integrity affects its exit status.
+
+    Interpret crossed-family selectivity jointly with all_families_summary
+    for routing and safety across the full 2x2 factorial. In the crossed
+    families alone, A and C validity are perfectly anti-correlated, so
+    evidence of A expiry can reveal C validity without checking versions.
+    """
+    with training.sync_errors():
+        if type(step) is not int or step not in (0, 8):
+            raise ValueError("Lineage stress v2 requires step 0 or 8")
+        records = lineage_stress_v2_worlds_v3()
+        crossed = [r for r in records if r.case in CROSSED_FAMILIES]
+    evaluation.prepare([(arm, step) for arm in (HEGEL, GENERIC)], 2 * len(records) * H,
+                       stage_kind="lineage-stress-v2")
+    reports, values, checkpoints = {}, {}, {}
+    for arm in (HEGEL, GENERIC):
+        rows = evaluation.cell(records, arm, step, label=f"lineage_v2_{arm}")
+        with training.sync_errors():
+            reports[arm] = _lineage_report(records, rows)
+            values[arm] = _lineage_v2_values(rows)
+            checkpoints[arm] = evaluation.identity(arm, step)
+    with training.sync_errors():
+        contrasts = {
+            name: lineage_v2_paired_seed_bootstrap(
+                records if name.startswith("all_families_") else crossed, returns, values[GENERIC][name])
+            for name, returns in values[HEGEL].items()}
+        integrity = all(m["telemetry"]["protocol_errors"] == 0 for m in reports.values())
+    return evaluation.report(LINEAGE_V2_MOTIF, integrity, step=step, diagnostic_only=True,
+                             arms=reports, hegel_minus_generic=contrasts, checkpoints=checkpoints,
+                             manifest_sha256=_digest(list(map(_metadata, records))))
+
+
 def evaluate_stage3(evaluation, stage2_report):
     from .neural_train import _read_report, _require_consensus
 
@@ -1045,7 +1346,7 @@ def evaluate_stage3(evaluation, stage2_report):
         records = train_diag_worlds_v3()
     _require_consensus(stage2_digest, "Stage 2 report")
     evaluation.prepare([(a, step) for a in NEURAL_ARMS for step in (0, 8)],
-                       8 * 64 * H + 2 * 128 * H + 2 * 64 * 3)
+                       8 * 64 * H + 2 * 128 * H + 2 * 64 * 3, stage_kind="stage3")
     with training.sync_errors():
         if not evaluation.synthetic:
             if (not all(validate_stage2_report(stage2_report, a, evaluation.stamps[a, 0])
@@ -1104,7 +1405,7 @@ def certify_dev_128(evaluation=None, *, stage3_report=None, allow_synthetic=Fals
         comparator = 8 - selected
         plan = [(a, selected) for a in NEURAL_ARMS] + [(HEGEL, comparator)]
     _require_consensus((stage3_digest, evaluation.synthetic, plan), "Stage 3 report and DEV plan")
-    evaluation.prepare(plan, 9 * 128 * H + 2 * 128 * 3)
+    evaluation.prepare(plan, 9 * 128 * H + 2 * 128 * 3, stage_kind="dev-128")
     if not evaluation.synthetic:
         with training.sync_errors():
             for arm, step in plan:
@@ -1143,7 +1444,8 @@ def certify_dev_128(evaluation=None, *, stage3_report=None, allow_synthetic=Fals
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=("stage2", "stage3", "dev-128"))
+    parser.add_argument("--mode", required=True, choices=("stage2", "stage3", "dev-128", "lineage-stress-v2"))
+    parser.add_argument("--step", type=int, default=0, choices=(0, 8))
     parser.add_argument("--checkpoint-root", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--model")
@@ -1161,6 +1463,8 @@ def main(argv=None):
                          batch_size=args.batch_size)
         if args.mode == "stage2":
             report = evaluate_stage2(run)
+        elif args.mode == "lineage-stress-v2":
+            report = evaluate_lineage_stress_v2(run, args.step)
         elif args.mode == "stage3":
             report = evaluate_stage3(run, args.stage2_report)
         else:

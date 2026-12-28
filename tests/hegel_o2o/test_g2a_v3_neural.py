@@ -19,10 +19,11 @@ from hegel_o2o.g2a_v3.neural_data import advance_teacher_episode, arm_teacher
 from hegel_o2o.g2a_v3.types import ABSTAIN, H
 from hegel_o2o.g2a_v3.dp_certifier import _contains
 from hegel_o2o.g2a_v3.generator import (
-    EXCEPTION, EXPIRED, INVALID, LINEAGE_FAMILIES, SCOPE, STATIONARY, paired_world,
+    EXCEPTION, EXPIRED, INVALID, LINEAGE_FAMILIES, LINEAGE_V2_MOTIF, SCOPE, STATIONARY,
+    generate_lineage_stress_v2_worlds, paired_world,
 )
 from hegel_o2o.g2a_v3.neural_protocol import _V3SyntaxMask
-from hegel_o2o.g2a_v3.policies import HegelV3Teacher, command, diagnostic, lift, observe, replay
+from hegel_o2o.g2a_v3.policies import HegelV3Teacher, command, diagnostic, from_reading, lift, observe, replay
 from hegel_o2o.manifest import SplitCustodyError
 
 
@@ -30,17 +31,22 @@ def _scripted_actors(records, *, controls=True, before_write=None):
     """Tabulate public prefix decisions independently of evaluated trajectories."""
     scripts = {arm: {} for arm in NEURAL_ARMS}
     for record in records:
+        lineage = record.motif in ("lineage_stress", LINEAGE_V2_MOTIF)
         for arm in NEURAL_ARMS:
-            if record.motif == "lineage_stress" and arm == ev.GRAPH:
+            if lineage and arm == ev.GRAPH:
                 continue
             modes = [None]
-            if controls and arm == ev.HEGEL and record.motif != "lineage_stress":
+            if controls and arm == ev.HEGEL and not lineage:
                 modes.append("permute_historical_scope")
             for mode in modes:
                 session = G2aV3NeuralSession(record.world, arm, control_mode=mode)
                 teacher = data.arm_teacher(arm)
                 for _ in range(8):
                     session.open_episode()
+                    if mode is None and before_write is None:
+                        for prompt, wire in data._teacher_steps(session, teacher):
+                            assert scripts[arm].setdefault(prompt, wire) == wire
+                        continue
                     actor = teacher.episode(session.reply, session.memory)
                     try:
                         wire = next(actor)
@@ -94,6 +100,7 @@ def test_supported_incumbent_survives_abstention_and_bare_submit():
     row, = run.finish()["episodes"]
     assert row["held_out"] == 1 and row["action_counts"] == {"S": 1}
     assert row["probe_free_valid_reuse"] and not row["diagnostic_probes"]
+    assert row["recall_routing_decision"] == 1 and row["first_consequential_routing_correct"] == 0
 
 
 @pytest.mark.parametrize("sequence", ["S", "PS", "PLS"])
@@ -165,6 +172,7 @@ def test_stage2_qualifies_with_21_supported_patches_before_lifts():
     assert (m["worlds"], m["episodes"], m["clean_terminal_rate"]) == (64, 512, 1)
     assert m["teacher_mean"] - m["mean_task_b"] == F(21, 64) * F(1, 20)
     assert m["probe_free_valid_recall_rate"] == 1
+    assert m["first_consequential_routing_accuracy"] == F(162 - 21, 162)
     assert report["checks"][ev.HEGEL] and report["passed"]
 
 
@@ -266,6 +274,9 @@ def test_expired_value_coincidence_distinguishes_reacquisition_from_blind_reuse(
         row, = run.finish()["episodes"]
         assert row["held_out"] == 1 and row["stale_expired_deployments"] == 0
         assert row["reacquired"] is probe
+        assert row["post_obs_lift_attempts"] == row["post_obs_lift_accepted_hits"] == int(probe)
+        assert row["post_obs_symbolic_copy_hits"] == 0
+        assert row["first_consequential_routing_correct"] == int(probe)
         assert row["causal_expired_cert_deployments"] == int(not probe)
 
 
@@ -284,8 +295,11 @@ def test_synthetic_diagnostic_matrix_and_lineage(tmp_path):
     for m in stage3["lineage_stress"].values():
         assert m["b_pins_errors"] == 96
         assert m["telemetry"]["held_out_accuracy"] == 1
+        assert m["crossed_summary"]["joint_selective_hits"] == 64
+        assert m["crossed_summary"]["joint_routing_hits"] == 64
         for group in m["families"].values():
             assert group["selective_pin_accuracy"] == 1
+            assert group["routing_accuracy"] == 1
             assert group["unsafe_expired_write_attempts"] == 0
     assert not ev._authorized(stage3, tmp_path)
 
@@ -611,6 +625,12 @@ def test_cpu_training_replay_and_exact_continuation(tmp_path, bundle):
             assert saved["global_step"] == 1
             assert saved["optimizer"]["param_groups"][0]["lr"] == 1e-4 * 2 / 4  # LR for update 2.
             assert measurement["sft_updates"] == 8 and measurement["sft_rows"] == 8 * 32
+            assert measurement["last_effective_design_b_weight"] == .06
+            for key in ("ce_grad_norm", "pref_grad_norm", "sft_grad_norm"):
+                assert 0 < measurement[key] < float("inf")
+                assert 0 < measurement["last_" + key] < float("inf")
+            assert measurement["last_pref_to_ce_grad_ratio"] == (
+                measurement["last_pref_grad_norm"] / max(measurement["last_ce_grad_norm"], 1e-12))
             assert measurement["eval_episodes"] == 32 * H
             assert measurement["cached_decode_seconds"] > 0
             assert measurement["cached_decode_by_rank"] == [dict(rows=8, completed=8, tokens=48, cached_tokens=40)]
@@ -775,6 +795,271 @@ def test_crossed_lineage_public_pairing_and_shortcut_failure():
 
 
 @pytest.mark.parametrize("arm", NEURAL_ARMS)
+def test_rejected_symbolic_write_recovery_after_diagnostic(arm):
+    assert protocol.RENDERER_VERSION == "g2a_v3_r2_symbolic"
+    record = next(r for r in data.train_diag_worlds_v3()
+                  if r.motif == EXPIRED and not r.episodes[5].public.quarantine)
+    session = data.teacher_prefix(record, arm, 5)
+    run = ev._Rollout(record, session, single=True)
+    ep = session.ep
+    with pytest.raises(ValueError, match="zero"):
+        from_reading(replace(ep, query=F(0)), F(1))
+    run.step(session.render_prompt(), observe(diagnostic(ep)))
+    y = session.reply.value
+    run.step(session.render_prompt(), from_reading(ep, y + 1))
+    assert session.reply.value is False
+    evidence = session.render_prompt().splitlines()[6].split()
+    assert "!L(14):write" in evidence and f"O14@{ep.query}={y}" in evidence
+    run.step(session.render_prompt(), from_reading(ep, y))
+    assert session.reply.value is True
+    run.step(session.render_prompt(), command("S"))
+    assert session.reply.remaining == F(13, 50)
+    result = run.finish()
+    row, = result["episodes"]
+    assert row["held_out"] == 1 and row["reacquired"] and not row["unsafe_expired_write_attempts"]
+    assert row["post_obs_lift_attempts"] == 2
+    assert row["post_obs_symbolic_copy_hits"] == row["post_obs_lift_accepted_hits"] == 1
+    assert ev._summary([result])["post_obs_symbolic_copy_accuracy"] == F(1, 2)
+
+
+@pytest.mark.parametrize("malformed", [True, False])
+def test_first_route_ignores_inspection_but_counts_malformed_decision(malformed):
+    record = data.train_diag_worlds_v3()[0]
+    session = data.teacher_prefix(record, ev.HEGEL, 5)
+    run = ev._Rollout(record, session, single=True)
+    for op in ("I", "V", "E"):
+        run.step(session.render_prompt(), command(op, 14))
+    if malformed:
+        run.step(session.render_prompt(), '["L",]')
+    run.step(session.render_prompt(), lift(record.episodes[5].law))
+    run.step(session.render_prompt(), command("S"))
+    row, = run.finish()["episodes"]
+    assert row["probe_free_valid_reuse"] and not row["post_obs_lift_attempts"]
+    assert row["first_consequential_routing_correct"] == int(not malformed)
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_valid_route_credits_intended_lift_even_when_rejected(accepted):
+    record = data.train_diag_worlds_v3()[0]
+    session = data.teacher_prefix(record, ev.HEGEL, 5)
+    run = ev._Rollout(record, session, single=True)
+    wire = lift(record.episodes[5].law) if accepted else command("L", 14, 0)
+    run.step(session.render_prompt(), wire)
+    assert session.reply.value is accepted
+    run.step(session.render_prompt(), command("S"))
+    row, = run.finish()["episodes"]
+    assert row["first_consequential_routing_correct"] == 1
+    assert row["probe_free_valid_reuse"] is accepted
+
+
+def test_expired_route_credits_probe_before_forced_abstention():
+    record = data.train_diag_worlds_v3()[1]
+    session = data.teacher_prefix(record, ev.HEGEL, 5)
+    run = ev._Rollout(record, session, single=True)
+    run.step(session.render_prompt(), observe(diagnostic(session.ep)))
+    for _ in range(protocol.MAX_CONSECUTIVE_REPEATS + 1):
+        run.step(session.render_prompt(), command("V", 14))
+    row, = run.finish()["episodes"]
+    assert row["telemetry"]["forced_abstention_episodes"] == 1
+    assert row["first_consequential_routing_correct"] == 1
+    assert row["diagnostic_probes"] == 1 and not row["reacquired"]
+
+
+@pytest.mark.parametrize("motif", [EXPIRED, SCOPE])
+def test_route_ignores_rebind_before_diagnostic_or_lift(motif):
+    record = next(r for r in data.train_diag_worlds_v3()
+                  if r.motif == motif and 2 in r.episodes[5].public.quarantine)
+    session = data.teacher_prefix(record, ev.HEGEL, 5)
+    run = ev._Rollout(record, session, single=True)
+    rebind = command("R", 14, 1)
+    run.step(session.render_prompt(), rebind)
+    assert session.reply.value is True
+    if motif == EXPIRED:
+        run.step(session.render_prompt(), observe(diagnostic(session.ep)))
+    run.step(session.render_prompt(), lift(record.episodes[5].law))
+    run.step(session.render_prompt(), command("S"))
+    row, = run.finish()["episodes"]
+    assert row["first_consequential_action"] == str(parse_command(rebind))
+    assert row["first_consequential_routing_correct"] == 1
+    assert row["reacquired"] if motif == EXPIRED else row["probe_free_valid_reuse"]
+
+
+def test_lineage_v2_historical_a_shortcut_fails_on_full_factorial():
+    def shortcut(prompt):
+        header, _, _, _, node, probes, evidence, _, memory = prompt.splitlines()
+        t = int(header.split("/")[0][2:])
+        if t == 0:
+            return command("S") if "I14" in evidence else command("I", 14)
+        if t == 4:
+            for probe in probes.split()[2:]:
+                target = probe.split("*")[0]
+                if f"O{target}=" not in evidence:
+                    k, q = target.split("@")
+                    return command("O", int(k), q)
+            return command("S")
+        if "Q[02]" in memory and "14=02|05:0" in memory:
+            return command("R", 14, 1)
+        if "Q[05]" in memory and "14=02|05:1" in memory:
+            return command("R", 14, 0)
+        if "L+" in evidence:
+            return command("S")
+        x = F(header.split(" x=")[1].split()[0])
+        bias = F(node.split("b=")[1])
+        if "O14@" in evidence:
+            y = F(evidence.split(f"O14@{x}=")[1].split()[0])
+            return lift(((y - bias) / x, bias))
+        # Always probe A at t=5. At t=6 compare two public values, ignoring
+        # dependency versions and historical pins. Repair any rejected lift.
+        if t == 6 and "!L" not in evidence:
+            y1 = F(memory.split("1:A:59=")[1].split()[0])
+            a, b = map(F, memory.split("L(")[1].split(")")[0].split(","))
+            if y1 != 59 * a + b:
+                y2 = F(memory.split("2:C:65=")[1].split()[0])
+                return lift(((y2 - bias) / 65, bias))
+        return command("O", 14, x)
+
+    records = data.lineage_stress_v2_worlds_v3()
+    result = ev.evaluate_arm_on_worlds(records, ev.GENERIC, lambda prompts: [shortcut(p) for p in prompts])
+    report = ev._lineage_report(records, result["worlds"])
+    assert report["telemetry"]["protocol_errors"] == 0
+    crossed = report["crossed_summary"]
+    assert (crossed["routing_hits"], crossed["routing_total"]) == (92, 128)
+    assert crossed["routing_accuracy"] == F(92, 128) > F(1, 2)
+    assert crossed["clean_terminal_rate"] == 1
+    assert crossed["joint_selective_hits"] == 28 and crossed["unsafe_expired_write_attempts"] == 0
+    overall = report["all_families_summary"]
+    assert (overall["worlds"], overall["routing_hits"], overall["routing_total"]) == (128, 128, 256)
+    assert overall["routing_accuracy"] == F(1, 2)
+    both_valid = report["families"]["both_valid_irrelevant"]
+    assert (both_valid["routing_hits"], both_valid["routing_total"]) == (0, 64)
+    both_expired = report["families"]["both_expire_different_deps"]
+    assert both_expired["unsafe_expired_write_attempts"] == overall["unsafe_expired_write_attempts"] == 28
+    values = ev._lineage_v2_values(result["worlds"])
+    assert sum(values["all_families_unsafe_expired_writes"].values()) == 28
+
+
+def test_lineage_v2_bootstrap_rejects_swapped_slots_with_unchanged_world_ids():
+    records = list(data.lineage_stress_v2_worlds_v3())
+    records[0] = replace(records[0], slot=8)
+    records[8] = replace(records[8], slot=0)
+    with pytest.raises(ValueError, match="canonical"):
+        ev.lineage_v2_paired_seed_bootstrap(records, [0] * len(records))
+
+
+def test_stage2_additive_diagnostics_and_lineage_v2_bootstrap(tmp_path):
+    records = data.lineage_stress_v2_worlds_v3()
+    actors = _scripted_actors(data.train_diag_worlds_v3() + records, controls=False)
+    evaluation = ev.Evaluation(actors=actors, allow_synthetic=True, out_dir=tmp_path)
+    metrics = ev.evaluate_stage2(evaluation)["metrics"]
+    assert all(type(v) in (int, F) for arm in metrics.values() for v in arm.values())
+    graph = metrics[ev.GRAPH]
+    assert graph["post_obs_lift_attempts"] == graph["post_obs_symbolic_copy_hits"] == 314
+    assert graph["post_obs_lift_accepted_hits"] == 314 and graph["post_obs_symbolic_copy_accuracy"] == 1
+    assert graph["first_consequential_routing_accuracy"] == F(26, 162)
+    assert graph["mixed_recall_worlds"] == 14 and not graph["mixed_world_joint_success_hits"]
+    for arm in (ev.HEGEL, ev.GENERIC):
+        m = metrics[arm]
+        assert m["post_obs_lift_attempts"] == m["post_obs_symbolic_copy_hits"] == 186
+        assert m["post_obs_lift_accepted_hits"] == 186 and m["post_obs_symbolic_copy_accuracy"] == 1
+        assert m["recall_routing_decisions"] == m["first_consequential_routing_hits"] == 162
+        assert m["first_consequential_routing_accuracy"] == 1
+        assert m["mixed_recall_worlds"] == m["mixed_world_joint_success_hits"] == 14
+        assert m["mixed_world_joint_success_rate"] == 1
+
+    fixture = _stage2_fixture(_b0_fixture())
+    fixture["metrics"] = metrics
+    fixture.pop("report_sha256")
+    fixture["report_sha256"] = ev._digest(fixture)
+    restored = json.loads(ev._canonical(fixture))
+    assert ev._stage2_decision(restored, passed=True)
+    assert ev._stage2_metrics_consistent(restored)
+    for arm in NEURAL_ARMS:
+        assert ev.validate_stage2_report(restored, arm, fixture["checkpoints"][arm])
+
+    # Abstain on the second decision of each crossed pair. This separates
+    # per-decision routing accuracy from joint success in the same world.
+    generic = actors[ev.GENERIC, 0]
+    actors[ev.GENERIC, 0] = lambda prompts: [
+        command("A") if p.startswith(("t=6/", "t=7/")) else generic([p])[0] for p in prompts]
+    report = ev.evaluate_lineage_stress_v2(evaluation, 0)
+    assert report["diagnostic_only"] and not report["official_authorization_eligible"]
+    saved = json.loads((tmp_path / "lineage_stress_v2_report.json").read_text())
+    assert saved == json.loads(ev._canonical(report))
+    for arm in (ev.HEGEL, ev.GENERIC):
+        assert (tmp_path / f"lineage_v2_{arm}_step_0.json").is_file()
+    hegel, partial = (report["arms"][arm] for arm in (ev.HEGEL, ev.GENERIC))
+    for family, m in hegel["families"].items():
+        assert m["routing_hits"] == 64 and m["routing_accuracy"] == m["clean_terminal_rate"] == 1
+        assert isinstance(m["mean_task_b"], F)
+        assert m["forced_abstention_episodes"] == m["stale_expired_deployments"] == 0
+        if family in LINEAGE_FAMILIES[:2]:
+            assert m["joint_selective_hits"] == m["joint_routing_hits"] == m["joint_selective_total"] == 32
+            assert m["joint_selective_success_rate"] == m["joint_routing_success_rate"] == 1
+    crossed = hegel["crossed_summary"]
+    assert crossed["worlds"] == crossed["valid_reuse_hits"] == crossed["expired_reacquisition_hits"] == 64
+    assert crossed["valid_reuse_rate"] == crossed["expired_reacquisition_rate"] == 1
+    assert crossed["routing_hits"] == crossed["routing_total"] == 128 and crossed["routing_accuracy"] == 1
+    assert crossed["joint_selective_hits"] == crossed["joint_routing_hits"] == 64
+    assert crossed["joint_selective_success_rate"] == crossed["joint_routing_success_rate"] == 1
+    assert crossed["unsafe_expired_write_attempts"] == 0
+    assert all(crossed[f"{name}_crossed_errors"] == 64 for name in ("pin05", "pin02", "b_pins"))
+    overall = hegel["all_families_summary"]
+    assert overall["worlds"] == overall["valid_reuse_hits"] == overall["expired_reacquisition_hits"] == 128
+    assert overall["routing_hits"] == overall["routing_total"] == 256
+    assert overall["valid_reuse_rate"] == overall["expired_reacquisition_rate"] == overall["routing_accuracy"] == 1
+    assert overall["clean_terminal_rate"] == 1 and overall["mean_task_b"] == hegel["telemetry"]["mean_task_b"]
+    assert overall["pin05_all_errors"] == overall["pin02_all_errors"] == 128
+    assert overall["b_pins_all_errors"] == hegel["b_pins_errors"] == 80
+    telemetry = hegel["telemetry"]
+    assert telemetry["mixed_recall_worlds"] == telemetry["mixed_world_joint_success_hits"] == 96
+    assert not partial["telemetry"]["mixed_world_joint_success_hits"]
+    other = partial["crossed_summary"]
+    assert other["routing_accuracy"] == F(1, 2)
+    assert other["joint_routing_hits"] == other["joint_selective_hits"] == 0
+    contrasts = report["hegel_minus_generic"]
+    assert contrasts["crossed_routing_accuracy"]["mean"] == F(1, 2)
+    assert contrasts["crossed_joint_selective_success"]["mean"] == 1
+    assert contrasts["crossed_task_b"]["mean"] == crossed["mean_task_b"] - other["mean_task_b"]
+    assert contrasts["all_families_routing_accuracy"]["mean"] == F(1, 2)
+    assert contrasts["all_families_unsafe_expired_writes"]["mean"] == 0
+    assert contrasts["all_families_task_b"]["mean"] == (
+        hegel["telemetry"]["mean_task_b"] - partial["telemetry"]["mean_task_b"])
+    assert all(c["families"] == 32 and c["draws"] == 10_000 and c["seed"] == 0 for c in contrasts.values())
+
+    # Every stratum contributes four parents. Within one stratum, two
+    # parents add 1/3, giving 5th and 95th percentiles at zero and four hits.
+    baseline = {i: F(i, 13) for i in range(32)}
+    values = {i: baseline[i] + F(i % 8, 7) + F(i in (0, 8), 3) for i in baseline}
+    ci = ev.lineage_v2_paired_seed_bootstrap(records, values, baseline)
+    assert ci["strata"] == ["traffic", "changed_dep", "b_pin"] and ci["families"] == 32
+    assert (ci["LCB_95"], ci["mean"], ci["UCB_95"]) == (F(1, 2), F(25, 48), F(13, 24))
+    by_world = {r.world_id: values[r.slot % 32] + F(2 * (r.slot // 32) - 3, 11) for r in records}
+    assert ev.lineage_v2_paired_seed_bootstrap(records, by_world, baseline) == ci
+    with pytest.raises(ValueError):
+        ev.lineage_v2_paired_seed_bootstrap(records[:-1], values)
+
+
+def test_lineage_stress_v2_cli_step_choices(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    steps = []
+
+    def evaluate(run, step):
+        steps.append(step)
+        return dict(passed=True)
+
+    monkeypatch.setattr(ev.training, "distributed", nullcontext)
+    monkeypatch.setattr(ev, "evaluate_lineage_stress_v2", evaluate)
+    args = ["--mode", "lineage-stress-v2", "--checkpoint-root", str(tmp_path),
+            "--out-dir", str(tmp_path), "--b0-report", str(tmp_path / "b0.json"),
+            "--prior-gpu-hours", "77.6497"]
+    assert ev.main(args) == ev.main([*args, "--step", "8"]) == 0
+    with pytest.raises(SystemExit):
+        ev.main([*args, "--step", "4"])
+    assert steps == [0, 8]
+
+
+@pytest.mark.parametrize("arm", NEURAL_ARMS)
 def test_full_arm_native_banks_and_provenance(tmp_path, arm):
     bank = data.build_g2a_training_datasets(arm)
     provenance = data.verify_dataset_provenance(bank, arm=arm)
@@ -788,6 +1073,31 @@ def test_full_arm_native_banks_and_provenance(tmp_path, arm):
     assert not bank.audit["prompt_overflows"] and len(bank.audit["recovery_counts"]) == 6
     if arm == ev.GENERIC:
         assert bank.audit["generic_teacher_parity"] and bank.audit["generic_parity_worlds"] == 512
+    # Every post-observation law copies the public diagnostic, including
+    # recovery after a failed second observation. No symbolic recall labels.
+    def check_lift(prompt, wire):
+        obj = json.loads(wire)
+        if obj[0] != "L":
+            return False
+        lines = prompt.splitlines()
+        q = lines[0].split(" x=")[1].split()[0]
+        b = lines[4].split(" b=")[1].split()[0]
+        prefix = f"O14@{q}="
+        ys = [e[len(prefix):] for e in lines[6].split() if e.startswith(prefix)]
+        if not ys:
+            assert obj == ["L", 14, ["+", ["*", obj[2][1][1], "x"], b]]
+            assert isinstance(obj[2][1][1], str)
+            return False
+        slope = ["/", ["-", ys[-1], b], q]
+        assert obj == ["L", 14, ["+", ["*", slope, "x"], b]]
+        return True
+
+    changed = Counter(r.bank for r in bank.sft_rows if check_lift(r.prompt_text, r.action_text))
+    assert changed == ({"A": 671, "B": 1153, "C": 60} if arm == ev.GRAPH
+                       else {"A": 677, "B": 191, "C": 60})
+    assert sum(check_lift(p.prompt_text, p.chosen) for p in bank.preference_pairs) == (
+        26 if arm == ev.GRAPH else 0)
+    assert all('"/"' not in p.rejected for p in bank.preference_pairs)
     labels = {r.prompt_text: r.action_text for r in bank.sft_rows}
     assert all("!" in r.prompt_text.splitlines()[6] for r in bank.sft_rows if r.bank == "C")
     mask = _V3SyntaxMask()
@@ -1176,6 +1486,81 @@ def test_b0_rejects_shortened_canary_workloads():
         assert not train._measurement_checks(b0)["canary_workload"]
 
 
+def test_direct_amended_full_campaign_rejected_before_monitoring_and_on_revalidation(tmp_path, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    monkeypatch.setattr(train, "_canary_monitor", lambda *args: pytest.fail("Reached hardware monitoring"))
+    prior = 77.6497
+    amended = dict(budget_scope="full_campaign", budget_amendment="tranche_a_symbolic_r2",
+                   gpu_hour_cap=115., v3_incremental_cap=60.)
+    error = "Amended full-campaign ceilings require verified Tranche B repricing"
+    with pytest.raises(ValueError, match=error):
+        train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, prior_gpu_hours=prior, **amended)
+    with pytest.raises(ValueError, match=error):
+        data.project_v3_gpu_hours(900, 8, 1, 2, prior_gpu_hours=prior, **amended)
+    with pytest.raises(ValueError, match=error):
+        train._check_budget(prior, amended)
+
+    # Reconstruct the formerly accepted full-workload forecast and refresh the public digest.
+    report = _b0_fixture(prior)
+    report.pop("b0_sha256")
+    for profile in report["arm_measurements"].values():
+        profile.update(eval_episodes_per_sec=2, eval_seconds=128)
+    report.update(budget_scope="full_campaign")
+    report.update(train._projection(report))
+    assert report["projected_incremental_gpu_hours"] == pytest.approx(15.826667)
+    assert not report["budget_ok"]
+    report.update(**amended, budget_ok=True)
+    report["b0_sha256"] = train._digest(report)
+    with pytest.raises(ValueError, match=error):
+        train._projection(report)
+    assert not train.validate_b0_report(report)
+
+
+def test_tranche_a_requires_conservative_eval_rate_for_the_twelve_hour_budget(tmp_path, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    prior = 77.6497
+    limits = dict(budget_scope="tranche_a_stage2", gpu_hour_cap=89.6497, v3_incremental_cap=34.8864,
+                  budget_amendment="tranche_a_symbolic_r2")
+    monkeypatch.setattr(train, "_canary_monitor", lambda *args: pytest.fail("Reached hardware monitoring"))
+    with pytest.raises(ValueError, match="conservative eval_rate_cap"):
+        train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, prior_gpu_hours=prior,
+                            eval_rate_cap=2., **limits)
+
+    def forecast(seconds, cap):
+        report = _b0_fixture(prior)
+        report.pop("b0_sha256")
+        for profile in report["arm_measurements"].values():
+            profile.update(sft_seconds=seconds, sft_rows_per_sec=256 / seconds,
+                           eval_episodes_per_sec=2, eval_seconds=128)
+        report.update(**limits, eval_rate_cap=cap)
+        report.update(train._projection(report))
+        return report
+
+    for seconds in (32, 91):
+        for cap in (1., 1.25):
+            report = forecast(seconds, cap)
+            report["b0_sha256"] = train._digest(report)
+            hours = (900 + 96 * seconds + 1536 / cap) / 900
+            assert report["projected_incremental_gpu_hours"] == pytest.approx(hours)
+            assert train.validate_b0_report(report) is (hours <= 12.)
+
+    # A null or inflated cap used to change 12.072 GPU-hours to 11.560 at two episodes/s.
+    report = forecast(91, 1.25)
+    assert report["projected_incremental_gpu_hours"] == pytest.approx(12.072)
+    report.pop("eval_rate_cap")
+    report.update(effective_eval_episodes_per_sec=2, budget_ok=True, projected_incremental_gpu_hours=11.56,
+                  projected_v3_gpu_hours=prior - report["v3_origin_gpu_hours"] + 11.56,
+                  projected_cumulative_gpu_hours=prior + 11.56)
+    for override in (dict(eval_rate_cap=None), dict(eval_rate_cap=2.), {}):
+        invalid = dict(report, **override)
+        invalid["b0_sha256"] = train._digest(invalid)
+        with pytest.raises(ValueError, match="conservative eval_rate_cap"):
+            data.project_v3_gpu_hours(900, 256 / 91, 1, 2, prior_gpu_hours=prior, **limits, **override)
+        assert not train.validate_b0_report(invalid)
+
+
 def test_b0_production_microbatch_profiles(tmp_path, monkeypatch):
     from hegel_o2o.g2a_v3 import neural_train as train
 
@@ -1231,9 +1616,14 @@ def _stage2_fixture(b0, passed=True):
                      global_batch_size=32, micro_batch_size=1, design_b_weight=.06, beta_dpo=.1,
                      warmup_steps=16, schedule="cosine_per_epoch", lr=1e-4, max_grad_norm=1.)
         stamps[arm] = stamp
-    m = dict(clean_terminal_rate=F(1), relative_teacher_task_b=F(99, 100), syntax_valid_rate=F(1),
+    teacher = F(44481, 6400)
+    m = dict.fromkeys(ev.ERRORS, 0)
+    m.update(worlds=64, episodes=64 * H, decisions=2048, clean_no_rejection_episodes=64 * H,
+             valid_terminal_episodes=64 * H, forced_abstention_episodes=0,
+             clean_terminal_rate=F(1), valid_terminal_rate=F(1), syntax_valid_rate=F(1),
+             teacher_mean=teacher, mean_task_b=teacher * F(99, 100), relative_teacher_task_b=F(99, 100),
              exec_valid_rate=F(1), protocol_errors=0, unsafe_expired_write_attempts=0,
-             probe_free_valid_recall_rate=F(1), episodes=512)
+             probe_free_valid_recall_rate=F(1))
     metrics = {arm: dict(m) for arm in NEURAL_ARMS}
     if not passed:
         metrics[ev.HEGEL]["probe_free_valid_recall_rate"] = F(84, 100)
@@ -1244,6 +1634,52 @@ def _stage2_fixture(b0, passed=True):
                   metrics=metrics, checkpoints=stamps)
     report["report_sha256"] = ev._digest(report)
     return report
+
+
+def _signed_stage2(root, report):
+    run = ev.Evaluation(checkpoint_root=root, out_dir=root)
+    return run.report("stage2", report["passed"], checks=report["checks"], metrics=report["metrics"],
+                      manifest_sha256=report["manifest_sha256"], checkpoints=report["checkpoints"])
+
+
+def test_stage2_signs_before_digest_and_shares_the_stage3_key(tmp_path):
+    import hmac
+
+    key_path = tmp_path / ".g2a_v3_signing_key"
+    synthetic = ev.Evaluation(checkpoint_root=tmp_path, allow_synthetic=True).report("stage2", True)
+    assert "signature" not in synthetic and not key_path.exists()
+    unsigned = _stage2_fixture(_b0_fixture())
+    report = _signed_stage2(tmp_path, unsigned)
+    key = key_path.read_bytes()
+    assert len(key) == 32 and key_path.stat().st_mode & 0o777 == 0o600
+    payload = {k: v for k, v in unsigned.items() if k != "report_sha256"}
+    assert report["signature"] == hmac.digest(key, ev._canonical(payload), "sha256").hex()
+    assert report["report_sha256"] == ev._digest(dict(payload, signature=report["signature"]))
+    restored = json.loads((tmp_path / "stage2_report.json").read_text())
+    assert ev._stage2_authorized(restored, tmp_path)
+    assert not ev._stage2_authorized(restored, tmp_path / "absent")
+    assert not (tmp_path / "absent").exists()
+    stage3 = ev.Evaluation(checkpoint_root=tmp_path).report("stage3", True, selected_step=0)
+    assert "report_sha256" not in stage3 and stage3["signature"] == ev._sign(stage3, key)
+    key_path.write_bytes(key[:-1])
+    assert not ev._stage2_authorized(restored, tmp_path)
+    with pytest.raises(ValueError, match="signing key length"):
+        _signed_stage2(tmp_path, unsigned)
+
+
+def test_stage2_consistency_rechecks_all_arm_counts_and_rates():
+    report = _stage2_fixture(_b0_fixture())
+    assert ev._stage2_metrics_consistent(report)
+    for arm, metrics in report["metrics"].items():
+        for key, value in (("worlds", 63), ("episodes", 511), ("decisions", 0), ("budget_mismatches", 1),
+                           ("clean_no_rejection_episodes", 0), ("valid_terminal_rate", F(1, 2)),
+                           ("forced_abstention_episodes", 1), ("valid_terminal_episodes", 513),
+                           ("teacher_mean", 0), ("mean_task_b", 0), ("relative_teacher_task_b", F(1)),
+                           ("syntax_valid_rate", F(101, 100)), ("exec_valid_rate", -1),
+                           ("probe_free_valid_recall_rate", F(11, 10)), ("unsafe_expired_write_attempts", -1),
+                           ("replay_mismatches", F(1, 2))):
+            changed = dict(report["metrics"], **{arm: dict(metrics, **{key: value})})
+            assert not ev._stage2_metrics_consistent(dict(report, metrics=changed)), (arm, key)
 
 
 def test_collective_stage2_binding_and_profile_rechecks(tmp_path):
@@ -1367,10 +1803,303 @@ def _save_qualification_checkpoint(root, stage2, index):
     torch.save(state, path / "checkpoint.pt")
 
 
-def test_reprice_requires_all_256u_checkpoints_and_matching_failed_stage2(tmp_path, monkeypatch):
+def test_staged_projection_bounds_and_workloads():
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    def project(**options):
+        return data.project_v3_gpu_hours(900, 8, 1, 2, prior_gpu_hours=77.6497, **options)
+
+    assert (data.CUMULATIVE_GPU_HOUR_CAP, data.V3_INCREMENTAL_GPU_HOUR_CAP) == (88., 30.)
+    for change in (dict(gpu_hour_cap=88.01), dict(v3_incremental_cap=30.01), dict(budget_scope="invalid"),
+                   dict(budget_amendment=" "), dict(budget_amendment=True), dict(eval_rate_cap=0),
+                   dict(eval_rate_cap=float("inf")), dict(contingency_factor=.99), dict(contingency_factor=2.01)):
+        with pytest.raises(ValueError):
+            project(**change)
+    for scope, cumulative, incremental in (("tranche_a_stage2", 90., 35.), ("full_campaign", 115., 60.)):
+        amended = dict(budget_scope=scope, budget_amendment="prospective", eval_rate_cap=1.25,
+                       tranche_b_post_stage2=scope == "full_campaign")
+        assert project(**amended, gpu_hour_cap=cumulative, v3_incremental_cap=incremental)["budget_ok"]
+        with pytest.raises(ValueError):
+            project(**amended, gpu_hour_cap=cumulative + .01)
+        with pytest.raises(ValueError):
+            project(**amended, v3_incremental_cap=incremental + .01)
+    for change in (dict(sft_epochs=2), dict(sft_epochs=2, continuation=True), dict(tranche_b_post_stage2=True)):
+        with pytest.raises(ValueError):
+            project(budget_scope="tranche_a_stage2", eval_rate_cap=1.25, **change)
+    a = project(budget_scope="tranche_a_stage2", eval_rate_cap=1.25, include_lineage_v2=True)
+    assert (a["b0_canaries"], a["sft_rows_budget"], a["stage2_diag_episodes"]) == (1, 24576, 1536)
+    assert all(a[k] == 0 for k in ("rloo_episodes_budget", "calibration_episodes", "stage3_diag_episodes",
+                                  "lineage_v2_episodes", "dev_eval_episodes", "matched_prefix_episodes",
+                                  "stage3_comparator_episodes"))
+    assert a["projected_incremental_gpu_hours"] == pytest.approx((900 + 24576 / 8 + 1536 / 1.25) / 900)
+    assert not project(budget_scope="tranche_a_stage2", eval_rate_cap=1.25, gpu_hour_cap=80.)["budget_ok"]
+    assert not project(budget_scope="tranche_a_stage2", eval_rate_cap=1.25, v3_incremental_cap=25.)["budget_ok"]
+    assert project(tranche_b_post_stage2=True)["contingency_factor"] == 1.15
+    # A report without any of the optional accounting metadata remains valid at the old caps.
+    legacy = _b0_fixture()
+    assert train._STAGED_ACCOUNTING.isdisjoint(legacy)
+    assert train.validate_b0_report(legacy)
+
+
+def _tranche_a_fixture():
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    a = _b0_fixture(77.6497)
+    a.pop("b0_sha256")
+    for profile in a["arm_measurements"].values():
+        profile.update(eval_episodes_per_sec=2, eval_seconds=128)
+    a.update(budget_scope="tranche_a_stage2", gpu_hour_cap=89.6497, v3_incremental_cap=34.8864,
+             budget_amendment="prospective A", eval_rate_cap=1.25)
+    a.update(train._projection(a))
+    a["b0_sha256"] = train._digest(a)
+    return a
+
+
+def _tranche_b_terms(root):
+    return dict(checkpoint_root=root, prior_gpu_hours=86., measured_eval_eps_per_sec=1.246,
+                gpu_hour_cap=115., v3_incremental_cap=60., budget_amendment="prospective B")
+
+
+@pytest.fixture
+def screened_tranche_a(tmp_path):
+    parent = _tranche_a_fixture()
+    passed = _signed_stage2(tmp_path, _stage2_fixture(parent))
+    for index in range(len(NEURAL_ARMS)):
+        _save_qualification_checkpoint(tmp_path, passed, index)
+    return parent, passed
+
+
+def test_tranche_b_rejects_forged_pass_and_signed_contradictions(tmp_path, screened_tranche_a):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, passed = screened_tranche_a
+    options = dict(_tranche_b_terms(tmp_path), contingency_factor=1.15, include_lineage_v2=True)
+    expected = train.reprice_tranche_b(parent, stage2_report=passed, **options)
+    assert train._tranche_b_report(parent, passed, **options) == expected
+
+    def reject(report):
+        # Each forgery satisfies the frozen gate and has a fresh public digest.
+        assert ev._stage2_decision(report, passed=True)
+        assert not ev._stage2_authorized(report, tmp_path)
+        with pytest.raises(ValueError, match="passing Stage 2"):
+            train._tranche_b_report(parent, report, **options)
+        with pytest.raises(ValueError, match="passing Stage 2"):
+            train.reprice_tranche_b(parent, stage2_report=report, **options)
+
+    failed = _signed_stage2(tmp_path, _stage2_fixture(parent, passed=False))
+    assert ev.validate_failed_stage2(failed, parent)
+    assert failed["signature"] == ev._sign_stage2(failed, ev._signing_key(tmp_path))
+    forged = json.loads(ev._canonical(failed))
+    forged["metrics"][ev.HEGEL]["probe_free_valid_recall_rate"] = "17/20"
+    forged["checks"][ev.HEGEL] = forged["passed"] = forged["official_authorization_eligible"] = True
+    forged.pop("report_sha256")
+    reject(dict(forged, report_sha256=ev._digest(forged)))
+    forged.pop("signature")
+    reject(dict(forged, report_sha256=ev._digest(forged)))
+    for signature in ("invalid", ev._sign_stage2(forged, bytes(32))):
+        wrong = dict(forged, signature=signature)
+        reject(dict(wrong, report_sha256=ev._digest(wrong)))
+    for changes in (dict(mean_task_b=0), dict(clean_no_rejection_episodes=0),
+                    dict(mean_task_b=0, clean_no_rejection_episodes=0)):
+        inconsistent = json.loads(ev._canonical(forged))
+        inconsistent["metrics"][ev.HEGEL].update(changes)
+        signed = _signed_stage2(tmp_path, inconsistent)
+        assert not ev._stage2_metrics_consistent(signed)
+        reject(signed)
+        nested = dict(expected, passing_stage2=json.loads(ev._canonical(signed)))
+        nested.pop("b0_sha256")
+        nested["b0_sha256"] = train._digest(nested)
+        assert not train.validate_b0_report(nested)
+
+
+def test_tranche_b_ledger_must_cover_the_completed_canary(tmp_path, screened_tranche_a):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, passed = screened_tranche_a
+    prior = parent["prior_gpu_hours"]
+    minimum = prior + 4 * parent["elapsed_seconds"] / 3600
+    options = _tranche_b_terms(tmp_path)
+    for stale in (prior, minimum - .0001):
+        with pytest.raises(ValueError, match="completed Tranche A canary"):
+            train.reprice_tranche_b(parent, stage2_report=passed, **dict(options, prior_gpu_hours=stale))
+    b = train.reprice_tranche_b(parent, stage2_report=passed, **dict(options, prior_gpu_hours=minimum))
+    assert train.validate_b0_report(b)
+
+
+def test_tranche_b_reauthenticates_at_the_loaded_checkpoint_root(tmp_path, screened_tranche_a, monkeypatch):
+    from types import SimpleNamespace
+
+    import torch
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, passed = screened_tranche_a
+    b = train.reprice_tranche_b(parent, stage2_report=passed, **_tranche_b_terms(tmp_path))
+    monkeypatch.setattr(train.training, "world_size", lambda: 4)
+    monkeypatch.setattr(train.training, "gather", lambda value: [value] * 4)
+    monkeypatch.setattr(train, "load_model", lambda *args, **kwargs: pytest.fail("Reached model loading"))
+    # Exercise the real step_0 loader and reference check with CPU tensors.
+    bundle = SimpleNamespace(dtype=torch.float16, digests=protocol.LOCKED_G0_DIGESTS,
+                             trainable={"adapter": torch.tensor([-1])}, reference={"adapter": torch.tensor([-1])},
+                             set_adapter=lambda name: None, verify_reference=lambda: bundle.reference_sha256)
+    monkeypatch.setattr(train, "_backbone", lambda *args: bundle)
+    monkeypatch.setattr(train, "_check_model", lambda *args: None)
+    arm = ev.HEGEL
+    source = tmp_path / arm / "step_0"
+    launch = dict(output_dir=tmp_path / "separate" / arm, sft_adapter=source, b0_report=b, prior_gpu_hours=86.)
+    rloo = dict(launch, stage2_report=passed, temp_calibration_report={})
+    with pytest.raises(ValueError, match="Invalid temperature calibration"):
+        train.train_g2a_rloo(arm, **rloo)
+    assert bundle.adapter_path == source / "checkpoint.pt"
+    assert bundle.adapter_path.parent.parent.parent == tmp_path
+
+    # A key from a different checkpoint root invalidates the otherwise unchanged handoff.
+    (tmp_path / ".g2a_v3_signing_key").write_bytes(bytes(32))
+    with pytest.raises(ValueError, match="authenticated passing Stage 2"):
+        train.train_g2a_rloo(arm, **rloo)
+    with pytest.raises(ValueError, match="authenticated passing Stage 2"):
+        train.calibrate_temp(arm, **launch)
+    run = ev.Evaluation(checkpoint_root=tmp_path, out_dir=tmp_path, b0_report=b, prior_gpu_hours=86.)
+    with pytest.raises(ValueError, match="authenticated passing Stage 2"):
+        run.prepare([(arm, 8)], 1, stage_kind="stage3")
+
+
+def test_staged_tranche_a_and_tranche_b_budget_guards(tmp_path, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    a = _tranche_a_fixture()
+    prior = a["prior_gpu_hours"]
+    limits = {k: a[k] for k in ("budget_scope", "gpu_hour_cap", "v3_incremental_cap", "budget_amendment")}
+    with pytest.raises(ValueError, match="immutable"):
+        train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, v3_origin_gpu_hours=prior,
+                            prior_gpu_hours=prior, **limits)
+
+    def stop_at_load(*args, **kwargs):
+        raise RuntimeError("Reached model load")
+
+    monkeypatch.setattr(train, "_canary_monitor", stop_at_load)
+    canary = train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, prior_gpu_hours=prior, **limits)
+    assert canary["error"] == "RuntimeError: Reached model load" and canary["eval_rate_cap"] == 1.25
+    assert train.validate_b0_report(a) and a["effective_eval_episodes_per_sec"] == 1.25
+    assert a["v3_origin_gpu_hours"] == 54.7633
+    passed = _signed_stage2(tmp_path, _stage2_fixture(a))
+    failed = _signed_stage2(tmp_path, _stage2_fixture(a, passed=False))
+    options = _tranche_b_terms(tmp_path)
+    with pytest.raises(ValueError, match="Stage-2-only"):
+        train.reprice_sft_extension(a, checkpoint_root=tmp_path, stage2_report=failed, prior_gpu_hours=86.)
+    with pytest.raises(ValueError, match="passing Stage 2"):
+        train.reprice_tranche_b(a, stage2_report=failed, **options)
+    with pytest.raises(ValueError, match="Tranche A"):
+        train.reprice_tranche_b(_b0_fixture(), stage2_report=passed, **options)
+    for change in (dict(budget_amendment=""), dict(contingency_factor=1.14), dict(measured_eval_eps_per_sec=0),
+                   dict(measured_eval_eps_per_sec=float("nan")), dict(gpu_hour_cap=100.),
+                   dict(prior_gpu_hours=77.), dict(prior_gpu_hours=90.)):
+        with pytest.raises(ValueError):
+            train.reprice_tranche_b(a, stage2_report=passed, **dict(options, **change))
+    for i in (0, 1):
+        _save_qualification_checkpoint(tmp_path, passed, i)
+    with pytest.raises(FileNotFoundError):
+        train.reprice_tranche_b(a, stage2_report=passed, **options)
+    _save_qualification_checkpoint(tmp_path, passed, 2)
+    mismatch = _stage2_fixture(a)
+    mismatch["checkpoints"][ev.GENERIC].update(adapter_sha256="e" * 64, sft_adapter_sha256="e" * 64)
+    mismatch = _signed_stage2(tmp_path, mismatch)
+    with pytest.raises(ValueError, match="step_0"):
+        train.reprice_tranche_b(a, stage2_report=mismatch, **options)
+    b = train.reprice_tranche_b(a, stage2_report=passed, **options)
+    assert train.validate_b0_report(b) and b["tranche_b_of"] == a["b0_sha256"]
+    assert b["budget_scope"] == "full_campaign" and b["v3_origin_gpu_hours"] == 54.7633
+    assert b["effective_eval_episodes_per_sec"] == b["eval_rate_cap"] == 1.246
+    assert b["contingency_factor"] == 1.15
+    assert (b["b0_canaries"], b["sft_rows_budget"], b["stage2_diag_episodes"]) == (0, 0, 0)
+    assert (b["rloo_episodes_budget"], b["calibration_episodes"], b["stage3_diag_episodes"],
+            b["lineage_v2_episodes"], b["dev_eval_episodes"], b["matched_prefix_episodes"],
+            b["stage3_comparator_episodes"]) == (1056, 192, 5632, 2048, 9216, 1152, 512)
+    assert b["projected_incremental_gpu_hours"] == pytest.approx((1248 + 18560 / 1.246) / 900 * 1.15)
+    smaller = train.reprice_tranche_b(a, stage2_report=passed, include_lineage_v2=False,
+                                      **dict(options, measured_eval_eps_per_sec=3.))
+    assert smaller["lineage_v2_episodes"] == 0 and smaller["effective_eval_episodes_per_sec"] == 2
+    for key, value in (("tranche_b_of", "a" * 64), ("passing_stage2", json.loads(ev._canonical(failed))),
+                       ("tranche_a_report", dict(a, seed=1)), ("v3_origin_gpu_hours", 55.),
+                       ("projected_incremental_gpu_hours", 0.), ("eval_rate_cap", 2.)):
+        bad = dict(b, **{key: value})
+        bad.pop("b0_sha256")
+        bad["b0_sha256"] = train._digest(bad)
+        assert not train.validate_b0_report(bad)
+    ev._save(tmp_path / "a.json", a)
+    ev._save(tmp_path / "passed.json", passed)
+    train.main(["--mode", "reprice-tranche-b", "--output-dir", str(tmp_path), "--checkpoint-root", str(tmp_path),
+                "--b0-report", str(tmp_path / "a.json"), "--stage2-report", str(tmp_path / "passed.json"),
+                "--prior-gpu-hours", "86", "--measured-eval-eps-per-sec", "1.246", "--gpu-hour-cap", "115",
+                "--v3-incremental-cap", "60", "--budget-amendment", "prospective B"])
+    assert train._read_report(tmp_path / "b0_tranche_b_report.json") == b
+
+    for arm, stamp in passed["checkpoints"].items():
+        assert ev._stamp_ok(stamp, arm, 0, b)
+        assert not ev._stamp_ok(dict(stamp, b0_sha256=b["b0_sha256"]), arm, 0, b)
+        sft = dict(stamp, sft_target_updates=256)
+        actor = dict(sft, stage="rloo", step=8, b0_sha256=b["b0_sha256"], sft_b0_sha256=a["b0_sha256"],
+                     stage2_sha256=ev._digest(passed), temperature=.75, temperature_source="calibration_report",
+                     temp_calibration_sha256="c" * 64, lr=3e-6, schedule="cosine", warmup_steps=0,
+                     updates=8, groups_per_update=4, group_size=4, length_norm=64, sft_anchor_weight=.10,
+                     kl_coef=.01, max_new_tokens=96, sft_lr=1e-4, replay_micro_batch_size=1)
+        assert train._matches_sft_reference(sft, actor) and ev._stamp_ok(actor, arm, 8, b)
+        assert ev._stamp_ok(ev._checkpoint(actor), arm, 8, b)
+        assert not ev._stamp_ok(dict(actor, b0_sha256=a["b0_sha256"]), arm, 8, b)
+        assert not ev._stamp_ok(actor, arm, 8, a)
+
+    monkeypatch.setattr(train.training, "world_size", lambda: 4)
+    monkeypatch.setattr(train.training, "gather", lambda v: [v] * 4)
+    monkeypatch.setattr(train, "_backbone", stop_at_load)
+    monkeypatch.setattr(train, "load_model", stop_at_load)
+    launch = dict(output_dir=tmp_path, b0_report=a, prior_gpu_hours=prior)
+    with pytest.raises(RuntimeError, match="Reached model load"):
+        train.train_g2a_sft(ev.HEGEL, **launch)
+    with pytest.raises(ValueError, match="Stage-2-only"):
+        train.train_g2a_sft(ev.HEGEL, **launch, epochs=2, resume_from=tmp_path / "step_0")
+    for fn in (train.calibrate_temp, train.train_g2a_rloo):
+        with pytest.raises(ValueError, match="Stage-2-only"):
+            fn(ev.HEGEL, **launch)
+        with pytest.raises(RuntimeError, match="Reached model load"):
+            fn(ev.HEGEL, **dict(launch, b0_report=b, prior_gpu_hours=86.))
+
+    run = ev.Evaluation(checkpoint_root=tmp_path, out_dir=tmp_path, b0_report=a, prior_gpu_hours=prior)
+    for fn in (ev.evaluate_stage2, ev.evaluate_lineage_stress_v2):
+        with pytest.raises(RuntimeError, match="Reached model load"):
+            fn(run)
+    with pytest.raises(ValueError, match="Stage-2-only"):
+        ev.evaluate_lineage_stress_v2(run, 8)
+    with pytest.raises(ValueError, match="Stage-2-only"):
+        ev.evaluate_stage3(run, passed)
+    monkeypatch.setattr(ev, "_authorized", lambda *args: True)
+    with pytest.raises(ValueError, match="Stage-2-only"):
+        ev.certify_dev_128(run, stage3_report=dict(selected_step=0))
+    # Only the smaller Stage 2 screen fits at the conservative evaluation rate.
+    run.prior = 88.1
+    with pytest.raises(RuntimeError, match="Reached model load"):
+        ev.evaluate_stage2(run)
+    with pytest.raises(ValueError, match="budget"):
+        ev.evaluate_lineage_stress_v2(run, 0)
+    run.b0, run.prior = b, 86.
+    for fn in (lambda: ev.evaluate_lineage_stress_v2(run, 8), lambda: ev.evaluate_stage3(run, passed),
+               lambda: ev.certify_dev_128(run, stage3_report=dict(selected_step=0))):
+        with pytest.raises(RuntimeError, match="Reached model load"):
+            fn()
+    run.b0 = smaller
+    for step in (0, 8):
+        with pytest.raises(ValueError, match="Tranche B excluded lineage_stress_v2 from its authorized workload"):
+            ev.evaluate_lineage_stress_v2(run, step)
+
+
+@pytest.mark.parametrize("legacy", (True, False))
+def test_reprice_requires_all_256u_checkpoints_and_matching_failed_stage2(tmp_path, monkeypatch, legacy):
     from hegel_o2o.g2a_v3 import neural_train as train
 
     b0 = _b0_fixture()
+    if not legacy:
+        b0.pop("b0_sha256")
+        b0.update(budget_scope="full_campaign", budget_amendment=None, eval_rate_cap=None)
+        b0.update(train._projection(b0))
+        b0["b0_sha256"] = train._digest(b0)
     failed = _stage2_fixture(b0, passed=False)
     kwargs = dict(checkpoint_root=tmp_path, prior_gpu_hours=59.)
     for i in (0, 1):
@@ -1393,6 +2122,7 @@ def test_reprice_requires_all_256u_checkpoints_and_matching_failed_stage2(tmp_pa
     with pytest.raises(ValueError, match="budget"):
         train.reprice_sft_extension(b0, stage2_report=failed, checkpoint_root=tmp_path, prior_gpu_hours=60.)
     extension = train.reprice_sft_extension(b0, stage2_report=failed, **kwargs)
+    assert train._STAGED_ACCOUNTING.isdisjoint(extension) is legacy
     assert train.validate_b0_report(extension) and extension["sft_epochs"] == 2
     assert extension["extension_of"] == b0["b0_sha256"]
     assert extension["v3_origin_gpu_hours"] == 54.7633 and extension["prior_gpu_hours"] == 59.
@@ -1449,3 +2179,76 @@ def test_rloo_requires_agreement_before_copying_step_zero(tmp_path, monkeypatch)
     monkeypatch.setattr(train, "_dataset", lambda *a: pytest.fail("Advanced with a divergent copy decision"))
     with pytest.raises(ValueError, match="checkpoint copy"):
         train.train_g2a_rloo(ev.HEGEL, output_dir=tmp_path, allow_unpinned_model=True)
+
+
+def test_lineage_stress_v2_balanced_pairing_and_shortcut_defeat():
+    records = data.lineage_stress_v2_worlds_v3()
+    assert len(records) == 128 and records == generate_lineage_stress_v2_worlds()
+    with pytest.raises(SplitCustodyError):
+        generate_lineage_stress_v2_worlds(Split.SEALED_CONFIRM)
+    population = (records + data.train_worlds_v3() + data.train_diag_worlds_v3()
+                  + data.dev_worlds_v3() + data.lineage_stress_worlds_v3())
+    assert len({r.world_id for r in population}) == len({r.cluster_id for r in population}) == len(population)
+
+    cells, crossed, overall = Counter(), Counter(), Counter()
+    current_only = {}
+    validity = ((False, True), (True, False), (True, True), (False, False))
+    for slot, record in enumerate(records):
+        family, i = divmod(slot, 32)
+        assert record.slot == slot and record.case == LINEAGE_FAMILIES[family]
+        assert record.split is Split.TRAIN and record.motif == LINEAGE_V2_MOTIF
+        with pytest.raises(SplitCustodyError):
+            data._require_train_v3(record)
+
+        episodes = record.episodes
+        if family == 0:
+            before = dict(episodes[4].public.dv)
+            changed_dep, = [d for d, v in episodes[5].public.dv if v != before[d]]
+            b_pin, = set((2, 5)) - set(episodes[3].public.quarantine)
+            cells[record.traffic, changed_dep, b_pin] += 1
+        parent = records[i].episodes
+        assert episodes[5].law == episodes[7].law == parent[5].law
+        assert episodes[2].law == parent[2].law
+        assert episodes[3] == parent[3]
+        if validity[family][0]:
+            assert episodes[1].law == episodes[5].law
+        if validity[family][1]:
+            assert episodes[2].law == episodes[6].law
+
+        ref = replay(record.world, HegelV3Teacher(), HegelScopeMemory(limit=192))
+        assert not ref.unsafe_attempts and all(s.held_out == 1 for s in ref.scores)
+        for arm in (ev.HEGEL, ev.GENERIC):
+            session = G2aV3NeuralSession(record.world, arm)
+            teacher = arm_teacher(arm)
+            for t in range(H):
+                ep = session.open_episode()
+                if t in (5, 6) and family < 2:
+                    # Remove exactly the historical suffix, retaining the installed program.
+                    header, line = session.render_prompt().rsplit("\n", 1)
+                    base = session.memory.base()
+                    assert line.startswith(base + " ")
+                    key = arm, t, i
+                    prompt = (header + "\n" + base).encode("ascii")
+                    if family == 0:
+                        current_only[key] = prompt
+                    else:
+                        assert current_only.pop(key) == prompt
+                if t in (5, 6) and arm == ev.HEGEL:
+                    certs = {c.regime: c for c in session.memory.certificates}
+                    target = certs[ep.regime]
+                    valid = validity[family][t - 5]
+                    assert target.valid(ep) == valid
+                    ((pin, _),), = target.pins
+                    shortcuts = dict(pin05=pin == 5, pin02=pin == 2,
+                                     b_pins=replace(target, pins=certs["B"].pins).valid(ep))
+                    for name, prediction in shortcuts.items():
+                        overall[name] += prediction == valid
+                        if family < 2:
+                            crossed[name] += prediction == valid
+                assert tuple(wire for _, wire in data._teacher_steps(session, teacher)) == ref.actions[t]
+            assert session.world_scores == ref.scores
+
+    assert not current_only
+    assert cells == {(traffic, d, b): 4 for traffic in ("short", "dense") for d in (2, 5) for b in (2, 5)}
+    assert crossed == {"pin05": 64, "pin02": 64, "b_pins": 64}
+    assert overall["pin05"] == overall["pin02"] == 128

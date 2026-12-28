@@ -32,7 +32,10 @@ def diagnostic(ep: PublicEpisode) -> Probe:
 def from_reading(ep: PublicEpisode, y: F) -> str:
     if ep.exception:
         return command("P", K, y)
-    return lift(((y - ep.bias) / ep.query, ep.bias))
+    if not ep.query:
+        raise ValueError("Cannot identify a slope at zero")
+    slope = ["/", ["-", y, ep.bias], ep.query]
+    return command("L", K, ["+", ["*", slope, "x"], ep.bias])
 
 
 class HegelV3Teacher:

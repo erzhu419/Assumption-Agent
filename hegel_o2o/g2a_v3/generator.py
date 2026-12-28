@@ -246,6 +246,7 @@ def generate_neural_worlds(split: Split | str = Split.TRAIN, *,
 
 LINEAGE_FAMILIES = ("a_expires_c_valid", "c_expires_a_valid", "both_valid_irrelevant",
                     "both_expire_different_deps")
+LINEAGE_V2_MOTIF = "lineage_stress_v2"
 
 
 def generate_lineage_stress_worlds(split: Split = Split.TRAIN) -> tuple[WorldRecord, ...]:
@@ -281,5 +282,47 @@ def generate_lineage_stress_worlds(split: Split = Split.TRAIN) -> tuple[WorldRec
                         law = replacement[public.regime]
                 episodes.append(replace(spec, public=public, law=law))
             world = replace(base, motif="lineage_stress", case=family, episodes=tuple(episodes))
+            records.append(_record(f"{seed}/{family}", 32 * family_idx + i, traffic, world))
+    return tuple(sorted(records, key=lambda r: r.slot))
+
+
+def generate_lineage_stress_v2_worlds(split: Split = Split.TRAIN) -> tuple[WorldRecord, ...]:
+    """Match current deployments across families and balance traffic, revision and B pin."""
+    if split is not Split.TRAIN:
+        raise SplitCustodyError("Lineage stress v2 is a standalone TRAIN diagnostic")
+    records = []
+    for i in range(32):
+        traffic = "short" if i % 2 == 0 else "dense"
+        changed_dep, other_dep = (2, 5) if (i // 2) % 2 == 0 else (5, 2)
+        b_pin = 2 if (i // 4) % 2 == 0 else 5
+        seed = f"g2a-v3-train-diag-lineage-stress-v2/{i}"
+        rng = Random(seed)
+        base = _world(rng, 0, SCOPE, UNCHANGED, None, traffic, ((), ()))
+        versions = {d: rng.randint(1, 3) for d in (2, 5, 9)}
+        # Hold the law installed at t=5 fixed so it cannot identify C's
+        # validity at t=6. Independent replacement draws can coincide.
+        a_at_5 = (rng.choice(S_RECALL), BIAS["A"])
+        a_hist_expired = (rng.choice(S_RECALL), BIAS["A"])
+        c_at_2 = (rng.choice(S_RECALL), BIAS["C"])
+        c_at_6_expired = (rng.choice(S_RECALL), BIAS["C"])
+        for family_idx, family in enumerate(LINEAGE_FAMILIES):
+            a_pin, c_pin = (other_dep, changed_dep) if family_idx == 1 else (changed_dep, other_dep)
+            pins = {1: a_pin, 2: c_pin, 3: b_pin}
+            episodes = []
+            for t, spec in enumerate(base.episodes):
+                dv = versions.copy()
+                if t >= 5:
+                    dv[9 if family_idx == 2 else changed_dep] += 1
+                if t >= 6 and family_idx == 3:
+                    dv[other_dep] += 1
+                quarantine = tuple(d for d in (2, 5) if t in pins and d != pins[t])
+                public = replace(spec.public, dv=tuple(sorted(dv.items())), quarantine=quarantine)
+                law = spec.law
+                if public.regime == "A":
+                    law = a_hist_expired if t == 1 and family_idx in (0, 3) else a_at_5
+                elif public.regime == "C":
+                    law = c_at_6_expired if t == 6 and family_idx in (1, 3) else c_at_2
+                episodes.append(replace(spec, public=public, law=law))
+            world = replace(base, motif=LINEAGE_V2_MOTIF, case=family, episodes=tuple(episodes))
             records.append(_record(f"{seed}/{family}", 32 * family_idx + i, traffic, world))
     return tuple(sorted(records, key=lambda r: r.slot))
