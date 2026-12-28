@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction as F
 
 from .env import NeutralV3Env
+from .memory import GraphGenericHistMemory, _pins, decode_demand_record
 from .memory import Certificate, GraphCurrentMemory, HegelScopeMemory, render_v3_prompt
 from .types import H, K, Law, Probe, PublicEpisode, Reply, Score, World
 
@@ -137,3 +138,41 @@ def replay(world: World, policy, memory: GraphCurrentMemory | None = None) -> Tr
         episodes.append(tuple(wires))
         logs.append(tuple(replies))
     return Trace(tuple(env.scores), tuple(prompts), tuple(episodes), tuple(logs), unsafe)
+
+
+class GenericRecordTeacher(HegelV3Teacher):
+    """Use only the complete records in the final public memory line."""
+
+    def __init__(self, rendered_memory_text: str | None = None):
+        self.rendered_memory_text = rendered_memory_text
+
+    def prepare_memory(self, memory: GraphCurrentMemory) -> None:
+        if not isinstance(memory, GraphGenericHistMemory):
+            raise TypeError("GenericRecordTeacher requires a generic history memory")
+
+    def retrieve(self, ep: PublicEpisode, memory: GraphCurrentMemory,
+                 rendered_memory_text: str | None = None):
+        self.prepare_memory(memory)
+        line = rendered_memory_text if rendered_memory_text is not None else self.rendered_memory_text
+        if line is None:
+            line = memory.render()
+        base = memory.base()
+        if line != base and not line.startswith(base + " "):
+            raise ValueError("Memory projection mismatch")
+        current = _pins(ep, ep.exception)
+        for field in reversed(line[len(base):].split()):
+            rec = decode_demand_record(field)
+            if rec.k != K or rec.regime != ep.regime:
+                continue
+            if ep.exception:
+                if rec.kind not in ("O", "P") or rec.x != ep.query:
+                    continue
+            elif rec.kind != "L":
+                continue
+            if any(branch in current for branch in rec.pins):
+                return rec
+        return None
+
+    def episode(self, reply: Reply, memory: GraphCurrentMemory):
+        self.prepare_memory(memory)
+        return super().episode(reply, memory)

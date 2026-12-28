@@ -233,8 +233,8 @@ def _price(cmd: Command, ep: PublicEpisode, probe: Probe | None) -> F:
 class NeutralV3Env:
     """Execute a fixed TRAIN fixture. Actor replies never contain scores."""
 
-    def __init__(self, world: World):
-        if world.split is not Split.TRAIN:
+    def __init__(self, world: World, *, allow_dev: bool = False):
+        if world.split is not Split.TRAIN and not (allow_dev is True and world.split is Split.DEV):
             raise SplitCustodyError("The CPU reference accepts TRAIN fixtures only")
         self._episodes = world.episodes
         self._open = False

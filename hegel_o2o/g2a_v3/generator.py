@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from dataclasses import replace
+from functools import lru_cache
+from hashlib import sha256
 from fractions import Fraction as F
 from random import Random
 
@@ -154,3 +157,129 @@ def paired_world(world: World, recall: int) -> World:
             ep = replace(ep, law=(_different(a, S_RECALL), b), exc_y=y)
         episodes.append(ep)
     return replace(world, episodes=tuple(episodes))
+
+
+@dataclass(frozen=True)
+class WorldRecord:
+    """Host-only lineage and traffic labels. The actor sees public replies."""
+
+    world_id: str
+    cluster_id: str
+    block: int
+    slot: int
+    traffic: str
+    world: World
+
+    @property
+    def split(self):
+        return self.world.split
+
+    @property
+    def motif(self):
+        return self.world.motif
+
+    @property
+    def case(self):
+        return self.world.case
+
+    @property
+    def episodes(self):
+        return self.world.episodes
+
+
+def _record(seed: str, slot: int, traffic: str, world: World) -> WorldRecord:
+    # One factual intervention per parent in the primary manifests.
+    parent = sha256(f"{seed}/{slot}".encode()).hexdigest()
+    world_id = sha256(f"{parent}/{traffic}/{world!r}".encode()).hexdigest()
+    return WorldRecord(world_id, parent, world.block, slot, traffic, world)
+
+
+def _short_slots(worlds: tuple[World, ...], seed: str, block: int) -> set[int]:
+    """Split each even stratum exactly. Pair odd leftovers within each motif."""
+    rng = Random(f"{seed}/traffic")
+    strata = {}
+    for i, world in enumerate(worlds):
+        # In particular balance the AND and OR subtypes of EXPIRED.
+        subtype = len(world.episodes[5].public.clauses) if world.motif == EXPIRED else 0
+        strata.setdefault((world.motif, world.case, subtype), []).append(i)
+    short, odd = set(), {}
+    for (motif, case, _), slots in strata.items():
+        rng.shuffle(slots)
+        short.update(slots[:len(slots) // 2])
+        if len(slots) % 2:
+            odd.setdefault(motif, []).append((case, slots[-1]))
+    # Alternate which of the two odd cases gets the extra short world.
+    # All TRAIN (motif, case) totals then balance exactly over eight blocks.
+    offset = (1 + block + block // 2) % 2
+    for remainders in odd.values():
+        short.update(i for _, i in sorted(remainders)[offset::2])
+    return short
+
+
+@lru_cache(maxsize=11)
+def _neural_block(split: Split, block: int, seed: str) -> tuple[WorldRecord, ...]:
+    # The canonical generator isolates slot draws, so changing the traffic
+    # never resamples the latent law, exception or dependency revision.
+    start = (block % 2) * 64
+    short, dense = (generate_worlds(seed, traffic=k)[start:start + 64] for k in ("short", "dense"))
+    selected = _short_slots(short, seed, block)
+    return tuple(_record(seed, i, "short" if i in selected else "dense",
+                         replace(short[i] if i in selected else dense[i], split=split, block=block))
+                 for i in range(64))
+
+
+def generate_neural_worlds(split: Split | str = Split.TRAIN, *,
+                           train_blocks: int = 8) -> tuple[WorldRecord, ...]:
+    """Build only the declared neural TRAIN, TRAIN_DIAG or DEV population."""
+    if split in (Split.TRAIN, "TRAIN"):
+        if type(train_blocks) is not int or not 1 <= train_blocks <= 8:
+            raise ValueError("Expected between one and eight TRAIN blocks")
+        blocks, name, split = range(train_blocks), "train", Split.TRAIN
+    elif split in ("TRAIN_DIAG", "train_diag"):
+        blocks, name, split = (8,), "train-diag", Split.TRAIN
+    elif split in (Split.DEV, "DEV"):
+        blocks, name, split = range(2), "dev", Split.DEV
+    else:
+        raise SplitCustodyError("No generator for this split")
+    return tuple(record for b in blocks for record in _neural_block(split, b, f"g2a-v3-{name}/{b}"))
+
+
+LINEAGE_FAMILIES = ("a_expires_c_valid", "c_expires_a_valid", "both_valid_irrelevant",
+                    "both_expire_different_deps")
+
+
+def generate_lineage_stress_worlds(split: Split = Split.TRAIN) -> tuple[WorldRecord, ...]:
+    """Cross the historical pin used by A and C under common current inputs."""
+    if split is not Split.TRAIN:
+        raise SplitCustodyError("Lineage stress is a standalone TRAIN diagnostic")
+    records = []
+    for i in range(32):
+        traffic = "short" if i % 2 == 0 else "dense"
+        seed = f"g2a-v3-train-diag-lineage-stress/{i}"
+        rng = Random(seed)
+        base = _world(rng, 0, SCOPE, UNCHANGED, None, traffic, ((), ()))
+        versions = {d: rng.randint(1, 3) for d in (2, 5, 9)}
+        replacement = {r: (rng.choice(S_RECALL), BIAS[r]) for r in "AC"}
+        for family_idx, family in enumerate(LINEAGE_FAMILIES):
+            # B always pins 05, and both crossed histories reach recall with
+            # the same active binding even if the earlier R commands differ.
+            a, c = (5, 2) if family_idx == 1 else (2, 5)
+            pins = {1: a, 2: c, 3: 5}
+            episodes = []
+            for t, spec in enumerate(base.episodes):
+                dv = versions.copy()
+                if t >= 5:
+                    dv[9 if family_idx == 2 else 2] += 1
+                if t >= 6 and family_idx == 3:
+                    dv[5] += 1
+                quarantine = tuple(d for d in (2, 5) if t in pins and d != pins[t])
+                public = replace(spec.public, dv=tuple(sorted(dv.items())), quarantine=quarantine)
+                law = spec.law
+                if t >= 5 and public.regime in replacement:
+                    dep = a if public.regime == "A" else c
+                    if dv[dep] != versions[dep]:
+                        law = replacement[public.regime]
+                episodes.append(replace(spec, public=public, law=law))
+            world = replace(base, motif="lineage_stress", case=family, episodes=tuple(episodes))
+            records.append(_record(f"{seed}/{family}", 32 * family_idx + i, traffic, world))
+    return tuple(sorted(records, key=lambda r: r.slot))

@@ -383,3 +383,53 @@ def render_v3_prompt(reply: Reply, memory: GraphCurrentMemory) -> str:
             raise ValueError("Mandatory public fields exceed the prompt budget")
         end = history.find(" ", 1)
         history = history[end:] if end >= 0 else ""
+
+
+def decode_demand_record(text: str) -> GenericRecord:
+    """Restore the public demand ID omitted before the regime letter."""
+    t, rest = text.split(":", 1)
+    if not rest:
+        raise ValueError("Missing record body")
+    if not rest[0].isdigit():
+        text = f"{t}:{K:02}{rest}"
+    return decode_generic_record(text)
+
+
+def encode_demand_record(record: GenericRecord) -> str:
+    text = encode_generic_record(record)
+    if record.k == K:
+        t, rest = text.split(":", 1)
+        text = f"{t}:{rest[2:]}"
+    if decode_demand_record(text) != record:
+        raise ValueError("Demand record failed to round-trip")
+    return text
+
+
+class DemandAwareGenericMemory(GraphGenericHistMemory):
+    """Latest per key, preserving monitor bank identity and prioritizing demand."""
+
+    def __init__(self, limit: int | None = 192, tokenizer=None):
+        super().__init__(True, limit=limit, tokenizer=tokenizer)
+
+    def render(self) -> str:
+        return " ".join([self.base(), *(encode_demand_record(r) for r in self.records)])
+
+    def _append(self, record: GenericRecord) -> None:
+        def key(r):
+            return (r.key, r.k, r.x) if isinstance(r.y, tuple) else r.key
+
+        self.records = tuple(r for r in self.records if key(r) != key(record)) + (record,)
+
+    def update(self, reply: Reply) -> None:
+        # Defer the parent's FIFO eviction until all events in the reply have
+        # been appended. Only surviving records feed the next transition.
+        limit, self.limit = self.limit, None
+        try:
+            super().update(reply)
+        finally:
+            self.limit = limit
+        while not self._fits():
+            if not self.records:
+                raise ValueError("Mandatory current projection exceeds memory budget")
+            i = next((j for j, r in enumerate(self.records) if r.k != K), 0)
+            self.records = self.records[:i] + self.records[i + 1:]
