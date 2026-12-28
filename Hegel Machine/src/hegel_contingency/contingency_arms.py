@@ -573,6 +573,27 @@ def _quintic(u):
     return max(0., min(1., t**3 * (10. + t * (-15. + 6. * t))))
 
 
+def _trapezoid_dv(t, dv, max_decel, j_max):
+    """Cumulative speed drop under symmetric jerk ramps and an optional deceleration hold."""
+    if t <= 0. or dv <= 0.:
+        return 0.
+    tau = max_decel / j_max
+    if dv >= max_decel * tau:
+        t_hold = dv / max_decel - tau
+    else:
+        tau = math.sqrt(dv / j_max)
+        t_hold = 0.
+    t_total = t_hold + 2. * tau
+    if t <= tau:
+        return .5 * j_max * t * t
+    if t <= tau + t_hold:
+        return .5 * max_decel * tau + max_decel * (t - tau)
+    if t < t_total:
+        u = t_total - t
+        return dv - .5 * j_max * u * u
+    return dv
+
+
 def _command_accel(command, config):
     return 3. * command.throttle - config.ego_brake_mps2 * command.brake
 
@@ -1082,13 +1103,13 @@ class _Preparation:
         if self.protective_decel_mps2 is not None:
             floor = self.speed_floor_mps or 0.
             speed = max(0., obs.ego["speed_mps"] + queued_dv)
+            taper = DT if brake_gain is not None else max(.25, DT)
             accel = 0. if speed <= floor + 1.e-9 else max(
-                self.protective_decel_mps2, (floor - speed) / max(.25, DT))
+                self.protective_decel_mps2, (floor - speed) / taper)
             # No lateral overlay or positive throttle during the hold.
             return _limit_accel(base, accel, config, brake_gain=brake_gain)
 
-        # Track the same absolute reference as lattice._prefix. Average
-        # feedforward over the next actuation tick gives a smooth first step.
+        # Average feedforward over the next actuation tick on the absolute preparation clock.
         elapsed = (obs.decision_ns - self.start_ns) * 1e-9
         q = self.contract
         duration = q.duration_fraction * _HORIZON
@@ -1115,8 +1136,16 @@ class _Preparation:
                 offset = self.y0 + q.lateral * end + rev.lateral * w
                 command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
             return command
-        target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
-        feedforward = anchor - q.delta_v * (end - start) / DT
+        if (brake_gain is not None and 0. < brake_gain < config.ego_brake_mps2
+                and q.delta_v > 0. and 1.875 * q.delta_v / duration > brake_gain):
+            # The quintic peak exceeds the available brake. Keep the lateral clock unchanged.
+            drop_start = _trapezoid_dv(elapsed, q.delta_v, brake_gain, j_max)
+            drop_end = _trapezoid_dv(elapsed + DT, q.delta_v, brake_gain, j_max)
+            target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - drop_start)
+            feedforward = anchor - (drop_end - drop_start) / DT
+        else:
+            target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
+            feedforward = anchor - q.delta_v * (end - start) / DT
         accel = feedforward + .95 * (target - obs.ego["speed_mps"])
         command = (_limit_accel(base, accel, config, brake_gain=brake_gain)
                    if q.delta_v or elapsed >= _HORIZON else base)
