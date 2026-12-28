@@ -1173,6 +1173,11 @@ def _coasting_tree(tmp_path, action, options, **ego):
     return e
 
 
+def _stale_rear(obs):
+    return replace(obs, packets=tuple(replace(p, capture_ns=p.capture_ns - 10_000_000)
+                                      if p.sensor == "rear" else p for p in obs.packets))
+
+
 @pytest.mark.parametrize("stale", [True, False], ids=["stale_rear", "follower"])
 def test_extended_first_tick_side_veto_keeps_hidden_stop_through_fallback(tmp_path, stale):
     e = _coasting_tree(tmp_path, dict(_FIRM, duration="EARLY"), _V5_FULL,
@@ -1183,8 +1188,7 @@ def test_extended_first_tick_side_veto_keeps_hidden_stop_through_fallback(tmp_pa
             obs = _approach(tick, gap, 3.85, 16., 0., lateral_offset_m=-.1, speed_limit_mps=16.,
                             blocked=True, rears=(12.,) if tick == 31 and not stale else ())
             if tick == 31 and stale:
-                obs = replace(obs, packets=tuple(replace(p, capture_ns=p.capture_ns - 10_000_000)
-                                                 if p.sensor == "rear" else p for p in obs.packets))
+                obs = _stale_rear(obs)
             receipt = _step(e, obs, base=base)
             assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e.preparation is None
             if tick == 30:
@@ -1194,7 +1198,50 @@ def test_extended_first_tick_side_veto_keeps_hidden_stop_through_fallback(tmp_pa
             assert monitor.call_args.kwargs["include_hidden"] and receipt.u_selected.brake == 1.
     assert e._v5_extended_fallback and e.monitor_record["front_margin_m"] == pytest.approx(.499)
     _step(e, _observation(tick=32))
-    assert e.machine.phase == ManeuverPhase.RECOVERING and not e._v5_extended_fallback
+    assert e.machine.phase == ManeuverPhase.RECOVERING and e._v5_extended_fallback
+
+
+def test_extended_fallback_reentry_after_one_recovery_tick(tmp_path):
+    e = _coasting_tree(tmp_path, dict(_FIRM, duration="EARLY"), _V5_FULL,
+                       speed_mps=16., speed_limit_mps=16.)
+    coast = Command(0., 0., 0.)
+
+    def step(tick, gap, *, stale=False):
+        obs = _approach(tick, gap, 3.85, 16., 0., speed_limit_mps=16.)
+        return _step(e, _stale_rear(obs) if stale else obs, base=coast)
+
+    step(30, 34.4)
+    assert e.selected_contract_id == "dv8/y0/yield"
+    step(31, 33.6, stale=True)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+    step(32, 32.8)
+    assert e.machine.phase == ManeuverPhase.RECOVERING and e._v5_extended_fallback
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        receipt = step(33, 32., stale=True)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e._v5_extended_fallback
+    assert monitor.call_args.kwargs["include_hidden"] and monitor.call_args.kwargs["degraded_hidden"]
+    assert receipt.u_selected.brake == 1. and e.monitor_record["front_margin_m"] == pytest.approx(.099)
+    for tick in range(34, 38):
+        _step(e, _observation(tick=tick), base=coast)
+    assert e.machine.phase == ManeuverPhase.BASE and not e._v5_extended_fallback
+
+
+def test_extended_fallback_survives_one_healthy_gear_tick(tmp_path):
+    e = _coasting_tree(tmp_path, dict(_FIRM, duration="EARLY"), _V5_FULL,
+                       speed_mps=16., speed_limit_mps=16., lateral_offset_m=-.1)
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        for tick, gap in ((30, 34.), (31, 33.2), (32, 32.4)):
+            obs = _approach(tick, gap, 3.85, 16., 0., lateral_offset_m=-.1, speed_limit_mps=16., blocked=True)
+            base = Command(0., .005, 0., gear=e.last_applied.gear)
+            receipt = e.evaluate(obs if tick == 30 else _stale_rear(obs), base)
+            assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e._v5_extended_fallback
+            if tick == 30:
+                assert e._wait_decision.contract_id == "dv8/y0/yield" and not e._physical_checks["side_ok"]
+            assert monitor.call_args.kwargs["degraded_hidden"] is (tick != 31)
+            # Applied feedback determines the gear seen at the next tick.
+            e.advance(replace(receipt.u_selected, gear=int(tick == 30)))
+    assert monitor.call_args.kwargs["include_hidden"] and receipt.u_selected.brake == 1.
+    assert e.monitor_record["front_margin_m"] == pytest.approx(.499)
 
 
 @pytest.mark.parametrize("visible", [None, "pedestrian", "occluder"])

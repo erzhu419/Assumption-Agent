@@ -3050,8 +3050,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 (prior_degraded and not front_ok) or self._fallback_hidden_veto)
             state["v5_fallback_hidden_veto"] = self._fallback_hidden_veto
             # A first-tick side or rear veto can discard the yield before ownership starts.
-            self._v5_extended_fallback = degraded_brake and fallback and (
-                prior_degraded or self._v5_extended_fallback)
+            self._v5_extended_fallback = (
+                phase in (ManeuverPhase.PHYSICAL_FALLBACK, ManeuverPhase.RECOVERING)
+                and (prior_extended or (prior_degraded and not self._v5_fallback_mode())
+                     or self._v5_extended_fallback))
             state["v5_extended_fallback"] = self._v5_extended_fallback
         if latch_active and (prior_extended or not self.enable_owned_revision):
             # A protective hold can stay COMMITTED after the original veto.
@@ -3118,7 +3120,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # A rear or side veto can restore even a coasting BASE command.
             # A due STOP also needs clearance for throttle held beyond the first tick.
             check_throttle = hidden_stop_due and selected.throttle > 0.
-            degraded_hidden_fallback = prior_degraded or self._v5_extended_fallback or self._fallback_hidden_veto
+            degraded_hidden_fallback = degraded_brake and (
+                prior_degraded or self._v5_extended_fallback or self._fallback_hidden_veto or self._locus_veto_latched)
             check_fallback = fallback and (
                 degraded_hidden_fallback or _command_accel(selected, self.config) < 0.
                 or (latch_active and ((not front_ok and (prior_extended or not self.enable_owned_revision))
