@@ -2986,6 +2986,7 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     """Reconstruct an extended library from the same packets and recorded prior as the worker."""
     from hegel_contingency import contingency_arms as arms
     from hegel_contingency.lattice import BASE, DELAYS
+    from hegel_contingency.triggers import evaluate_action_consistent_trigger
 
     # The worker constructs its bank before advancing this tick's phase.
     owned = previous_phase in ("PREPARING", "COMMITTED")
@@ -2999,20 +3000,20 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
         return result
     if scene.rear and executor.rear_mode == "candidate_conditioned":
         scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
+    prior = receipt["front_prior_score"]
     library = executor._verified_library(obs, scene)
-    if (executor.enable_v5_unified_initiation and previous_phase == "BASE" and library.complete
+    if (executor.enable_v5_unified_initiation and previous_phase == "BASE"
             and receipt.get("route_status") == "REQUEST" and receipt.get("bound")
             and receipt.get("guard_state") == "ACTIVE"):
-        # The recorded mask already includes leaf support. Reconstruct the same
-        # bank even when its best immediate policy lost to a delayed option.
+        # Replay the worker's masked choice. A feasible immediate contract
+        # blocks expansion even when a delayed option wins.
         executor.mask = receipt["mask"]
-        allowed = executor._allowed_standard_ids()
-        if not any(r.delay_s == 0. and r.contract_id in allowed and r.policy_id in library.pools[0.]
-                   for r in library.evaluations):
+        decision = evaluate_action_consistent_trigger(
+            library, prior, mask=executor._allowed_standard_ids(), wait_mode=receipt.get("wait_mode", "full_wait"))
+        if decision.contract_id is None and library.complete:
             yields = executor._initiation_yield_grid()[1:]
             if yields:
                 library = executor._verified_library(obs, scene, contracts=tuple(executor.grid) + yields)
-    prior = receipt["front_prior_score"]
     pools, base = library.weighted_pools(prior)
     now = pools[0.]
     immediate = [now[r.policy_id] for r in library.evaluations

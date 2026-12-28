@@ -1494,12 +1494,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _front_stop_decel(self) -> float | None:
         if not self.enable_v5_hidden_physics:
             return None
+        gear_zero = self.last_applied.gear == 0
+        measured = self._measured_brake_decel
+        degraded = measured is not None and measured < 4.8
+        if not gear_zero and not degraded:
+            return None
         b = self.config.ego_brake_mps2
-        if self.last_applied.gear == 0:
+        if gear_zero:
             b = min(b, 4.2)
-        if self._measured_brake_decel is not None and self._measured_brake_decel < 4.8:
-            b = min(b, max(3.6, self._measured_brake_decel))
-        return b
+        return min(b, max(3.6, measured)) if degraded else b
 
     def _observe_locus(self, obs):
         _, van = _front(obs)
@@ -1758,6 +1761,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                              previous=previous, rear_mode=self.rear_mode,
                                              lane_verifier_version=geometry)
 
+    def _library_physics(self):
+        """Only a degraded stop envelope rules out rolling past a hidden crossing."""
+        front_stop_decel = self._front_stop_decel()
+        return dict(conditional_recovery=self.conditional_recovery, front_stop_decel=front_stop_decel,
+                    allow_hidden_rolling=not (self.enable_v5_hidden_physics and front_stop_decel is not None))
+
     @_timed_step_phase("library_ms")
     def _verified_library(self, obs, scene, *, contracts=None):
         """The same grid, physical verification and side filter for execution and replay."""
@@ -1766,15 +1775,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             scene = replace(scene, rear=None)
         if contracts is None:
             contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else self.grid
-        library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward",
-                                             conditional_recovery=self.conditional_recovery,
-                                             front_stop_decel=self._front_stop_decel(),
-                                             allow_hidden_rolling=not self.enable_v5_hidden_physics)
+        physics = self._library_physics()
+        library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward", **physics)
         if arm == "Bforward":
             # Compare identical observations, including after any control
             # divergence. Only the forward verdicts drive this arm.
-            backward = build_nested_delay_library(scene, contracts=contracts,
-                                                  conditional_recovery=self.conditional_recovery)
+            backward = build_nested_delay_library(scene, contracts=contracts, **physics)
             for b, f in zip(backward.evaluations, library.evaluations, strict=True):
                 if b.policy_id != f.policy_id:
                     raise AssertionError("different verifier grids")
@@ -1801,10 +1807,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return {q.contract_id for i, q in enumerate(self.grid[1:]) if self.mask & (1 << i)}
 
     def _initiation_yield_grid(self):
-        offsets = [q.lateral for i, q in enumerate(self.grid[1:])
-                   if self.mask & (1 << i) and q.delta_v == 3. and q.duration_fraction == 1.]
         # The trigger's built-in straight-ahead tie breaker knows only V2 IDs.
-        offsets.sort(key=abs)
+        offsets = sorted({q.lateral for i, q in enumerate(self.grid[1:])
+                          if self.mask & (1 << i) and q.delta_v == 3.}, key=abs)
         return (self.grid[0],) + tuple(
             PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.)
             for dv in (4.5, 5.5, 6.5, 8.) for lat in offsets)
@@ -2069,7 +2074,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                       front_margin_m=None, rear_margin_m=None, override_applied=False)
         ego = scene.ego if scene else None
         brake = config.ego_brake_mps2
-        front_stop_decel = self._front_stop_decel()
+        # Preserve B0_emg's visible reaction until a maneuver owns the command or a hidden veto applies.
+        front_stop_decel = self._front_stop_decel() if prep is not None or include_hidden else None
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
         v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
@@ -2337,9 +2343,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # The cached rows may use a different box or omit an owned yield contract.
             contracts = (self.grid[0], prep.contract)
             library = build_nested_delay_library(
-                fallback_scene, contracts=contracts, delays=(0.,),
-                conditional_recovery=self.conditional_recovery, front_stop_decel=self._front_stop_decel(),
-                allow_hidden_rolling=not self.enable_v5_hidden_physics)
+                fallback_scene, contracts=contracts, delays=(0.,), **self._library_physics())
             library = _side_filtered(library, obs, ego=fallback_scene.ego if self.common_monitor else None,
                                      contracts_by_id={q.contract_id: q for q in contracts})
             row = library.evaluations[1]
@@ -2878,12 +2882,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 ego = obs.ego
                 monitor_prep = _Preparation(GRID[0], obs.decision_ns, ego["speed_mps"],
                                             ego["accel_mps2"], ego["lateral_offset_m"])
-            # A rear or side veto can restore BASE throttle. A due STOP
-            # also needs clearance for held throttle beyond the first tick.
-            check_throttle = (self.enable_v5_hidden_physics and selected.throttle > 0.
-                              and (fallback or hidden_stop_due))
+            # A rear or side veto can restore even a coasting BASE command.
+            # A due STOP also needs clearance for throttle held beyond the first tick.
+            check_throttle = self.enable_v5_hidden_physics and selected.throttle > 0. and hidden_stop_due
             check_fallback = fallback and (
-                _command_accel(selected, self.config) < 0. or self._fallback_hidden_veto
+                self.enable_v5_hidden_physics or _command_accel(selected, self.config) < 0.
+                or self._fallback_hidden_veto
                 or (self.enable_v5_locus_latch and (not front_ok or self._locus_veto_latched)))
             include_hidden = self._use_v42_fifos and hidden_crossing and (check_fallback or check_throttle)
             selected, self.monitor_record = self._shared_predictive_monitor(

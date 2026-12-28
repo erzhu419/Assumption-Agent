@@ -16,6 +16,7 @@ trajectories must also clear the delayed proportional gap controller at 20 Hz.
 from __future__ import annotations
 
 from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import lru_cache
@@ -40,6 +41,10 @@ _FOLLOWER_CRUISE_MPS = 14.  # F08_REAR_SPEED in the CARLA fixtures
 # Treat roundoff at exact contact as contact, and at the required buffer
 # as equality. This does not expand or join the inverse speed components.
 _ROUND_OFF_M = 1.e-10
+
+# The native ABI has no degraded STOP or hidden-yield mode. Keep both
+# primitive dispatches on the reference path for the entire affected bank.
+_c99_eligible = ContextVar("c99_eligible", default=True)
 
 
 class Feasibility(str, Enum):
@@ -256,7 +261,7 @@ def continuous_gap_follower_min_gap(ego_x_samples, ego_v_samples, rear_gap0, rea
 
 def _replay_follower(ego_x_samples, ego_v_samples, rear_gap0, rear_v0, rho_f,
                      follower_brake_mps2, dt, prior_history):
-    lib = _native_kernel._library()
+    lib = _native_kernel._library() if _c99_eligible.get() else None
     # Preserve scalar types and one-shot histories while inspecting all
     # entries, including samples older than the observation queue.
     if lib is not None and prior_history is not None:
@@ -579,7 +584,7 @@ def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0
     params = np.empty((n, len(values)), float)
     for i, p in enumerate(values):
         params[:, i] = p.reshape(-1)
-    lib = _native_kernel._library()
+    lib = _native_kernel._library() if _c99_eligible.get() else None
     if lib is None:
         columns = (params[:, i:i+1] for i in range(params.shape[1]))
         result = _lane_segment_ok_python(e, t, *columns, elapsed_s=elapsed_s,
@@ -1104,7 +1109,8 @@ def _front_brake(ego, front_stop_decel: float | None) -> float:
     return min(front_stop_decel, ego.max_decel)
 
 
-def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | None = None):
+def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | None = None,
+                    forbid_hidden_pass_before=False):
     """Invert both corridor faces, conditioned on each policy's reveal time.
 
     For t >= r write s(t) = x - v*r + displacement(v,t,b,r), v = v0 + c.
@@ -1114,7 +1120,7 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     """
     e = scene.ego
     windows = _stop_windows(scene, p, r, windows)
-    i, first, last, distance, _ = windows
+    i, first, last, distance, n_hazard = windows
     margin = np.full(len(r), inf)
     intervals = [((0., inf),)] * len(r)
     if not len(i):
@@ -1146,7 +1152,12 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     cut[0, (last == 0) & (distance[0] > 0)] = inf
     cut[1, (first == 0) & (distance[1] >= 0)] = inf
     cut[1, (first == 0) & (distance[1] < 0)] = -inf
-    clearance = _window_clearance(scene, windows, s[1], s[0], rolling=False)
+    if forbid_hidden_pass_before:
+        # No speed above the yield threshold can certify a hidden crossing.
+        # The band builder maps +inf to the last representable speed.
+        cut[1, :n_hazard] = inf
+    clearance = _window_clearance(scene, windows, s[1], s[0], rolling=False,
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
     # A crossing can produce several forbidden bands for one policy.
     np.minimum.at(margin, i, clearance)
     bands = {}
@@ -1415,19 +1426,47 @@ def _handback(scene, windows, r):
     return _usable_tick(end) + _FOLLOWER_DT
 
 
-def _window_clearance(scene, windows, entry, departure, *, rolling):
+def _window_clearance(scene, windows, entry, departure, *, rolling, forbid_hidden_pass_before=False):
     """Require longitudinal coverage for every closed lateral conflict."""
     _, _, last, faces, n_hazard = windows
     if rolling:
         # Only rolling trajectories travel indefinitely during persistent overlap.
         departure = np.where(np.isfinite(last), departure, inf)
-    clearance = np.maximum(faces[0] - departure, entry - faces[1])
+    if forbid_hidden_pass_before:
+        # The hypothetical crossing time cannot justify passing first.
+        # Stationary solids still admit either side of the interval.
+        clearance = faces[0] - departure
+        solids = slice(n_hazard, None)
+        clearance[solids] = np.maximum(clearance[solids], entry[solids] - faces[1, solids])
+    else:
+        clearance = np.maximum(faces[0] - departure, entry - faces[1])
     if scene.obstacle.v_x > 0.:
         # s_hi covers only the first T seconds. A later encounter with
         # that actor cannot be certified from this truncated envelope.
         # Stationary solids follow the actor's windows and remain valid.
         clearance[np.flatnonzero(last[:n_hazard] > scene.T)] = -inf
     return clearance
+
+
+def _nominal_stop_front(scene, p, r, windows, eligible, *, forbid_hidden_pass_before):
+    """Score verified preparations at full braking without changing their certificate."""
+    i, first, last, faces, n_hazard = _stop_windows(scene, p, r, windows)
+    margin = np.full(len(r), inf)
+    keep = eligible[i]
+    if not keep.any():
+        return margin
+    faces = np.broadcast_to(faces, (2, len(i)))[:, keep]
+    i, first, last = i[keep], first[keep], last[keep]
+    windows = i, first, last, faces, np.count_nonzero(keep[:n_hazard])
+    t = np.array([first, last])
+    e = scene.ego
+    x, v = _prefix(e, scene.T, p.start[i], p.duration[i], p.dv[i], np.minimum(t, r[i]))
+    u = np.clip(t - r[i], 0., np.maximum(v, 0.) / e.max_decel)
+    entry, departure = x + u * (v - .5 * e.max_decel * u)
+    clearance = _window_clearance(scene, windows, entry, departure, rolling=False,
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
+    np.minimum.at(margin, i, clearance)
+    return margin
 
 
 def _rolling_front(scene, p, windows):
@@ -1618,7 +1657,7 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
 
 
 def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=False, requested=None,
-             front_stop_decel: float | None = None):
+             front_stop_decel: float | None = None, forbid_hidden_pass_before=False):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
     """
@@ -1698,6 +1737,8 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     def sampled_clearance(box, relative_y, active):
         overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
                    & (relative_y <= box.y_hi+pad+_ROUND_OFF_M))
+        if forbid_hidden_pass_before and box is o:
+            return np.where(overlap, box.s_lo-dx-s_long, inf).min(axis=1)
         # An intermediate brake may be inside the box even if the two
         # extremes are clear on opposite sides of it.
         clearance = np.maximum(box.s_lo-dx-s_long, s_short-box.s_hi-dx)
@@ -1716,7 +1757,8 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     # Nonnegative speed makes the swept interval exact through both stops.
     s_first = s_short[i, np.searchsorted(times, first)]
     s_last = s_long[i, np.searchsorted(times, np.minimum(last, end))]
-    clearance = _window_clearance(scene, windows, s_first, s_last, rolling=rolling)
+    clearance = _window_clearance(scene, windows, s_first, s_last, rolling=rolling,
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
     np.minimum.at(front, i, clearance)
     gap = np.full(len(r), inf)
     for bf, rf in followers:
@@ -1762,14 +1804,16 @@ def _binding_rear(scene, track_gaps):
 
 
 def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling, conditional,
-                     front_stop_decel: float | None = None, _precomputed_reveal=None, _precomputed_road=None):
+                     front_stop_decel: float | None = None, forbid_hidden_pass_before=False,
+                     _precomputed_reveal=None, _precomputed_road=None):
     if dt is not None and scene.additional_rears:
         # Each forward integration has its own follower-dependent event grid.
         tracks = (scene.rear, *scene.additional_rears)
         same_buffer = all(track.buffer_m == scene.rear.buffer_m for track in tracks)
         banks = (_evaluate_branch(replace(scene, rear=rear, additional_rears=()), contracts, delays,
                                   budget, dt, max_steps, rolling=rolling, conditional=conditional,
-                                  front_stop_decel=front_stop_decel)
+                                  front_stop_decel=front_stop_decel,
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
                  for rear in tracks)
 
         def combine(rows):
@@ -1817,6 +1861,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
     loss = p.dv * (scene.T - p.start - .5*p.duration)
     windows = _front_windows(scene, p, connected=rolling)
+    br = _front_brake(e, front_stop_decel)
     if dt is None:
         tracks = (scene,)
         if scene.additional_rears:
@@ -1832,12 +1877,12 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         else:
             x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
             v = np.maximum(0., v)
-            br = _front_brake(e, front_stop_decel)
             stops = r + v/br
             stops_fast = r + v/e.max_decel if br < e.max_decel else stops
             tau = np.clip(scene.T - r, 0., v/br)
             travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*br*tau))
-            front, intervals = _backward_front(scene, p, r, x, v, windows, front_stop_decel=br)
+            front, intervals = _backward_front(scene, p, r, x, v, windows, front_stop_decel=br,
+                                               forbid_hidden_pass_before=forbid_hidden_pass_before)
             samples = None
             if scene.additional_rears and (conditional or any(
                     track.rear.evidence_delay_fn == "candidate_evidence" for track in tracks)):
@@ -1849,7 +1894,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     else:
         result = _forward(scene, p, r, dt, max_steps, windows,
                           rolling=rolling, conditional=conditional, requested=requested,
-                          front_stop_decel=front_stop_decel)
+                          front_stop_decel=front_stop_decel, forbid_hidden_pass_before=forbid_hidden_pass_before)
         if result is None:
             return unresolved(0, "rollout_budget")
         front, gaps, contained, stops, stops_fast, travel, benign_hit = result
@@ -1872,10 +1917,17 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     benign = .5 * (comfort + progress)
     benign[benign_hit] = 0.
     retained = np.clip(travel / max(base_distance, 1.e-12), 0., 1.)
-    score = (.50*np.clip(front/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
-             + .15*comfort + .15*retained)
     safe = ((front > _ROUND_OFF_M) & (rear >= -_ROUND_OFF_M)
             & (gap > _ROUND_OFF_M) & road & dynamics & ~benign_hit)
+    front_for_score = front
+    if not rolling and br < e.max_decel:
+        eligible = known & safe & ((p.dv > 0.) | (p.lat != 0.))
+        if eligible.any():
+            front_nom = _nominal_stop_front(scene, p, r, windows, eligible,
+                                            forbid_hidden_pass_before=forbid_hidden_pass_before)
+            front_for_score = np.where(eligible, np.maximum(front, front_nom), front)
+    score = (.50*np.clip(front_for_score/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
+             + .15*comfort + .15*retained)
     rows = []
     for i in range(n):
         if not known[i]:
@@ -1908,6 +1960,18 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
 
 def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False,
               front_stop_decel: float | None = None, allow_hidden_rolling: bool = True):
+    forbid_hidden_pass_before = not allow_hidden_rolling and scene.occluder is not None and scene.rear is None
+    token = _c99_eligible.set(allow_hidden_rolling and front_stop_decel is None)
+    try:
+        return _evaluate_branches(scene, contracts, delays, budget, dt, max_steps,
+                                  conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
+    finally:
+        _c99_eligible.reset(token)
+
+
+def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, conditional_recovery,
+                       front_stop_decel, forbid_hidden_pass_before):
     """Resolve every follower for each continuation before selecting a branch.
 
     A positive-speed alternative is specific to one contract. Prefer a
@@ -1916,8 +1980,7 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
     """
     contracts, delays = tuple(contracts), tuple(delays)
     args = scene, contracts, delays, budget, dt, max_steps
-    allow_rolling = conditional_recovery and (
-        allow_hidden_rolling or scene.occluder is None or scene.rear is not None)
+    allow_rolling = conditional_recovery and not forbid_hidden_pass_before
     reveal = road = None
     if allow_rolling and dt is None:
         # Visibility uses the original requests, before either branch cancels them.
@@ -1933,8 +1996,8 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
                 if _lane_stop_mask(p.start, r).all() and (r <= scene.T).all():
                     road = _actual_lane_and_recovery_ok(scene, p)
     stop = _evaluate_branch(*args, rolling=False, conditional=conditional_recovery,
-                            front_stop_decel=front_stop_decel, _precomputed_reveal=reveal,
-                            _precomputed_road=road)
+                            front_stop_decel=front_stop_decel, forbid_hidden_pass_before=forbid_hidden_pass_before,
+                            _precomputed_reveal=reveal, _precomputed_road=road)
     if not allow_rolling:
         return stop
     rolling = _evaluate_branch(*args, rolling=True, conditional=True,
