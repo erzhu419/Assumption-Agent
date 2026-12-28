@@ -22,8 +22,8 @@ from test_ctrl02_matrix import matrix
 
 _V5_OFF = dict(enable_track_memory=False, enable_v5_hidden_physics=False,
                enable_v5_locus_latch=False, enable_v5_unified_initiation=False)
-_V42 = dict(enable_owned_revision=True, enable_protective_handoff=True)
-_V5_FULL = dict(**_V42, revision_yield_bank=True, **dict.fromkeys(_V5_OFF, True))
+_V42 = dict(enable_owned_revision=True, revision_yield_bank=True, enable_protective_handoff=True)
+_V5_FULL = dict(**_V42, **dict.fromkeys(_V5_OFF, True))
 _BASE = Command(1., 0., 0.)
 _CONFIG = TrackSConfig(ego_brake_mps2=6., ego_delay_s=.3)
 _FIRM = dict(mode="PREP", dv="FIRM", lat="ZERO", duration="FULL", gate="STANDARD")
@@ -432,6 +432,36 @@ def test_executor_limits_yield_jerk_across_brake_gain_update(owned, initial, upd
     assert peak == pytest.approx(lattice.KinematicEnvelope().j_max, abs=1.e-9)
 
 
+@pytest.mark.parametrize("options", [
+    _V5_FULL, dict(enable_v5_hidden_physics=True, enable_owned_revision=False),
+], ids=["V5_full", "standalone"])
+@pytest.mark.parametrize("dv", [5.5, 8.])
+def test_extended_yield_limits_jerk_when_gear_recovers(tmp_path, options, dv):
+    e = _ready_tree(tmp_path, action=_FIRM, **options)
+    q = lattice.PreventiveContract(f"dv{dv:g}/y0/yield", dv, 0., 1.)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.owner_leaf = e.tree.ownership.update("COMMITTED", "")
+    e.preparation = arms._Preparation(q, 59 * arms._TICK_NS, 16., 0., 0.)
+    speed, previous, peak = e.preparation.v0, 0., 0.
+    for tick in range(59, 109):
+        obs = _approach(tick, 38., speed=speed, accel=previous)
+        receipt = e.evaluate(obs, replace(_BASE, gear=e.last_applied.gear))
+        assert e.machine.phase == ManeuverPhase.COMMITTED and e.preparation.revision is None
+        assert e._front_stop_decel() == (3.8 if tick < 68 else None)
+        command = receipt.u_selected
+        assert command == receipt.u_proposed
+        gain = 3.8 if tick < 68 else _CONFIG.ego_brake_mps2
+        accel = 3. * command.throttle - gain * command.brake
+        peak = max(peak, abs(accel - previous) / DT)
+        if tick == 68:
+            assert (previous, accel) == pytest.approx((-3.8, -3.3))
+        # The gear change in tick 67 feedback first affects the tick 68 command.
+        e.advance(replace(command, gear=int(tick >= 67)))
+        speed += accel * DT
+        previous = accel
+    assert peak <= lattice.KinematicEnvelope().j_max + 1.e-9
+
+
 def test_standalone_hidden_physics_checks_executable_yield_against_new_follower():
     config = replace(_CONFIG, rear_buffer_m=1.5)
     e = arms.UnifiedContingencyExecutor(
@@ -468,9 +498,14 @@ def test_preventive_brake_gain_matches_yield_and_preserves_stronger_base():
     strong = Command(0., .1, .9)
     assert e._owned_command(obs, None, prep, strong) == strong
     assert e._owned_command(_observation(tick=16, speed_mps=17.), None, prep, _BASE).brake == 1.
-    e.advance(Command(0., 0., requested / 4.5, gear=1))
+    e.advance(replace(nominal, gear=1))
     assert e._front_stop_decel() is None
     assert e._owned_command(obs, None, prep, _BASE) == nominal
+    # Without a prior issue, the healthy brake must release from the applied pedal at j_max.
+    previous = Command(0., 0., requested / 4.5, gear=1)
+    e.advance(previous)
+    step = lattice.KinematicEnvelope().j_max * DT / _CONFIG.ego_brake_mps2
+    assert e._owned_command(obs, None, prep, _BASE).brake == pytest.approx(previous.brake - step)
     e._measured_brake_decel = 4.5
     assert e._owned_command(obs, None, prep, _BASE).brake == pytest.approx(requested / 4.5)
 
@@ -1353,9 +1388,9 @@ def test_yield_margin_filters_immediate_and_delayed_starts(tmp_path, wait_mode):
     e = _ready_tree(tmp_path, action=_FIRM, wait_mode=wait_mode, enable_v5_hidden_physics=True,
                     enable_v5_unified_initiation=True)
     _step(e, _approach(gap=37., y=3.85, speed=16., accel=0.))
-    assert 1.5 < e._immediate["dv5.5/y0/yield"].front_margin < .5 + .3 * 5.5
+    assert 1.5 < e._immediate["dv5.5/y0/yield"].front_margin < 1.5 + .3 * 5.5
     assert e.selected_contract_id == "dv6.5/y0/yield"
-    assert e._immediate[e.selected_contract_id].front_margin >= .5 + .3 * 6.5
+    assert e._immediate[e.selected_contract_id].front_margin >= 1.5 + .3 * 6.5
     decision = e._wait_decision
     assert decision.j_imm_full > decision.u_imm
     assert decision.best_wait_policy_id == "mitigation"
@@ -1438,7 +1473,7 @@ def test_lag_buffer_selects_deeper_yield_on_reconstructed_approach(tmp_path, wit
         assert e.trigger_reason == "insufficient_base_gain" and e.preparation is None
         _step(e, _approach(31, 37.8 - 16.14 * DT, 3.85, speed=16.14, accel=.065))
     assert e.selected_contract_id == robust and e.machine.phase == ManeuverPhase.PREPARING
-    assert e._immediate[robust].front_margin >= .5 + e.config.ego_delay_s * 6.5
+    assert e._immediate[robust].front_margin >= 1.5 + e.config.ego_delay_s * 6.5
     assert e.preparation.v0 - e.preparation.contract.delta_v == pytest.approx(9.64)
 
 
@@ -1457,8 +1492,8 @@ def test_yield_lag_threshold_is_inclusive_and_falls_back_to_positive_margins(tmp
         _, candidates, _ = e._initiation_banks(replace(library, evaluations=rows), yields)
         return {r.policy_id for r in candidates.evaluations if r.policy_id in candidates.pools[0.]}
 
-    threshold = .5 + e.config.ego_delay_s * 6.5
-    assert policies(threshold) == {deeper + "@0.0", deeper + "@0.25"}
+    threshold = 1.5 + e.config.ego_delay_s * 6.5
+    assert policies(threshold) == {deeper + "@0.0"}
     assert policies(threshold - 1.e-6) == {thin + "@0.0", deeper + "@0.0", thin + "@0.25", deeper + "@0.25"}
 
 
@@ -1557,7 +1592,7 @@ def test_early_leaf_extends_only_an_empty_immediate_bank_in_worker_and_replay(
     assert [q.delta_v for q in yields] == [4.5, 5.5, 6.5, 8.]
     assert all(q.duration_fraction == 1. and q.lateral == 0. for q in yields)
     if immediate and immediate.endswith("/yield"):
-        assert e._immediate[immediate].front_margin >= .5 + _CONFIG.ego_delay_s * 8.
+        assert e._immediate[immediate].front_margin >= 1.5 + _CONFIG.ego_delay_s * 8.
         assert e.j_imm > e.j_base
     else:
         assert not any(key.endswith("/yield") for key in e._immediate)
@@ -1654,6 +1689,7 @@ def test_missing_inputs_and_guard_failures_do_not_authorize_initiation(tmp_path)
 def test_independent_reset_flags_bind_only_enabled_state(name):
     factory = arms.UnifiedContingencyExecutor.from_reset_config
     e = factory(dict(arm="HEGEL_TREE"), **{name: True})
+    assert e._v5_last_issued_gain is None
     assert e.settings.keys() & _V5_OFF.keys() == {name}
     assert e.settings == factory(dict(arm="HEGEL_TREE", **{name: True})).settings
     assert e.settings_digest != factory(dict(arm="HEGEL_TREE")).settings_digest
@@ -1772,22 +1808,26 @@ def _yield_approach_replay(tmp_path, initial_gap, last_tick, *, lagged_braking=F
     return worker.executor, ticks, bank
 
 
-def test_trapezoid_reserve_selects_dv65_and_replays_at_tick_59(tmp_path):
-    # Reconstruct a fast approach where only dv8 cleared the old reserve.
-    e, ticks, bank = _yield_approach_replay(tmp_path, 36.225, 59, first_tick=59, speed=16.15, accel=.065)
-    receipt = ticks[59]["receipt"]
-    assert e._front_stop_decel() == 3.8 and e.config.ego_delay_s == .3
-    assert not any(e._immediate[q.contract_id].status == lattice.Feasibility.FEASIBLE for q in lattice.GRID_V3)
+def test_yield_reserve_waits_for_dv8_at_tick_61_and_replays(tmp_path):
+    e, ticks, bank = _yield_approach_replay(tmp_path, 36.225, 81, first_tick=59, speed=16.15, accel=.065,
+                                            lagged_braking=True)
+    assert e._front_stop_decel() == pytest.approx(3.8) and e.config.ego_delay_s == .3
+    # At tick 59 only dv8 clears the reserve, but its gain is still too small to initiate.
     rows = {r["contract_id"]: r for r in bank["full_bank"]["evaluations"] if r["delay_s"] == 0.}
-    thin, robust = rows["dv5.5/y0/yield"], rows["dv6.5/y0/yield"]
+    assert not any(rows[q.contract_id]["status"] == "FEASIBLE" for q in lattice.GRID_V3)
+    thin, robust = rows["dv6.5/y0/yield"], rows["dv8/y0/yield"]
     assert rows["dv4.5/y0/yield"]["front_margin"] < 0.
-    assert thin["front_margin"] == pytest.approx(.39, abs=.01)
-    assert robust["front_margin"] == pytest.approx(2.65, abs=.01)
-    assert thin["front_margin"] < 2.15 and 2.45 <= robust["front_margin"] < 3.45
-    assert bank["mask"] == ["dv6.5/y0/yield", "dv8/y0/yield"]
-    assert receipt["selected_contract_id"] == bank["best_immediate_masked_id"] == robust["contract_id"]
-    assert receipt["vop_b0"] >= .05 and receipt["phase"] == "PREPARING"
-    assert e.preparation.contract.delta_v == 6.5 and e.preparation.revision is None
+    assert rows["dv5.5/y0/yield"]["front_margin"] == pytest.approx(.39, abs=.01)
+    assert thin["front_margin"] == pytest.approx(2.65, abs=.01)
+    assert thin["front_margin"] < 1.5 + e.config.ego_delay_s * 6.5
+    assert robust["front_margin"] >= 1.5 + e.config.ego_delay_s * 8.
+    assert bank["mask"] == [bank["best_immediate_masked_id"]] == ["dv8/y0/yield"]
+    for tick in ticks[59:61]:
+        receipt = tick["receipt"]
+        assert receipt["vop_b0"] < .05 and receipt["selected_contract_id"] is None
+    assert ticks[61]["receipt"]["vop_b0"] >= .05 and ticks[61]["receipt"]["phase"] == "PREPARING"
+    assert all(t["receipt"]["selected_contract_id"] == "dv8/y0/yield" for t in ticks[61:])
+    assert e.machine.phase == ManeuverPhase.COMMITTED and e.preparation.revision is None
 
 
 def test_lagged_yield_stays_committed_through_tick_74_and_replays(tmp_path):
@@ -1814,10 +1854,10 @@ def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):
     assert ticks == reference and bank == reference_bank
     first = ticks[58]["receipt"]
     rows = {r["contract_id"]: r for r in bank["full_bank"]["evaluations"] if r["delay_s"] == 0.}
-    thin, robust = rows["dv4.5/y0/yield"], rows["dv5.5/y0/yield"]
+    thin, robust = rows["dv4.5/y0/yield"], rows["dv6.5/y0/yield"]
     assert thin["front_margin"] == pytest.approx(.156, abs=.001)
     assert rows["dv5.5/y0/yield"]["front_margin"] == pytest.approx(2.410, abs=.001)
-    assert bank["mask"] == ["dv5.5/y0/yield", "dv6.5/y0/yield", "dv8/y0/yield"]
+    assert bank["mask"] == ["dv6.5/y0/yield", "dv8/y0/yield"]
     now = bank["full_bank"]["pools"]["0.0"]
     assert now[thin["policy_id"]] == first["j_imm_full"] > first["j_imm"] == now[robust["policy_id"]]
     assert first["selected_contract_id"] == robust["contract_id"]
@@ -1832,17 +1872,19 @@ def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):
             conditional_recovery=True, front_stop_decel=3.8) is (tick == 60)
 
 
-def test_same_approach_in_healthy_gear_keeps_v42_standard_decisions(tmp_path):
-    options = dict(action=_FIRM, enable_owned_revision=True, enable_protective_handoff=True)
-    previous = _ready_tree(tmp_path, **options)
-    current = _ready_tree(tmp_path, **options, revision_yield_bank=True, **dict.fromkeys(_V5_OFF, True))
+@pytest.mark.parametrize("duration,speed,gap", [("EARLY", 15., 29.), ("FULL", 16., 35.9045)])
+def test_same_approach_in_healthy_gear_keeps_v42_standard_decisions(tmp_path, duration, speed, gap):
+    action = dict(_FIRM, duration=duration)
+    previous = _ready_tree(tmp_path, action=action, **_V42)
+    current = _ready_tree(tmp_path, action=action, **_V5_FULL)
     base = replace(_BASE, gear=1)
     for e in (previous, current):
         e.last_applied = base
     for tick in (30, 31, 32):
-        obs = _approach(tick, 35.9045 - .8*(tick - 30), 3.85, speed=16., accel=0.)
+        obs = _approach(tick, gap - speed * DT * (tick - 30), 3.85, speed=speed, accel=0.)
         before, after = (_step(e, obs, base=base) for e in (previous, current))
-        assert current._front_stop_decel() is None and current.selected_contract_id == "dv2/y0/full"
+        assert current._front_stop_decel() is None
+        assert current.selected_contract_id == previous.selected_contract_id == f"dv2/y0/{duration.lower()}"
         assert current._immediate == previous._immediate and current.telemetry() == previous.telemetry()
         # The trace digest binds the different reset flags.
         assert replace(after, trace_digest=before.trace_digest) == before

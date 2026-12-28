@@ -1136,9 +1136,8 @@ class _Preparation:
                 offset = self.y0 + q.lateral * end + rev.lateral * w
                 command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
             return command
-        degraded_yield = brake_gain is not None and q.delta_v > 3.
-        if (degraded_yield and 0. < brake_gain < config.ego_brake_mps2
-                and 1.875 * q.delta_v / duration > brake_gain):
+        if (brake_gain is not None and 0. < brake_gain < config.ego_brake_mps2
+                and q.delta_v > 3. and 1.875 * q.delta_v / duration > brake_gain):
             # The quintic peak exceeds the available brake. Keep the lateral clock unchanged.
             drop_start = _trapezoid_dv(elapsed, q.delta_v, brake_gain, j_max)
             drop_end = _trapezoid_dv(elapsed + DT, q.delta_v, brake_gain, j_max)
@@ -1148,7 +1147,7 @@ class _Preparation:
             target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
             feedforward = anchor - q.delta_v * (end - start) / DT
         accel = feedforward + .95 * (target - obs.ego["speed_mps"])
-        if degraded_yield and prev_accel is not None:
+        if q.delta_v > 3. and prev_accel is not None:
             # A gain update can switch an in-flight yield back to the quintic.
             step = j_max * DT
             accel = min(prev_accel + step, max(prev_accel - step, accel))
@@ -1348,6 +1347,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._v5_enabled = any(v5.values())
         self._track_memory: list[dict] = []
         self._measured_brake_decel: float | None = None
+        self._v5_last_issued_gain: float | None = None
         self._locus_veto_latched = False
         self._fallback_hidden_veto = False
         self._locus_absent_ticks = 0
@@ -1459,7 +1459,6 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._v42_applied_accels = deque(maxlen=slots)
             if self.enable_v5_hidden_physics:
                 self._v5_brake_window = deque(maxlen=slots + 1)
-                self._v5_last_issued_gain = None
         max_delay = config.follower_delay_s + (.3 if follower_tail or predictive or conditional_recovery else 0.)
         self._rear_history = deque(maxlen=round(max_delay / DT))
         self._prior_rear_history = ()
@@ -1887,7 +1886,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _initiation_banks(self, library, yields):
         """Apply the same yield reserve at each start time, retaining raw immediate diagnostics."""
-        reserve = {q.contract_id: .5 + self.config.ego_delay_s * q.delta_v for q in yields}
+        reserve = {q.contract_id: 1.5 + self.config.ego_delay_s * q.delta_v for q in yields}
         rows = [r for r in library.evaluations if r.contract_id in reserve]
         robust_now = any(r.delay_s == 0. and r.policy_id in library.pools[0.]
                          and r.front_margin >= reserve[r.contract_id] for r in rows)
@@ -2517,11 +2516,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if previous is None and self._queued_accels:
             previous = _command_accel(self.last_applied, self.config)
         brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
-        if previous is not None and brake_gain is not None:
-            # The FIFO is nominal. A new gain must not rescale the previous physical yield command.
-            gain = brake_gain
-            if prep.contract.delta_v > 3. and self._v5_last_issued_gain is not None:
-                gain = self._v5_last_issued_gain
+        # Convert the nominal FIFO value with the gain at issue, even after the brake recovers.
+        gain = brake_gain
+        if prep.contract.delta_v > 3. and self._v5_last_issued_gain is not None:
+            gain = self._v5_last_issued_gain
+        if previous is not None and gain is not None:
             previous = _weak_accel(previous, gain / self.config.ego_brake_mps2)
         return prep.command(obs, base, self.config, average_anchor=average_anchor,
                             prev_accel=previous, brake_gain=brake_gain,
