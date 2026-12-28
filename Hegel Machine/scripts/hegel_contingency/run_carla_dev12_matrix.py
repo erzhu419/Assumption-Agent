@@ -3002,25 +3002,30 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
         scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
     prior = receipt["front_prior_score"]
     library = executor._verified_library(obs, scene)
-    immediate_ids = None
+    immediate_ids = yield_decision = None
     if (executor.enable_v5_unified_initiation and previous_phase == "BASE"
             and receipt.get("route_status") == "REQUEST" and receipt.get("bound")
             and receipt.get("guard_state") == "ACTIVE"):
         # Replay the worker's masked choice. A feasible immediate contract
         # blocks expansion even when a delayed option wins.
         executor.mask = receipt["mask"]
+        wait_mode = receipt.get("wait_mode", executor.wait_mode)
         decision = evaluate_action_consistent_trigger(
-            library, prior, mask=executor._allowed_standard_ids(), wait_mode=receipt.get("wait_mode", "full_wait"))
+            library, prior, mask=executor._allowed_standard_ids(), wait_mode=wait_mode)
         if decision.contract_id is None and library.complete:
             yields = executor._initiation_yield_grid()[1:]
             if yields:
                 library = executor._verified_library(obs, scene, contracts=tuple(executor.grid) + yields)
-                immediate_ids, _ = executor._initiation_masks(library, yields)
+                library, candidates, allowed = executor._initiation_banks(library, yields)
+                immediate_ids = {r.contract_id for r in candidates.evaluations
+                                 if r.delay_s == 0. and r.contract_id in allowed}
+                yield_decision = evaluate_action_consistent_trigger(
+                    candidates, prior, mask=allowed, wait_mode=wait_mode)
     pools, base = library.weighted_pools(prior)
     now = pools[0.]
-    immediate = [now[r.policy_id] for r in library.evaluations
-                 if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in now
-                 and (immediate_ids is None or r.contract_id in immediate_ids)]
+    full_immediate = [now[r.policy_id] for r in library.evaluations
+                      if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in now]
+    immediate = full_immediate if immediate_ids is None else [r for r in full_immediate if r[0] in immediate_ids]
     reference = (executor.arm in ("B0", "B0_emg")
                  or executor.policy in arms._HEURISTIC and not executor.action_consistent)
     scope = "reference_grid" if reference else "lattice_replay"
@@ -3028,6 +3033,12 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     result = dict(diagnostic_scope=scope, mask=[q for q, _ in immediate], j_base=base,
                   j_imm=max((u for _, u in immediate), default=None),
                   j_000=best[0.], j_025=best[.25], j_050=best[.5])
+    if yield_decision is not None:
+        result.update(j_imm_full=max((u for _, u in full_immediate), default=None),
+                      library_complete=library.complete, w_wait_full=yield_decision.w_wait_full)
+        for key in telemetry._WAIT_FIELDS:
+            if key not in result:
+                result[key] = getattr(yield_decision, key)
     if anchor:
         evaluations = []
         for row in library.evaluations:
@@ -3055,7 +3066,7 @@ def _bank_diagnostics(request):
         # options alone, without reopening any model, tree or support files.
         keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode",
                 "monitor_version", "conditional_recovery", "action_consistent", "clean_projection",
-                "require_full_history", *physical_flags)
+                "require_full_history", "wait_mode", *physical_flags)
         keys += tuple(f.name for f in fields(TrackSConfig))
         executor = UnifiedContingencyExecutor.from_reset_config({k: config[k] for k in keys if k in config})
     max_delay = config.get("follower_delay_s", TrackSConfig().follower_delay_s) + .3

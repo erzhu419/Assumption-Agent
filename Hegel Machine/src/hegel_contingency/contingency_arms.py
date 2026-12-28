@@ -665,11 +665,9 @@ def _weak_accel(accel, scale):
     return accel * scale if accel < 0. else accel
 
 
-def _delay_schedule(obs, delay, queued_accels, *, horizon=math.inf, brake_scale=1.):
+def _delay_schedule(obs, delay, queued_accels, *, horizon=math.inf):
     """Replay applied commands oldest first, never assuming stronger braking than measured."""
     observed = obs.ego["accel_mps2"]
-    if brake_scale < 1.:
-        queued_accels = tuple(_weak_accel(q, brake_scale) for q in queued_accels)
     if not queued_accels or max(queued_accels) <= observed:
         return [(min(delay, horizon), observed)]
     # At startup only the final slots have feedback. Hold the measurement
@@ -1425,6 +1423,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             slots = math.ceil(config.ego_delay_s / DT)
             self._v42_pending_accels = deque(maxlen=slots)
             self._v42_applied_accels = deque(maxlen=slots)
+            if self.enable_v5_hidden_physics:
+                self._v5_brake_window = deque(maxlen=slots + 1)
         max_delay = config.follower_delay_s + (.3 if follower_tail or predictive or conditional_recovery else 0.)
         self._rear_history = deque(maxlen=round(max_delay / DT))
         self._prior_rear_history = ()
@@ -1451,6 +1451,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._queued_accels.append(accel)
         if self._use_v42_fifos:
             self._v42_applied_accels.append(accel)
+        if self.enable_v5_hidden_physics:
+            self._v5_brake_window.append(accel)
 
     def _update_track_memory(self, obs, dt):
         """Match live tracks one-to-one, returning only short-lived monitor predictions."""
@@ -1497,9 +1499,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 or not _fresh(previous, "speed") or applied.brake < .90 or applied.throttle > .01
                 or previous.ego["speed_mps"] < 6.5):
             return
-        # A ramp's speed drop reflects an older, weaker pedal. Require the full delay window.
-        if (len(self._queued_accels) < self._queued_accels.maxlen
-                or any(a > -.85 * self.config.ego_brake_mps2 for a in self._queued_accels)):
+        # The measured speed change starts one tick before the current delay window.
+        window = self._v5_brake_window
+        if len(window) < window.maxlen or not all(a <= -.85 * self.config.ego_brake_mps2 for a in window):
             return
         dv_dt = (obs.ego["speed_mps"] - previous.ego["speed_mps"]) / dt
         if dv_dt <= -.5:
@@ -1549,6 +1551,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         fast = tuple(max(observed, a, b) for a, b in slots)
         slow = tuple(min(observed, a, b) for a, b in slots)
         return fast, slow
+
+    def _front_delay_schedule(self, obs, fast, scale):
+        if scale < 1.:
+            # Rebuild from nominal commands. The measured acceleration in fast is already physical.
+            observed = obs.ego["accel_mps2"]
+            fast = tuple(max(observed, a, b) for a, b in self._v42_delay_slots(obs, brake_scale=scale))
+        return _delay_schedule(obs, self.config.ego_delay_s, fast)
 
     def _v42_rear_fifos(self):
         # Offers are in flight. Feedback can represent those same offers
@@ -1836,17 +1845,34 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.)
             for dv in V5_YIELD_LEVELS for lat in offsets)
 
-    def _initiation_masks(self, library, yields):
-        """Reserve 1.5 m plus the extra travel from delaying the speed drop, only for immediate yields."""
-        standard = self._allowed_standard_ids()
-        delta_v = {q.contract_id: q.delta_v for q in yields}
-        yield_ids = delta_v.keys()
-        feasible = [r for r in library.evaluations if r.delay_s == 0. and r.contract_id in yield_ids
-                    and r.policy_id in library.pools[0.]]
-        robust = {r.contract_id for r in feasible
-                  if r.front_margin >= 1.5 + self.config.ego_delay_s * delta_v[r.contract_id]}
-        immediate = robust or {r.contract_id for r in feasible if r.front_margin > 0.}
-        return standard | immediate, standard | yield_ids
+    def _initiation_banks(self, library, yields):
+        """Apply the same yield reserve at each start time, retaining raw immediate diagnostics."""
+        reserve = {q.contract_id: 1.5 + self.config.ego_delay_s * q.delta_v for q in yields}
+        rows = [r for r in library.evaluations if r.contract_id in reserve]
+        robust_now = any(r.delay_s == 0. and r.policy_id in library.pools[0.]
+                         and r.front_margin >= reserve[r.contract_id] for r in rows)
+
+        def admissible(row):
+            if row.policy_id not in library.pools[0.]:
+                return False
+            if robust_now:
+                return row.front_margin >= reserve[row.contract_id]
+            return row.front_margin > 0.
+
+        def without(excluded):
+            if not excluded:
+                return library
+            # Each policy belongs to every suffix up to its execution delay.
+            pools = {d: {k: v for k, v in pool.items() if k not in excluded}
+                     for d, pool in library.pools.items()}
+            benign = {k: v for k, v in library.benign_utilities.items() if k not in excluded}
+            latest = max((d for d, pool in pools.items() if len(pool) > 1), default=None)
+            return replace(library, pools=pools, benign_utilities=benign, latest_feasible_delay=latest,
+                           evaluations=tuple(r for r in library.evaluations if r.policy_id not in excluded))
+
+        rejected = {r.policy_id for r in rows if not admissible(r)}
+        rejected_waits = {r.policy_id for r in rows if r.delay_s > 0. and r.policy_id in rejected}
+        return without(rejected_waits), without(rejected), self._allowed_standard_ids() | reserve.keys()
 
     def _lattice(self, obs, scene, guard, ttc):
         if scene is None:
@@ -1896,14 +1922,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                         # alternatives when adding the authorized yield contracts.
                         contract_map.update((q.contract_id, q) for q in yields)
                         library = self._verified_library(obs, scene, contracts=tuple(self.grid) + yields)
+                        library, candidates, allowed = self._initiation_banks(library, yields)
                         pools = self._score_library(library, prior)
-                        immediate, waiting = self._initiation_masks(library, yields)
-                        # Named masks also govern delayed policies. Narrow only the
-                        # immediate rows seen by the trigger, keeping every wait.
-                        candidates = replace(library, evaluations=tuple(
-                            r for r in library.evaluations if r.delay_s or r.contract_id in immediate))
                         decision = evaluate_action_consistent_trigger(
-                            candidates, prior, mask=waiting, thresholds=thresholds,
+                            candidates, prior, mask=allowed, thresholds=thresholds,
                             guard_active=guard == "ACTIVE", wait_mode=self.wait_mode)
                         # Causal anchor diagnostics use the unrestricted immediate bank.
                         decision = replace(decision, j_imm_full=max(
@@ -2065,7 +2087,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if slow != fast:
             lower = _rear_delay_schedule(obs, delay, slow)
         if slow != fast or weaker_stop:
-            upper = _delay_schedule(obs, delay, fast, brake_scale=scale)
+            upper = self._front_delay_schedule(obs, fast, scale)
 
         def motion(accel, ramp=(), *, stopping=False):
             def replay(schedule, continuation=accel, commands=ramp):
@@ -2116,8 +2138,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                       front_margin_m=None, rear_margin_m=None, override_applied=False)
         ego = scene.ego if scene else None
         brake = config.ego_brake_mps2
-        # Preserve B0_emg's visible reaction until a maneuver owns the command or a hidden veto applies.
-        front_stop_decel = self._front_stop_decel() if prep is not None or include_hidden else None
+        # Keep B0_emg's shared prefix, but retain weak braking after a veto returns control to BASE.
+        front_stop_decel = (self._front_stop_decel()
+                            if prep is not None or include_hidden or self._locus_veto_latched else None)
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
         v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
@@ -2172,7 +2195,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # leave enough distance for the longest stop at the next decision.
             stop_brake = front_stop_decel or brake
             scale = stop_brake / brake if weaker_stop else 1.
-            schedule = _delay_schedule(obs, config.ego_delay_s, fast, brake_scale=scale)
+            schedule = self._front_delay_schedule(obs, fast, scale)
 
             def can_stop(target):
                 motion = _LongitudinalMotion(obs.ego["speed_mps"], [*schedule, (DT, _weak_accel(target, scale))])
@@ -2581,6 +2604,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     monitor_obs = replace(obs, visible_front_tracks=obs.visible_front_tracks + ghosts)
             if self.enable_v5_hidden_physics:
                 self._update_brake_decel(obs, dt)
+                state["v5_brake_window"] = tuple(self._v5_brake_window)
                 state["v5_measured_brake_decel"] = self._measured_brake_decel
         if self.enable_v5_locus_latch:
             self._observe_locus(obs)
