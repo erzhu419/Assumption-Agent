@@ -663,10 +663,17 @@ def _role_only_sample(row):
             and not any("applied_frame" in step for step in run.get("decisions", ())))
 
 
+def _panel_stack(row):
+    manifest, run = row["seal"], row["run"]
+    return (manifest["code_commit"], manifest["sources"], run.get("versions"),
+            run.get("follower_cohort", "irreversible_legacy"), run.get("prehistory_s", 0.),
+            row["root"].get("source_manifest_digest"), row["root"].get("partition"))
+
+
 def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
                  allow_sealed_replication=False, allow_certification=False, engineering_screen=False,
                  attempt_audit=None, normalize_contacts=False, require_decision_frames=False, legacy_partition=None,
-                 diagnostic_only=False, legacy_role_only=False):
+                 diagnostic_only=False, legacy_role_only=False, prepublish_candidate=None):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
 
@@ -698,8 +705,10 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             prepublish_shared = (
                 iter_rows is iter and attempt_audit is None and on_row is None
                 and not normalize_contacts and not require_decision_frames
-                and len(paths) == 1 and isinstance(path, list) and len(path) == 2
-                and row is path[1] and row.get("status") == "PASS"
+                and len(paths) == 1 and isinstance(path, list)
+                and (len(path) == 2 and row is path[1]
+                     or len(path) == 1 and row is prepublish_candidate and row.get("arm") == "HEGEL_TREE")
+                and row.get("status") == "PASS"
                 and "attempt_uid" not in row and "attempt_uid" not in row.get("run", {})
                 and isinstance(row.get("run", {}).get("shared_prefix_execution"), Mapping)
                 and row["run"]["shared_prefix_execution"].get("carla_rollout_reused") is True
@@ -784,9 +793,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             if not decisions:
                 raise ValueError("missing decision trace")
             manifest = row["seal"]
-            current = (manifest["code_commit"], manifest["sources"], run.get("versions"),
-                       run.get("follower_cohort", "irreversible_legacy"), run.get("prehistory_s", 0.),
-                       row["root"].get("source_manifest_digest"), row["root"].get("partition"))
+            current = _panel_stack(row)
             if stack is None:
                 stack = current
             elif stack != current:
@@ -3364,19 +3371,42 @@ def _verify_ref_trajectory(ref_row, worker_python=None):
     _verify_ref_seal(arm, reference, ref_row["seal"], worker_python=worker_python)
 
 
+def _supported_reuse_pair(ref_arm, cand_arm):
+    return (ref_arm == cand_arm == "HEGEL_TREE"
+            or cand_arm in _REUSE_REFERENCE and _REUSE_REFERENCE[cand_arm] == ref_arm)
+
+
 def _verify_shared_prefix(rows, allow_certification, allow_sealed_replication,
                           ref_arm="B0_emg", cand_arm="HEGEL_TREE"):
     """Apply the ordinary shard seal, trace and contact checks before publishing a pair."""
-    if cand_arm not in _REUSE_REFERENCE or _REUSE_REFERENCE[cand_arm] != ref_arm:
+    if not _supported_reuse_pair(ref_arm, cand_arm):
         raise ValueError("unsupported shared prefix pair")
-    for row in rows:
-        if row["arm"] == ref_arm:
-            _verify_ref_trajectory(row)
-    panels, _, _, _ = _load_panels([rows], iter_rows=iter, retain_traces=True,
-                                   allow_certification=allow_certification,
-                                   allow_sealed_replication=allow_sealed_replication)
-    panel, = panels.values()
-    direct = _couple(panel[ref_arm], panel[cand_arm])
+    options = dict(iter_rows=iter, retain_traces=True, allow_certification=allow_certification,
+                   allow_sealed_replication=allow_sealed_replication)
+    if ref_arm == cand_arm == "HEGEL_TREE":
+        if (len(rows) != 2 or any(row.get("arm") != "HEGEL_TREE" or "seal" not in row for row in rows)
+                or make_packet_digest(rows[0]["seal"]) == make_packet_digest(rows[1]["seal"])):
+            raise ValueError("shared prefix requires two distinct HEGEL_TREE policies")
+        ref, cand = rows
+        _verify_ref_trajectory(ref)
+        # Both policies have the same arm key. Keep the ordinary cross-row checks
+        # while validating each seal independently, before the candidate gets its UID.
+        ref_panels, _, _, _ = _load_panels([[ref]], **options)
+        cand_panels, _, _, _ = _load_panels([[cand]], prepublish_candidate=cand, **options)
+        if (ref_panels.keys() != cand_panels.keys() or _panel_stack(ref) != _panel_stack(cand)
+                or ref["root"] != cand["root"] or ref["mechanism"] != cand["mechanism"]
+                or ref["run"]["seed"] != cand["run"]["seed"]):
+            raise ValueError("shared prefix HEGEL_TREE rows disagree on episode or sources")
+        ref_panel, = ref_panels.values()
+        cand_panel, = cand_panels.values()
+    else:
+        for row in rows:
+            if row["arm"] == ref_arm:
+                _verify_ref_trajectory(row)
+        panels, _, _, _ = _load_panels([rows], **options)
+        ref_panel, = panels.values()
+        cand_panel = ref_panel
+    direct = _couple(ref_panel[ref_arm], cand_panel[cand_arm])
     if direct.coupled_through_divergence is not True or direct.first_divergence_tick is not None:
         raise ValueError("shared prefix failed direct %s coupling" % ref_arm)
 
@@ -3414,11 +3444,16 @@ def _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions, sour
 
 
 def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, versions,
-                             source_manifest_digest, pool, *, transparent_cache=None):
+                             source_manifest_digest, pool, *, transparent_cache=None, ref_arm_override=None):
     """Replay measured feedback only while every selected command is identical."""
-    ref_arm = _REUSE_REFERENCE.get(plan.arm)
-    if (not ref_arm or "continuation_policy" in plan.config or getattr(entry, "probe_builder", None)
-            or getattr(entry, "no_shared_prefix_reuse", False) or not ref_row or ref_row.get("arm") != ref_arm):
+    if (not ref_row or "continuation_policy" in plan.config or getattr(entry, "probe_builder", None)
+            or getattr(entry, "no_shared_prefix_reuse", False)):
+        return None
+    ref_arm = ref_row.get("arm") if ref_arm_override is None else ref_arm_override
+    if ref_row.get("arm") != ref_arm or not _supported_reuse_pair(ref_arm, plan.arm):
+        return None
+    if ref_arm == plan.arm == "HEGEL_TREE" and (
+            "seal" not in ref_row or make_packet_digest(ref_row["seal"]) == make_packet_digest(plan.seal)):
         return None
     source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions, source_manifest_digest,
                                transparent_cache)
@@ -4268,9 +4303,17 @@ def _collect_matrix(args, shards, *, batch=False):
     for i, previous in old_roots.items():
         if (crossed and i not in roots) or encode_msg(roots[i]) != encode_msg(previous):
             raise ValueError("root discovery changed since previous run")
+    reuse_enabled = batch and not probe_builder and not getattr(args, "no_shared_prefix_reuse", False)
+    parent_tree_plan = None
+    if reuse_enabled:
+        trees = [p for p in plans if p.arm == "HEGEL_TREE"]
+        if len(trees) > 1:
+            parent_tree_plan = next((p for p in trees if not p.config.get("enable_owned_revision")
+                                     and not p.config.get("enable_protective_handoff")), None)
     if batch:
         priority = {"B0": 0, "B0_emg": 1}
-        keys.sort(key=lambda k: (roots[k[0]]["town"], k[0], k[1], k[2], priority.get(k[3].arm, 2), k[3].index))
+        keys.sort(key=lambda k: (roots[k[0]]["town"], k[0], k[1], k[2],
+                                 priority.get(k[3].arm, 2 if k[3] is parent_tree_plan else 3), k[3].index))
     else:
         # Preserve requested root, regime, timing and arm order within each town.
         keys.sort(key=lambda k: roots[k[0]]["town"])
@@ -4290,12 +4333,13 @@ def _collect_matrix(args, shards, *, batch=False):
                     stream.write(b"\n")  # valid final object without newline
         # Only PASS rows from this collection can supply rollout reuse, including on resume.
         b0_plan = emg_plan = None
-        b0_completed, emg_completed = {}, {}
-        if batch and not probe_builder and not getattr(args, "no_shared_prefix_reuse", False):
+        b0_completed, emg_completed, parent_tree_completed = {}, {}, {}
+        if reuse_enabled:
             # If multiple comparator configurations were requested, use the last in batch order.
             b0_plan = next((p for p in reversed(plans) if p.arm == "B0"), None)
             emg_plan = next((p for p in reversed(plans) if p.arm == "B0_emg"), None)
-        references = [(p, cache) for p, cache in ((b0_plan, b0_completed), (emg_plan, emg_completed))
+        references = [(p, cache) for p, cache in ((b0_plan, b0_completed), (emg_plan, emg_completed),
+                                                  (parent_tree_plan, parent_tree_completed))
                       if p is not None]
         current_town = stabilized_corridor = None
         transparent_cache = {}
@@ -4337,24 +4381,33 @@ def _collect_matrix(args, shards, *, batch=False):
                     for ref_plan, completed in references:
                         if ref_plan is emg_plan and arm != "HEGEL_TREE":
                             continue
+                        if ref_plan is parent_tree_plan and (arm != "HEGEL_TREE" or plan is parent_tree_plan):
+                            continue
                         if key in completed:
                             refs[ref_plan.arm] = completed[key]
+                candidate = None
                 ref_arm = _REUSE_REFERENCE.get(arm)
                 if ref_arm in refs:
                     candidate = _try_shared_prefix_reuse(
                         entry, root, name, regime, timing, plan, refs[ref_arm], versions,
                         source_manifest_digest, pool, transparent_cache=transparent_cache)
-                    if candidate is not None:
-                        if (expected_t0 is not None
-                                and encode_msg(candidate["run"]["decisions"][0]["observation"]) != expected_t0):
-                            raise _PhysXT0Mismatch("shared prefix differed from frozen initial state")
-                        row, run = candidate, candidate["run"]
-                        continue  # Publish through the same attempt and sidecar path below.
+                if candidate is None and "HEGEL_TREE" in refs:
+                    candidate = _try_shared_prefix_reuse(
+                        entry, root, name, regime, timing, plan, refs["HEGEL_TREE"], versions,
+                        source_manifest_digest, pool, transparent_cache=transparent_cache, ref_arm_override="HEGEL_TREE")
+                if candidate is not None:
+                    if (expected_t0 is not None
+                            and encode_msg(candidate["run"]["decisions"][0]["observation"]) != expected_t0):
+                        raise _PhysXT0Mismatch("shared prefix differed from frozen initial state")
+                    row, run = candidate, candidate["run"]
+                    continue  # Publish through the same attempt and sidecar path below.
                 prefix_refs = []
                 for ref_name, ref_row in refs.items():
                     source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions,
                                                source_manifest_digest, transparent_cache)
                     if source:
+                        if ref_name == "HEGEL_TREE":
+                            ref_name = "parent_HEGEL_TREE"
                         prefix_refs.append((ref_name, source, ref_row["run"].get("verified_transparent_triggers")))
                 # External B0 evidence can constrain live observations only, never authorize rollout reuse.
                 if (check_prefix and "B0" not in refs and not probe_builder
