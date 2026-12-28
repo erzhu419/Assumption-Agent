@@ -634,8 +634,10 @@ class _LongitudinalMotion:
             distance = np.concatenate((distance, distance[i] + .5 * roots * rate[i]))
         return float(distance.min()), float(distance.max())
 
-    def front_margin(self, actor, start, end, lo, hi):
+    def front_margin(self, actor, start, end, lo, hi, *, stop_before_only: bool = False):
         left, right = self.relative_range(actor, start, end, _MONITOR_TICKS)
+        if stop_before_only:
+            return lo - right
         return max(lo - right, left - hi, .5 * (lo - hi))
 
 
@@ -647,11 +649,13 @@ class _FrontEnvelope:
     fast: _LongitudinalMotion
     pending: _LongitudinalMotion
 
-    def front_margin(self, actor, start, end, lo, hi):
+    def front_margin(self, actor, start, end, lo, hi, *, stop_before_only: bool = False):
+        _, right = self.fast.relative_range(actor, start, end, _MONITOR_TICKS)
+        if stop_before_only:
+            return min(lo - right, self.pending.front_margin(actor, start, end, lo, hi, stop_before_only=True))
         # All schedules must clear the same face during this overlap.
         # Independent endpoint margins could certify opposite sides.
         left, _ = self.slow.relative_range(actor, start, end, _MONITOR_TICKS)
-        _, right = self.fast.relative_range(actor, start, end, _MONITOR_TICKS)
         interval = max(lo - right, left - hi, .5 * (lo - hi))
         actual = self.pending.front_margin(actor, start, end, lo, hi)
         return min(interval, actual)
@@ -826,7 +830,7 @@ def _rear_stop_motion(obs, config, schedule, command, profile, switch):
 def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=None, coasting=False,
                            queued_accels=(), v42_geometry=False, extra_front_obstacles=(), profile=None,
                            v42_monitor=False, horizon=None, stopping=False, include_hidden=True,
-                           coast_response=None, hidden_only=False):
+                           coast_response=None, hidden_only=False, stop_before_only: bool = False):
     """Signed separation at simultaneous lateral overlap for the selected obstacles."""
     if scene is not None:
         ego = scene.ego
@@ -933,7 +937,8 @@ def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=
         for start, end in overlaps(gap, length, low_y, high_y, vy, onset, clear):
             for actor, responses in forecasts:
                 for i, profile in enumerate(responses):
-                    margins[i] = min(margins[i], profile.front_margin(actor, start, end, lo, hi))
+                    margin = profile.front_margin(actor, start, end, lo, hi, stop_before_only=stop_before_only)
+                    margins[i] = min(margins[i], margin)
 
     def sweep_obstacle(obstacle):
         sweep(obstacle.s_lo - .5 * ego.length, obstacle.s_hi - obstacle.s_lo,
@@ -1498,7 +1503,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return
         dv_dt = (obs.ego["speed_mps"] - previous.ego["speed_mps"]) / dt
         if dv_dt <= -.5:
-            estimate = min(self.config.ego_brake_mps2, max(4., -dv_dt / applied.brake))
+            estimate = min(self.config.ego_brake_mps2, max(3.5, -dv_dt / applied.brake))
             prior = self._measured_brake_decel
             self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
 
@@ -1512,8 +1517,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return None
         b = self.config.ego_brake_mps2
         if gear_zero:
-            b = min(b, 4.2)
-        return min(b, max(4., measured)) if degraded else b
+            b = min(b, 3.8)
+        return min(b, max(3.5, measured)) if degraded else b
 
     def _observe_locus(self, obs):
         _, van = _front(obs)
@@ -1832,12 +1837,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             for dv in V5_YIELD_LEVELS for lat in offsets)
 
     def _initiation_masks(self, library, yields):
-        """Reserve 1.5 m for short-term drift when possible, only for immediate yields."""
+        """Reserve 1.5 m plus the extra travel from delaying the speed drop, only for immediate yields."""
         standard = self._allowed_standard_ids()
-        yield_ids = {q.contract_id for q in yields}
+        delta_v = {q.contract_id: q.delta_v for q in yields}
+        yield_ids = delta_v.keys()
         feasible = [r for r in library.evaluations if r.delay_s == 0. and r.contract_id in yield_ids
                     and r.policy_id in library.pools[0.]]
-        robust = {r.contract_id for r in feasible if r.front_margin >= 1.5}
+        robust = {r.contract_id for r in feasible
+                  if r.front_margin >= 1.5 + self.config.ego_delay_s * delta_v[r.contract_id]}
         immediate = robust or {r.contract_id for r in feasible if r.front_margin > 0.}
         return standard | immediate, standard | yield_ids
 
@@ -2043,7 +2050,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _executable_front_margins(self, obs, scene, targets, fast, slow, *, horizon, include_hidden,
                                   v42_geometry=True, prep=None, profile=None, coasting=False,
                                   stop_only=False, extra_front_obstacles=(), hidden_only=False,
-                                  front_stop_decel: float | None = None):
+                                  front_stop_decel: float | None = None, stop_before_only: bool = False):
         """Check held commands and the stop still available after one executable tick."""
         config = self.config
         delay, brake = config.ego_delay_s, config.ego_brake_mps2
@@ -2052,7 +2059,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         options = dict(config=config, queued_accels=fast, v42_monitor=True, v42_geometry=v42_geometry,
                        include_hidden=include_hidden, extra_front_obstacles=extra_front_obstacles,
                        horizon=_v42_stop_horizon(obs, config, fast, front_stop_decel=front_stop_decel),
-                       hidden_only=hidden_only)
+                       hidden_only=hidden_only, stop_before_only=stop_before_only)
         pending = _fifo_delay_schedule(obs, delay, self._v42_pending_accels)
         lower = upper = pending
         if slow != fast:
@@ -2414,11 +2421,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # Compare one command tick followed by the same emergency stop.
         # Holding throttle until the rear bumper clears a future crossing
         # would credit BASE for accelerating through the pedestrian's path.
+        # V5 compares near-face clearance even when both stops overshoot the midpoint.
         baseline, *hidden = self._executable_front_margins(
             obs, scene, (_command_accel(base, self.config), *targets), fast, slow,
             horizon=_v42_sweep_horizon(obs, self.previous, self.config, fast, scene, include_hidden=True,
                                        front_stop_decel=front_stop_decel),
-            include_hidden=True, hidden_only=True, stop_only=True, front_stop_decel=front_stop_decel)
+            include_hidden=True, hidden_only=True, stop_only=True, front_stop_decel=front_stop_decel,
+            stop_before_only=self.enable_v5_hidden_physics)
         return [clear > _ROUND_OFF_M and math.isfinite(baseline) and math.isfinite(margin)
                 and margin > baseline + _ROUND_OFF_M
                 for clear, margin in zip(visible, hidden, strict=True)]

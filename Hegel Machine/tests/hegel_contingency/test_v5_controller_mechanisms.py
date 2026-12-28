@@ -206,19 +206,36 @@ def test_nominal_occluder_only_has_no_ghosts_or_control_changes(rears):
 
 def test_braking_estimate_uses_fresh_observations_and_applied_feedback_only():
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
-    assert e._front_stop_decel() == 4.2  # initial gear zero
+    assert e._front_stop_decel() == 3.8  # initial gear zero
     brake = Command(0., 0., 1., gear=1)
     for tick in range(6):
         _step(e, _observation(tick=tick, speed_mps=15. - .2*tick), applied=brake)
         assert e._measured_brake_decel is None and e._front_stop_decel() is None
     _step(e, _observation(tick=6, speed_mps=13.9), applied=replace(brake, brake=.9))
-    assert e._measured_brake_decel == 4.  # lower clip
-    assert e._front_stop_decel() == pytest.approx(4.)
+    assert e._measured_brake_decel == 3.5  # lower clip
+    assert e._front_stop_decel() == pytest.approx(3.5)
     _step(e, _observation(tick=7, speed_mps=13.702), applied=brake)
-    # 3.96 m/s² at 90% gives 4.4, averaged with the previous 4.0.
-    assert e._front_stop_decel() == pytest.approx(4.2)
+    # 3.96 m/s² at 90% gives 4.4, averaged with the previous 3.5.
+    assert e._front_stop_decel() == pytest.approx(3.95)
     _step(e, _observation(tick=8, speed_mps=13.302), applied=brake)
-    assert e._measured_brake_decel == pytest.approx(5.1)  # upper clip at 6.
+    assert e._measured_brake_decel == pytest.approx(4.975)  # upper clip at 6.
+    assert e._front_stop_decel() is None
+
+
+@pytest.mark.parametrize("decel,estimate,gain", [(3.81, 3.81, 3.8), (3.65, 3.65, 3.65), (3., 3.5, 3.5)])
+def test_gear_zero_measured_brake_and_actuator_gain(decel, estimate, gain):
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
+    for tick in range(7):
+        obs = _observation(tick=tick, speed_mps=15. - tick * DT * decel)
+        _step(e, obs, applied=Command(0., 0., 1., gear=0))
+    assert e._measured_brake_decel == pytest.approx(estimate)
+    assert e._front_stop_decel() == pytest.approx(gain)
+    prep = arms._Preparation(lattice.GRID[16], 0, 15., 0., 0.,
+                             protective_decel_mps2=-2., speed_floor_mps=13.)
+    assert e._owned_command(obs, None, prep, _BASE).brake == pytest.approx(2. / gain)
+    e.advance(replace(_BASE, gear=1))
+    assert e._front_stop_decel() == pytest.approx(estimate)
+    e._measured_brake_decel = 4.8
     assert e._front_stop_decel() is None
 
 
@@ -228,9 +245,9 @@ def test_lagged_quintic_brake_ramp_cannot_lower_gear_zero_stop_decel():
     pedals = [.1 + .6 * arms._quintic(i / 20) for i in range(21)]
     for tick, pedal in enumerate(pedals):
         # The speed drop trails the pedal by three ticks during the yield.
-        speed -= DT * 4.2 * pedals[max(0, tick - 1 - 3)]
+        speed -= DT * 3.8 * pedals[max(0, tick - 1 - 3)]
         _step(e, _observation(tick=tick, speed_mps=speed), applied=Command(0., 0., pedal))
-        assert e._measured_brake_decel is None and e._front_stop_decel() == 4.2
+        assert e._measured_brake_decel is None and e._front_stop_decel() == 3.8
 
 
 def test_near_full_braking_requires_every_delay_slot():
@@ -248,9 +265,9 @@ def test_near_full_braking_requires_every_delay_slot():
 
 
 def test_gear_zero_still_requires_yield_when_config_already_caps_the_brake():
-    config = replace(_CONFIG, ego_brake_mps2=4.2)
+    config = replace(_CONFIG, ego_brake_mps2=3.8)
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", config, enable_v5_hidden_physics=True)
-    assert e._front_stop_decel() == 4.2
+    assert e._front_stop_decel() == 3.8
     assert not e._library_physics()["allow_hidden_rolling"]
 
 
@@ -279,7 +296,7 @@ def test_preventive_brake_gain_matches_yield_and_preserves_stronger_base():
     requested = 6. * nominal.brake
     assert requested == pytest.approx(3.226, abs=.001)
     weak = e._owned_command(obs, None, prep, _BASE)
-    assert weak.throttle == 0. and weak.brake == pytest.approx(requested / 4.2)
+    assert weak.throttle == 0. and weak.brake == pytest.approx(requested / 3.8)
     # A 60% pedal only looks stronger under the nominal gain.
     assert e._owned_command(obs, None, prep, Command(0., 0., .6)) == weak
     strong = Command(0., .1, .9)
@@ -296,7 +313,7 @@ def test_preventive_brake_gain_matches_yield_and_preserves_stronger_base():
 def test_revision_jerk_limit_uses_physical_previous_braking(issued):
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True,
                                        enable_owned_revision=True)
-    previous = Command(0., 0., 2.4 / 4.2)
+    previous = Command(0., 0., 2.4 / 3.8)
     if issued:
         _step(e, _observation(tick=15), base=previous, applied=_BASE)
         assert e._v42_last_issued_accel == -6. * previous.brake
@@ -305,13 +322,13 @@ def test_revision_jerk_limit_uses_physical_previous_braking(issued):
     revision = revision_verifier.RevisionOverlay(750_000_000, 1.75, 1., 0., "dv3/y0/full", "")
     prep = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., revision=revision)
     command = e._owned_command(_observation(tick=16, speed_mps=16.), None, prep, _BASE)
-    assert command.brake * 4.2 == pytest.approx(2.4 + lattice.KinematicEnvelope().j_max * DT)
+    assert command.brake * 3.8 == pytest.approx(2.4 + lattice.KinematicEnvelope().j_max * DT)
 
 
 def test_bounded_hold_counts_queued_braking_once_and_keeps_measured_acceleration():
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
     obs = _observation(accel_mps2=-1.)
-    command = Command(0., 0., 2.4 / 4.2)
+    command = Command(0., 0., 2.4 / 3.8)
     e.advance(command)
     assert e._queued_braking_dv(obs) == pytest.approx(-(.3 - DT) - 2.4 * DT)
     for _ in range(5):
@@ -465,19 +482,20 @@ def test_owned_yield_extension_retains_full_brake_follower_evidence():
             b.rear_margin, b.analytic_rear_gap, b.continuous_rear_gap, b.evidence_s)
 
 
+@pytest.mark.parametrize("decel", [3.8, 4.2])
 @pytest.mark.parametrize("obs", [
     _approach(), _approach(gap=15., y=-3.02, accel=0.), _approach(rears=(28., 31.)),
     _approach(y=4.4, accel=0.), _approach(gap=32., speed=13., accel=0.),
     _approach(gap=35., speed=17., accel=0.),
     _observation(_track("pedestrian", 22., 0.), rears=(26.,)),
 ])
-def test_v5_forward_backward_and_native_parity(obs):
+def test_v5_forward_backward_and_native_parity(obs, decel):
     offsets = sorted({q.lateral for q in lattice.GRID_V3 if q.delta_v == 3.}, key=abs)
     grid = lattice.GRID_V3 + tuple(
         lattice.PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.)
         for dv in (4.5, 5.5, 6.5, 8.) for lat in offsets)
     scene = _scene(obs)
-    options = dict(conditional_recovery=True, front_stop_decel=4.2, allow_hidden_rolling=False)
+    options = dict(conditional_recovery=True, front_stop_decel=decel, allow_hidden_rolling=False)
     results = []
     for backend in ("python_reference", "c99_lattice_v1"):
         required = "1" if backend == "c99_lattice_v1" else "0"
@@ -540,12 +558,12 @@ def test_stop_envelope_rejects_opposite_clear_sides_at_the_two_endpoints():
 def test_owned_stop_cannot_pass_hidden_crossing_on_weak_brake_alone(tmp_path):
     e = _ready_tree(tmp_path, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True,
                     enable_v5_locus_latch=True)
-    _step(e, _approach())
+    _step(e, _approach(gap=22.))
     prep = e.preparation
-    assert prep.continuation_mode == "STOP" and e._front_stop_decel() == 4.2
+    assert prep.continuation_mode == "STOP" and e._front_stop_decel() == 3.8
     obs = _approach(31, 14., 5., speed=15.37)
     scene = _scene(obs)
-    options = dict(conditional_recovery=True, front_stop_decel=4.2)
+    options = dict(conditional_recovery=True, front_stop_decel=3.8)
     assert lattice.committed_front_contact(scene, prep.contract, DT, prep.a0, prep.y0, prep.override_s,
                                            **options) is True
     assert revision_verifier.revised_front_contact(scene, prep, DT, **options) is True
@@ -563,9 +581,9 @@ def test_executable_stop_reserves_the_weaker_emergency_brake(tmp_path):
     obs = _observation(_track("pedestrian", 23., 2.1, 1.), tick=31)
     scene = _scene(obs)
     bounded = Command(0., 0., .75)
-    assert e._front_stop_decel() == 4.2
+    assert e._front_stop_decel() == 3.8
     assert e._executable_stop_clear(obs, scene, bounded, front_stop_decel=6.)
-    assert not e._executable_stop_clear(obs, scene, bounded, front_stop_decel=4.2)
+    assert not e._executable_stop_clear(obs, scene, bounded, front_stop_decel=3.8)
     assert _step(e, obs).u_selected.brake == 1.
     assert e.protective_handoff_mode != "BOUNDED_DECEL"
 
@@ -593,7 +611,7 @@ def test_handoff_and_monitor_reject_unsafe_bounded_decel(tmp_path):
     e = _ready_tree(tmp_path, **dict.fromkeys(_V5_OFF, True))
     # Zero initial acceleration activates the owner before the pedestrian appears.
     _step(e, _approach(30, 24., speed=13., accel=0.))
-    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 4.2
+    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 3.8
     receipt = _step(e, _observation(_track("pedestrian", 23., 2.1, 1.), tick=31))
     assert not e._physical_checks["front_ok"] and e.protective_handoff_mode != "BOUNDED_DECEL"
     assert receipt.u_selected.throttle == 0. and receipt.u_selected.brake == 1.
@@ -620,18 +638,18 @@ def test_standalone_base_preserves_visible_emergency_prefix_until_ownership_or_h
         assert actual.u_selected.brake == (.75 if tick == 0 else 1.)
 
 
-@pytest.mark.parametrize("gap,standalone", [(24.14, False), (23.95, False), (23., True)])
+@pytest.mark.parametrize("gap,standalone", [(26.3, False), (26.15, False), (25.5, True)])
 def test_weak_brake_monitor_reserves_full_stop_from_first_tick(tmp_path, gap, standalone):
     options = dict(enable_v5_hidden_physics=True) if standalone else dict.fromkeys(_V5_OFF, True)
     e = _ready_tree(tmp_path, **options)
     _step(e, _approach(30, 24., speed=13., accel=0.))
-    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 4.2
-    obs = _observation(_track("pedestrian", gap, 2.1, 1.), tick=31)
-    assert not e._executable_stop_clear(obs, _scene(obs), Command(0., 0., .75), front_stop_decel=4.2)
+    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 3.8
+    obs = _observation(_track("pedestrian", gap, 2.7, 1.), tick=31)
+    assert not e._executable_stop_clear(obs, _scene(obs), Command(0., 0., .75), front_stop_decel=3.8)
     receipt = _step(e, obs)
     assert receipt.u_selected.brake == 1. and receipt.u_selected.throttle == 0.
     # Coasting through the delay, then full weak braking, with 10 cm of padding.
-    margin = gap - .1 - 13. * _CONFIG.ego_delay_s - 13.**2 / (2. * 4.2)
+    margin = gap - .1 - 13. * _CONFIG.ego_delay_s - 13.**2 / (2. * 3.8)
     assert e.monitor_record["front_margin_m"] == pytest.approx(margin)
     assert e.monitor_record["unresolved_conflict"] is (margin < 0.)
 
@@ -647,38 +665,38 @@ def test_weak_brake_scales_matching_fifos_and_held_partial_brake():
     prep = arms._Preparation(lattice.GRID[22], 0, 13., 0., 0.)
     command, record = e._shared_predictive_monitor(obs, partial, partial, _scene(obs), prep)
     assert command == partial
-    # All six in-flight ticks brake at 4.2, then the held command delivers 75% of that.
+    # All six in-flight ticks brake at 3.8, then the held command delivers 75% of that.
     delay = _CONFIG.ego_delay_s
-    travel = 13. * delay - .5 * 4.2 * delay**2 + (13. - 4.2 * delay)**2 / (2. * .75 * 4.2)
+    travel = 13. * delay - .5 * 3.8 * delay**2 + (13. - 3.8 * delay)**2 / (2. * .75 * 3.8)
     assert record["front_margin_m"] == pytest.approx(30. - .1 - travel)
 
 
-@pytest.mark.parametrize("stop,brake", [(26.1, 1.), (26.3, .75)])
+@pytest.mark.parametrize("stop,brake", [(28.2, 1.), (28.4, .75)])
 def test_weak_brake_monitor_keeps_red_light_buffer(stop, brake):
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True,
                                        monitor_version="predictive_v1", lane_verifier_version="actual_v1")
-    obs = _observation(_track("pedestrian", 32., 0.), rears=(60.,), red_light_stop_dist_m=stop)
-    # One tick at 75% before full braking needs 24.18 m, plus the two-metre stop buffer.
+    obs = _observation(_track("pedestrian", 35., 0.), rears=(60.,), red_light_stop_dist_m=stop)
+    # One tick at 75% before full braking needs 26.30 m, plus the two-metre stop buffer.
     full = Command(0., 0., 1.)
     prep = arms._Preparation(lattice.GRID[22], 0, 13., 0., 0.)
     command, _ = e._shared_predictive_monitor(obs, full, full, _scene(obs), prep)
     assert command.brake == brake
 
 
-@pytest.mark.parametrize("gear,initial,gap,decel", [(0, 18.45, 17.80, 4.2), (1, 16., 15., 6.)])
-def test_standalone_hidden_veto_through_fallback_and_recovery(tmp_path, gear, initial, gap, decel):
+@pytest.mark.parametrize("gear,speed,initial,gap,decel", [(0, 14., 24.27, 23.57, 3.8), (1, 13., 16., 15., 6.)])
+def test_standalone_hidden_veto_through_fallback_and_recovery(tmp_path, gear, speed, initial, gap, decel):
     e = _ready_tree(tmp_path, enable_v5_hidden_physics=True)
     assert not e.enable_owned_revision and not e.enable_protective_handoff
     e.last_applied = replace(e.last_applied, gear=gear)
     base = replace(_BASE, gear=gear)
-    first = _approach(30, initial, speed=13.05, accel=-1.)
+    first = _approach(30, initial, speed=speed + .05, accel=-1.)
     proposed = _step(e, first, base=base).u_proposed
     assert e.machine.phase == ManeuverPhase.PREPARING and e.preparation.effective_lateral
     assert proposed.brake * decel == pytest.approx(e.preparation.command(first, base, _CONFIG).brake * 6.)
     with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
         for tick in (31, 32, 33):
             # A follower vetoes holding the first ramp command after the preparation is gone.
-            obs = _approach(tick, gap - .65 * (tick - 31), speed=13. - decel * DT * (tick - 31),
+            obs = _approach(tick, gap - speed * DT * (tick - 31), speed=speed - decel * DT * (tick - 31),
                             accel=0., rears=(30.,) if tick > 31 else ())
             r = _step(e, obs, base=base)
             assert e._front_stop_decel() == (pytest.approx(decel) if gear == 0 else None)
@@ -692,7 +710,7 @@ def test_standalone_hidden_veto_through_fallback_and_recovery(tmp_path, gear, in
             assert r.u_selected.brake == 1. and r.u_selected.throttle == 0.
             assert e.monitor_record["front_margin_m"] >= 0.
             if tick == 31 and gear == 0:
-                assert e.monitor_record["front_margin_m"] == pytest.approx(.236)
+                assert e.monitor_record["front_margin_m"] == pytest.approx(1.051778)
         _step(e, _observation(tick=34), base=base)
         assert e.machine.phase == ManeuverPhase.RECOVERING
         assert not e._fallback_hidden_veto and not monitor.call_args.kwargs["include_hidden"]
@@ -709,10 +727,10 @@ def test_standalone_nominal_brake_monitors_hidden_crossing_without_preparation(t
     assert record["front_margin_m"] >= 0.
 
 
-@pytest.mark.parametrize("gap,stop_clear", [(18.45, False), (18.9, True)])
+@pytest.mark.parametrize("gap,stop_clear", [(20.1, False), (20.45, True)])
 def test_standalone_rear_veto_cannot_replace_safe_preparation_with_unsafe_throttle(tmp_path, gap, stop_clear):
     e = _ready_tree(tmp_path, enable_v5_hidden_physics=True)
-    _step(e, _approach(30, 18.45, speed=13.05, accel=-1.))
+    _step(e, _approach(30, 20.5, speed=13.05, accel=-1.))
     obs = _approach(31, gap, speed=13., accel=0., rears=(.5,))
     assert e._executable_stop_clear(obs, _scene(obs), _BASE, front_stop_decel=e._front_stop_decel()) == stop_clear
     r = _step(e, obs)
@@ -726,7 +744,7 @@ def test_coasting_fallback_after_rear_veto_still_checks_hidden_crossing(tmp_path
     e.machine.phase = ManeuverPhase.COMMITTED
     q = next(q for q in e.grid if q.contract_id == "dv2/y0/early")
     e.preparation = arms._Preparation(q, 0, 15., .61, 0., override_s=1.8)
-    obs = _approach(30, 18.6, 3.2, speed=13., accel=0., rears=(.5,))
+    obs = _approach(30, 20.7, 3.2, speed=13., accel=0., rears=(.5,))
     with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
         receipt = _step(e, obs, base=Command(0., 0., 0.))
     assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
@@ -736,8 +754,8 @@ def test_coasting_fallback_after_rear_veto_still_checks_hidden_crossing(tmp_path
     assert receipt.u_selected.brake == 1.
 
 
-@pytest.mark.parametrize("gear,gap,stop_clear", [(0, 18.5, False), (1, 12.3, False),
-                                                (0, 18.6, True), (1, 14., True)])
+@pytest.mark.parametrize("gear,gap,stop_clear", [(0, 20.6, False), (1, 12.3, False),
+                                                (0, 20.7, True), (1, 14., True)])
 @pytest.mark.parametrize("contract", ["dv2/y0/early", "dv2/y0.15/early"])
 def test_standalone_due_stop_checks_executable_hidden_clearance(gear, gap, stop_clear, contract):
     e = arms.UnifiedContingencyExecutor(
@@ -764,11 +782,11 @@ def test_hidden_veto_survives_sustained_physical_fallback(tmp_path, latch, geome
     options = dict.fromkeys(_V5_OFF, True) if latch else dict(
         enable_protective_handoff=True, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
     e = _ready_tree(tmp_path, **options)
-    _step(e, _approach(30, 17., speed=13., accel=0., **geometry))
+    _step(e, _approach(30, 17.55, speed=13., accel=0., **geometry))
     assert e.machine.phase == ManeuverPhase.PREPARING
     with patch.object(e, "_offer", wraps=e._offer) as offer, patch.object(
             e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
-        for tick, gap in ((31, 16.35), (32, 15.70), (33, 15.05)):
+        for tick, gap in ((31, 16.90), (32, 16.25), (33, 15.60)):
             obs = _approach(tick, gap, speed=13., accel=0., rears=(30.,), **geometry)
             receipt = _step(e, obs)
             assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e.preparation is None
@@ -785,9 +803,10 @@ def test_hidden_veto_survives_sustained_physical_fallback(tmp_path, latch, geome
 def test_hidden_front_veto_blocks_base_throttle_without_locus_latch(tmp_path):
     e = _ready_tree(tmp_path, enable_protective_handoff=True, enable_v5_hidden_physics=True,
                     enable_v5_unified_initiation=True, enable_v5_locus_latch=False)
-    _step(e, _approach())
+    _step(e, _approach(gap=22.))
     with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
-        receipt = _step(e, _approach(31, 14., 5., speed=15.37))
+        # The lane offset prevents a protective handoff after the front veto.
+        receipt = _step(e, _approach(31, 14., 5., speed=15.37, lateral_offset_m=.85))
     assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
     assert monitor.call_args.kwargs["include_hidden"]
     assert receipt.u_selected.throttle == 0. and receipt.u_selected.brake == 1.
@@ -949,18 +968,72 @@ def test_weak_brake_bounded_handoff_and_hold_taper_in_physical_units():
     assert first.arbitration_reason == "protective_handoff_bounded_decel"
     assert e.preparation.speed_floor_mps == 11.
     # The initial 0.3 s at -1.5 leaves 0.55 m/s above the floor to shed over 0.25 s.
-    assert first.u_selected.brake == pytest.approx(2.2 / 4.2)
+    assert first.u_selected.brake == pytest.approx(2.2 / 3.8)
     second = _step(e, _approach(26, 11.4, speed=11.925, accel=-1.5), base=coast)
     assert e.protective_handoff_mode == "BOUNDED_DECEL" and e._physical_checks["front_ok"]
     # The issued tick consumes 0.11 m/s, leaving 0.44 m/s to shed.
-    assert second.u_selected.brake == pytest.approx(1.76 / 4.2)
+    assert second.u_selected.brake == pytest.approx(1.76 / 3.8)
+
+
+def test_stop_before_margin_rejects_pass_credit_and_includes_pending_travel():
+    actor = arms._LongitudinalMotion(0.)
+    fast, pending = arms._LongitudinalMotion(10.), arms._LongitudinalMotion(12.)
+    envelope = arms._FrontEnvelope(fast, fast, pending)
+    # Both motions have already passed the far face when the overlap begins.
+    overlap = (actor, 1., 2., 2., 8.)
+    assert envelope.front_margin(*overlap) == 2.
+    assert fast.front_margin(*overlap, stop_before_only=True) == 2. - 20.
+    assert envelope.front_margin(*overlap, stop_before_only=True) == 2. - 24.
+
+
+def test_deep_hidden_overlap_keeps_bounded_brake_and_floor_coast_until_matched():
+    options = dict(library_version="v3", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+                   enable_protective_handoff=True)
+    legacy = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, **options)
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True, **options)
+    q = lattice.PreventiveContract("dv5.5/y0/yield", 5.5, 0., 1.)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = arms._Preparation(q, 58 * 50_000_000, 16.15, 0., 0., lateral_dropped=True,
+                                      protective_decel_mps2=-5., speed_floor_mps=10.65)
+    box = dict(ego_half_length_m=2.3959, ego_half_width_m=1.08)
+    coast = Command(0., 0., 0.)
+    targets = (-_CONFIG.ego_brake_mps2 * .68, 0.)
+    obs = _approach(90, 11., 3.5, 12.48, -3.947, **box)
+    scene = _scene(obs)
+    args = (obs, scene, (3., *targets), *e._v42_delay_bounds(obs))
+    sweep = dict(horizon=8., include_hidden=True, hidden_only=True, stop_only=True, front_stop_decel=3.8)
+    clamped = e._executable_front_margins(*args, **sweep)
+    assert clamped[0] == clamped[1] == clamped[2] == pytest.approx(-2.8959)
+    base, brake, roll = e._executable_front_margins(*args, **sweep, stop_before_only=True)
+    assert base + arms._ROUND_OFF_M < roll < brake < clamped[0]
+    # Hold the plant fixed to isolate the V5 comparison from the gear-zero cap.
+    assert legacy._protective_front_checks(obs, scene, _BASE, targets, front_stop_decel=3.8) == [False, False]
+    assert e._protective_front_checks(obs, scene, _BASE, targets, front_stop_decel=3.8) == [True, True]
+    assert _step(e, obs).u_selected.brake == pytest.approx(.68, abs=.001)
+
+    # Feed consecutive speed observations down to the floor, then keep BASE at full throttle.
+    gap, speed = 11., 12.48
+    for tick in range(91, 106):
+        next_speed = max(10.65, speed - 3.81 * DT)
+        gap -= .5 * DT * (speed + next_speed)
+        obs = _approach(tick, gap, 3.5, next_speed, (next_speed - speed) / DT, **box)
+        speed = next_speed
+        command = _step(e, obs).u_selected
+        assert e.machine.phase == ManeuverPhase.COMMITTED and e.protective_handoff_mode == "BOUNDED_DECEL"
+        assert e._physical_checks["front_ok"] and command.throttle == 0.
+        if speed == 10.65:
+            assert command == coast
+    obs = _approach(106, gap - speed * DT, 3.5, speed, 0., **box)
+    assert e._protective_front_checks(obs, _scene(obs), coast, (0.,), front_stop_decel=3.8) == [False]
+    assert _step(e, obs, base=coast).u_selected == coast
+    assert e.machine.phase == ManeuverPhase.RECOVERING and e.preparation is None
 
 
 @pytest.mark.parametrize("wait_mode", ["full_wait", "masked_wait", "policy_wait"])
 def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_path, wait_mode):
     opts = dict(action=_FIRM, enable_v5_hidden_physics=True, wait_mode=wait_mode)
     standard = _ready_tree(tmp_path, **opts)
-    obs = _approach()
+    obs = _approach(gap=22.)
     _step(standard, obs)
     assert standard._wait_decision.contract_id is None
     assert all(row.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
@@ -985,7 +1058,7 @@ def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_pa
     assert decision.wait_mode == wait_mode and decision.activate and _code(e) == "ACTIVATE"
     assert (e.j_base, e.j_imm, e.vop_b0, e.vop_d, e.w_wait_full) == (
         decision.u_b0, decision.u_imm, decision.vop_b0, decision.vop_d, decision.w_wait_full)
-    _step(e, _approach(31, 20.23, speed=15.37))
+    _step(e, _approach(31, 21.23, speed=15.37))
     assert _code(e) == "MANEUVER_OWNED"
     assert not any(key.endswith("/yield") for key in e._immediate)
 
@@ -994,15 +1067,63 @@ def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_pa
 def test_yield_margin_filters_only_the_immediate_start(tmp_path, wait_mode):
     e = _ready_tree(tmp_path, action=_FIRM, wait_mode=wait_mode, enable_v5_hidden_physics=True,
                     enable_v5_unified_initiation=True)
-    _step(e, _approach(gap=36.5, speed=17., accel=0.))
-    assert 0. < e._immediate["dv4.5/y0/yield"].front_margin < 1.5
-    assert e.selected_contract_id == "dv5.5/y0/yield"
-    assert e._immediate[e.selected_contract_id].front_margin >= 1.5
+    _step(e, _approach(gap=37., y=3.85, speed=16., accel=0.))
+    assert 1.5 < e._immediate["dv5.5/y0/yield"].front_margin < 1.5 + .3 * 5.5
+    assert e.selected_contract_id == "dv6.5/y0/yield"
+    assert e._immediate[e.selected_contract_id].front_margin >= 1.5 + .3 * 6.5
     decision = e._wait_decision
     assert decision.j_imm_full > decision.u_imm
-    assert decision.best_wait_policy_id == "dv4.5/y0/yield@0.25"
+    assert decision.best_wait_policy_id == "dv5.5/y0/yield@0.25"
     assert decision.best_wait_allowed_by_leaf
     assert decision.executable_wait_utility == decision.masked_wait_utility == decision.full_wait_utility
+
+
+@pytest.mark.parametrize("with_cue", [False, True])
+def test_lag_buffer_selects_deeper_yield_on_reconstructed_approach(tmp_path, with_cue):
+    e = _ready_tree(tmp_path, action=_FIRM, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    # Reconstruct the rounded 20/E state using the straight-lane fixture and a small positive acceleration.
+    obs = _approach(30, 37.8, 3.85, speed=16.14, accel=.065)
+    if with_cue:
+        obs = replace(obs, front_cues=(dict(kind="occluder", score=.5),))
+    _step(e, obs)
+    assert e._front_stop_decel() == 3.8 and e.config.ego_delay_s == .3
+    thin, robust = "dv5.5/y0/yield", "dv6.5/y0/yield"
+    assert e._immediate[thin].front_margin == pytest.approx(2.01, abs=.01)
+    assert e._immediate[robust].front_margin == pytest.approx(4.26, abs=.01)
+    yields = e._initiation_yield_grid()[1:]
+    library = e._verified_library(obs, _scene(obs), contracts=tuple(e.grid) + yields)
+    immediate, waiting = e._initiation_masks(library, yields)
+    assert thin not in immediate and robust in immediate
+    assert waiting == e._allowed_standard_ids() | {q.contract_id for q in yields}
+    assert e._wait_decision.contract_id == robust
+    if not with_cue:
+        # The independent gain gate opens one tick later with the default uncued prior.
+        assert e.trigger_reason == "insufficient_base_gain" and e.preparation is None
+        _step(e, _approach(31, 37.8 - 16.14 * DT, 3.85, speed=16.14, accel=.065))
+    assert e.selected_contract_id == robust and e.machine.phase == ManeuverPhase.PREPARING
+    assert e._immediate[robust].front_margin >= 1.5 + e.config.ego_delay_s * 6.5
+    assert e.preparation.v0 - e.preparation.contract.delta_v == pytest.approx(9.64)
+
+
+def test_yield_lag_threshold_is_inclusive_and_falls_back_to_positive_margins(tmp_path):
+    e = _ready_tree(tmp_path, action=_FIRM, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    obs = _approach(gap=37., y=3.85, speed=16., accel=0.)
+    _step(e, obs)
+    yields = e._initiation_yield_grid()[1:]
+    library = e._verified_library(obs, _scene(obs), contracts=(e.grid[0], *yields))
+    standard = e._allowed_standard_ids()
+    waiting = standard | {q.contract_id for q in yields}
+    thin, deeper = "dv5.5/y0/yield", "dv6.5/y0/yield"
+
+    def masks(margin):
+        margins = {thin: 2., deeper: margin, "dv8/y0/yield": 0.}
+        rows = tuple(r._replace(front_margin=margins[r.contract_id])
+                     if r.delay_s == 0. and r.contract_id in margins else r for r in library.evaluations)
+        return e._initiation_masks(replace(library, evaluations=rows), yields)
+
+    threshold = 1.5 + e.config.ego_delay_s * 6.5
+    assert masks(threshold) == (standard | {deeper}, waiting)
+    assert masks(threshold - 1.e-6) == (standard | {thin, deeper}, waiting)
 
 
 @pytest.mark.parametrize("duration", ["EARLY", "FULL"])
@@ -1017,7 +1138,7 @@ def test_owned_extended_yield_strengthens_on_either_firm_leaf(tmp_path, duration
     target = next(q for q in e.grid if q.contract_id == f"dv3/y0/{duration.lower()}")
     for flags in (dict(allow_yield_bank=True), dict(allow_v5_yield_escalation=True)):
         bank = revision_verifier.evaluate_owned_revision_bank(
-            _scene(obs), e.preparation, .1, (target,), leaf_path="", prior=.5, front_stop_decel=4.2,
+            _scene(obs), e.preparation, .1, (target,), leaf_path="", prior=.5, front_stop_decel=3.8,
             conditional_recovery=True, **flags)
         assert bank.keep_eval.reason == "front" and not bank.evaluations
 
@@ -1049,8 +1170,8 @@ def test_yield_escalation_respects_direction_dropped_shift_and_ceiling(dv, level
 
 
 @pytest.mark.parametrize("gear,speed,gap,immediate,reason", [
-    (0, 17., 35., "dv6.5/y0/yield", "insufficient_base_gain"),
-    (0, 16., 31., "dv6.5/y0/yield", "threshold_met"),
+    (0, 17., 35., "dv8/y0/yield", "insufficient_base_gain"),
+    (0, 16., 31., "dv8/y0/yield", "threshold_met"),
     (0, 13., 35., "dv2/y0/early", "delayed_option_superior"),
     (1, 17., 35., "dv3/y0/early", "delayed_option_superior"),
 ])
@@ -1077,7 +1198,7 @@ def test_early_leaf_extends_only_an_empty_immediate_bank_in_worker_and_replay(
     assert [q.delta_v for q in yields] == [4.5, 5.5, 6.5, 8.]
     assert all(q.duration_fraction == 1. and q.lateral == 0. for q in yields)
     if immediate.endswith("/yield"):
-        assert e._immediate[immediate].front_margin >= 1.5
+        assert e._immediate[immediate].front_margin >= 1.5 + _CONFIG.ego_delay_s * 8.
         assert e.j_imm > e.j_base
     else:
         assert not any(key.endswith("/yield") for key in e._immediate)
@@ -1111,7 +1232,7 @@ def test_unified_initiation_never_expands_an_unsupported_leaf_or_certifies_unsaf
 def test_extended_side_filter_respects_leaf_direction_and_occupied_side(tmp_path, blocked):
     e = _ready_tree(tmp_path, action=dict(_FIRM, lat="AWAY"), enable_v5_hidden_physics=True,
                     enable_v5_unified_initiation=True)
-    obs = _approach(y=-3.2, accel=-2.625, blocked=blocked)
+    obs = _approach(gap=22., y=-3.2, accel=-2.625, blocked=blocked)
     _step(e, obs)
     grid = e._initiation_yield_grid()
     assert {q.lateral for q in grid[1:]} == {.15, .25, .4}
@@ -1150,7 +1271,7 @@ def test_structured_wait_and_missing_locus_telemetry(tmp_path):
 def test_extended_grid_respects_gain_thresholds(tmp_path, thresholds, expected):
     e = _ready_tree(tmp_path, action=_FIRM, thresholds=thresholds, enable_v5_hidden_physics=True,
                     enable_v5_unified_initiation=True)
-    _step(e, _approach())
+    _step(e, _approach(gap=22.))
     assert e._wait_decision.contract_id == "dv4.5/y0/yield"
     assert not e.trigger_activate and _code(e) == expected
 
@@ -1245,9 +1366,9 @@ def test_standalone_hidden_fallback_trace_and_recorded_seal(tmp_path):
     worker = matrix._tree_worker()
     ack = worker.handle(dict(cmd="reset", episode_id="standalone", mode="contingency", config=config))
     observations = [_observation(tick=tick) for tick in range(30)]
-    observations.extend((_approach(30, 18.45, speed=13.05, accel=-1.),
-                         _approach(31, 17.80, speed=13., accel=0.),
-                         _approach(32, 17.15, speed=12.79, accel=0., rears=(2.,)),
+    observations.extend((_approach(30, 24.27, speed=14.05, accel=-1.),
+                         _approach(31, 23.57, speed=14., accel=0.),
+                         _approach(32, 22.87, speed=13.81, accel=0., rears=(2.,)),
                          _observation(tick=33)))
     ticks = []
     for obs in observations:
@@ -1273,7 +1394,7 @@ def _yield_approach_replay(tmp_path, initial_gap, last_tick, *, lagged_braking=F
     for tick in range(last_tick + 1):
         if lagged_braking and tick > 58:
             # The speed change trails the last applied pedal by three ticks.
-            accel = -4.2 * ticks[-4]["receipt"]["u_applied"]["brake"]
+            accel = -3.8 * ticks[-4]["receipt"]["u_applied"]["brake"]
             gap -= DT * (speed + .5 * DT * accel)
             speed += DT * accel
         elif tick >= 58:
@@ -1292,25 +1413,31 @@ def _yield_approach_replay(tmp_path, initial_gap, last_tick, *, lagged_braking=F
 
 
 def test_lagged_yield_stays_committed_through_tick_74_and_replays(tmp_path):
-    e, ticks, _ = _yield_approach_replay(tmp_path, 35.9045, 74, lagged_braking=True)
-    assert e._measured_brake_decel is None and e._front_stop_decel() == 4.2
+    e, ticks, _ = _yield_approach_replay(tmp_path, 38.1, 74, lagged_braking=True)
+    assert e._measured_brake_decel is None and e._front_stop_decel() == 3.8
     for tick in ticks[59:]:
         assert tick["receipt"]["phase"] == "COMMITTED"
         assert tick["receipt"]["selected_contract_id"] == "dv5.5/y0/yield"
     obs = TrackSObservation.from_step(ticks[74]["observation"])
     nominal = e.preparation.command(obs, _BASE, _CONFIG)
-    assert ticks[74]["receipt"]["u_selected"]["brake"] * 4.2 == pytest.approx(nominal.brake * 6.)
+    assert ticks[74]["receipt"]["u_selected"]["brake"] * 3.8 == pytest.approx(nominal.brake * 6.)
 
 
 def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):
     # Synthetic approach matching the first two margins and utility ordering at 21/E.
-    e, ticks, bank = _yield_approach_replay(tmp_path, 35.9045, 60)
+    with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND="0"), use_lattice_backend("python_reference"):
+        _, reference, reference_bank = _yield_approach_replay(tmp_path, 37.274, 60)
+    with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND="1"), use_lattice_backend("c99_lattice_v1"):
+        e, ticks, bank = _yield_approach_replay(tmp_path, 37.274, 60)
+    for tick in reference + ticks:
+        tick["receipt"].pop("plan_ms")
+    assert ticks == reference and bank == reference_bank
     first = ticks[58]["receipt"]
     rows = {r["contract_id"]: r for r in bank["full_bank"]["evaluations"] if r["delay_s"] == 0.}
-    thin, robust = rows["dv4.5/y0/yield"], rows["dv5.5/y0/yield"]
+    thin, robust = rows["dv4.5/y0/yield"], rows["dv6.5/y0/yield"]
     assert thin["front_margin"] == pytest.approx(.156, abs=.001)
-    assert robust["front_margin"] == pytest.approx(2.410, abs=.001)
-    assert bank["mask"] == ["dv5.5/y0/yield", "dv6.5/y0/yield", "dv8/y0/yield"]
+    assert rows["dv5.5/y0/yield"]["front_margin"] == pytest.approx(2.410, abs=.001)
+    assert bank["mask"] == ["dv6.5/y0/yield", "dv8/y0/yield"]
     now = bank["full_bank"]["pools"]["0.0"]
     assert now[thin["policy_id"]] == first["j_imm_full"] > first["j_imm"] == now[robust["policy_id"]]
     assert first["selected_contract_id"] == robust["contract_id"]
@@ -1322,7 +1449,7 @@ def test_yield_margin_prevents_two_tick_abort_and_replays_full_bank(tmp_path):
         scene = _scene(TrackSObservation.from_step(ticks[tick]["observation"]))
         assert lattice.committed_front_contact(
             scene, old, (tick - 58)*DT, 0., 0., e.preparation.override_s,
-            conditional_recovery=True, front_stop_decel=4.2) is (tick == 60)
+            conditional_recovery=True, front_stop_decel=3.8) is (tick == 60)
 
 
 def test_same_approach_in_healthy_gear_keeps_v42_standard_decisions(tmp_path):
@@ -1342,7 +1469,7 @@ def test_same_approach_in_healthy_gear_keeps_v42_standard_decisions(tmp_path):
 
 
 def test_buffered_yield_can_later_revise_and_replay(tmp_path):
-    e, ticks, bank = _yield_approach_replay(tmp_path, 37.5, 67)
+    e, ticks, bank = _yield_approach_replay(tmp_path, 40.5, 69)
     assert "dv4.5/y0/yield" in bank["mask"]
     assert ticks[58]["receipt"]["selected_contract_id"] == "dv4.5/y0/yield"
     assert e.revision_applied and e.selected_contract_id == "dv6.5/y0/yield"
@@ -1382,14 +1509,14 @@ def test_all_flags_replay_latched_guard_exit_and_diagnostic_bank(tmp_path):
                 assert worker.executor._measured_brake_decel == pytest.approx(4.2)
             ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
                               anchor=tick >= 30, replay=tick >= 30))
-        return ack, ticks
+        trace = _round_trip_trace_and_seal(config, ack, ticks, matrix.policy_seal(config["arm"], config))
+        return trace, ticks
 
     with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND="0"), use_lattice_backend("python_reference"):
-        _, reference = replay()
-    with use_lattice_backend("c99_lattice_v1"):
-        ack, ticks = replay()
-        _round_trip_trace_and_seal(config, ack, ticks, matrix.policy_seal(config["arm"], config))
-    assert [t["receipt"]["trace_digest"] for t in ticks] == [t["receipt"]["trace_digest"] for t in reference]
+        reference, _ = replay()
+    with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND="1"), use_lattice_backend("c99_lattice_v1"):
+        trace, ticks = replay()
+    assert trace == reference
     assert ticks[30]["receipt"]["selected_contract_id"] == "dv4.5/y0/yield"
     denied = ticks[36]["receipt"]
     assert denied["trigger_reason"] == "locus_latched" and matrix._unsupported_request(denied)
