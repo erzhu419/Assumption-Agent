@@ -1351,6 +1351,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._measured_brake_gear: int | None = None
         self._v5_last_issued_gain: float | None = None
         self._locus_veto_latched = False
+        self._v5_degraded_monitor_latched = False
         self._fallback_hidden_veto = False
         self._locus_absent_ticks = 0
         self._last_occluder_gap: float | None = None
@@ -1569,10 +1570,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._locus_absent_ticks += 1
             if self._locus_absent_ticks >= 4:
                 self._locus_veto_latched = False
+                self._v5_degraded_monitor_latched = False
                 self._last_occluder_gap = None
         else:
             if self._last_occluder_gap is not None and van["gap_m"] > self._last_occluder_gap + 10.:
                 self._locus_veto_latched = False
+                self._v5_degraded_monitor_latched = False
             self._locus_absent_ticks = 0
             self._last_occluder_gap = van["gap_m"]
 
@@ -1907,9 +1910,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if fallback_decel is not None:
             if rearm_required or decision.activate:
                 return None
-            # A STOP anywhere on the standard grid rules out fallback, even outside the leaf mask.
+            # An executable standard STOP rules out fallback, even outside the leaf mask.
             degraded_lib = self._verified_library(obs, scene, front_stop_decel=fallback_decel)
             any_std_stop = any(r.delay_s == 0. and r.contract_id != BASE
+                               and r.policy_id in degraded_lib.pools[0.]
                                and r.status == Feasibility.FEASIBLE and r.continuation_mode == "STOP"
                                for r in degraded_lib.evaluations)
             if not degraded_lib.complete or any_std_stop:
@@ -2219,8 +2223,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         brake = config.ego_brake_mps2
         # Keep B0_emg's shared prefix, but retain weak braking after a veto returns control to BASE.
         front_stop_decel = (self._front_stop_decel()
-                            if (prep is not None or include_hidden
-                                or self._locus_veto_latched or self._handoff_rearm_required)
+                            if (prep is not None or include_hidden or self._locus_veto_latched
+                                or self._handoff_rearm_required or self._v5_degraded_monitor_latched)
                             else None)
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
         v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
@@ -2697,10 +2701,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
         degraded_brake = brake_gain is not None
         latch_active = self.enable_v5_locus_latch and (not self.enable_v5_hidden_physics or degraded_brake)
-        if self.enable_v5_locus_latch:
+        if self.enable_v5_locus_latch or self.enable_v5_hidden_physics:
             self._observe_locus(obs)
             if not latch_active:
                 self._locus_veto_latched = False
+        if not degraded_brake:
+            self._v5_degraded_monitor_latched = False
         sensors_fresh = all(_fresh(obs, sensor) for sensor in ("front", "speed", "rear"))
         stale_lidar = v42 and not _fresh(obs, "lidar")
         predictive = self.monitor_version == "predictive_v1" or self._use_v42_fifos
@@ -2998,6 +3004,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
         fallback = phase == ManeuverPhase.PHYSICAL_FALLBACK
+        # An emerging actor can end leaf support and clear cooldown on the same tick.
+        if (degraded_brake and owned and prior_prep is not None
+                and phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK)):
+            self._v5_degraded_monitor_latched = True
         if self.enable_v5_hidden_physics:
             # Fallback clears the preparation, so later ticks cannot repeat its front check.
             self._fallback_hidden_veto = degraded_brake and fallback and (not front_ok or self._fallback_hidden_veto)

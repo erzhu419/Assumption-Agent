@@ -896,6 +896,7 @@ def test_standalone_base_preserves_visible_emergency_prefix_until_ownership_or_h
         with patch.object(e, "_executable_front_margins", wraps=e._executable_front_margins) as sweep:
             actual, expected = _step(e, obs), _step(reactive, obs)
         assert not e._locus_veto_latched and not sweep.called
+        assert not e._v5_degraded_monitor_latched
         assert e.machine.phase == ManeuverPhase.BASE and e.preparation is None
         assert actual.u_selected == expected.u_selected and e.monitor_record == reactive.monitor_record
         assert actual.u_selected.brake == (.75 if tick == 0 else 1.)
@@ -948,6 +949,54 @@ def test_standard_handoff_cooldown_monitors_visible_pedestrian_in_base(tmp_path)
     assert e.machine.phase == ManeuverPhase.BASE and e.preparation is None
     assert e._handoff_rearm_required and not e._locus_veto_latched
     assert receipt.u_selected.brake == 1. and e.monitor_record["front_margin_m"] == pytest.approx(full)
+
+
+def test_standard_fallback_keeps_degraded_monitor_on_support_exit(tmp_path):
+    config = _tree_config(tmp_path, _FIRM, **asdict(_CONFIG), **_V5_FULL)
+    worker = matrix._tree_worker()
+    worker.handle(dict(cmd="reset", episode_id="support_exit", mode="contingency", config=config))
+    e = worker.executor
+
+    def step(obs):
+        packet = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
+        offer = worker.handle(packet)
+        return worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+
+    for tick in range(30):
+        step(_observation(tick=tick))
+    for tick in range(30, 40):
+        receipt = step(_approach(tick, 25. - .65 * (tick - 30), speed=13., accel=0.))
+        assert receipt["guard_state"] == "ACTIVE"
+        if tick == 30:
+            assert receipt["selected_contract_id"] == "dv3/y0/full"
+        if tick == 31:
+            assert receipt["phase"] == "PHYSICAL_FALLBACK"
+        if tick >= 35:
+            assert receipt["phase"] == "BASE" and e._handoff_rearm_required
+            assert not e.monitor_record["prefilter_triggered"] and receipt["u_selected"] == receipt["u_base"]
+
+    # Leave 2 cm after coasting through the delay, full weak braking and the 10 cm buffer.
+    gap = 13. * _CONFIG.ego_delay_s + 13.**2 / (2. * 3.8) + .1 + .02
+    obs = _observation(_track("pedestrian", gap, 2.7, 1.), _track("occluder", 18.5, 2.4), tick=40)
+    receipt = step(obs)
+    assert receipt["guard_state"] == "INSUFFICIENT_SUPPORT" and receipt["command_guard_state"] == "OUT"
+    assert receipt["phase"] == "BASE" and not e._handoff_rearm_required and not e._locus_veto_latched
+    assert receipt["u_selected"]["brake"] == 1.
+    assert e.monitor_record["front_margin_m"] == pytest.approx(.02)
+    assert e._v5_degraded_monitor_latched and e._front_stop_decel() == 3.8
+    for tick in range(41, 45):
+        step(_observation(tick=tick))
+        assert e._v5_degraded_monitor_latched is (tick < 44)
+
+
+@pytest.mark.parametrize("gear,gap", [(0, 34.36), (1, 23.7)], ids=["gap_jump", "healthy_brake"])
+def test_degraded_monitor_resets_without_locus_veto(tmp_path, gear, gap):
+    e = _ready_tree(tmp_path, action=_FIRM, **dict(_V5_FULL, enable_v5_locus_latch=False))
+    _step(e, _approach(30, 25., speed=13., accel=0.))
+    _step(e, _approach(31, 24.35, speed=13., accel=0.), applied=Command(0., 0., .75, gear=gear))
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e._v5_degraded_monitor_latched
+    _step(e, _approach(32, gap, speed=13., accel=0.))
+    assert not e._v5_degraded_monitor_latched
 
 
 @pytest.mark.parametrize("gap,standalone", [(26.3, False), (26.15, False), (25.5, True)])
@@ -1314,6 +1363,7 @@ def test_owned_fallback_preserves_standard_rearm_and_latches_extended_yields(tmp
     _step(e, _approach(30, 25., speed=13., accel=0., rears=(.5,)))
     assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
     assert e._locus_veto_latched is extended
+    assert e._v5_degraded_monitor_latched is e.enable_v5_hidden_physics
     assert e._handoff_rearm_required is not extended
     if extended:
         return
@@ -1500,6 +1550,7 @@ def test_extended_bounded_decel_holds_at_van_bumper_until_scene_clears():
     assert _scene(obs) is None
     receipt = _step(e, obs)
     assert e.machine.phase == ManeuverPhase.RECOVERING and e.preparation is None
+    assert e._v5_degraded_monitor_latched
     assert receipt.arbitration_reason == "recovery_handoff" and receipt.u_selected.brake == .625
 
 
@@ -2103,7 +2154,8 @@ def test_degraded_expansion_respects_nominal_activation_leaf_thresholds_and_rear
 
 
 def _yield_approach_replay(tmp_path, initial_gap, last_tick, *, lagged_braking=False,
-                           first_tick=58, speed=16., accel=0., action=_FIRM, physics=_CONFIG):
+                           first_tick=58, speed=16., accel=0., action=_FIRM, physics=_CONFIG,
+                           y=3.85, blocked=False):
     config = _tree_config(tmp_path, action, **asdict(physics), **_V5_FULL)
     manifest = matrix.policy_seal(config["arm"], config)
     worker = matrix._tree_worker()
@@ -2118,8 +2170,10 @@ def _yield_approach_replay(tmp_path, initial_gap, last_tick, *, lagged_braking=F
             speed += DT * accel
         elif tick >= first_tick:
             gap = initial_gap - speed * DT * (tick - first_tick)
-        obs = _observation(tick=tick) if tick < first_tick else _approach(tick, gap, 3.85, speed=speed, accel=accel)
-        step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
+        obs = (_observation(tick=tick) if tick < first_tick else
+               _approach(tick, gap, y, speed=speed, accel=accel, blocked=blocked))
+        step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks),
+                         [], list(obs.visible_side_tracks), [], [])
         offer = worker.handle(step)
         receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
         replay = tick >= first_tick and (tick == first_tick or ticks[-1]["receipt"]["phase"] == "BASE")
@@ -2149,6 +2203,7 @@ def test_degraded_yield_requires_zero_stops_across_entire_grid_and_replay(
     stops = {r.contract_id for r in rows if r.status == lattice.Feasibility.FEASIBLE
              and r.continuation_mode == "STOP"}
     assert len(stops) == stop_count and stops.isdisjoint(e._allowed_standard_ids())
+    assert all(r.policy_id in degraded.pools[0.] for r in rows if r.contract_id in stops)
     assert {r["contract_id"] for r in bank["full_bank"]["evaluations"]} == set(e._immediate)
     if stop_count:
         assert all(key.endswith("/early") for key in stops)
@@ -2159,6 +2214,25 @@ def test_degraded_yield_requires_zero_stops_across_entire_grid_and_replay(
     else:
         assert e.machine.phase == ManeuverPhase.PREPARING and e.selected_contract_id == "dv8/y0/yield"
         assert bank["best_immediate_masked_id"] == e.selected_contract_id
+
+
+def test_side_vetoed_standard_stop_allows_yield_and_replays(tmp_path):
+    e, ticks, bank = _yield_approach_replay(tmp_path, 31.7, 30, first_tick=30, y=2.4, blocked=True)
+    obs = TrackSObservation.from_step(ticks[30]["observation"])
+    degraded = e._verified_library(obs, _scene(obs), front_stop_decel=3.8)
+    stop, = [r for r in degraded.evaluations if r.delay_s == 0. and r.contract_id != lattice.BASE
+             and r.status == lattice.Feasibility.FEASIBLE and r.continuation_mode == "STOP"]
+    assert degraded.complete and stop.contract_id == "dv3/y0.25/early"
+    assert stop.policy_id not in degraded.pools[0.]
+    assert e.machine.phase == ManeuverPhase.PREPARING and e.selected_contract_id == "dv8/y0/yield"
+    assert bank["mask"] == [bank["best_immediate_masked_id"]] == [e.selected_contract_id]
+    assert bank["j_imm_full"] == ticks[30]["receipt"]["j_imm_full"]
+    assert stop.policy_id not in bank["full_bank"]["pools"]["0.0"]
+    replay = {r["contract_id"]: r for r in bank["full_bank"]["evaluations"] if r["delay_s"] == 0.}
+    assert replay.keys() == e._immediate.keys()
+    for key, row in e._immediate.items():
+        for field, value in row._asdict().items():
+            assert replay[key][field] == matrix.telemetry._finite_row_value(value)
 
 
 @pytest.mark.parametrize("speed,margin5,margin6", [(16.15, .39, 2.65), (16.16, .35, 2.61)])
