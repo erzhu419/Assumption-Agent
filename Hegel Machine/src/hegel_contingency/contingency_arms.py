@@ -577,12 +577,18 @@ def _command_accel(command, config):
     return 3. * command.throttle - config.ego_brake_mps2 * command.brake
 
 
-def _limit_accel(base, accel, config):
+def _limit_accel(base, target_accel, config, *, brake_gain: float | None = None):
     """Preserve any stronger Track S response, including at handoff."""
-    if accel >= 3. * base.throttle - config.ego_brake_mps2 * base.brake:
+    if target_accel < 0. and brake_gain is not None and 0. < brake_gain < config.ego_brake_mps2:
+        # Compare pedals here: the nominal gain would overstate BASE braking.
+        brake = min(1., max(base.brake, -target_accel / brake_gain))
+        if brake == base.brake and base.throttle == 0.:
+            return base
+        return replace(base, throttle=0., brake=brake)
+    if target_accel >= 3. * base.throttle - config.ego_brake_mps2 * base.brake:
         return base
-    return replace(base, throttle=max(0., accel / 3.),
-                   brake=min(1., max(0., -accel / config.ego_brake_mps2)))
+    return replace(base, throttle=max(0., target_accel / 3.),
+                   brake=min(1., max(0., -target_accel / config.ego_brake_mps2)))
 
 
 class _LongitudinalMotion:
@@ -1069,14 +1075,14 @@ class _Preparation:
         return deadline is not None and elapsed >= deadline - config.ego_delay_s - DT - 1.e-12
 
     def command(self, obs, base, config, *, average_anchor=True, queued_dv=0.,
-                prev_accel=None, j_max=KinematicEnvelope().j_max):
+                prev_accel=None, j_max=KinematicEnvelope().j_max, brake_gain: float | None = None):
         if self.protective_decel_mps2 is not None:
             floor = self.speed_floor_mps or 0.
             speed = max(0., obs.ego["speed_mps"] + queued_dv)
             accel = 0. if speed <= floor + 1.e-9 else max(
                 self.protective_decel_mps2, (floor - speed) / max(.25, DT))
             # No lateral overlay or positive throttle during the hold.
-            return _limit_accel(base, accel, config)
+            return _limit_accel(base, accel, config, brake_gain=brake_gain)
 
         # Track the same absolute reference as lattice._prefix. Average
         # feedforward over the next actuation tick gives a smooth first step.
@@ -1100,7 +1106,7 @@ class _Preparation:
                 # Limit feedback and feedforward together, before BASE can brake harder.
                 step = j_max * DT
                 accel = min(prev_accel + step, max(prev_accel - step, accel))
-            command = (_limit_accel(base, accel, config)
+            command = (_limit_accel(base, accel, config, brake_gain=brake_gain)
                        if q.delta_v or rev.delta_v or elapsed >= _HORIZON else base)
             if self.effective_lateral:
                 offset = self.y0 + q.lateral * end + rev.lateral * w
@@ -1109,7 +1115,8 @@ class _Preparation:
         target = max(0., self.v0 + self.a0 * min(elapsed, _HORIZON) - q.delta_v * start)
         feedforward = anchor - q.delta_v * (end - start) / DT
         accel = feedforward + .95 * (target - obs.ego["speed_mps"])
-        command = _limit_accel(base, accel, config) if q.delta_v or elapsed >= _HORIZON else base
+        command = (_limit_accel(base, accel, config, brake_gain=brake_gain)
+                   if q.delta_v or elapsed >= _HORIZON else base)
         if q.lateral and not self.lateral_dropped:
             offset = self.y0 + q.lateral * end
             command = replace(command, steer=_clip(base.steer + _pursuit(obs, offset) - _pursuit(obs)))
@@ -1482,12 +1489,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _update_brake_decel(self, obs, dt):
         previous, applied = self.previous, self.last_applied
         if (previous is None or not 0. < dt <= 1.5 * DT or not _fresh(obs, "speed")
-                or not _fresh(previous, "speed") or applied.brake < .5 or applied.throttle > .01
+                or not _fresh(previous, "speed") or applied.brake < .90 or applied.throttle > .01
                 or previous.ego["speed_mps"] < 6.5):
+            return
+        # A ramp's speed drop reflects an older, weaker pedal. Require the full delay window.
+        if (len(self._queued_accels) < self._queued_accels.maxlen
+                or any(a > -.85 * self.config.ego_brake_mps2 for a in self._queued_accels)):
             return
         dv_dt = (obs.ego["speed_mps"] - previous.ego["speed_mps"]) / dt
         if dv_dt <= -.5:
-            estimate = min(self.config.ego_brake_mps2, max(3.6, -dv_dt / applied.brake))
+            estimate = min(self.config.ego_brake_mps2, max(4., -dv_dt / applied.brake))
             prior = self._measured_brake_decel
             self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
 
@@ -1502,7 +1513,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         b = self.config.ego_brake_mps2
         if gear_zero:
             b = min(b, 4.2)
-        return min(b, max(3.6, measured)) if degraded else b
+        return min(b, max(4., measured)) if degraded else b
 
     def _observe_locus(self, obs):
         _, van = _front(obs)
@@ -1517,10 +1528,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._locus_absent_ticks = 0
             self._last_occluder_gap = van["gap_m"]
 
-    def _v42_delay_slots(self, obs):
+    def _v42_delay_slots(self, obs, *, brake_scale=1.):
         """Align offers and feedback at the newest tick, including a fractional oldest slot."""
-        slots = tuple(zip_longest(reversed(self._v42_applied_accels), reversed(self._v42_pending_accels),
-                                  fillvalue=obs.ego["accel_mps2"]))
+        applied, pending = reversed(self._v42_applied_accels), reversed(self._v42_pending_accels)
+        if brake_scale < 1.:
+            # Scale commands before padding: measured acceleration is already physical.
+            applied = (_weak_accel(a, brake_scale) for a in applied)
+            pending = (_weak_accel(a, brake_scale) for a in pending)
+        slots = tuple(zip_longest(applied, pending, fillvalue=obs.ego["accel_mps2"]))
         return slots[::-1]
 
     def _v42_delay_bounds(self, obs):
@@ -1542,7 +1557,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _queued_braking_dv(self, obs):
         """Reserve the stronger brake in each FIFO slot without borrowing future throttle."""
-        queued = tuple(min(a, b) for a, b in self._v42_delay_slots(obs))
+        gain = self._front_stop_decel()
+        scale = gain / self.config.ego_brake_mps2 if gain is not None else 1.
+        queued = tuple(min(a, b) for a, b in self._v42_delay_slots(obs, brake_scale=scale))
         schedule = _fifo_delay_schedule(obs, self.config.ego_delay_s, queued)
         return sum(duration * min(0., accel) for duration, accel in schedule)
 
@@ -2422,7 +2439,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         previous = self._v42_last_issued_accel
         if previous is None and self._queued_accels:
             previous = _command_accel(self.last_applied, self.config)
-        return prep.command(obs, base, self.config, prev_accel=previous,
+        brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
+        if previous is not None and brake_gain is not None and brake_gain < self.config.ego_brake_mps2:
+            # The FIFO records nominal commands. Limit jerk in the reference's physical units.
+            previous = _weak_accel(previous, brake_gain / self.config.ego_brake_mps2)
+        return prep.command(obs, base, self.config, prev_accel=previous, brake_gain=brake_gain,
                             j_max=scene.ego.j_max if scene else KinematicEnvelope().j_max)
 
     def _handoff_eligible(self, prep, front_ok, rear_ok):
@@ -2498,7 +2519,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if not (prep.contract.delta_v > 0. or (prep.revision and prep.revision.delta_v > 0.)):
                 return None
             owned_command = self._owned_command(obs, scene, prep, Command(1., 0., 0.))
-            if _command_accel(owned_command, config) >= -.5:
+            gain = front_stop_decel or config.ego_brake_mps2
+            if 3. * owned_command.throttle - gain * owned_command.brake >= -.5:
                 return None
         dv = prep.contract.delta_v + (prep.revision.delta_v if prep.revision else 0.)
         floor = max(0., prep.v0 - dv)
@@ -2507,7 +2529,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         for target in (-5., -4.5, -3.5, -2.5):
             bounded = replace(prep, lateral_dropped=True, speed_floor_mps=floor,
                               protective_decel_mps2=max(target, -config.ego_brake_mps2))
-            command = bounded.command(obs, straight, config, queued_dv=queued_dv)
+            command = bounded.command(obs, straight, config, queued_dv=queued_dv, brake_gain=front_stop_decel)
             options.append((bounded, command))
         accels = tuple(_command_accel(cmd, config) for _, cmd in options)
         safe = self._protective_front_checks(obs, scene, straight, accels, front_stop_decel=front_stop_decel)
@@ -2678,12 +2700,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
                         and not heuristic)
         bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
+        brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
         matched_hold = False
         if bounded:
             # A matching BASE command (including coast) cannot strictly
             # improve the hidden margin. Verify the handback ramp instead.
             bounded_command = prep.command(obs, base_plan, self.config,
-                                           queued_dv=self._queued_braking_dv(obs))
+                                           queued_dv=self._queued_braking_dv(obs), brake_gain=brake_gain)
             matched_hold = scene is not None and scene.occluder is not None and bounded_command == base_plan
             complete = complete or scene is None or scene.occluder is None or matched_hold
         ramp = machine.next_recovery_steer(guard, self.last_applied, base_plan, complete=complete)
@@ -2727,7 +2750,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         elif v42 and owned and prep is not None:
             proposed = self._owned_command(obs, scene, prep, base_plan)
         elif prep:
-            proposed = prep.command(obs, base_plan, self.config, average_anchor=v42)
+            proposed = prep.command(obs, base_plan, self.config, average_anchor=v42, brake_gain=brake_gain)
         straight_hold = self.enable_protective_handoff and (
             (prep is not None and prep.lateral_dropped) or (ramp is not None and self._recovery_side == 0.))
         if ((straight_hold and not self._side_clear(obs, proposed.steer))
@@ -2740,7 +2763,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             checked = self._without_shift(obs, base_plan, proposed, stale_lidar)
         rear_ok = not stale_control and self._command_rear_check(
             obs, scene, prep, checked, ramp is not None, ramp_profiles)
-        stop_options = dict(front_stop_decel=self._front_stop_decel()) if self.enable_v5_hidden_physics else {}
+        stop_options = dict(front_stop_decel=brake_gain) if self.enable_v5_hidden_physics else {}
         if bounded:
             # The retired quintic no longer owns either longitudinal or
             # lateral motion. Check the straight command and its stop.
