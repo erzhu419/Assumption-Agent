@@ -3003,7 +3003,7 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     prior = receipt["front_prior_score"]
     library = executor._verified_library(obs, scene)
     immediate_ids = yield_decision = None
-    if (executor.enable_v5_unified_initiation and previous_phase == "BASE"
+    if (executor._unified_initiation_active() and previous_phase == "BASE"
             and receipt.get("route_status") == "REQUEST" and receipt.get("bound")
             and receipt.get("guard_state") == "ACTIVE"):
         # Replay the worker's masked choice. A feasible immediate contract
