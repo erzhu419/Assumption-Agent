@@ -2517,10 +2517,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             previous = _command_accel(self.last_applied, self.config)
         brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
         # Convert the nominal FIFO value with the gain at issue, even after the brake recovers.
-        gain = brake_gain
-        if prep.contract.delta_v > 3. and self._v5_last_issued_gain is not None:
-            gain = self._v5_last_issued_gain
-        if previous is not None and gain is not None:
+        gain = (self._v5_last_issued_gain
+                if self._v42_last_issued_accel is not None and self._v5_last_issued_gain is not None
+                else brake_gain)
+        if previous is not None and gain is not None and gain < self.config.ego_brake_mps2:
             previous = _weak_accel(previous, gain / self.config.ego_brake_mps2)
         return prep.command(obs, base, self.config, average_anchor=average_anchor,
                             prev_accel=previous, brake_gain=brake_gain,

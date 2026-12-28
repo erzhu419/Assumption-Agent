@@ -462,6 +462,41 @@ def test_extended_yield_limits_jerk_when_gear_recovers(tmp_path, options, dv):
     assert peak <= lattice.KinematicEnvelope().j_max + 1.e-9
 
 
+@pytest.mark.parametrize("backend,required", [("python_reference", "0"), ("c99_lattice_v1", "1")])
+def test_revised_extended_yield_limits_jerk_when_gear_recovers(tmp_path, backend, required):
+    config = _tree_config(tmp_path, _FIRM, **asdict(_CONFIG), **_V5_FULL)
+    with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND=required), use_lattice_backend(backend):
+        worker = matrix._tree_worker()
+        worker.handle(dict(cmd="reset", episode_id="revised_yield", mode="contingency", config=config))
+        speed, gap, previous, peak = 13., 32., 0., 0.
+        for tick in range(42 + 50):  # Warm up, then run the full 2.5 s preparation.
+            if tick == 59:
+                gap -= 2.5
+            obs = _observation(tick=tick) if tick < 42 else _approach(tick, gap, 3.2, speed, previous)
+            step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
+            offer = worker.handle(step)
+            if tick >= 42:
+                assert offer["selected_contract_id"] == ("dv2/y0/full" if tick < 59 else "dv5.5/y0/yield")
+            if tick == 68:
+                prep = worker.executor.preparation
+                assert prep.contract.contract_id == "dv2/y0/full"
+                assert prep.revision.target_contract_id == "dv5.5/y0/yield"
+                assert previous == pytest.approx(-3.8)
+
+            # Tick 67 feedback restores the nominal gain for the next command.
+            assert worker.executor._front_stop_decel() == (3.8 if tick < 68 else None)
+            gain = 3.8 if tick < 68 else _CONFIG.ego_brake_mps2
+            command = offer["u_selected"]
+            accel = 3. * command["throttle"] - gain * command["brake"]
+            peak = max(peak, abs(accel - previous) / DT)
+            worker.handle(dict(cmd="feedback", applied=dict(command, gear=int(tick >= 67))))
+            if tick >= 42:
+                gap -= DT * (speed + .5 * DT * accel)
+                speed += DT * accel
+            previous = accel
+    assert peak <= lattice.KinematicEnvelope().j_max + 1.e-9
+
+
 def test_standalone_hidden_physics_checks_executable_yield_against_new_follower():
     config = replace(_CONFIG, rear_buffer_m=1.5)
     e = arms.UnifiedContingencyExecutor(
