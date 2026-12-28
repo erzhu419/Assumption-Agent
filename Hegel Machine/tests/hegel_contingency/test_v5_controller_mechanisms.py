@@ -108,8 +108,8 @@ def test_legacy_worker_receipts_are_bit_identical(tmp_path, label):
     assert _legacy_replay(dict(config, **_V5_OFF)) == (settings, rows)
 
 
-def _step(executor, obs, *, applied=None):
-    receipt = executor.evaluate(obs, _BASE)
+def _step(executor, obs, *, applied=None, base=_BASE):
+    receipt = executor.evaluate(obs, base)
     executor.advance(applied or receipt.u_selected)
     return receipt
 
@@ -486,6 +486,83 @@ def test_weak_brake_monitor_keeps_red_light_buffer(stop, brake):
     assert e.evaluate(obs, Command(0., 0., 1.)).u_selected.brake == brake
 
 
+@pytest.mark.parametrize("gear,initial,gap,decel", [(0, 18.45, 17.80, 4.2), (1, 16., 15., 6.)])
+def test_standalone_hidden_veto_through_fallback_and_recovery(tmp_path, gear, initial, gap, decel):
+    e = _ready_tree(tmp_path, enable_v5_hidden_physics=True)
+    assert not e.enable_owned_revision and not e.enable_protective_handoff
+    e.last_applied = replace(e.last_applied, gear=gear)
+    base = replace(_BASE, gear=gear)
+    _step(e, _approach(30, initial, speed=13.05, accel=-1.), base=base)
+    assert e.machine.phase == ManeuverPhase.PREPARING and e.preparation.effective_lateral
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        for tick in (31, 32, 33):
+            # A follower vetoes holding the first ramp command after the preparation is gone.
+            obs = _approach(tick, gap - .65 * (tick - 31), speed=13. - decel * DT * (tick - 31),
+                            accel=0., rears=(30.,) if tick > 31 else ())
+            r = _step(e, obs, base=base)
+            assert e._front_stop_decel() == pytest.approx(decel)
+            assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e.preparation is None
+            assert e._physical_checks["front_ok"] is (tick > 31)
+            assert e._fallback_hidden_veto and monitor.call_args.kwargs["include_hidden"]
+            monitor_prep = monitor.call_args.args[4]
+            assert monitor_prep.effective_lateral == 0.
+            if tick == 31:
+                assert monitor_prep.lateral_dropped
+            assert r.u_selected.brake == 1. and r.u_selected.throttle == 0.
+            assert e.monitor_record["front_margin_m"] >= 0.
+            if tick == 31 and gear == 0:
+                assert e.monitor_record["front_margin_m"] == pytest.approx(.236)
+        _step(e, _observation(tick=34), base=base)
+        assert e.machine.phase == ManeuverPhase.RECOVERING
+        assert not e._fallback_hidden_veto and not monitor.call_args.kwargs["include_hidden"]
+
+
+def test_standalone_nominal_brake_monitors_hidden_crossing_without_preparation(tmp_path):
+    e = _ready_tree(tmp_path, enable_v5_hidden_physics=True)
+    e.last_applied = replace(e.last_applied, gear=1)
+    assert e._front_stop_decel() == e.config.ego_brake_mps2
+    obs = _approach(31, 12.3, speed=13., accel=0.)
+    base = replace(_BASE, gear=1)
+    command, record = e._shared_predictive_monitor(obs, base, base, _scene(obs), include_hidden=True)
+    assert command.brake == 1. and command.throttle == 0.
+    assert record["front_margin_m"] >= 0.
+
+
+@pytest.mark.parametrize("gap,stop_clear", [(18.45, False), (18.9, True)])
+def test_standalone_rear_veto_cannot_replace_safe_preparation_with_unsafe_throttle(tmp_path, gap, stop_clear):
+    e = _ready_tree(tmp_path, enable_v5_hidden_physics=True)
+    _step(e, _approach(30, 18.45, speed=13.05, accel=-1.))
+    obs = _approach(31, gap, speed=13., accel=0., rears=(.5,))
+    assert e._executable_stop_clear(obs, _scene(obs), _BASE, front_stop_decel=e._front_stop_decel()) == stop_clear
+    r = _step(e, obs)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+    assert e._physical_checks["front_ok"] and not e._physical_checks["rear_ok"]
+    assert r.u_selected.brake == 1. and r.u_selected.throttle == 0.
+
+
+@pytest.mark.parametrize("gear,gap,stop_clear", [(0, 18.5, False), (1, 12.3, False),
+                                                (0, 18.6, True), (1, 14., True)])
+@pytest.mark.parametrize("contract", ["dv2/y0/early", "dv2/y0.15/early"])
+def test_standalone_due_stop_checks_executable_hidden_clearance(gear, gap, stop_clear, contract):
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True, library_version="v3",
+        monitor_version="predictive_v1", lane_verifier_version="actual_v1")
+    e.enable_v42_telemetry()
+    e.last_applied = replace(e.last_applied, gear=gear)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    q = next(q for q in lattice.GRID_V3 if q.contract_id == contract)
+    e.preparation = arms._Preparation(q, 0, 15., .61, 0., override_s=1.8)
+    obs = _approach(30, gap, 3.2, speed=13., accel=0.)
+    # The anchored suffix clears. Even where a stop after one tick clears, holding throttle does not.
+    assert e.preparation.stop_due(obs, e.config) and e._front_solid_check(obs, _scene(obs), e.preparation)
+    r = _step(e, obs, base=replace(_BASE, gear=gear))
+    assert r.u_proposed.throttle > 0. and e._physical_checks["front_ok"] == stop_clear
+    assert e.machine.phase == (ManeuverPhase.COMMITTED if stop_clear else ManeuverPhase.PHYSICAL_FALLBACK)
+    assert e._fallback_hidden_veto is (not stop_clear)
+    assert r.u_selected.brake == 1. and r.u_selected.throttle == 0.
+    assert e.monitor_record["front_margin_m"] >= 0.
+
+
 @pytest.mark.parametrize("latch,geometry", [(True, {}), (True, dict(speed_limit_mps=15.)), (False, {})])
 def test_hidden_veto_survives_sustained_physical_fallback(tmp_path, latch, geometry):
     options = dict.fromkeys(_V5_OFF, True) if latch else dict(
@@ -789,7 +866,7 @@ def test_independent_reset_flags_bind_only_enabled_state(name):
     state = offer.call_args.args[-1]
     expected = {
         "enable_track_memory": {"v5_track_memory"},
-        "enable_v5_hidden_physics": {"v5_measured_brake_decel"},
+        "enable_v5_hidden_physics": {"v5_measured_brake_decel", "v5_fallback_hidden_veto"},
         "enable_v5_locus_latch": {"v5_locus_veto_latched", "v5_locus_absent_ticks", "v5_last_occluder_gap"},
         "enable_v5_unified_initiation": set(),
     }
@@ -831,6 +908,35 @@ def test_cli_and_batch_switches_round_trip_into_worker_settings(tmp_path):
         assert arms.UnifiedContingencyExecutor.from_reset_config(other).enable_track_memory
         with pytest.raises(ValueError, match="enable_v5_hidden_physics"):
             _batch(tmp_path, arm=arm, enable_v5_hidden_physics=True)
+
+
+def test_standalone_hidden_fallback_trace_and_recorded_seal(tmp_path):
+    config = _tree_config(tmp_path, **asdict(_CONFIG), enable_v5_hidden_physics=True)
+    arm = config["arm"]
+    manifest = matrix.policy_seal(arm, config)
+    worker = matrix._tree_worker()
+    ack = worker.handle(dict(cmd="reset", episode_id="standalone", mode="contingency", config=config))
+    observations = [_observation(tick=tick) for tick in range(30)]
+    observations.extend((_approach(30, 18.45, speed=13.05, accel=-1.),
+                         _approach(31, 17.80, speed=13., accel=0.),
+                         _approach(32, 17.15, speed=12.79, accel=0., rears=(2.,)),
+                         _observation(tick=33)))
+    ticks = []
+    for obs in observations:
+        step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks),
+                         list(obs.visible_rear_tracks), [], [], [])
+        offer = worker.handle(step)
+        receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
+    run = dict(ack, config=config, decisions=ticks)
+    recorded = json.loads(json.dumps(run))
+    trace = matrix._trace(recorded["decisions"], arm, tree_sha256=ack["tree_sha256"],
+                          settings_digest=ack["settings_digest"], causal_config=recorded["config"])
+    assert [t.receipt.trace_digest for t in trace] == [t["receipt"]["trace_digest"] for t in ticks]
+    assert all(t.receipt.u_selected.brake == 1. for t in trace[31:33])
+    assert [t["receipt"]["phase"] for t in ticks[31:]] == ["PHYSICAL_FALLBACK"] * 2 + ["RECOVERING"]
+    expected = matrix._recorded_seal(arm, run, manifest).digest()
+    assert matrix._recorded_seal(arm, recorded, manifest).digest() == expected
 
 
 def test_all_flags_replay_latched_guard_exit_and_diagnostic_bank(tmp_path):

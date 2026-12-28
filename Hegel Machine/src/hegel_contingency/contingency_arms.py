@@ -2071,8 +2071,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         brake = config.ego_brake_mps2
         front_stop_decel = self._front_stop_decel()
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
-        v42_monitor = weaker_stop or ((self.enable_owned_revision or self.enable_protective_handoff)
-                                      and (prep is not None or include_hidden))
+        v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
         horizon = _MONITOR_HORIZON
         fast = self._queued_accels
@@ -2229,7 +2228,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         bounded = prep is not None and prep.protective_decel_mps2 is not None
         if not self._rear_check(obs, scene, None if bounded else prep, recovering, ramp_profiles):
             return False
-        if (not (self.enable_owned_revision or self.enable_protective_handoff)
+        # A ramp out of a hidden veto must also clear a held or delayed first command.
+        if (not (self.enable_owned_revision or self.enable_protective_handoff or self._fallback_hidden_veto)
                 or (prep is None and not recovering) or not obs.visible_rear_tracks):
             return True
         if not recovering and scene is None:
@@ -2691,7 +2691,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 # instead of replacing a moving continuation with a hard stop.
                 accelerations = [min(b, a + (b - a) * j / (remaining + 1))
                                  for j in range(1, remaining + 1)]
-                if v42:
+                if self._use_v42_fifos:
                     accelerations[0] = _command_accel(proposed, self.config)
                     _, slow = self._v42_delay_bounds(obs)
                     ramp_profiles = [_rear_monitor_motion(obs, self.config, b, accelerations, schedule=s)
@@ -2726,7 +2726,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     obs, scene, base_plan, (_command_accel(checked, self.config),), **stop_options)
         else:
             front_ok = self._front_solid_check(obs, scene, prep)
-        if front_ok and v42 and prep is not None and not bounded:
+        hidden_crossing = scene is not None and scene.occluder is not None and scene.obstacle is not None
+        hidden_stop_due = (self.enable_v5_hidden_physics and hidden_crossing and prep is not None
+                           and not bounded and prep.stop_due(obs, self.config))
+        if front_ok and self._use_v42_fifos and prep is not None and not bounded:
             unrevised_tree_owned = (owned and self.arm == "HEGEL_TREE"
                                     and prep.revision is None and not prep.lateral_dropped
                                     and proposed.brake < 1.)
@@ -2735,6 +2738,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if prep.lateral_dropped:
                 front_ok = (not prep.stop_due(obs, self.config)
                             and self._executable_stop_clear(obs, scene, checked, include_hidden=True, **stop_options))
+            elif hidden_stop_due:
+                # A due emergency stop drops even an unrevised lateral shift.
+                front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=True, **stop_options)
             elif (not unrevised_tree_lateral and prep.continuation_mode == "STOP"
                   and (prep.override_s is not None
                        or (prep.revision is not None and prep.revision.override_s is not None))):
@@ -2808,10 +2814,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.physically_feasible = physical_ok
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
-        if v42 and self.enable_v5_hidden_physics:
+        fallback = phase == ManeuverPhase.PHYSICAL_FALLBACK
+        if self.enable_v5_hidden_physics:
             # Fallback clears the preparation, so later ticks cannot repeat its front check.
-            self._fallback_hidden_veto = (phase == ManeuverPhase.PHYSICAL_FALLBACK
-                                          and (not front_ok or self._fallback_hidden_veto))
+            self._fallback_hidden_veto = fallback and (not front_ok or self._fallback_hidden_veto)
             state["v5_fallback_hidden_veto"] = self._fallback_hidden_veto
         if self.enable_v5_locus_latch:
             # A protective hold can stay COMMITTED after the original veto.
@@ -2862,22 +2868,24 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             reason = handoff_reason
         if predictive:
             monitor_prep = self.preparation
-            if v42 and prior_prep is not None and (
-                    phase == ManeuverPhase.PHYSICAL_FALLBACK or handoff_reason):
+            if self._use_v42_fifos and prior_prep is not None and (fallback or handoff_reason):
                 # The rejected shift no longer owns steering. Retain actual
                 # box geometry for the straight command's final arbitration.
                 monitor_prep = replace(prior_prep, lateral_dropped=True)
-            elif v42 and ramp is not None:
+            elif self._use_v42_fifos and ramp is not None:
                 # Recovery has released ownership. Monitor the straight ramp
                 # with the same box and actuator queue through its final tick.
                 ego = obs.ego
                 monitor_prep = _Preparation(GRID[0], obs.decision_ns, ego["speed_mps"],
                                             ego["accel_mps2"], ego["lateral_offset_m"])
-            include_hidden = (v42 and phase == ManeuverPhase.PHYSICAL_FALLBACK and scene is not None
-                              and scene.occluder is not None and scene.obstacle is not None
-                              and (_command_accel(selected, self.config) < 0.
-                                   or (self.enable_v5_locus_latch and (not front_ok or self._locus_veto_latched))
-                                   or self._fallback_hidden_veto))
+            # A rear or side veto can restore BASE throttle. A due STOP
+            # also needs clearance for held throttle beyond the first tick.
+            check_throttle = (self.enable_v5_hidden_physics and selected.throttle > 0.
+                              and (fallback or hidden_stop_due))
+            check_fallback = fallback and (
+                _command_accel(selected, self.config) < 0. or self._fallback_hidden_veto
+                or (self.enable_v5_locus_latch and (not front_ok or self._locus_veto_latched)))
+            include_hidden = self._use_v42_fifos and hidden_crossing and (check_fallback or check_throttle)
             selected, self.monitor_record = self._shared_predictive_monitor(
                 monitor_obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden)
             self.emergency_active = self.monitor_record["override_applied"]
