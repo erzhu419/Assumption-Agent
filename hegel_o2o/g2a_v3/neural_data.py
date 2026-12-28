@@ -16,8 +16,8 @@ from hegel_o2o.manifest import SplitCustodyError
 from .dp_certifier import GraphOptimal
 from .generator import (
     ALTERNATE, EXCEPTION, EXPIRED, INVALID, SCOPE, STATIONARY, WorldRecord,
-    generate_lineage_flip_worlds, generate_lineage_stress_v2_worlds, generate_lineage_stress_worlds,
-    generate_neural_worlds,
+    generate_lineage_flip_v2_worlds, generate_lineage_flip_worlds, generate_lineage_stress_v2_worlds,
+    generate_lineage_stress_worlds, generate_neural_worlds,
 )
 from .memory import HegelScopeMemory, decode_demand_record, token_count
 from .neural_protocol import (
@@ -35,10 +35,11 @@ TRAIN_BLOCKS = 8
 CUMULATIVE_GPU_HOUR_CAP = 88.0
 V3_INCREMENTAL_GPU_HOUR_CAP = 30.0
 DEFAULT_PRIOR_GPU_HOURS = 54.7633
-BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2")
+BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2", "tranche_d_diag")
 AMENDED_TRANCHE_A_CAPS = (90.0, 35.0)
 AMENDED_TRANCHE_A2_CAPS = (100.0, 45.0)
 AMENDED_TRANCHE_B_CAPS = (125.0, 70.0)
+AMENDED_TRANCHE_D_CAPS = (105.0, 50.0)
 TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP = 1.25
 SFT_QUOTAS = {"A": 4096, "B": 3584, "C": 512}
 _HEGEL, _CURRENT, _GENERIC = NEURAL_ARMS
@@ -46,11 +47,16 @@ _HEGEL, _CURRENT, _GENERIC = NEURAL_ARMS
 
 def _budget_ok(prior, pending, *, v3_origin_gpu_hours, gpu_hour_cap, v3_incremental_cap,
                budget_amendment=None, budget_scope="full_campaign", allow_tranche_b_caps=False,
-               allow_tranche_a2_caps=False):
+               allow_tranche_a2_caps=False, allow_tranche_d_caps=False):
     if budget_scope not in BUDGET_SCOPES:
         raise ValueError("Invalid V3 budget scope")
     max_cum, max_v3 = CUMULATIVE_GPU_HOUR_CAP, V3_INCREMENTAL_GPU_HOUR_CAP
-    if budget_amendment is not None:
+    if budget_scope == "tranche_d_diag":
+        if (allow_tranche_d_caps is not True or not isinstance(budget_amendment, str)
+                or not budget_amendment.strip()):
+            raise ValueError("Tranche D ceilings require verified Tranche D repricing")
+        max_cum, max_v3 = AMENDED_TRANCHE_D_CAPS
+    elif budget_amendment is not None:
         if not isinstance(budget_amendment, str) or not budget_amendment.strip():
             raise ValueError("Expected a non-empty budget amendment")
         if budget_scope == "tranche_a_stage2":
@@ -83,11 +89,13 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
                          gpu_hour_cap=CUMULATIVE_GPU_HOUR_CAP,
                          v3_incremental_cap=V3_INCREMENTAL_GPU_HOUR_CAP,
                          budget_scope="full_campaign", budget_amendment=None, eval_rate_cap=None,
-                         contingency_factor=1.0, include_lineage_v2=False, tranche_b_post_stage2=False) -> dict:
+                         contingency_factor=1.0, include_lineage_v2=False, include_lineage_flip_v2=False,
+                         tranche_b_post_stage2=False) -> dict:
     """Price remaining work at aggregate four-card rates against both ceilings."""
     rates = (b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec, eval_eps_per_sec)
     tranche_a = budget_scope == "tranche_a_stage2"
     tranche_a2 = budget_scope == "tranche_a2_stage2"
+    tranche_d = budget_scope == "tranche_d_diag"
     if tranche_a or tranche_a2:
         _require_tranche_a_eval_rate_cap(eval_rate_cap)
     elif eval_rate_cap is not None:
@@ -96,7 +104,7 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
         raise ValueError("Expected finite positive elapsed time and rates")
     if (budget_scope not in BUDGET_SCOPES or type(contingency_factor) not in (int, float)
             or not 1.0 <= contingency_factor <= 2.0 or type(include_lineage_v2) is not bool
-            or type(tranche_b_post_stage2) is not bool):
+            or type(include_lineage_flip_v2) is not bool or type(tranche_b_post_stage2) is not bool):
         raise ValueError("Invalid budget scope, workload or contingency factor")
     if (type(sft_epochs) is not int or sft_epochs not in (1, 2)
             or type(continuation) is not bool or (continuation and sft_epochs != 2)
@@ -106,14 +114,18 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
             or tranche_a2 and (sft_epochs != 2 or not continuation or budget_amendment is None)
             or tranche_b_post_stage2 and (budget_scope != "full_campaign" or continuation)):
         raise ValueError("Incompatible staged V3 workload")
-    # The prior ledger already covers epoch one on continuation and all of Stage 2 for Tranche B.
+    if tranche_d and (continuation or eval_rate_cap is None or contingency_factor < 1.15
+                      or not (include_lineage_v2 or include_lineage_flip_v2)):
+        raise ValueError("Tranche D requires a capped diagnostic workload and at least 15% contingency")
+    # The prior ledger covers epoch one on continuation and all of Stage 2 for Tranches B and D.
     if tranche_b_post_stage2:
         contingency_factor = max(1.15, contingency_factor)
-    canaries = int(not (continuation or tranche_b_post_stage2))
-    epochs_pending = 0 if tranche_b_post_stage2 else sft_epochs - int(continuation)
+    screened = tranche_b_post_stage2 or tranche_d
+    canaries = int(not (continuation or screened))
+    epochs_pending = 0 if screened else sft_epochs - int(continuation)
     rows = 3 * 8192 * epochs_pending
     stage2 = 3 * 64 * H * epochs_pending
-    rollout = calibration = stage3 = dev = matched = contrast = lineage_v2 = 0
+    rollout = calibration = stage3 = dev = matched = contrast = 0
     if budget_scope == "full_campaign":
         # One full world and three individual episodes, each with four siblings.
         rollout = 3 * rloo_updates * (H + 3) * 4
@@ -121,23 +133,26 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
         stage3 = 7 * 64 * H + 2 * 128 * H
         dev = 9 * 128 * H
         matched, contrast = 2 * (64 + 128) * 3, 64 * H
-        lineage_v2 = 2 * 128 * H if include_lineage_v2 else 0
+    diagnostic_episodes = 2 * 128 * H if budget_scope == "full_campaign" or tranche_d else 0
+    lineage_v2 = diagnostic_episodes if include_lineage_v2 else 0
+    lineage_flip_v2 = diagnostic_episodes if include_lineage_flip_v2 else 0
     effective_rate = min(eval_eps_per_sec, eval_rate_cap) if eval_rate_cap is not None else eval_eps_per_sec
     seconds = (canaries * b0_elapsed_seconds + rows / sft_rows_per_sec
                + (rollout + calibration) / rloo_eps_per_sec
-               + (stage2 + stage3 + dev + matched + contrast + lineage_v2) / effective_rate)
+               + (stage2 + stage3 + dev + matched + contrast + lineage_v2 + lineage_flip_v2) / effective_rate)
     incremental = 4 * seconds / 3600 * contingency_factor
     limits = dict(v3_origin_gpu_hours=v3_origin_gpu_hours, gpu_hour_cap=gpu_hour_cap,
                   v3_incremental_cap=v3_incremental_cap, budget_scope=budget_scope,
                   budget_amendment=budget_amendment)
     within_budget = _budget_ok(prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2,
-                               allow_tranche_a2_caps=tranche_a2, **limits)
+                               allow_tranche_a2_caps=tranche_a2, allow_tranche_d_caps=tranche_d, **limits)
     cumulative = prior_gpu_hours + incremental
     if not 0 < cumulative <= float_info.max:
         raise ValueError("Non-finite V3 projection")
     return dict(b0_canaries=canaries, sft_rows_budget=rows, rloo_episodes_budget=rollout,
                 eval_rate_cap=eval_rate_cap, effective_eval_episodes_per_sec=effective_rate,
                 contingency_factor=contingency_factor, lineage_v2_episodes=lineage_v2,
+                lineage_flip_v2_episodes=lineage_flip_v2,
                 stage2_diag_episodes=stage2, stage3_diag_episodes=stage3, dev_eval_episodes=dev,
                 calibration_episodes=calibration, matched_prefix_episodes=matched,
                 stage3_comparator_episodes=contrast, sft_epochs=sft_epochs, rloo_updates=rloo_updates,
@@ -168,6 +183,10 @@ def lineage_stress_v2_worlds_v3():
 
 def lineage_flip_worlds_v3():
     return generate_lineage_flip_worlds()
+
+
+def lineage_flip_v2_worlds_v3():
+    return generate_lineage_flip_v2_worlds()
 
 
 def _require_train_v3(world):

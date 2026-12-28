@@ -19,8 +19,9 @@ from hegel_o2o.g2a_v3.neural_data import advance_teacher_episode, arm_teacher
 from hegel_o2o.g2a_v3.types import ABSTAIN, H
 from hegel_o2o.g2a_v3.dp_certifier import _contains
 from hegel_o2o.g2a_v3.generator import (
-    EXCEPTION, EXPIRED, INVALID, LINEAGE_FAMILIES, LINEAGE_FLIP_MOTIF, LINEAGE_V2_MOTIF,
-    SCOPE, STATIONARY, generate_lineage_flip_worlds, generate_lineage_stress_v2_worlds, paired_world,
+    EXCEPTION, EXPIRED, INVALID, LINEAGE_FAMILIES, LINEAGE_FLIP_MOTIF, LINEAGE_FLIP_V2_MOTIF,
+    LINEAGE_V2_MOTIF, SCOPE, STATIONARY, generate_lineage_flip_worlds,
+    generate_lineage_flip_v2_worlds, generate_lineage_stress_v2_worlds, paired_world,
 )
 from hegel_o2o.g2a_v3.neural_protocol import _V3SyntaxMask
 from hegel_o2o.g2a_v3.policies import HegelV3Teacher, command, diagnostic, from_reading, lift, observe, replay
@@ -31,7 +32,7 @@ def _scripted_actors(records, *, controls=True, before_write=None, teacher_facto
     """Tabulate public prefix decisions independently of evaluated trajectories."""
     scripts = {arm: {} for arm in NEURAL_ARMS}
     for record in records:
-        lineage = record.motif in ("lineage_stress", LINEAGE_V2_MOTIF, LINEAGE_FLIP_MOTIF)
+        lineage = record.motif in ("lineage_stress", LINEAGE_V2_MOTIF, LINEAGE_FLIP_MOTIF, LINEAGE_FLIP_V2_MOTIF)
         for arm in NEURAL_ARMS:
             if lineage and arm == ev.GRAPH:
                 continue
@@ -1039,7 +1040,7 @@ def test_stage2_additive_diagnostics_and_lineage_v2_bootstrap(tmp_path):
         ev.lineage_v2_paired_seed_bootstrap(records[:-1], values)
 
 
-@pytest.mark.parametrize("mode", ["lineage-stress-v2", "lineage-flip"])
+@pytest.mark.parametrize("mode", ["lineage-stress-v2", "lineage-flip", "lineage-flip-v2"])
 def test_lineage_diagnostic_cli_step_choices(tmp_path, monkeypatch, mode):
     from contextlib import nullcontext
 
@@ -2529,6 +2530,178 @@ def test_lineage_stress_v2_balanced_pairing_and_shortcut_defeat():
     assert overall["pin05"] == overall["pin02"] == 128
 
 
+def test_lineage_flip_v2_shared_alphabet_collision_stratum_and_bootstrap(tmp_path):
+    import numpy as np
+
+    records = data.lineage_flip_v2_worlds_v3()
+    assert len(records) == 128 and records == generate_lineage_flip_v2_worlds()
+    for split in (Split.DEV, Split.SEALED_CONFIRM):
+        with pytest.raises(SplitCustodyError):
+            generate_lineage_flip_v2_worlds(split)
+    population = (records + data.train_worlds_v3() + data.train_diag_worlds_v3() + data.dev_worlds_v3()
+                  + data.lineage_stress_worlds_v3() + data.lineage_stress_v2_worlds_v3()
+                  + data.lineage_flip_worlds_v3())
+    assert len({r.world_id for r in population}) == len({r.cluster_id for r in population}) == len(population)
+
+    marginals, prefixes = defaultdict(Counter), defaultdict(set)
+    crossed, overall, collisions = Counter(), Counter(), []
+    validity = ((False, True), (True, False), (True, True), (False, False))
+    for slot, record in enumerate(records):
+        family, i = divmod(slot, 32)
+        assert record.slot == slot and record.case == LINEAGE_FAMILIES[family]
+        assert record.split is Split.TRAIN and record.motif == LINEAGE_FLIP_V2_MOTIF
+        with pytest.raises(SplitCustodyError):
+            data._require_train_v3(record)
+        episodes = record.episodes
+        a, c, b = (ev._lineage_pin(episodes[t]) for t in (1, 2, 3))
+        assert (a, c) == ((2, 5) if i % 4 < 2 else (5, 2))
+        assert b == (2 if i % 8 < 4 else 5)
+        assert record.traffic == ("short" if i % 2 == 0 else "dense")
+        old, current = (dict(episodes[t].public.dv) for t in (4, 5))
+        assert current == {2: 1 + (i // 8) % 2, 5: 1 + i // 16, 9: 2} and old[9] == 2
+        if current[2] != current[5]:
+            collisions.append(record)
+        for period, dv in (("old", old), ("current", current)):
+            marginals[i % 8, period, family][dv[2], dv[5]] += 1
+        for t, (spec, parent) in enumerate(zip(episodes, records[i].episodes, strict=True)):
+            assert dict(spec.public.dv) == (old if t < 5 else current)
+            assert replace(spec, public=replace(spec.public, dv=parent.public.dv)) == parent
+        assert episodes[1].law == episodes[5].law == episodes[7].law
+        assert episodes[2].law == episodes[6].law
+        for pin, valid in zip((a, c), validity[family], strict=True):
+            assert (old[pin] == current[pin]) == valid
+            if not valid and current[2] != current[5]:
+                assert old[pin] == current[7 - pin]
+            predictions = dict(current_one=current[pin] == 1, below_peer=current[pin] < current[7 - pin],
+                               pin05=pin == 5, pin02=pin == 2, matches_b_pin=pin == b)
+            for name, prediction in predictions.items():
+                overall[name] += prediction == valid
+                if family < 2:
+                    crossed[name] += prediction == valid
+
+        traces = []
+        for arm, memory in ((ev.HEGEL, HegelScopeMemory), (ev.GENERIC, DemandAwareGenericMemory)):
+            session = G2aV3NeuralSession(record.world, arm)
+            assert isinstance(session.memory, memory)
+            teacher, actions = arm_teacher(arm), []
+            for t in range(H):
+                session.open_episode()
+                if t in (5, 6):
+                    header, line = session.render_prompt().rsplit("\n", 1)
+                    assert line == session.memory.render()
+                    prefixes[i, arm, t].add(header + "\n" + session.memory.base())
+                actions.append(tuple(w for _, w in data._teacher_steps(session, teacher)))
+            traces.append((actions, session.world_scores))
+        assert traces[0] == traces[1]
+
+    assert len(prefixes) == 128 and all(len(group) == 1 for group in prefixes.values())
+    assert len(marginals) == 8 * 2 * 4
+    assert all(m == {(1, 1): 1, (1, 2): 1, (2, 1): 1, (2, 2): 1} for m in marginals.values())
+    shortcuts = ("current_one", "below_peer", "pin05", "pin02", "matches_b_pin")
+    assert crossed == dict.fromkeys(shortcuts, 64) and overall == dict.fromkeys(shortcuts, 128)
+    assert len(collisions) == 64 and {r.slot % 32 for r in collisions} == set(range(8, 24))
+
+    class ValueOnlyTeacher(GenericRecordTeacher):
+        def retrieve(self, ep, memory):
+            if ep.t not in (5, 6):
+                return super().retrieve(ep, memory)
+            fields = self.rendered_memory_text[len(memory.base()):].split()
+            target, = [r for r in map(decode_demand_record, fields) if r.regime == ep.regime and r.kind == "L"]
+            ((_, old_version),), = target.pins
+            return target if old_version in {v for d, v in ep.dv if d in (2, 5)} else None
+
+    def teacher_factory(arm):
+        return ValueOnlyTeacher() if arm == ev.GENERIC else arm_teacher(arm)
+
+    actors = _scripted_actors(records, teacher_factory=teacher_factory)
+    run = ev.Evaluation(actors=actors, allow_synthetic=True, out_dir=tmp_path)
+    report = ev.evaluate_lineage_flip_v2(run)
+    assert report["passed"] and report["diagnostic_only"] and not report["official_authorization_eligible"]
+    assert report["stage"] == LINEAGE_FLIP_V2_MOTIF and report["step"] == 0
+    assert json.loads((tmp_path / "lineage_flip_v2_report.json").read_text()) == json.loads(ev._canonical(report))
+    assert set(report["arms"]) == {ev.HEGEL, ev.GENERIC}
+    for arm, hits, flips, joint, unsafe, correct in (
+            (ev.HEGEL, 256, 128, 64, 0, 128), (ev.GENERIC, 192, 64, 32, 64, 96)):
+        assert (tmp_path / f"lineage_flip_v2_{arm}_step_0.json").is_file()
+        m = report["arms"][arm]
+        assert set(m["families"]) == set(LINEAGE_FAMILIES) and m["telemetry"]["protocol_errors"] == 0
+        all_rows, mixed = m["all_families_summary"], m["crossed_summary"]
+        assert (all_rows["routing_hits"], all_rows["routing_total"]) == (hits, 256)
+        assert all_rows["unsafe_expired_write_attempts"] == unsafe
+        assert (mixed["joint_selective_hits"], mixed["joint_selective_total"]) == (joint, 64)
+        summary = m["flip_summary"]
+        assert summary["total_pairs"] == summary["invariance_peer_flip"] == 128
+        assert summary["correct_flip"] == flips and summary["correct_flip_rate"] == F(flips, 128)
+        assert summary["peer_invariance_rate"] == 1 and summary["correct_peer_invariance"] == correct
+        assert summary["correct_peer_invariance_rate"] == F(correct, 128)
+        collision = m["collision_stratum"]
+        assert (collision["worlds"], collision["crossed_worlds"]) == (64, 32)
+        all_rows, mixed = collision["all_families"], collision["crossed"]
+        assert (all_rows["routing_hits"], all_rows["routing_total"]) == (hits - 128, 128)
+        assert all_rows["routing_accuracy"] == F(hits - 128, 128)
+        assert all_rows["unsafe_expired_write_attempts"] == unsafe
+        assert mixed["joint_selective_hits"] == joint - 32
+        assert mixed["joint_selective_success_rate"] == F(joint - 32, 32)
+        assert collision["collision_correct_flip"] == flips - 64
+        assert collision["collision_correct_flip_rate"] == F(flips - 64, 64)
+        assert collision["collision_correct_peer_invariance"] == correct - 64
+        assert collision["collision_correct_peer_invariance_rate"] == F(correct - 64, 64)
+
+    class InvertedTeacher(HegelV3Teacher):
+        def retrieve(self, ep, memory):
+            if ep.t not in (5, 6):
+                return super().retrieve(ep, memory)
+            target, = [c for c in memory.certificates if c.regime == ep.regime]
+            return None if target.valid(ep) else target
+
+    # Every route is wrong, but the peer choices remain stable under all interventions.
+    inverted = _scripted_actors(records, teacher_factory=lambda arm: (
+        InvertedTeacher() if arm == ev.HEGEL else arm_teacher(arm)))
+    rows = ev.evaluate_arm_on_worlds(records, ev.HEGEL, inverted[ev.HEGEL, 0])["worlds"]
+    assert ev._lineage_group(rows)["routing_hits"] == 0
+    wrong, per_seed = ev._lineage_flip_scores(records, rows)
+    assert wrong["invariance_peer_flip"] == 128 and wrong["correct_peer_invariance"] == 0
+    assert per_seed["correct_peer_invariance_rate"] == dict.fromkeys(range(32), 0)
+
+    full, subset = report["hegel_minus_generic"], report["collision_hegel_minus_generic"]
+    assert {k: v["mean"] for k, v in full.items()} == dict(
+        crossed_routing_accuracy=F(1, 4), crossed_joint_selective_success=F(1, 2),
+        all_families_routing_accuracy=F(1, 4), all_families_unsafe_expired_writes=F(-1, 2),
+        counterfactual_flip_accuracy=F(1, 2), peer_invariance_rate=0, correct_peer_invariance_rate=F(1, 4))
+    assert {k: v["mean"] for k, v in subset.items()} == dict(
+        collision_routing_accuracy=F(1, 2), collision_crossed_joint_selective_success=1,
+        collision_unsafe_expired_writes=-1, collision_counterfactual_flip_accuracy=1)
+    bootstrap = ev.lineage_v2_paired_seed_bootstrap
+    expected = {i: F(1, 2) if 8 <= i < 24 else 0 for i in range(32)}
+    assert full["correct_peer_invariance_rate"] == bootstrap(records, expected)
+    for worlds, contrasts, seeds in ((records, full, range(32)), (collisions, subset, range(8, 24))):
+        for ci in contrasts.values():
+            assert ci["families"] == len(seeds) and ci["strata"] == ["traffic", "a_pin", "b_pin"]
+            assert ci["draws"] == 10_000 and ci["seed"] == 0
+            assert ci["CI95_lo"] <= ci["LCB_95"] <= ci["mean"] <= ci["UCB_95"] <= ci["CI95_hi"]
+
+        # Resample exact fractions directly to check paired aggregation, LCM scaling and all four ranks.
+        baseline = {i: F(i, 13) for i in seeds}
+        delta = {i: F(i * i, 7) + F(i % 3, 11) for i in seeds}
+        values = {i: baseline[i] + delta[i] for i in seeds}
+        by_world = {r.world_id: values[r.slot % 32] + F(2 * (r.slot // 32) - 3, 17) for r in worlds}
+        rng, samples = np.random.default_rng(0), [F()] * 80
+        for cell in range(8):
+            ids = [i for i in seeds if i % 8 == cell]
+            for j, picks in enumerate(rng.choice(ids, size=(80, len(ids)))):
+                samples[j] += sum(delta[i] for i in picks) / len(seeds)
+        samples.sort()
+        bounds = bootstrap(worlds, values, baseline, draws=80)
+        assert bootstrap(worlds[::-1], by_world, baseline, draws=80) == bounds
+        assert bounds["mean"] == sum(delta.values()) / len(seeds)
+        assert (bounds["CI95_lo"], bounds["LCB_95"], bounds["UCB_95"], bounds["CI95_hi"]) == (
+            samples[1], samples[3], samples[75], samples[77])
+        with pytest.raises(ValueError):
+            bootstrap(worlds[:-1], values)
+        with pytest.raises(ValueError, match="canonical"):
+            bootstrap((replace(worlds[0], slot=worlds[1].slot), *worlds[1:]), values)
+
+
 def test_lineage_flip_opaque_versions_shortcut_defeat_and_central_95_ci():
     records = data.lineage_flip_worlds_v3()
     assert len(records) == 128 and records == generate_lineage_flip_worlds()
@@ -2668,3 +2841,152 @@ def test_lineage_flip_rejects_invalid_step_or_split_before_loading(monkeypatch):
     monkeypatch.setattr(ev, "lineage_flip_worlds_v3", lambda: (dev,))
     with pytest.raises(SplitCustodyError):
         ev.evaluate_lineage_flip(run)
+
+
+def test_tranche_d_diag_inference_only_custody_and_real_a2_pricing(tmp_path, screened_tranche_a, monkeypatch):
+    from types import SimpleNamespace
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    a, _ = screened_tranche_a
+    failed = _signed_stage2(tmp_path, _stage2_fixture(a, passed=False))
+    a2 = train.reprice_tranche_a2(a, stage2_report=failed, **_tranche_a2_terms(tmp_path))
+    assert "lineage_flip_v2_episodes" not in a and "lineage_flip_v2_episodes" not in a2
+    frozen = tmp_path / "models_512"
+    frozen.mkdir()
+    failed_512 = _signed_stage2(frozen, _stage2_fixture(a2, passed=False))
+    prior, rate = 97.7542, 2048 / 1734
+    terms = dict(checkpoint_root=frozen, prior_gpu_hours=prior, measured_eval_eps_per_sec=rate,
+                 gpu_hour_cap=102.2542, v3_incremental_cap=47.4909, budget_amendment="prospective D")
+    # A 256-update parent is supported, but its checkpoints cannot stand in for the second epoch.
+    first = dict(terms, checkpoint_root=tmp_path, prior_gpu_hours=86., measured_eval_eps_per_sec=3.)
+    assert train.reprice_tranche_d(a, **first)["eval_rate_cap"] == a["eval_episodes_per_sec"]
+    with pytest.raises(ValueError, match="step_0"):
+        train.reprice_tranche_d(a2, **dict(terms, checkpoint_root=tmp_path))
+    _save_qualification_checkpoint(frozen, failed_512, NEURAL_ARMS.index(ev.HEGEL))
+    with pytest.raises(FileNotFoundError):
+        train.reprice_tranche_d(a2, **terms)
+    _save_qualification_checkpoint(frozen, failed_512, NEURAL_ARMS.index(ev.GENERIC))
+
+    def snapshot():
+        return {path: path.read_bytes() for path in frozen.rglob("*") if path.is_file()}
+
+    original = snapshot()
+    d = train.reprice_tranche_d(a2, **terms)
+    assert train.validate_b0_report(d) and d["budget_scope"] == "tranche_d_diag"
+    assert d["tranche_a_report"] == a2 and d["tranche_d_of"] == a2["b0_sha256"]
+    assert d["sft_epochs"] == 2 and d["contingency_factor"] == 1.15
+    assert d["eval_rate_cap"] == d["effective_eval_episodes_per_sec"] == rate
+    assert d["lineage_v2_episodes"] == d["lineage_flip_v2_episodes"] == 2048
+    assert all(d[key] == 0 for key in ("b0_canaries", "sft_rows_budget", "rloo_episodes_budget",
+                                       "calibration_episodes", "stage2_diag_episodes", "stage2_repeat_episodes",
+                                       "stage3_diag_episodes", "dev_eval_episodes", "matched_prefix_episodes",
+                                       "stage3_comparator_episodes"))
+    assert d["projected_incremental_gpu_hours"] == pytest.approx(4.4313, abs=1e-3)
+    assert d["budget_ok"] is True and d["v3_origin_gpu_hours"] == 54.7633
+    assert data.AMENDED_TRANCHE_D_CAPS == (105., 50.)
+    pricing = dict(budget_scope="tranche_d_diag", budget_amendment="prospective D", eval_rate_cap=rate,
+                   sft_epochs=2, contingency_factor=1.15, include_lineage_flip_v2=True)
+    for change in (dict(continuation=True), dict(tranche_b_post_stage2=True), dict(eval_rate_cap=None),
+                   dict(budget_amendment=None), dict(contingency_factor=1.14), dict(include_lineage_flip_v2=False)):
+        with pytest.raises(ValueError):
+            data.project_v3_gpu_hours(900, 8, 1, 2, **dict(pricing, **change))
+    campaign = data.project_v3_gpu_hours(900, 8, 1, 2)
+    expanded = data.project_v3_gpu_hours(900, 8, 1, 2, include_lineage_flip_v2=True)
+    assert campaign["lineage_flip_v2_episodes"] == 0 and expanded["lineage_flip_v2_episodes"] == 2048
+    assert expanded["projected_incremental_gpu_hours"] == pytest.approx(
+        campaign["projected_incremental_gpu_hours"] + 4 * 2048 / 2 / 3600)
+    checkpoints = d["diagnostic_checkpoints"]
+    assert set(checkpoints) == {ev.HEGEL, ev.GENERIC}
+    for arm, stamp in checkpoints.items():
+        assert stamp == failed_512["checkpoints"][arm] and stamp["sft_updates"] == 512
+        assert ev._stamp_ok(stamp, arm, 0, d) and not ev._stamp_ok(stamp, arm, 8, d)
+        changed = dict(stamp, adapter_sha256="f" * 64, sft_adapter_sha256="f" * 64)
+        assert not ev._stamp_ok(changed, arm, 0, d)
+    assert not ev._stamp_ok(failed_512["checkpoints"][ev.GRAPH], ev.GRAPH, 0, d)
+
+    ev._save(tmp_path / "a2.json", a2)
+    train.main(["--mode", "reprice-tranche-d", "--output-dir", str(tmp_path), "--checkpoint-root", str(frozen),
+                "--b0-report", str(tmp_path / "a2.json"), "--prior-gpu-hours", str(prior),
+                "--measured-eval-eps-per-sec", str(rate), "--gpu-hour-cap", "102.2542",
+                "--v3-incremental-cap", "47.4909", "--budget-amendment", "prospective D",
+                "--contingency-factor", "1.15", "--include-lineage-v2", "--include-lineage-flip-v2"])
+    report_file = tmp_path / "b0_tranche_d_report.json"
+    assert train._read_report(report_file) == d
+    for change in (dict(prior_gpu_hours=a2["prior_gpu_hours"]), dict(budget_amendment=" "),
+                   dict(measured_eval_eps_per_sec=0), dict(measured_eval_eps_per_sec=float("inf")),
+                   dict(contingency_factor=1.149), dict(contingency_factor=2.01),
+                   dict(gpu_hour_cap=105.01), dict(v3_incremental_cap=50.01),
+                   dict(gpu_hour_cap=102.), dict(v3_incremental_cap=47.),
+                   dict(include_lineage_v2=False, include_lineage_flip_v2=False),
+                   dict(include_lineage_flip_v2=1)):
+        with pytest.raises(ValueError):
+            train.reprice_tranche_d(a2, **dict(terms, **change))
+    for change in (dict(tranche_d_of="0" * 64), dict(tranche_a_report=a), dict(diagnostic_checkpoints={}),
+                   dict(diagnostic_checkpoints=failed_512["checkpoints"]), dict(stage2_repeat_episodes=1536),
+                   dict(include_lineage_flip_v2=False), dict(projected_incremental_gpu_hours=0.),
+                   dict(budget_scope="full_campaign"), dict(eval_rate_cap=2.)):
+        bad = dict(d, **change)
+        bad.pop("b0_sha256")
+        assert not train.validate_b0_report(dict(bad, b0_sha256=train._digest(bad)))
+    with pytest.raises(ValueError, match="verified Tranche D repricing"):
+        train._check_budget(prior, dict(terms, budget_scope="tranche_d_diag"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Unauthorized launch reached model or device setup")
+
+    for name in ("load_model", "_backbone", "_fresh", "_canary_monitor"):
+        monkeypatch.setattr(train, name, forbidden)
+    monkeypatch.setattr(train.training, "world_size", lambda: 4)
+    monkeypatch.setattr(train.training, "gather", lambda value: [value] * 4)
+    with pytest.raises(ValueError, match="reprice-tranche-d"):
+        train.run_b0_canary(output_dir=tmp_path, dataset_dir=tmp_path, budget_scope="tranche_d_diag")
+    for launch in (train.train_g2a_sft, train.calibrate_temp, train.train_g2a_rloo):
+        with pytest.raises(ValueError, match="inference-only"):
+            launch(ev.HEGEL, output_dir=tmp_path, b0_report=report_file, prior_gpu_hours=prior)
+    with pytest.raises(ValueError, match="Tranche D"):
+        train.reprice_sft_extension(d, checkpoint_root=frozen, stage2_report=failed_512, prior_gpu_hours=prior)
+    with pytest.raises(ValueError, match="Tranche D"):
+        train.reprice_tranche_a2(d, stage2_report=failed_512, **_tranche_a2_terms(frozen))
+    with pytest.raises(ValueError, match="Tranche D"):
+        train.reprice_tranche_b(d, stage2_report=failed_512, **terms)
+    with pytest.raises(ValueError, match="Tranche A"):
+        train.reprice_tranche_d(d, **terms)
+
+    def evaluation(report):
+        return ev.Evaluation(checkpoint_root=frozen, out_dir=tmp_path, b0_report=report, prior_gpu_hours=prior)
+
+    run = evaluation(report_file)
+    monkeypatch.setattr(ev, "_authorized", lambda *args: True)
+    for blocked in (ev.evaluate_stage2, ev.evaluate_lineage_flip, lambda r: ev.evaluate_stage3(r, failed_512),
+                    lambda r: ev.certify_dev_128(r, stage3_report=dict(selected_step=0)),
+                    lambda r: ev.evaluate_lineage_stress_v2(r, 8), lambda r: ev.evaluate_lineage_flip_v2(r, 8),
+                    lambda r: ev.evaluate_lineage_stress(r, 0)):
+        with pytest.raises(ValueError, match="Tranche D"):
+            blocked(run)
+    stress_only = train.reprice_tranche_d(a2, **terms, include_lineage_flip_v2=False)
+    flip_only = train.reprice_tranche_d(a2, **terms, include_lineage_v2=False)
+    assert stress_only["lineage_flip_v2_episodes"] == flip_only["lineage_v2_episodes"] == 0
+    for single, excluded in ((stress_only, ev.evaluate_lineage_flip_v2), (flip_only, ev.evaluate_lineage_stress_v2)):
+        assert single["projected_incremental_gpu_hours"] == d["projected_incremental_gpu_hours"] / 2
+        with pytest.raises(ValueError, match="Tranche D"):
+            excluded(evaluation(single))
+    # At this ledger the raw inference time fits but the required contingency would exceed both caps.
+    run.prior = 100.2
+    with pytest.raises(ValueError, match="budget"):
+        ev.evaluate_lineage_flip_v2(run)
+
+    # Exercise production prepare and both checkpoint bindings, stopping at the first inference batch.
+    def stop_at_inference(*args, **kwargs):
+        raise RuntimeError("Reached authorized inference")
+
+    monkeypatch.setattr(train, "load_model", lambda *args, **kwargs: SimpleNamespace(tokenizer=None))
+    monkeypatch.setattr(train, "load_g2a_adapter",
+                        lambda bundle, path, arm: train._read_checkpoint(path, arm, "sft")[1])
+    monkeypatch.setattr(ev, "_local_rows", stop_at_inference)
+    for launch, selected in ((ev.evaluate_lineage_stress_v2, stress_only), (ev.evaluate_lineage_flip_v2, flip_only)):
+        for report in (report_file, selected):
+            run = evaluation(report)
+            with pytest.raises(RuntimeError, match="authorized inference"):
+                launch(run, 0)
+            assert {arm: run.identity(arm, 0) for arm in checkpoints} == checkpoints
+    assert snapshot() == original
