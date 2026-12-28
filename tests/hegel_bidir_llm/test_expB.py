@@ -350,6 +350,8 @@ def test_full_mock_block_remeasure_analyze_and_refuse_corruption(panel, tmp_path
         assert exp.main(args + ["--remeasure-winners", "--resume"]) == 0
         assert exp.main(analyze) == 0
     summary = json.loads((out / "expB_final_summary.json").read_bytes())
+    for record in (measurements, summary):
+        assert record["search_verifier_sha256"] == record["verifier_sha256"] == exp.compute_verifier_revision()
     assert summary["ruling"] == "FROZEN_NEGATIVE" and summary["exposure"] == 1
     assert summary["contrasts"]["C-R"]["sign_p"] == 1 and not summary["contrasts"]["C-D"]["tested"]
     assert summary["arms"][C]["tasks"] == 14 and summary["arms"][C]["trials"] == 70
@@ -359,6 +361,57 @@ def test_full_mock_block_remeasure_analyze_and_refuse_corruption(panel, tmp_path
     assert summary["arms"][C]["pass@1"] == 3
     assert "FROZEN_NEGATIVE" in (out / "expB_final_report.md").read_text()
     assert exp.main(analyze) == 1
+
+
+def test_offline_search_verifier_sha256(panel, tmp_path, capsys):
+    args = panel.args + ["--mock", "--out-dir", str(tmp_path), "--num-blocks", "1", "--turns", "1"]
+    search_sha, current_sha = "a" * 64, exp.compute_verifier_revision()
+    with patch.object(exp, "compute_verifier_revision", return_value=search_sha):
+        assert exp.main(args + ["--run-block", "0"]) == 0
+    pin = ["--search-verifier-sha256", search_sha]
+    measures = tmp_path / "remeasure_winners.json"
+    remeasure = args + ["--remeasure-winners"]
+    analyze = args + ["--analyze", "--remeasure-json", str(measures)]
+    assert exp.main(remeasure + pin) == 0
+    recipient = tmp_path / "block_00/recipient/run.json"
+    saved = recipient.read_bytes()
+    for mode in (remeasure + ["--resume"], analyze):
+        for missing_or_wrong in ([], ["--search-verifier-sha256", "b" * 64]):
+            assert exp.main(mode + missing_or_wrong) == 1
+            assert "donor configuration" in capsys.readouterr().err
+        # A matching donor must not mask drift in the recipient.
+        exp.write_json(recipient, dict(json.loads(saved), verifier_sha256=current_sha))
+        assert exp.main(mode + pin) == 1
+        assert "recipient configuration" in capsys.readouterr().err
+        recipient.write_bytes(saved)
+        with patch.object(exp, "compute_verifier_revision", return_value="c" * 64):
+            assert exp.main(mode + pin) == 1
+            assert "provenance" in capsys.readouterr().err
+        assert exp.main(mode + pin) == 0
+    for path in (measures, tmp_path / "expB_final_summary.json"):
+        record = json.loads(path.read_bytes())
+        assert record["search_verifier_sha256"] == search_sha
+        assert record["verifier_sha256"] == current_sha
+    report = (tmp_path / "expB_final_report.md").read_text()
+    assert any(search_sha in line and current_sha in line for line in report.splitlines())
+
+
+@pytest.mark.parametrize("value", ["", "a" * 63, "a" * 65, "A" * 64, "g" * 64])
+def test_invalid_search_verifier_sha256(panel, tmp_path, capsys, value):
+    args = panel.args + ["--mock", "--out-dir", str(tmp_path), "--remeasure-winners"]
+    with pytest.raises(SystemExit):
+        exp.main(args + ["--search-verifier-sha256", value])
+    error = capsys.readouterr().err.splitlines()[-1]
+    assert "--search-verifier-sha256" in error and "64" in error
+
+
+def test_run_block_rejects_search_verifier_sha256(panel, tmp_path, capsys):
+    args = panel.args + ["--mock", "--out-dir", str(tmp_path), "--run-block", "0"]
+    with pytest.raises(SystemExit):
+        exp.main(args + ["--search-verifier-sha256", exp.compute_verifier_revision()])
+    error = capsys.readouterr().err.splitlines()[-1]
+    assert "--search-verifier-sha256" in error and "--run-block" in error
+    assert not (tmp_path / "block_00").exists()
 
 
 def _metrics(c, r, d, exposed=14, errors=(0, 0, 0), fast=(1, 1, 1)):

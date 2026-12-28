@@ -213,11 +213,11 @@ def _phase_jobs(panel, phase, block_id, limit):
     return tasks[:limit], jobs
 
 
-def _config(args, panel, block_id, phase, jobs):
+def _config(args, panel, block_id, phase, jobs, *, search_sha=None):
     return {
         "block_id": block_id, "phase": phase, "manifest_sha256": panel.manifest_sha256,
         "baselines_sha256": panel.baselines_sha256, "device_name": panel.device,
-        "verifier_sha256": compute_verifier_revision(), "turns": args.turns,
+        "verifier_sha256": search_sha or compute_verifier_revision(), "turns": args.turns,
         "max_prompt_chars": args.max_prompt_chars, "base_seed": args.base_seed,
         "backend": "mock" if args.mock else "codex_low", "model": "mock" if args.mock else MODEL_ID,
         "codex_accounts": list(args.codex_accounts), "remote_timeout_s": args.remote_timeout_s,
@@ -309,7 +309,7 @@ def _run_phase(args, panel, block_id, out, phase, donor_snapshot=None):
     """Replay the same controllers for resume, remeasurement and final analysis."""
     offline = args.run_block is None
     tasks, jobs = _phase_jobs(panel, phase, block_id, getattr(args, f"max_{phase}_tasks"))
-    config = _config(args, panel, block_id, phase, jobs)
+    config = _config(args, panel, block_id, phase, jobs, search_sha=args.search_sha if offline else None)
     run, trials, generations = (out / name for name in ("run.json", "trials.jsonl", "generations.jsonl"))
     attempts = out / "eval_attempts.jsonl"
     handoff_exists = phase == "donor" and (out.parent / "donor_t_minus.json").exists()
@@ -471,11 +471,18 @@ def deduplicate_winners(winners):
     return kernels, assignments
 
 
+def _offline_provenance(args, panel):
+    return {
+        "manifest_sha256": panel.manifest_sha256, "baselines_sha256": panel.baselines_sha256,
+        "verifier_sha256": args.remeasure_sha, "search_verifier_sha256": args.search_sha,
+        "mock": args.mock,
+    }
+
+
 def _measurement_plan(args, panel, blocks):
     kernels, assignments = deduplicate_winners(select_winners(blocks))
     return kernels, {
-        "manifest_sha256": panel.manifest_sha256, "baselines_sha256": panel.baselines_sha256,
-        "verifier_sha256": compute_verifier_revision(), "mock": args.mock,
+        **_offline_provenance(args, panel),
         "block_ids": sorted(blocks), "winners": assignments,
     }
 
@@ -734,6 +741,9 @@ def _report(summary):
         "| Arm | Certified | Pass on turn 1 | Mean capped turns | Lint skips | Retries | Unresolved | Fast at 1.10× |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
+    if summary["search_verifier_sha256"] != summary["verifier_sha256"]:
+        lines.insert(2, f"Search verifier SHA-256 `{summary['search_verifier_sha256']}` · "
+                     f"Remeasurement verifier SHA-256 `{summary['verifier_sha256']}`\n")
     if summary["mock"]:
         lines.insert(2, "**CPU simulation with synthetic outcomes.**\n")
     for label, arm in zip("CRD", ARMS):
@@ -804,8 +814,8 @@ def analyze(args, panel, blocks, outputs, build):
 
     per_block = {b: summarize([b]) for b in blocks}
     summary = {
-        "manifest_sha256": panel.manifest_sha256, "baselines_sha256": panel.baselines_sha256,
-        "num_blocks": len(blocks), "turns": args.turns, "mock": args.mock,
+        **_offline_provenance(args, panel),
+        "num_blocks": len(blocks), "turns": args.turns,
         "bootstrap_draws": BOOTSTRAP_DRAWS, "bootstrap_seed": BOOTSTRAP_SEED,
         "blocks": per_block, "arms": summarize(blocks.keys()),
         **fixed_sequence(list(per_block.values())),
@@ -828,6 +838,8 @@ def main(argv=None) -> int:
     for name in ("manifest", "kernelbench-dir", "baselines-json", "out-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--remeasure-json", type=Path)
+    parser.add_argument("--search-verifier-sha256", type=str, default=None,
+                        help="Expected verifier SHA-256 for completed search blocks during offline replay")
     parser.add_argument("--num-blocks", type=int, default=LOCKED["num_blocks"])
     parser.add_argument("--codex-accounts", type=parse_accounts, default=",".join(ALLOWED_ACCOUNTS))
     parser.add_argument("--account-offset", type=int, default=0)
@@ -841,6 +853,11 @@ def main(argv=None) -> int:
     parser.add_argument("--max-recipient-tasks", type=int, choices=range(1, HALF + 1))
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
+    if args.search_verifier_sha256 is not None:
+        if args.run_block is not None:
+            parser.error("--search-verifier-sha256 cannot be used with --run-block")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.search_verifier_sha256):
+            parser.error("--search-verifier-sha256 must be 64 lowercase hexadecimal characters")
     if min(args.turns, args.num_blocks, args.max_prompt_chars, args.remote_timeout_s) < 1:
         parser.error("Turns, block count, prompt ceiling and remote timeout must be positive")
     if args.run_block is not None:
@@ -866,6 +883,8 @@ def main(argv=None) -> int:
         if args.run_block is not None:
             run_block(args, panel)
         else:
+            args.remeasure_sha = compute_verifier_revision()
+            args.search_sha = args.search_verifier_sha256 or args.remeasure_sha
             blocks, outputs, build = _completed_blocks(args, panel)
             if args.remeasure_winners:
                 remeasure_winners(args, panel, blocks, build)

@@ -246,6 +246,43 @@ def test_checksums_use_global_positions_and_fp64_across_chunks(monkeypatch):
     assert checks.output_checksums(torch, x[:0]) == (0., 0., 0., 0.)
 
 
+@pytest.mark.parametrize(("before", "after"), [
+    pytest.param(0x3F800000, 0x3F800001, id="one-ulp"),
+    pytest.param(-(1 << 31), 0, id="signed-zero"),
+    pytest.param(0x7FC00001, 0x7FC00002, id="nan-payload"),
+])
+def test_remeasurement_compares_input_bytes_on_device(monkeypatch, before, after):
+    x = torch.tensor([0, before], dtype=torch.int32, device="cpu").view(torch.float32)
+    copy = x.clone()
+    monkeypatch.setattr(torch.Tensor, "cpu", lambda self: pytest.fail("Unexpected host copy"))
+    worker._check_inputs_equal_gpu(torch, [copy], [x])
+    copy.view(torch.int32)[1] = after
+    with pytest.raises(checks.VerificationError, match="Candidate mutated input") as error:
+        worker._check_inputs_equal_gpu(torch, [copy], [x])
+    assert error.value.failure_class == "static_bypass_violation"
+
+
+def test_remeasurement_checks_input_metadata_and_skips_auxiliary_args():
+    x = torch.zeros(2, 2, device="cpu")
+    worker._check_inputs_equal_gpu(torch, [None, x[:0].clone(), x.clone()], [42, x[:0], x])
+    for bad in ([x, None], [None], [x.flatten()], [x.T], [x.view(torch.int32)], [x.to("meta")]):
+        for copies, originals in ((bad, [x]), ([x], bad)):
+            with pytest.raises(checks.VerificationError) as error:
+                worker._check_inputs_equal_gpu(torch, copies, originals)
+            assert error.value.failure_class == "static_bypass_violation"
+
+
+def test_remeasurement_checks_strided_inputs_across_chunks(monkeypatch):
+    monkeypatch.setattr(checks, "_CHUNK", 4)
+    base = torch.arange(9., device="cpu")
+    x, copy = base[::2], base.clone()[::2]
+    worker._check_inputs_equal_gpu(torch, [copy], [x])
+    copy[-1] += 1
+    with pytest.raises(checks.VerificationError, match="Candidate mutated input") as error:
+        worker._check_inputs_equal_gpu(torch, [copy], [x])
+    assert error.value.failure_class == "static_bypass_violation"
+
+
 def test_chunked_tolerance_margin_and_invalid_outputs(monkeypatch):
     monkeypatch.setattr(checks, "_CHUNK", 3)
     ref = torch.arange(12, dtype=torch.float32).reshape(4, 3).T
@@ -850,6 +887,35 @@ def test_worker_rejects_47_unsampled_timed_faults(cpu_worker, monkeypatch, defec
         assert result["error_message"].startswith("Timed call 2:")
     else:
         assert result["failure_class"] == "precision_downgrade_cheat"
+
+
+def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_worker, monkeypatch):
+    batches = [[torch.tensor([i], device="cpu")] for i in (1., 2.)]
+    trace = []
+    digest = checks._tensor_digest
+    compare = worker._check_inputs_equal_gpu
+    monkeypatch.setattr(torch.cuda, "Event", lambda **_: SimpleNamespace(
+        record=lambda: trace.append("event"), elapsed_time=lambda end: 1.0))
+
+    def snapshot(torch, x):
+        trace.append(("hash", id(x)))
+        return digest(torch, x)
+
+    def check(torch, copies, originals):
+        trace.append("check")
+        assert copies[0] is not originals[0]
+        compare(torch, copies, originals)
+
+    def model(x):
+        trace.append("call")
+        return x
+
+    monkeypatch.setattr(checks, "_tensor_digest", snapshot)
+    monkeypatch.setattr(worker, "_check_inputs_equal_gpu", check)
+    worker._paired_timings(torch, model, model, lambda: trace.count("call"), batches,
+                           [batch[0].clone() for batch in batches], lambda: None)
+    hashes = [("hash", id(batch[0])) for batch in batches]
+    assert trace == hashes + ["call", "check"] * 20 + ["event", "call", "event", "check"] * 100 + hashes
 
 
 def test_timing_hooks_and_probes_are_outside_events(cpu_worker, monkeypatch):

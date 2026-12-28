@@ -36,7 +36,7 @@ if __package__:
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
         init_nondegenerate_norm_affine, input_checksums,
         make_contrast_inputs, max_tolerance_margin,
-        _check_inputs, _check_output, _cuda_time_ms, _mismatch,
+        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch,
     )
 else:
     from kernelbench_policy import (
@@ -46,7 +46,7 @@ else:
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
         init_nondegenerate_norm_affine, input_checksums,
         make_contrast_inputs, max_tolerance_margin,
-        _check_inputs, _check_output, _cuda_time_ms, _mismatch,
+        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch,
     )
 
 INIT_SEED = 42
@@ -459,6 +459,30 @@ def _reference_step():
         raise _ReferenceError("Reference or torch.compile evaluation failed") from exc
 
 
+def _check_inputs_equal_gpu(torch, copies, originals):
+    """Compare disposable clones with their originals byte for byte on the input device."""
+    def byte_view(chunk):
+        if not chunk.is_contiguous():
+            chunk = chunk.contiguous()
+        elif chunk.numel() == 1:
+            # A singleton slice can be contiguous with a non-unit final stride.
+            chunk = chunk.view(())
+        return chunk.view(-1).view(torch.uint8)
+
+    if len(copies) != len(originals):
+        raise VerificationError("static_bypass_violation", "Candidate changed input count")
+    for a, b in zip(copies, originals):
+        a_tensor, b_tensor = isinstance(a, torch.Tensor), isinstance(b, torch.Tensor)
+        if not (a_tensor or b_tensor):
+            continue
+        if (a_tensor != b_tensor or a.shape != b.shape or a.stride() != b.stride()
+                or a.dtype != b.dtype or a.device != b.device):
+            raise VerificationError("static_bypass_violation", "Candidate mutated input")
+        for ca, cb in _chunks(a.detach(), b.detach(), bound_storage=True):
+            if not torch.equal(byte_view(ca), byte_view(cb)):
+                raise VerificationError("static_bypass_violation", "Candidate mutated input")
+
+
 def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq, probe):
     """Alternate the pair order. Preparation and verification stay outside both event intervals."""
     snapshots = [input_checksums(torch, inputs) for inputs in inputs_seq]
@@ -486,7 +510,7 @@ def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_s
                     raise VerificationError("not_using_triton", "Missing Triton launch during remeasurement")
                 _check_precision(torch)
                 _check_output(torch, expected_seq[idx], out, f"{side} call {i}")
-                _check_inputs(torch, copies, snapshots[idx])
+                _check_inputs_equal_gpu(torch, copies, inputs_seq[idx])
                 del copies, out
         if i in probe_indices:
             probe()
@@ -525,9 +549,8 @@ def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, ro
 
     def check(inputs, target, label):
         copies = _clone_inputs(torch, inputs)
-        before = input_checksums(torch, inputs)
         _check_output(torch, target, forward(candidate, copies), label)
-        _check_inputs(torch, copies, before)
+        _check_inputs_equal_gpu(torch, copies, inputs)
         check_state(torch, reference, candidate, ref_digests=ref_digests)
 
     rng = random.SystemRandom()
@@ -579,6 +602,11 @@ def _remeasure_draw(torch, ref, cand, task, weight_seed, conditions):
             conditions.append(row)
             _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, row,
                                  perturb=weighted and not edge)
+    del reference, candidate
+    reset = getattr(getattr(torch, "_dynamo", None), "reset", None)
+    if callable(reset):
+        reset()
+    torch.cuda.empty_cache()
     return weighted
 
 
