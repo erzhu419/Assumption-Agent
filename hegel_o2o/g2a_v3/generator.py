@@ -247,6 +247,7 @@ def generate_neural_worlds(split: Split | str = Split.TRAIN, *,
 LINEAGE_FAMILIES = ("a_expires_c_valid", "c_expires_a_valid", "both_valid_irrelevant",
                     "both_expire_different_deps")
 LINEAGE_V2_MOTIF = "lineage_stress_v2"
+LINEAGE_FLIP_MOTIF = "lineage_flip"
 
 
 def generate_lineage_stress_worlds(split: Split = Split.TRAIN) -> tuple[WorldRecord, ...]:
@@ -324,5 +325,41 @@ def generate_lineage_stress_v2_worlds(split: Split = Split.TRAIN) -> tuple[World
                     law = c_at_6_expired if t == 6 and family_idx in (1, 3) else c_at_2
                 episodes.append(replace(spec, public=public, law=law))
             world = replace(base, motif=LINEAGE_V2_MOTIF, case=family, episodes=tuple(episodes))
+            records.append(_record(f"{seed}/{family}", 32 * family_idx + i, traffic, world))
+    return tuple(sorted(records, key=lambda r: r.slot))
+
+
+def generate_lineage_flip_worlds(split: Split = Split.TRAIN) -> tuple[WorldRecord, ...]:
+    """Flip historical validity independently for A and C under fixed numeric laws."""
+    if split is not Split.TRAIN:
+        raise SplitCustodyError("Lineage flip is a standalone TRAIN diagnostic")
+    records = []
+    for i in range(32):
+        traffic = "short" if i % 2 == 0 else "dense"
+        a_pin, c_pin = (2, 5) if (i // 2) % 2 == 0 else (5, 2)
+        b_pin = 2 if (i // 4) % 2 == 0 else 5
+        pins = {1: a_pin, 2: c_pin, 3: b_pin}
+        seed = f"g2a-v3-train-diag-lineage-flip/{i}"
+        rng = Random(seed)
+        base = _world(rng, 0, SCOPE, UNCHANGED, None, traffic, ((), ()))
+        a_law = (rng.choice(S_RECALL), BIAS["A"])
+        c_law = (rng.choice(S_RECALL), BIAS["C"])
+        # In each stratum, flipping either bit permutes the same four
+        # version pairs. Only comparing history to current reveals expiry.
+        outer = i % 8 in (0, 3, 4, 7)
+        symbols = {2: (1, 4) if outer else (2, 3), 5: (2, 3) if outer else (1, 4)}
+        bit = {2: (i // 8) % 2, 5: i // 16}
+        current = {d: symbols[d][bit[d]] for d in (2, 5)}
+        expiries = ({a_pin}, {c_pin}, set(), {a_pin, c_pin})
+        for family_idx, (family, invalid) in enumerate(zip(LINEAGE_FAMILIES, expiries, strict=True)):
+            old = {d: symbols[d][bit[d] ^ int(d in invalid)] for d in (2, 5)}
+            episodes = []
+            for t, spec in enumerate(base.episodes):
+                dv = {**(old if t < 5 else current), 9: 2}
+                quarantine = tuple(d for d in (2, 5) if t in pins and d != pins[t])
+                public = replace(spec.public, dv=tuple(sorted(dv.items())), quarantine=quarantine)
+                law = a_law if public.regime == "A" else c_law if public.regime == "C" else spec.law
+                episodes.append(replace(spec, public=public, law=law))
+            world = replace(base, motif=LINEAGE_FLIP_MOTIF, case=family, episodes=tuple(episodes))
             records.append(_record(f"{seed}/{family}", 32 * family_idx + i, traffic, world))
     return tuple(sorted(records, key=lambda r: r.slot))

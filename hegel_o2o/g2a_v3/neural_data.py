@@ -16,7 +16,8 @@ from hegel_o2o.manifest import SplitCustodyError
 from .dp_certifier import GraphOptimal
 from .generator import (
     ALTERNATE, EXCEPTION, EXPIRED, INVALID, SCOPE, STATIONARY, WorldRecord,
-    generate_lineage_stress_v2_worlds, generate_lineage_stress_worlds, generate_neural_worlds,
+    generate_lineage_flip_worlds, generate_lineage_stress_v2_worlds, generate_lineage_stress_worlds,
+    generate_neural_worlds,
 )
 from .memory import HegelScopeMemory, decode_demand_record, token_count
 from .neural_protocol import (
@@ -34,16 +35,18 @@ TRAIN_BLOCKS = 8
 CUMULATIVE_GPU_HOUR_CAP = 88.0
 V3_INCREMENTAL_GPU_HOUR_CAP = 30.0
 DEFAULT_PRIOR_GPU_HOURS = 54.7633
-BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2")
+BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2")
 AMENDED_TRANCHE_A_CAPS = (90.0, 35.0)
-AMENDED_TRANCHE_B_CAPS = (115.0, 60.0)
+AMENDED_TRANCHE_A2_CAPS = (100.0, 45.0)
+AMENDED_TRANCHE_B_CAPS = (125.0, 70.0)
 TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP = 1.25
 SFT_QUOTAS = {"A": 4096, "B": 3584, "C": 512}
 _HEGEL, _CURRENT, _GENERIC = NEURAL_ARMS
 
 
 def _budget_ok(prior, pending, *, v3_origin_gpu_hours, gpu_hour_cap, v3_incremental_cap,
-               budget_amendment=None, budget_scope="full_campaign", allow_tranche_b_caps=False):
+               budget_amendment=None, budget_scope="full_campaign", allow_tranche_b_caps=False,
+               allow_tranche_a2_caps=False):
     if budget_scope not in BUDGET_SCOPES:
         raise ValueError("Invalid V3 budget scope")
     max_cum, max_v3 = CUMULATIVE_GPU_HOUR_CAP, V3_INCREMENTAL_GPU_HOUR_CAP
@@ -52,10 +55,14 @@ def _budget_ok(prior, pending, *, v3_origin_gpu_hours, gpu_hour_cap, v3_incremen
             raise ValueError("Expected a non-empty budget amendment")
         if budget_scope == "tranche_a_stage2":
             max_cum, max_v3 = AMENDED_TRANCHE_A_CAPS
-        elif allow_tranche_b_caps is True:
-            max_cum, max_v3 = AMENDED_TRANCHE_B_CAPS
+        elif budget_scope == "tranche_a2_stage2":
+            if allow_tranche_a2_caps is not True:
+                raise ValueError("Tranche A2 ceilings require verified Tranche A2 repricing")
+            max_cum, max_v3 = AMENDED_TRANCHE_A2_CAPS
         else:
-            raise ValueError("Amended full-campaign ceilings require verified Tranche B repricing")
+            if allow_tranche_b_caps is not True:
+                raise ValueError("Amended full-campaign ceilings require verified Tranche B repricing")
+            max_cum, max_v3 = AMENDED_TRANCHE_B_CAPS
     amounts = (prior, pending, v3_origin_gpu_hours, gpu_hour_cap, v3_incremental_cap)
     if (not all(type(n) in (int, float) and 0 <= n <= float_info.max for n in amounts)
             or prior < v3_origin_gpu_hours or not 0 < gpu_hour_cap <= max_cum
@@ -80,7 +87,8 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     """Price remaining work at aggregate four-card rates against both ceilings."""
     rates = (b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec, eval_eps_per_sec)
     tranche_a = budget_scope == "tranche_a_stage2"
-    if tranche_a:
+    tranche_a2 = budget_scope == "tranche_a2_stage2"
+    if tranche_a or tranche_a2:
         _require_tranche_a_eval_rate_cap(eval_rate_cap)
     elif eval_rate_cap is not None:
         rates += (eval_rate_cap,)
@@ -94,8 +102,9 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
             or type(continuation) is not bool or (continuation and sft_epochs != 2)
             or type(rloo_updates) is not int or not 1 <= rloo_updates <= 8):
         raise ValueError("Expected one or two SFT epochs and one to eight RLOO updates")
-    if (tranche_a and (sft_epochs != 1 or continuation or tranche_b_post_stage2)
-            or tranche_b_post_stage2 and continuation):
+    if (tranche_a and (sft_epochs != 1 or continuation)
+            or tranche_a2 and (sft_epochs != 2 or not continuation or budget_amendment is None)
+            or tranche_b_post_stage2 and (budget_scope != "full_campaign" or continuation)):
         raise ValueError("Incompatible staged V3 workload")
     # The prior ledger already covers epoch one on continuation and all of Stage 2 for Tranche B.
     if tranche_b_post_stage2:
@@ -105,7 +114,7 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     rows = 3 * 8192 * epochs_pending
     stage2 = 3 * 64 * H * epochs_pending
     rollout = calibration = stage3 = dev = matched = contrast = lineage_v2 = 0
-    if not tranche_a:
+    if budget_scope == "full_campaign":
         # One full world and three individual episodes, each with four siblings.
         rollout = 3 * rloo_updates * (H + 3) * 4
         calibration = 3 * 2 * 8 * 4
@@ -121,7 +130,8 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     limits = dict(v3_origin_gpu_hours=v3_origin_gpu_hours, gpu_hour_cap=gpu_hour_cap,
                   v3_incremental_cap=v3_incremental_cap, budget_scope=budget_scope,
                   budget_amendment=budget_amendment)
-    within_budget = _budget_ok(prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2, **limits)
+    within_budget = _budget_ok(prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2,
+                               allow_tranche_a2_caps=tranche_a2, **limits)
     cumulative = prior_gpu_hours + incremental
     if not 0 < cumulative <= float_info.max:
         raise ValueError("Non-finite V3 projection")
@@ -154,6 +164,10 @@ def lineage_stress_worlds_v3():
 
 def lineage_stress_v2_worlds_v3():
     return generate_lineage_stress_v2_worlds()
+
+
+def lineage_flip_worlds_v3():
+    return generate_lineage_flip_worlds()
 
 
 def _require_train_v3(world):

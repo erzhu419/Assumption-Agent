@@ -25,11 +25,11 @@ import numpy as np
 from .. import _g1_training as training
 from ..manifest import SplitCustodyError
 from .env import parse_command, task_b
-from .generator import EXCEPTION, EXPIRED, LINEAGE_FAMILIES, LINEAGE_V2_MOTIF, STATIONARY
+from .generator import EXCEPTION, EXPIRED, LINEAGE_FAMILIES, LINEAGE_FLIP_MOTIF, LINEAGE_V2_MOTIF, STATIONARY
 from .memory import GraphGenericHistMemory, HegelScopeMemory, _pins, decode_demand_record, token_count
 from .neural_data import (
-    LOCKED_G0_DIGESTS, advance_teacher_episode, arm_teacher, dev_worlds_v3, lineage_stress_worlds_v3,
-    lineage_stress_v2_worlds_v3, teacher_prefix, train_diag_worlds_v3,
+    LOCKED_G0_DIGESTS, advance_teacher_episode, arm_teacher, dev_worlds_v3, lineage_flip_worlds_v3,
+    lineage_stress_worlds_v3, lineage_stress_v2_worlds_v3, teacher_prefix, train_diag_worlds_v3,
 )
 from .neural_protocol import (
     DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_GEN_TOKENS,
@@ -53,6 +53,7 @@ CELLS = {
 DRAWS, SEED = 10_000, 0
 STRATA = ("block", "motif", "case", "traffic")
 LINEAGE_V2_STRATA = ("traffic", "changed_dep", "b_pin")
+LINEAGE_FLIP_STRATA = ("traffic", "a_pin", "b_pin")
 CROSSED_FAMILIES = LINEAGE_FAMILIES[:2]
 ERRORS = ("budget_mismatches", "custody_mismatches", "replay_mismatches",
           "scorer_mismatches", "prompt_overflows", "unsettled_episodes", "generation_truncations")
@@ -125,7 +126,7 @@ def stratified_paired_bootstrap(worlds, values, baseline=None, *, draws=DRAWS, s
     return _bootstrap_interval(strata, STRATA, draws, seed)
 
 
-def _bootstrap_interval(strata, names, draws, seed):
+def _bootstrap_interval(strata, names, draws, seed, *, include_central_95=False):
     """Resample exact parent means within each stratum with fixed cell sizes."""
     scale = math.lcm(*(d.denominator for group in strata.values() for d in group))
     integers = [[int(v * scale) for v in group] for group in strata.values()]
@@ -138,10 +139,12 @@ def _bootstrap_interval(strata, names, draws, seed):
         m = len(group)
         picks = rng.integers(m, size=(draws, m))
         sums += np.asarray(group, dtype=dtype)[picks].sum(axis=1)
-    lo, hi = (draws - 1) // 20, (19 * draws - 1) // 20
-    sums.partition((lo, hi))
+    indices = dict(LCB_95=(draws - 1) // 20, UCB_95=(19 * draws - 1) // 20)
+    if include_central_95:
+        indices.update(CI95_lo=(draws - 1) // 40, CI95_hi=(39 * draws - 1) // 40)
+    sums.partition(tuple(indices.values()))
     return dict(mean=F(sum(map(sum, integers)), scale * n),
-                LCB_95=F(int(sums[lo]), scale * n), UCB_95=F(int(sums[hi]), scale * n),
+                **{name: F(int(sums[idx]), scale * n) for name, idx in indices.items()},
                 draws=draws, seed=seed, families=n, strata=list(names))
 
 
@@ -157,25 +160,36 @@ def lineage_v2_paired_seed_bootstrap(records, values_a, values_b=None, *, draws=
     Accept world returns aligned to records or pre-aggregated means in seed order.
     Mappings use world IDs or integer seed indices respectively.
     """
+    return _lineage_seed_bootstrap(records, values_a, values_b, draws, seed, LINEAGE_V2_MOTIF)
+
+
+def lineage_flip_paired_seed_bootstrap(records, values_a, values_b=None, *, draws=DRAWS, seed=SEED):
+    """Resample matched validity flips within traffic, A pin and B pin strata."""
+    return _lineage_seed_bootstrap(records, values_a, values_b, draws, seed, LINEAGE_FLIP_MOTIF)
+
+
+def _lineage_seed_bootstrap(records, values_a, values_b, draws, seed, motif):
     records = tuple(records)
     ids = [r.world_id for r in records]
     if len(set(ids)) != len(ids) or type(draws) is not int or draws < 1:
         raise ValueError("Expected unique paired worlds and positive draws")
-    canonical = {r.world_id: r for r in lineage_stress_v2_worlds_v3()}
+    flip = motif == LINEAGE_FLIP_MOTIF
+    population = lineage_flip_worlds_v3() if flip else lineage_stress_v2_worlds_v3()
+    canonical = {r.world_id: r for r in population}
     parents = defaultdict(dict)
     cells = {}
     for r in records:
         if canonical.get(r.world_id) != r:
-            raise ValueError("Expected canonical lineage v2 records")
+            raise ValueError(f"Expected canonical {motif} records")
         family, i = divmod(r.slot, 32)
-        if (r.motif != LINEAGE_V2_MOTIF or r.split is not Split.TRAIN
+        if (r.motif != motif or r.split is not Split.TRAIN
                 or not 0 <= family < len(LINEAGE_FAMILIES)
                 or r.case != LINEAGE_FAMILIES[family] or r.case in parents[i]):
-            raise ValueError("Expected distinct lineage v2 families per seed")
+            raise ValueError(f"Expected distinct {motif} families per seed")
         parents[i][r.case] = r.world_id
-        # The second crossed family interchanges the historical A and C pins.
-        changed_dep = _lineage_pin(r.episodes[2 if family == 1 else 1])
-        cell = (r.traffic, changed_dep, _lineage_pin(r.episodes[3]))
+        # Only v2 interchanges the A and C pins in its second crossed family.
+        pin = _lineage_pin(r.episodes[2 if not flip and family == 1 else 1])
+        cell = (r.traffic, pin, _lineage_pin(r.episodes[3]))
         if cells.setdefault(i, cell) != cell:
             raise ValueError("Lineage seed spans bootstrap strata")
     if (len(parents) != 32 or any(p.keys() != parents[0].keys() for p in parents.values())
@@ -194,7 +208,8 @@ def lineage_v2_paired_seed_bootstrap(records, values_a, values_b=None, *, draws=
     strata = defaultdict(list)
     for i, delta in enumerate(deltas):
         strata[cells[i]].append(delta)
-    return _bootstrap_interval(strata, LINEAGE_V2_STRATA, draws, seed)
+    names = LINEAGE_FLIP_STRATA if flip else LINEAGE_V2_STRATA
+    return _bootstrap_interval(strata, names, draws, seed, include_central_95=True)
 
 
 def _historical_source(ep):
@@ -364,7 +379,7 @@ def _event_metrics(world, events, support, prefix):
     reused = backed_value is not None and backed_value == (deployed.patch if ep.exception else deployed.law)
     stationary = world.motif == STATIONARY
     routing_correct = first_route == ("reacquire" if expired else "reuse")
-    return dict(
+    result = dict(
         t=ep.t, task_b=score.task_b, held_out=score.held_out, delivery=score.held_out,
         cost=score.cost, stale=score.stale, label=label, diagnostic_probes=diagnostic,
         post_obs_lift_attempts=attempts, post_obs_symbolic_copy_hits=copied,
@@ -382,6 +397,9 @@ def _event_metrics(world, events, support, prefix):
         stationary_overapplication=(counts["P"] + counts["L"] + counts["R"])
         if stationary and ep.t >= 5 else 0,
     )
+    if world.motif == LINEAGE_FLIP_MOTIF:
+        result["first_consequential_route"] = first_route
+    return result
 
 
 def _verified_episodes(world, session, telemetry, turns):
@@ -879,6 +897,7 @@ def _lineage_group(rows):
 
 def _lineage_report(records, rows):
     pin05, pin02, b_errors = Counter(), Counter(), Counter()
+    b_identity = Counter()
     for r in records:
         b = _pins(r.episodes[3].public)
         for t in (5, 6):
@@ -888,6 +907,9 @@ def _lineage_report(records, rows):
             pin = _lineage_pin(r.episodes[t - 4])
             pin05[r.case] += (pin == 5) != valid
             pin02[r.case] += (pin == 2) != valid
+            if r.motif == LINEAGE_FLIP_MOTIF:
+                # Pin identity alone cannot use B's historical version like b_pins can.
+                b_identity[r.case] += (pin == _lineage_pin(r.episodes[3])) != valid
     report = {}
     for family in sorted(b_errors):
         group = _lineage_group([r for r in rows if r["case"] == family])
@@ -903,6 +925,9 @@ def _lineage_report(records, rows):
     overall = _lineage_group(rows)
     overall.update(pin05_all_errors=sum(pin05.values()), pin02_all_errors=sum(pin02.values()),
                    b_pins_all_errors=sum(b_errors.values()))
+    if b_identity:
+        crossed["b_pin_identity_crossed_errors"] = sum(b_identity[f] for f in CROSSED_FAMILIES)
+        overall["b_pin_identity_all_errors"] = sum(b_identity.values())
     return dict(families=report, b_pins_errors=sum(b_errors.values()), crossed_summary=crossed,
                 all_families_summary=overall, telemetry=_summary(rows))
 
@@ -943,8 +968,12 @@ def _checkpoint(stamp):
 
 
 def _stamp_ok(stamp, arm, step, b0):
-    if b0["sft_epochs"] == 2 and not b0.get("extension_of"):
-        return False
+    if b0["sft_epochs"] == 2:
+        if "tranche_b_of" in b0:
+            if not b0["tranche_b_of"] or b0.get("tranche_a_report", {}).get("sft_epochs") != 2:
+                return False
+        elif not b0.get("extension_of"):
+            return False
     if step != 0 and b0.get("budget_scope", "full_campaign") != "full_campaign":
         return False
     expected_b0 = b0["b0_sha256"]
@@ -1072,10 +1101,10 @@ def _stage2_metrics_consistent(report) -> bool:
         return False
 
 
-def _stage2_authorized(report, root) -> bool:
-    """Authorize a passing collective screen using the original checkpoint root."""
+def _stage2_authenticated(report, root, *, passed: bool) -> bool:
+    """Verify the collective decision and signature at the original checkpoint root."""
     try:
-        return (isinstance(report, Mapping) and _stage2_decision(report, passed=True)
+        return (isinstance(report, Mapping) and _stage2_decision(report, passed=passed)
                 and _stage2_metrics_consistent(report)
                 and isinstance(report.get("signature"), str)
                 and re.fullmatch("[a-f0-9]{64}", report["signature"]) is not None
@@ -1083,6 +1112,14 @@ def _stage2_authorized(report, root) -> bool:
     except Exception:
         # Missing keys, malformed evidence and verification failures all deny authorization.
         return False
+
+
+def _stage2_authorized(report, root) -> bool:
+    return _stage2_authenticated(report, root, passed=True)
+
+
+def _stage2_authorized_failed(report, root) -> bool:
+    return _stage2_authenticated(report, root, passed=False)
 
 
 def _sign(report, key):
@@ -1134,7 +1171,7 @@ class Evaluation:
             if (stage_kind == "lineage-stress-v2" and self.b0 and "tranche_b_of" in self.b0
                     and self.b0.get("include_lineage_v2") is False):
                 raise ValueError("Tranche B excluded lineage_stress_v2 from its authorized workload")
-            if stage_kind not in ("stage2", "lineage-stress-v2") or any(step != 0 for _, step in steps):
+            if stage_kind not in ("stage2", "lineage-stress-v2", "lineage-flip") or any(step != 0 for _, step in steps):
                 _require_full_campaign(self.b0)
             if self.synthetic:
                 if self.actors is None:
@@ -1291,17 +1328,45 @@ def evaluate_lineage_stress(evaluation, step):
     return reports
 
 
-def _lineage_v2_values(rows):
-    crossed = [r for r in rows if r["case"] in CROSSED_FAMILIES]
+def _lineage_routing_values(rows):
     overall = {r["world_id"]: _lineage_outcomes(r) for r in rows}
-    outcomes = {r["world_id"]: overall[r["world_id"]] for r in crossed}
+    outcomes = {k: v for k, v in overall.items() if "joint_selective_hits" in v}
     return dict(
         crossed_routing_accuracy={k: F(v["routing_hits"], 2) for k, v in outcomes.items()},
         crossed_joint_selective_success={k: v["joint_selective_hits"] for k, v in outcomes.items()},
-        crossed_task_b={r["world_id"]: r["task_b"] for r in crossed},
         all_families_routing_accuracy={k: F(v["routing_hits"], 2) for k, v in overall.items()},
-        all_families_unsafe_expired_writes={k: v["unsafe_expired_write_attempts"] for k, v in overall.items()},
-        all_families_task_b={r["world_id"]: r["task_b"] for r in rows})
+        all_families_unsafe_expired_writes={k: v["unsafe_expired_write_attempts"] for k, v in overall.items()})
+
+
+def _lineage_v2_values(rows):
+    return dict(_lineage_routing_values(rows),
+                crossed_task_b={r["world_id"]: r["task_b"] for r in rows if r["case"] in CROSSED_FAMILIES},
+                all_families_task_b={r["world_id"]: r["task_b"] for r in rows})
+
+
+def _lineage_flip_scores(records, rows):
+    """Score each single-certificate intervention on both the changed and unchanged demand."""
+    routes = {row["world_id"]: {e["t"]: e["first_consequential_route"] for e in row["episodes"]
+                                if e["t"] in (5, 6)} for row in rows}
+    matched = {(r.slot % 32, r.case): routes[r.world_id] for r in records}
+    a_expired, c_expired, valid, expired = LINEAGE_FAMILIES
+    pairs = ((valid, a_expired, 5, 6), (c_expired, expired, 5, 6),
+             (valid, c_expired, 6, 5), (a_expired, expired, 6, 5))
+    flips, invariant = {}, {}
+    for i in range(32):
+        hits = same = 0
+        for before, after, target, peer in pairs:
+            left, right = matched[i, before], matched[i, after]
+            hits += left[target] == "reuse" and right[target] == "reacquire"
+            # Two malformed attempts or abstentions do not establish a stable route.
+            same += left[peer] == right[peer] and left[peer] in ("reuse", "reacquire")
+        flips[i], invariant[i] = F(hits, len(pairs)), F(same, len(pairs))
+    total = len(pairs) * len(flips)
+    accuracy, stability = _mean(flips.values()), _mean(invariant.values())
+    summary = dict(flip_pairs=total, correct_flip=int(accuracy * total),
+                   invariance_peer_flip=int(stability * total),
+                   counterfactual_flip_accuracy=accuracy, peer_invariance_rate=stability)
+    return summary, dict(counterfactual_flip_accuracy=flips, peer_invariance_rate=invariant)
 
 
 def evaluate_lineage_stress_v2(evaluation, step=0):
@@ -1312,27 +1377,45 @@ def evaluate_lineage_stress_v2(evaluation, step=0):
     families alone, A and C validity are perfectly anti-correlated, so
     evidence of A expiry can reveal C validity without checking versions.
     """
+    return _evaluate_lineage_diagnostic(evaluation, step, LINEAGE_V2_MOTIF)
+
+
+def evaluate_lineage_flip(evaluation, step=0):
+    """Run the standalone TRAIN validity-flip diagnostic without granting stage eligibility."""
+    return _evaluate_lineage_diagnostic(evaluation, step, LINEAGE_FLIP_MOTIF)
+
+
+def _evaluate_lineage_diagnostic(evaluation, step, motif):
+    flip = motif == LINEAGE_FLIP_MOTIF
+    bootstrap = lineage_flip_paired_seed_bootstrap if flip else lineage_v2_paired_seed_bootstrap
+    label = "lineage_flip" if flip else "lineage_v2"
     with training.sync_errors():
         if type(step) is not int or step not in (0, 8):
-            raise ValueError("Lineage stress v2 requires step 0 or 8")
-        records = lineage_stress_v2_worlds_v3()
+            raise ValueError(f"{motif} requires step 0 or 8")
+        records = lineage_flip_worlds_v3() if flip else lineage_stress_v2_worlds_v3()
+        if any(r.split is not Split.TRAIN or r.motif != motif for r in records):
+            raise SplitCustodyError("Lineage diagnostics require their standalone TRAIN fixtures")
         crossed = [r for r in records if r.case in CROSSED_FAMILIES]
     evaluation.prepare([(arm, step) for arm in (HEGEL, GENERIC)], 2 * len(records) * H,
-                       stage_kind="lineage-stress-v2")
+                       stage_kind=motif.replace("_", "-"))
     reports, values, checkpoints = {}, {}, {}
     for arm in (HEGEL, GENERIC):
-        rows = evaluation.cell(records, arm, step, label=f"lineage_v2_{arm}")
+        rows = evaluation.cell(records, arm, step, label=f"{label}_{arm}")
         with training.sync_errors():
             reports[arm] = _lineage_report(records, rows)
-            values[arm] = _lineage_v2_values(rows)
+            if flip:
+                summary, paired = _lineage_flip_scores(records, rows)
+                reports[arm].update(summary)
+                values[arm] = dict(_lineage_routing_values(rows), **paired)
+            else:
+                values[arm] = _lineage_v2_values(rows)
             checkpoints[arm] = evaluation.identity(arm, step)
     with training.sync_errors():
         contrasts = {
-            name: lineage_v2_paired_seed_bootstrap(
-                records if name.startswith("all_families_") else crossed, returns, values[GENERIC][name])
+            name: bootstrap(crossed if name.startswith("crossed_") else records, returns, values[GENERIC][name])
             for name, returns in values[HEGEL].items()}
         integrity = all(m["telemetry"]["protocol_errors"] == 0 for m in reports.values())
-    return evaluation.report(LINEAGE_V2_MOTIF, integrity, step=step, diagnostic_only=True,
+    return evaluation.report(motif, integrity, step=step, diagnostic_only=True,
                              arms=reports, hegel_minus_generic=contrasts, checkpoints=checkpoints,
                              manifest_sha256=_digest(list(map(_metadata, records))))
 
@@ -1444,7 +1527,8 @@ def certify_dev_128(evaluation=None, *, stage3_report=None, allow_synthetic=Fals
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=("stage2", "stage3", "dev-128", "lineage-stress-v2"))
+    parser.add_argument("--mode", required=True,
+                        choices=("stage2", "stage3", "dev-128", "lineage-stress-v2", "lineage-flip"))
     parser.add_argument("--step", type=int, default=0, choices=(0, 8))
     parser.add_argument("--checkpoint-root", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
@@ -1465,6 +1549,8 @@ def main(argv=None):
             report = evaluate_stage2(run)
         elif args.mode == "lineage-stress-v2":
             report = evaluate_lineage_stress_v2(run, args.step)
+        elif args.mode == "lineage-flip":
+            report = evaluate_lineage_flip(run, args.step)
         elif args.mode == "stage3":
             report = evaluate_stage3(run, args.stage2_report)
         else:

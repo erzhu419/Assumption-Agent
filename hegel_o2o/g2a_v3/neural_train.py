@@ -366,6 +366,8 @@ def _check_budget(prior, report, pending=0., *, v3_origin_gpu_hours=DEFAULT_PRIO
         prior, pending, v3_origin_gpu_hours=v3_origin_gpu_hours,
         budget_scope=report.get("budget_scope", "full_campaign"), budget_amendment=report.get("budget_amendment"),
         allow_tranche_b_caps=bool(report and "tranche_b_of" in report),
+        allow_tranche_a2_caps=bool(report and report.get("budget_scope") == "tranche_a2_stage2"
+                                   and "extension_of" in report and "tranche_a_report" in report),
         gpu_hour_cap=report.get("gpu_hour_cap", CUMULATIVE_GPU_HOUR_CAP),
         v3_incremental_cap=report.get("v3_incremental_cap", V3_INCREMENTAL_GPU_HOUR_CAP))
     if (not within_budget or report.get("v3_origin_gpu_hours", v3_origin_gpu_hours) != v3_origin_gpu_hours
@@ -375,7 +377,7 @@ def _check_budget(prior, report, pending=0., *, v3_origin_gpu_hours=DEFAULT_PRIO
 
 def _require_full_campaign(report):
     if report and report.get("budget_scope", "full_campaign") != "full_campaign":
-        raise ValueError("Tranche A Stage-2-only B0 cannot authorize post-Stage-2 stages")
+        raise ValueError("Stage-2-only B0 cannot authorize post-Stage-2 stages")
 
 
 def _qualification(arm, report, prior, synthetic, *, train_blocks, precision, seed, post_stage2=False):
@@ -898,16 +900,25 @@ def train_g2a_sft(arm, *, output_dir, model=DEFAULT_MODEL, dataset_path=None, bu
     with training.sync_errors():
         if report and "tranche_b_of" in report:
             raise ValueError("Tranche B covers only post-Stage-2 work")
-        if epochs == 2:
+        tranche_a2 = report and report.get("budget_scope") == "tranche_a2_stage2"
+        if epochs == 2 and not tranche_a2:
             _require_full_campaign(report)
         if report and schedule != (
                 report["sft_epochs"], _SFT_BATCH, 1e-4, _SFT_WARMUP, .06, .1, report["micro_batch_size"], 1.):
             raise ValueError("SFT settings disagree with the B0 qualification")
         source = None
+        if tranche_a2 and resume_from is None:
+            raise ValueError("Tranche A2 requires --resume-from the screened step_0")
         if resume_from is not None:
-            source = _sft_resume_source(resume_from, arm, (report or {}).get("failed_stage2"))
+            source = _sft_resume_source(resume_from, arm, (report or {}).get("failed_stage2"), expected_epochs=1)
             if report and epochs == 2 and source[2] != report["restart_sha256_by_arm"][arm]:
                 raise ValueError("Resume differs from the repriced 256-update checkpoint")
+            if tranche_a2 and not allow_unpinned_model:
+                from .neural_eval import _stage2_authorized_failed
+
+                root = source[0].parent.resolve().parent.parent
+                if not _stage2_authorized_failed(report["failed_stage2"], root):
+                    raise ValueError("Tranche A2 requires an authenticated failed Stage 2 report")
         if report:
             # Check remaining work before allocating the backbone, including on a partial restart.
             target_updates = epochs * (_SFT_ROWS // _SFT_BATCH)
@@ -1882,7 +1893,8 @@ def _projection(report):
     profiles = report["arm_measurements"].values()
     rates = {key: min(row[key] for row in profiles)
              for key in ("sft_rows_per_sec", "sampled_episodes_per_sec", "eval_episodes_per_sec")}
-    continuation = "extension_of" in report
+    post_stage2 = "tranche_b_of" in report
+    continuation = "extension_of" in report and not post_stage2
     projected = project_v3_gpu_hours(
         report["elapsed_seconds"], rates["sft_rows_per_sec"], rates["sampled_episodes_per_sec"],
         rates["eval_episodes_per_sec"], prior_gpu_hours=report["prior_gpu_hours"],
@@ -1892,7 +1904,7 @@ def _projection(report):
         budget_scope=report.get("budget_scope", "full_campaign"),
         budget_amendment=report.get("budget_amendment"), eval_rate_cap=report.get("eval_rate_cap"),
         contingency_factor=report.get("contingency_factor", 1.0),
-        include_lineage_v2=report.get("include_lineage_v2", False), tranche_b_post_stage2="tranche_b_of" in report)
+        include_lineage_v2=report.get("include_lineage_v2", False), tranche_b_post_stage2=post_stage2)
     # Preserve the original parent digest when repricing a pre-amendment full campaign.
     if _STAGED_ACCOUNTING.isdisjoint(report):
         for field in _STAGED_ACCOUNTING:
@@ -1936,8 +1948,7 @@ def _measurement_checks(report):
 
 
 _EXTENSION_FIELDS = {"extension_of", "initial_prior_gpu_hours", "failed_stage2", "restart_sha256_by_arm"}
-_TRANCHE_B_FIELDS = {"tranche_b_of", "tranche_a_report", "passing_stage2", "measured_eval_eps_per_sec",
-                     "include_lineage_v2"}
+_TRANCHE_B_FIELDS = {"tranche_b_of", "passing_stage2", "measured_eval_eps_per_sec", "include_lineage_v2"}
 
 
 def _qualified_micro_batches(micro_batch_size, replay_micro_batch_size):
@@ -1961,6 +1972,13 @@ def validate_b0_report(report) -> bool:
                 contingency_factor=report["contingency_factor"], include_lineage_v2=report["include_lineage_v2"])
             return report["b0_sha256"] == expected["b0_sha256"]
         scope = report.get("budget_scope", "full_campaign")
+        if scope == "tranche_a2_stage2" or "tranche_a_report" in report:
+            expected = _tranche_a2_report(
+                report["tranche_a_report"], report["failed_stage2"], report["restart_sha256_by_arm"],
+                prior_gpu_hours=report["prior_gpu_hours"], gpu_hour_cap=report["gpu_hour_cap"],
+                v3_incremental_cap=report["v3_incremental_cap"], budget_amendment=report["budget_amendment"],
+                eval_rate_cap=report["eval_rate_cap"], contingency_factor=report["contingency_factor"])
+            return report["b0_sha256"] == expected["b0_sha256"]
         if scope == "full_campaign" and report.get("budget_amendment") is not None:
             return False
         if scope == "tranche_a_stage2":
@@ -2010,20 +2028,30 @@ def validate_b0_report(report) -> bool:
         return False
 
 
-def _sft_resume_source(path, arm, stage2=None):
-    """Verify restart evidence on CPU and retain only the identity for the runtime loader."""
+def _sft_resume_source(path, arm, stage2=None, *, expected_epochs=1):
+    """Verify screened epoch boundaries on CPU. Unscreened partial runs resume via _resume_sft."""
     from .neural_eval import _checkpoint
 
+    if type(expected_epochs) is not int or expected_epochs not in (1, 2):
+        raise ValueError("Expected one or two SFT epochs")
+    expected_updates = 256 * expected_epochs
     path, stamp, state = _read_checkpoint(path, arm, "sft")
     if stage2 is not None and (
             path.parent.name != "step_0" or path.name != "checkpoint.pt"
             or stage2["checkpoints"][arm] != _checkpoint(stamp)
-            or stamp["sft_target_updates"] != 256 or state["global_step"] != 256
-            or (state["epoch"], state["dataset_cursor"]) != (1, 0) or len(state["rng"]) != 4
-            or state["scheduler"]["last_epoch"] != 256 or len(state["extra"]["steps"]) != 256
+            or stamp["epochs"] != expected_epochs or stamp["sft_target_updates"] != expected_updates
+            or state["global_step"] != expected_updates or len(state["rng"]) != 4
+            or (state["epoch"], state["dataset_cursor"]) != (expected_epochs, 0)
+            or state["scheduler"]["last_epoch"] != expected_updates
+            or len(state["extra"]["steps"]) != expected_updates
             or any(row["step"] != i for i, row in enumerate(state["extra"]["steps"], 1))):
-        raise ValueError(f"Expected the completed 256-update step_0 screened for {arm}")
+        raise ValueError(f"Expected the completed {expected_updates}-update step_0 screened for {arm}")
     return path, stamp, state["restart_sha256"]
+
+
+def _extension_restarts(checkpoint_root, stage2):
+    return {arm: _sft_resume_source(Path(checkpoint_root) / arm / "step_0", arm, stage2, expected_epochs=1)[2]
+            for arm in NEURAL_ARMS}
 
 
 def reprice_sft_extension(report, *, checkpoint_root, stage2_report, prior_gpu_hours):
@@ -2039,8 +2067,7 @@ def reprice_sft_extension(report, *, checkpoint_root, stage2_report, prior_gpu_h
         stage2 = _read_report(stage2_report)
         if not validate_failed_stage2(stage2, report):
             raise ValueError("Extension requires the matching failed Stage 2 qualification")
-        restarts = {a: _sft_resume_source(Path(checkpoint_root) / a / "step_0", a, stage2)[2]
-                    for a in NEURAL_ARMS}
+        restarts = _extension_restarts(checkpoint_root, stage2)
         extension = dict(report, extension_of=report["b0_sha256"], sft_epochs=2,
                          initial_prior_gpu_hours=report["prior_gpu_hours"], prior_gpu_hours=prior_gpu_hours,
                          failed_stage2=json.loads(_canonical(stage2)), restart_sha256_by_arm=restarts)
@@ -2054,6 +2081,74 @@ def reprice_sft_extension(report, *, checkpoint_root, stage2_report, prior_gpu_h
     return extension
 
 
+def _check_tranche_parent(parent, prior_gpu_hours, *, for_a2):
+    """Charge at least the canary or the repeated screen since the parent's opening ledger."""
+    scope = parent.get("budget_scope") if isinstance(parent, Mapping) else None
+    if (scope not in ("tranche_a_stage2", "tranche_a2_stage2") or "tranche_b_of" in parent
+            or (for_a2 and (scope != "tranche_a_stage2" or "extension_of" in parent))
+            or not validate_b0_report(parent)):
+        raise ValueError("Repricing requires a passing Tranche A Stage-2-only B0 for the requested tranche")
+    _check_budget(prior_gpu_hours, parent)
+    prior = parent["prior_gpu_hours"]
+    if scope == "tranche_a_stage2":
+        if prior_gpu_hours < prior + 4 * parent["elapsed_seconds"] / 3600:
+            raise ValueError("The ledger must include the completed Tranche A canary")
+    else:
+        screen_seconds = 3 * 64 * H / parent["eval_episodes_per_sec"]
+        if prior_gpu_hours <= prior or prior_gpu_hours < prior + 4 * screen_seconds / 3600:
+            raise ValueError("Tranche B ledger must include the completed Tranche A2 Stage 2 screen")
+
+
+def _price_amendment(parent, **terms):
+    result = dict(parent, tranche_a_report=parent, **terms)
+    result.pop("b0_sha256")
+    result.update(_projection(result))
+    _check_budget(result["prior_gpu_hours"], result, result["projected_incremental_gpu_hours"])
+    result["b0_sha256"] = _digest(result)
+    return result
+
+
+def _tranche_a2_report(parent, stage2, restarts, *, prior_gpu_hours, gpu_hour_cap, v3_incremental_cap,
+                       budget_amendment, eval_rate_cap, contingency_factor):
+    """Reconstruct the matched second epoch and one collective screen from portable evidence."""
+    from .neural_eval import _canonical, _stage2_metrics_consistent, validate_failed_stage2
+
+    _check_tranche_parent(parent, prior_gpu_hours, for_a2=True)
+    if (not validate_failed_stage2(stage2, parent) or not _stage2_metrics_consistent(stage2)
+            or not isinstance(stage2.get("signature"), str) or not re.fullmatch("[a-f0-9]{64}", stage2["signature"])):
+        raise ValueError("Tranche A2 requires a matching signed failed Stage 2 qualification")
+    if (not isinstance(restarts, Mapping) or set(restarts) != set(NEURAL_ARMS)
+            or not all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v) for v in restarts.values())):
+        raise ValueError("Tranche A2 requires all three screened restart digests")
+    return _price_amendment(
+        parent, budget_scope="tranche_a2_stage2", extension_of=parent["b0_sha256"], sft_epochs=2,
+        initial_prior_gpu_hours=parent["prior_gpu_hours"], prior_gpu_hours=prior_gpu_hours,
+        failed_stage2=json.loads(_canonical(stage2)), restart_sha256_by_arm=dict(restarts),
+        eval_rate_cap=eval_rate_cap, contingency_factor=contingency_factor, gpu_hour_cap=gpu_hour_cap,
+        v3_incremental_cap=v3_incremental_cap, budget_amendment=budget_amendment)
+
+
+def reprice_tranche_a2(report, *, checkpoint_root, stage2_report, prior_gpu_hours, gpu_hour_cap,
+                       v3_incremental_cap, budget_amendment, eval_rate_cap=TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP,
+                       contingency_factor=1.15):
+    """Authenticate the failed screen and bind each 256-update restart before continuation."""
+    from .neural_eval import _stage2_authorized_failed
+
+    with training.sync_errors():
+        parent, stage2 = _read_report(report), _read_report(stage2_report)
+        if not _stage2_authorized_failed(stage2, checkpoint_root):
+            raise ValueError("Tranche A2 requires an authenticated failed Stage 2 report")
+        restarts = _extension_restarts(checkpoint_root, stage2)
+        result = _tranche_a2_report(
+            parent, stage2, restarts, prior_gpu_hours=prior_gpu_hours, gpu_hour_cap=gpu_hour_cap,
+            v3_incremental_cap=v3_incremental_cap, budget_amendment=budget_amendment,
+            eval_rate_cap=eval_rate_cap, contingency_factor=contingency_factor)
+        if not validate_b0_report(result):
+            raise ValueError("Invalid Tranche A2 evidence")
+    _require_consensus(result["b0_sha256"], "Tranche A2 repricing and failed Stage 2 report")
+    return result
+
+
 def _reconstruct_tranche_b(parent, stage2, *, prior_gpu_hours, measured_eval_eps_per_sec, gpu_hour_cap,
                            v3_incremental_cap, budget_amendment, contingency_factor, include_lineage_v2):
     """Recompute portable evidence. Authorization additionally requires the checkpoint root."""
@@ -2062,12 +2157,7 @@ def _reconstruct_tranche_b(parent, stage2, *, prior_gpu_hours, measured_eval_eps
     )
     from .neural_data import train_diag_worlds_v3
 
-    if (not parent or parent.get("budget_scope") != "tranche_a_stage2"
-            or "tranche_b_of" in parent or not validate_b0_report(parent)):
-        raise ValueError("Tranche B requires a passing Tranche A Stage-2-only B0")
-    _check_budget(prior_gpu_hours, parent)
-    if prior_gpu_hours < parent["prior_gpu_hours"] + 4 * parent["elapsed_seconds"] / 3600:
-        raise ValueError("Tranche B ledger must include the completed Tranche A canary")
+    _check_tranche_parent(parent, prior_gpu_hours, for_a2=False)
     if (type(measured_eval_eps_per_sec) not in (int, float) or not 0 < measured_eval_eps_per_sec <= float_info.max
             or type(contingency_factor) not in (int, float) or not 1.15 <= contingency_factor <= 2.0
             or not isinstance(budget_amendment, str) or not budget_amendment.strip()):
@@ -2079,18 +2169,13 @@ def _reconstruct_tranche_b(parent, stage2, *, prior_gpu_hours, measured_eval_eps
             or not all(validate_stage2_report(stage2, a, stage2.get("checkpoints", {}).get(a))
                        and _stamp_ok(stage2["checkpoints"][a], a, 0, parent) for a in NEURAL_ARMS)):
         raise ValueError("Tranche B requires a matching passing Stage 2 qualification")
-    result = dict(parent, tranche_b_of=parent["b0_sha256"], tranche_a_report=parent,
-                  passing_stage2=json.loads(_canonical(stage2)), budget_scope="full_campaign",
-                  budget_amendment=budget_amendment, prior_gpu_hours=prior_gpu_hours,
-                  gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap,
-                  measured_eval_eps_per_sec=measured_eval_eps_per_sec, contingency_factor=contingency_factor,
-                  eval_rate_cap=min(parent["eval_episodes_per_sec"], measured_eval_eps_per_sec),
-                  include_lineage_v2=include_lineage_v2)
-    result.pop("b0_sha256")
-    result.update(_projection(result))
-    _check_budget(prior_gpu_hours, result, result["projected_incremental_gpu_hours"])
-    result["b0_sha256"] = _digest(result)
-    return result
+    return _price_amendment(
+        parent, tranche_b_of=parent["b0_sha256"], passing_stage2=json.loads(_canonical(stage2)),
+        budget_scope="full_campaign", budget_amendment=budget_amendment, prior_gpu_hours=prior_gpu_hours,
+        gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap,
+        measured_eval_eps_per_sec=measured_eval_eps_per_sec, contingency_factor=contingency_factor,
+        eval_rate_cap=min(parent["eval_episodes_per_sec"], measured_eval_eps_per_sec),
+        include_lineage_v2=include_lineage_v2)
 
 
 def _tranche_b_report(parent, stage2, *, checkpoint_root=None, **terms):
@@ -2110,14 +2195,15 @@ def reprice_tranche_b(report, *, checkpoint_root, stage2_report, prior_gpu_hours
     from .neural_eval import validate_stage2_report
 
     with training.sync_errors():
-        stage2 = _read_report(stage2_report)
+        parent, stage2 = _read_report(report), _read_report(stage2_report)
         result = _tranche_b_report(
-            _read_report(report), stage2, checkpoint_root=checkpoint_root, prior_gpu_hours=prior_gpu_hours,
+            parent, stage2, checkpoint_root=checkpoint_root, prior_gpu_hours=prior_gpu_hours,
             measured_eval_eps_per_sec=measured_eval_eps_per_sec, gpu_hour_cap=gpu_hour_cap,
             v3_incremental_cap=v3_incremental_cap, budget_amendment=budget_amendment,
             contingency_factor=contingency_factor, include_lineage_v2=include_lineage_v2)
         for arm in NEURAL_ARMS:
-            _, stamp, _ = _sft_resume_source(Path(checkpoint_root) / arm / "step_0", arm, stage2)
+            _, stamp, _ = _sft_resume_source(Path(checkpoint_root) / arm / "step_0", arm, stage2,
+                                              expected_epochs=parent["sft_epochs"])
             if not validate_stage2_report(stage2, arm, stamp):
                 raise ValueError("Tranche B requires the exact passing Stage 2 checkpoints")
         if not validate_b0_report(result):
@@ -2139,6 +2225,8 @@ def run_b0_canary(*, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None, 
     start = time.perf_counter()
     output_dir = Path(output_dir)
     with training.sync_errors():
+        if budget_scope == "tranche_a2_stage2":
+            raise ValueError("Tranche A2 requires verified repricing via reprice-tranche-a2")
         if not allow_unpinned_model and (type(sft_epochs) is not int or sft_epochs != 1):
             raise ValueError("Initial B0 requires one SFT epoch and a 256-update qualification")
         if not allow_unpinned_model and v3_origin_gpu_hours != DEFAULT_PRIOR_GPU_HOURS:
@@ -2249,9 +2337,11 @@ def main(argv=None):
     mode = selector.parse_known_args(argv)[0].mode
     parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS, allow_abbrev=False)
     actions = {"sft": train_g2a_sft, "rloo": train_g2a_rloo, "canary": run_b0_canary,
-               "reprice-sft-extension": reprice_sft_extension, "reprice-tranche-b": reprice_tranche_b,
+               "reprice-sft-extension": reprice_sft_extension, "reprice-tranche-a2": reprice_tranche_a2,
+               "reprice-tranche-b": reprice_tranche_b,
                "calibrate-temp": calibrate_temp, "build-datasets": build_datasets}
-    repricing = {"reprice-sft-extension": "b0_extension_report.json", "reprice-tranche-b": "b0_tranche_b_report.json"}
+    repricing = {"reprice-sft-extension": "b0_extension_report.json",
+                 "reprice-tranche-a2": "b0_tranche_a2_report.json", "reprice-tranche-b": "b0_tranche_b_report.json"}
     parser.add_argument("--mode", choices=actions, required=True)
     if mode not in repricing:
         parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -2268,19 +2358,21 @@ def main(argv=None):
     elif mode != "build-datasets":
         parser.add_argument("--precision", choices=("fp16",))
         parser.add_argument("--prior-gpu-hours", type=float)
-    if mode in ("canary", "reprice-tranche-b"):
-        parser.add_argument("--gpu-hour-cap", type=float, required=mode == "reprice-tranche-b")
-        parser.add_argument("--v3-incremental-cap", type=float, required=mode == "reprice-tranche-b")
-        parser.add_argument("--budget-amendment", required=mode == "reprice-tranche-b")
+    if mode in ("canary", "reprice-tranche-a2", "reprice-tranche-b"):
+        parser.add_argument("--gpu-hour-cap", type=float, required=mode in repricing)
+        parser.add_argument("--v3-incremental-cap", type=float, required=mode in repricing)
+        parser.add_argument("--budget-amendment", required=mode in repricing)
+    if mode in ("canary", "reprice-tranche-a2"):
+        parser.add_argument("--eval-rate-cap", type=float)
+    if mode in ("reprice-tranche-a2", "reprice-tranche-b"):
+        parser.add_argument("--contingency-factor", type=float)
     if mode == "reprice-tranche-b":
         parser.add_argument("--measured-eval-eps-per-sec", type=float, required=True)
-        parser.add_argument("--contingency-factor", type=float)
         parser.add_argument("--include-lineage-v2", action=argparse.BooleanOptionalAction)
     elif mode == "canary":
         parser.add_argument("--dataset-dir", type=Path, required=True)
         parser.add_argument("--sft-epochs", type=int, choices=(1, 2))
         parser.add_argument("--budget-scope", choices=BUDGET_SCOPES)
-        parser.add_argument("--eval-rate-cap", type=float)
         parser.add_argument("--eval-batch-size", type=int)
     elif mode in ("sft", "rloo", "calibrate-temp"):
         parser.add_argument("--arm", choices=NEURAL_ARMS, required=True)
