@@ -585,6 +585,10 @@ class _Motion:
     def stop(self):
         return self.switch + max(0., self.profile.v(self.switch)) / self.brake
 
+    def full_braking(self, ego):
+        """Shortest travel and earliest stop for this same switch clock."""
+        return self if self.brake == ego.max_decel else replace(self, brake=ego.max_decel)
+
     def x(self, t):
         p = self.profile
         if self.rolling:
@@ -619,6 +623,9 @@ def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extra
 def _front(scene, motion, response, sweeps):
     """Sweep the hazard and benign twins separately. Only STOP can cancel the shift."""
     p, e = motion.profile, scene.ego
+    # Passing must clear the far face even under full braking. Yielding
+    # must clear the near face through the longest possible stopping path.
+    passing = motion.full_braking(e)
     front, benign_hit = math.inf, False
     last_conflict = max(p.T, response)
     interrupted = (e.lane_verifier_version == "actual_v1" and
@@ -643,7 +650,7 @@ def _front(scene, motion, response, sweeps):
         for a, b in windows:
             last_conflict = max(last_conflict, b if math.isfinite(b) else a)
             end_x = motion.x(b)
-            clearance = max(near - end_x, motion.x(a) - far)
+            clearance = max(near - end_x, passing.x(a) - far)
             if hazard and o.v_x > 0. and b > p.T and end_x >= near:
                 clearance = -math.inf
             front = min(front, clearance)
@@ -1017,7 +1024,7 @@ class _Branch:
     overlay: RevisionOverlay | None
 
 
-def _score_branch(branch, road, rear_result, prior, elapsed, legacy):
+def _score_branch(branch, road, rear_result, prior, elapsed, ego):
     row, motion, end = branch.row, branch.motion, branch.end
     p = motion.profile
     if rear_result is None:
@@ -1027,8 +1034,10 @@ def _score_branch(branch, road, rear_result, prior, elapsed, legacy):
                      continuous_rear_gap=continuous, evidence_s=evidence if math.isfinite(evidence) else None)
     if continuous == -math.inf:
         return replace(result, reason="follower_unsettled")
-    if legacy and not motion.rolling:
-        road = road and not ((p.lat0 and end < p.start0+p.duration0) or (p.lat1 and end < p.start1+p.duration1))
+    if ego.lane_verifier_version == "legacy" and not motion.rolling and (p.lat0 or p.lat1):
+        earliest = motion.full_braking(ego).stop
+        road = road and not ((p.lat0 and earliest < p.start0+p.duration0)
+                             or (p.lat1 and earliest < p.start1+p.duration1))
     reason = ("road" if not road else "front" if row.front_margin <= lattice._ROUND_OFF_M
               else "benign_solid" if branch.benign_hit else "rear"
               if rear < -lattice._ROUND_OFF_M or gap <= lattice._ROUND_OFF_M else "verified")
@@ -1181,7 +1190,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         for b in branches:
             motion, end = b.motion, b.end
             if motion.brake != e.max_decel:
-                motion = replace(motion, brake=e.max_decel)
+                motion = motion.full_braking(e)
                 end = motion.stop
             rear_branches.append((motion, end, b.row.reveal_time))
         rears = _rear_checks(scene, prep, elapsed_s, rear_branches)
@@ -1192,7 +1201,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         # takes precedence, even if the other branch is feasible.
         for branch, road, rear in zip(branches, roads, rears, strict=True):
             previous = rows[branch.index]
-            result = _score_branch(branch, road, rear, prior, elapsed_s, e.lane_verifier_version == "legacy")
+            result = _score_branch(branch, road, rear, prior, elapsed_s, e)
             if previous is None or previous.status == infeasible or result.status == unresolved:
                 rows[branch.index] = result
         branches.clear()

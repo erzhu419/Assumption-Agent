@@ -2987,9 +2987,9 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
     from hegel_contingency import contingency_arms as arms
     from hegel_contingency.lattice import BASE, DELAYS
 
-    scene = arms.observation_to_scene_geometry(
-        obs, executor.config, previous=previous, follower_tail=executor.follower_tail,
-        rear_mode=executor.rear_mode, lane_verifier_version=executor.lane_verifier_version)
+    # The worker constructs its bank before advancing this tick's phase.
+    owned = previous_phase in ("PREPARING", "COMMITTED")
+    scene = executor._decision_scene(obs, previous, owned=owned)
     if scene is None:
         result = dict(diagnostic_scope="no_locus", mask=[], j_base=None, j_imm=None,
                       j_000=None, j_025=None, j_050=None)
@@ -3006,12 +3006,12 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, p
         # The recorded mask already includes leaf support. Reconstruct the same
         # bank even when its best immediate policy lost to a delayed option.
         executor.mask = receipt["mask"]
-        allowed = {q.contract_id for i, q in enumerate(executor.grid[1:]) if executor.mask & (1 << i)}
+        allowed = executor._allowed_standard_ids()
         if not any(r.delay_s == 0. and r.contract_id in allowed and r.policy_id in library.pools[0.]
                    for r in library.evaluations):
-            extended = executor._initiation_yield_grid()
-            if len(extended) > 1:
-                library = executor._verified_library(obs, scene, contracts=extended)
+            yields = executor._initiation_yield_grid()[1:]
+            if yields:
+                library = executor._verified_library(obs, scene, contracts=tuple(executor.grid) + yields)
     prior = receipt["front_prior_score"]
     pools, base = library.weighted_pools(prior)
     now = pools[0.]
@@ -3043,13 +3043,15 @@ def _bank_diagnostics(request):
 
     config = request["config"]
     executor = None
+    physical_flags = ("enable_owned_revision", "enable_protective_handoff", "enable_v5_locus_latch",
+                      "enable_v5_hidden_physics", "enable_v5_unified_initiation")
     if (config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
-            or config.get("enable_v5_hidden_physics") or config.get("enable_v5_unified_initiation")):
+            or any(config.get(k) for k in physical_flags)):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical
         # options alone, without reopening any model, tree or support files.
         keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode",
                 "monitor_version", "conditional_recovery", "action_consistent", "clean_projection",
-                "require_full_history", "enable_v5_hidden_physics", "enable_v5_unified_initiation")
+                "require_full_history", *physical_flags)
         keys += tuple(f.name for f in fields(TrackSConfig))
         executor = UnifiedContingencyExecutor.from_reset_config({k: config[k] for k in keys if k in config})
     max_delay = config.get("follower_delay_s", TrackSConfig().follower_delay_s) + .3

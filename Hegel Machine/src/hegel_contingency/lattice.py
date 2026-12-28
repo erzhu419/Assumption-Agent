@@ -1096,12 +1096,12 @@ def _complement(forbidden):
 
 
 def _front_brake(ego, front_stop_decel: float | None) -> float:
-    """Keep the front braking estimate separate from the full rear/dynamics envelope."""
+    """Lower end of the front braking interval, bounded by full braking."""
     if front_stop_decel is None:
         return ego.max_decel
     if not isfinite(front_stop_decel) or front_stop_decel <= 0.:
         raise ValueError("front_stop_decel must be finite and positive")
-    return front_stop_decel
+    return min(front_stop_decel, ego.max_decel)
 
 
 def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | None = None):
@@ -1121,6 +1121,11 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
         return margin, intervals
     t = np.array([last, first])
     br = _front_brake(e, front_stop_decel)
+    if br < e.max_decel:
+        # The near face must clear the longest travel at exit. Passing
+        # requires even the shortest travel at entry to clear the far face.
+        # Use the same bounds in the inverse bands and the direct sweep.
+        br = np.array([[br], [e.max_decel]])
     speed, switch, pos = v[i], r[i], x[i]
     net = distance - pos + speed * switch
     # At infinity the stopped branch is exact. A finite horizon long
@@ -1624,10 +1629,10 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     # In the rolling branch these are handback epochs. Continue integrating
     # through the follower's response and all relative velocity extrema.
     stops = _handback(scene, windows, r) if rolling else r + v/br
-    # A weaker brake lengthens the front stop. Followers must still clear
-    # the earliest full-brake stop on their own sampling and event clocks.
-    split_stop = not rolling and rear is not None and br != e.max_decel
-    rear_stops = r + v/e.max_decel if split_stop else stops
+    # Both stop epochs are events, even without a follower. Full braking
+    # sets the earliest stop for lateral completion and all rear checks.
+    split_stop = not rolling and br < e.max_decel
+    stops_fast = r + v/e.max_decel if split_stop else stops
 
     def nominal_speed(t, idx=np.s_[:, None]):
         u = np.clip((t-p.start[idx])/p.duration[idx], 0., 1.)
@@ -1645,19 +1650,21 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     i, first, last, _, solid_start = windows
     events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
               first, last[np.isfinite(last)]]
+    if split_stop:
+        events.append(stops_fast)
     if isfinite(o.t_clear):
         events.append([o.t_clear])
     followers = (_follower_brake_times(scene, p, None if rolling else r,
                                        round_evidence=conditional and not rolling)
                  if rear is not None else ())
-    events.extend(_rear_events(scene, p, r, rear_stops, bf, rf, speed) for bf, rf in followers)
+    events.extend(_rear_events(scene, p, r, stops_fast, bf, rf, speed) for bf, rf in followers)
     events = np.concatenate(events)
     end = events.max()
     if end > dt * max_steps:
         return None
     conditioned = rear is not None and (rolling or conditional or rear.evidence_delay_fn == "candidate_evidence")
     if conditioned:
-        ticks = _follower_ticks(rear_stops)
+        ticks = _follower_ticks(stops_fast)
         events = np.concatenate((events, ticks))
     times = np.unique(np.concatenate((np.arange(0., end, dt), events)))
 
@@ -1673,10 +1680,11 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         np.cumsum(ds, axis=1, out=positions[:, 1:])
         return positions
 
-    s = integrate(lambda t: speed(t, brake_decel=br))
+    s_long = integrate(lambda t: speed(t, brake_decel=br))
+    s_short = integrate(speed) if split_stop else s_long
     benign_hit = np.zeros(len(r), bool)
     if solid_start < len(i):
-        benign_s = s if rolling else integrate(nominal_speed)
+        benign_s = s_long if rolling else integrate(nominal_speed)
         benign_hit = _benign_hits(scene, p, nominal,
                                   lambda idx, t: benign_s[idx, np.searchsorted(times, t)])
     # Check every sample directly, independently of the crossing solver.
@@ -1690,7 +1698,14 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     def sampled_clearance(box, relative_y, active):
         overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
                    & (relative_y <= box.y_hi+pad+_ROUND_OFF_M))
-        return np.where(overlap, np.maximum(box.s_lo-dx-s, s-box.s_hi-dx), inf).min(axis=1)
+        # An intermediate brake may be inside the box even if the two
+        # extremes are clear on opposite sides of it.
+        clearance = np.maximum(box.s_lo-dx-s_long, s_short-box.s_hi-dx)
+        if split_stop:
+            # The minimum pointwise separation is attained at the box
+            # centre if it lies between the two sampled positions.
+            np.maximum(clearance, .5*(box.s_lo-box.s_hi)-dx, out=clearance)
+        return np.where(overlap, clearance, inf).min(axis=1)
 
     front = sampled_clearance(o, y - o.v_y*(times-o.t_onset),
                               (times >= o.t_onset) & (times <= o.t_clear))
@@ -1699,11 +1714,10 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     # Sweep the integrated longitudinal trajectory across each closed
     # lateral window. Its endpoints are grid nodes even for grazing contact.
     # Nonnegative speed makes the swept interval exact through both stops.
-    s_first = s[i, np.searchsorted(times, first)]
-    s_last = s[i, np.searchsorted(times, np.minimum(last, end))]
+    s_first = s_short[i, np.searchsorted(times, first)]
+    s_last = s_long[i, np.searchsorted(times, np.minimum(last, end))]
     clearance = _window_clearance(scene, windows, s_first, s_last, rolling=rolling)
     np.minimum.at(front, i, clearance)
-    rear_s = integrate(speed) if split_stop else s
     gap = np.full(len(r), inf)
     for bf, rf in followers:
         # Integrate only once if every policy sees the same follower.
@@ -1712,14 +1726,15 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         follower = np.empty_like(vf)
         follower[:, 0] = 0.
         np.cumsum(.5*step*(vf[:, 1:]+vf[:, :-1]), axis=1, out=follower[:, 1:])
-        gap = np.minimum(gap, (rear.gap0 + rear_s - follower).min(axis=1))
+        gap = np.minimum(gap, (rear.gap0 + s_short - follower).min(axis=1))
         if rolling:
             gap[_unresolved_rolling_tail(scene, p, rf, stops)] = -inf
     continuous = np.full_like(gap, inf)
     if conditioned:
-        continuous = _continuous_rear(rear, rear_s[:, np.searchsorted(times, ticks)],
+        continuous = _continuous_rear(rear, s_short[:, np.searchsorted(times, ticks)],
                                       np.maximum(0., speed(ticks)))
-    return front, _RearGaps(gap, continuous), road, stops, s[:, np.searchsorted(times, scene.T)], benign_hit
+    travel = s_long[:, np.searchsorted(times, scene.T)]
+    return front, _RearGaps(gap, continuous), road, stops, stops_fast, travel, benign_hit
 
 
 def _binding_rear(scene, track_gaps):
@@ -1808,7 +1823,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
             tracks = tuple(replace(scene, rear=rear, additional_rears=())
                            for rear in (scene.rear, *scene.additional_rears))
         if rolling:
-            stops = _handback(scene, windows, r)
+            stops_fast = stops = _handback(scene, windows, r)
             travel = base_distance - loss
             front = _rolling_front(scene, p, windows)
             intervals = [()] * n
@@ -1819,6 +1834,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
             v = np.maximum(0., v)
             br = _front_brake(e, front_stop_decel)
             stops = r + v/br
+            stops_fast = r + v/e.max_decel if br < e.max_decel else stops
             tau = np.clip(scene.T - r, 0., v/br)
             travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*br*tau))
             front, intervals = _backward_front(scene, p, r, x, v, windows, front_stop_decel=br)
@@ -1836,7 +1852,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
                           front_stop_decel=front_stop_decel)
         if result is None:
             return unresolved(0, "rollout_budget")
-        front, gaps, contained, stops, travel, benign_hit = result
+        front, gaps, contained, stops, stops_fast, travel, benign_hit = result
         track_gaps = [gaps]
         road &= contained
         intervals = [()] * n
@@ -1844,7 +1860,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     # An actual_v1 STOP drops the shift at the switch. It need not finish
     # the requested quintic before reaching rest.
     if rolling or e.lane_verifier_version == "legacy":
-        dynamics &= (p.lat == 0.) | (stops >= p.start+p.duration)
+        dynamics &= (p.lat == 0.) | (stops_fast >= p.start+p.duration)
     if rolling:
         dynamics &= e.v0 + e.a0 * scene.T - p.dv > 0.
     gaps, gap, rear = _binding_rear(scene, track_gaps)

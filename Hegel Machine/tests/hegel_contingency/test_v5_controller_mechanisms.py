@@ -356,6 +356,167 @@ def _code(executor):
     return executor.last_v42_telemetry["v5_non_intervention_reason"]
 
 
+def test_stop_envelope_requires_passage_even_at_full_braking():
+    scene = _scene(_approach(gap=14., y=4., speed=13., accel=0.))
+    grid = (lattice.GRID[0], lattice.GRID[22])
+    lattice.compare_backward_vs_forward(scene, grid, front_stop_decel=4.2).assert_exact_parity()
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        full = verify(scene, grid)[1]
+        row = verify(scene, grid, front_stop_decel=4.2)[1]
+        assert row.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE and row.reason == "front"
+        assert row.front_margin == pytest.approx(full.front_margin) and row.front_margin < 0.
+
+
+def test_stop_envelope_rejects_opposite_clear_sides_at_the_two_endpoints():
+    # The full brake stops short of the crossing. The weak brake clears it
+    # before entry. An intermediate brake stops in the pedestrian's path.
+    scene = lattice.SceneGeometry(lattice.KinematicEnvelope(v0=16., rho=0.),
+                                  lattice.CorridorObstacle(25., 26., 5.1, 5.3, v_y=-1.))
+    grid = (lattice.GRID[0],)
+    for decel in (4.2, 6.):
+        endpoint = replace(scene, ego=replace(scene.ego, max_decel=decel))
+        assert lattice.evaluate_backward_library(endpoint, grid)[0].front_margin > 0.
+    backward, = lattice.evaluate_backward_library(scene, grid, front_stop_decel=4.2)
+    forward, = lattice.evaluate_forward_library(scene, grid, front_stop_decel=4.2)
+    assert backward.status == forward.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
+    assert backward.front_margin == pytest.approx(forward.front_margin) and forward.front_margin < 0.
+    assert all(not lo <= scene.ego.v0 <= hi for lo, hi in backward.speed_intervals)
+
+
+def test_owned_stop_cannot_pass_hidden_crossing_on_weak_brake_alone(tmp_path):
+    e = _ready_tree(tmp_path, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True,
+                    enable_v5_locus_latch=True)
+    _step(e, _approach())
+    prep = e.preparation
+    assert prep.continuation_mode == "STOP" and e._front_stop_decel() == 4.2
+    obs = _approach(31, 14., 5., speed=15.37)
+    scene = _scene(obs)
+    options = dict(conditional_recovery=True, front_stop_decel=4.2)
+    assert lattice.committed_front_contact(scene, prep.contract, DT, prep.a0, prep.y0, prep.override_s,
+                                           **options) is True
+    assert revision_verifier.revised_front_contact(scene, prep, DT, **options) is True
+    bank = revision_verifier.evaluate_owned_revision_bank(
+        scene, prep, DT, (), leaf_path="", prior=.8, side_clear_fn=lambda _: True, **options)
+    assert bank.keep_eval.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
+    assert bank.keep_eval.reason == "front" and bank.keep_eval.front_margin < 0.
+    _step(e, obs)
+    assert not e._physical_checks["front_ok"]
+
+
+def test_executable_stop_reserves_the_weaker_emergency_brake(tmp_path):
+    e = _ready_tree(tmp_path, **dict.fromkeys(_V5_OFF, True))
+    _step(e, _approach(30, 24., speed=13.))
+    obs = _observation(_track("pedestrian", 23., 2.1, 1.), tick=31)
+    scene = _scene(obs)
+    bounded = Command(0., 0., .75)
+    assert e._front_stop_decel() == 4.2
+    assert e._executable_stop_clear(obs, scene, bounded, front_stop_decel=6.)
+    assert not e._executable_stop_clear(obs, scene, bounded, front_stop_decel=4.2)
+    assert _step(e, obs).u_selected.brake == 1.
+    assert e.protective_handoff_mode != "BOUNDED_DECEL"
+
+
+def test_executable_stop_cannot_clear_opposite_faces_or_truncate_a_slow_stop():
+    coast = Command(0., 0., 0.)
+    crossing = _observation(_track("pedestrian", 28., 6., 1.), speed_mps=16.)
+
+    def clear(obs, brake, lower=None):
+        config = replace(_CONFIG, ego_brake_mps2=brake)
+        e = arms.UnifiedContingencyExecutor("HEGEL_TREE", config, enable_v5_locus_latch=True)
+        scene = arms.observation_to_scene_geometry(obs, config, lane_verifier_version="actual_v1")
+        return e._executable_stop_clear(obs, scene, coast, front_stop_decel=lower)
+
+    # Either endpoint alone clears the crossing, on opposite sides.
+    assert clear(crossing, 6.) and clear(crossing, 4.2)
+    assert not clear(crossing, 6., 4.2)
+    # At 36 m/s the weaker stop reaches this box after the full-brake
+    # monitor horizon, even with its two seconds of extra lookahead.
+    stationary = _observation(_track("pedestrian", 166.7, 0.), speed_mps=36.)
+    assert clear(stationary, 6.) and not clear(stationary, 6., 4.2)
+
+
+def test_handoff_and_monitor_reject_unsafe_bounded_decel(tmp_path):
+    e = _ready_tree(tmp_path, **dict.fromkeys(_V5_OFF, True))
+    # Zero initial acceleration activates the owner before the pedestrian appears.
+    _step(e, _approach(30, 24., speed=13., accel=0.))
+    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 4.2
+    receipt = _step(e, _observation(_track("pedestrian", 23., 2.1, 1.), tick=31))
+    assert not e._physical_checks["front_ok"] and e.protective_handoff_mode != "BOUNDED_DECEL"
+    assert receipt.u_selected.throttle == 0. and receipt.u_selected.brake == 1.
+    assert e.monitor_record["unresolved_conflict"] and e.monitor_record["front_margin_m"] < 0.
+
+
+@pytest.mark.parametrize("latch", [False, True])
+def test_unrevised_hidden_veto_keeps_monitor_coverage_when_handoff_fails(tmp_path, latch):
+    e = _ready_tree(tmp_path, enable_protective_handoff=True, enable_v5_locus_latch=latch)
+    _step(e, _approach(30, 25., speed=13., accel=0.))
+    assert e.preparation.revision is None and e.preparation.continuation_mode == "STOP"
+    obs = _approach(31, 15., speed=13., accel=0., lateral_offset_m=.85)
+    assert not lattice.recovery_lane_ok(_scene(obs).ego)
+    base = Command(.72, 0., 0.)
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        receipt = e.evaluate(obs, base)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
+    assert monitor.call_args.kwargs["include_hidden"] is latch
+    assert receipt.u_selected == (Command(0., 0., 1.) if latch else base)
+
+
+@pytest.mark.parametrize("wait_mode", ["full_wait", "masked_wait", "policy_wait"])
+def test_unified_initiation_retains_standard_delayed_policies(tmp_path, wait_mode):
+    full = wait_mode == "full_wait"
+    action = _FIRM if full else dict(_FIRM, lat="AWAY")
+    e = _ready_tree(tmp_path, action=action, wait_mode=wait_mode, enable_v5_unified_initiation=True)
+    obs = _approach(gap=12. if full else 17., y=3.6, speed=13., accel=-2.5 if full else 0.)
+    _step(e, obs)
+    decision = e._wait_decision
+    assert decision.contract_id.endswith("/yield")
+    assert decision.best_wait_policy_id == "dv0/y-0.4/full@0.25"
+    assert not decision.best_wait_allowed_by_leaf
+    if not full:
+        # The AWAY leaf can wait for a standard firm shift even though
+        # the best unrestricted wait is outside its authority.
+        assert decision.u_imm < decision.executable_wait_utility < decision.full_wait_utility
+        assert decision.executable_wait_utility == decision.masked_wait_utility
+    assert (e.trigger_status, e.trigger_reason) == ("DEFER", "delayed_option_superior")
+    assert not e.trigger_activate and e.preparation is None
+
+
+def test_front_veto_latches_on_committed_bounded_hold_before_recovery(tmp_path):
+    e = _ready_tree(tmp_path, enable_v5_locus_latch=True)
+    _step(e, _approach())
+    _step(e, _approach(31, 20.23, speed=15.37))
+    assert not e._locus_veto_latched
+    _step(e, _approach(32, 15., speed=15.24))
+    assert not e._physical_checks["front_ok"] and e.protective_handoff_mode == "BOUNDED_DECEL"
+    assert e.machine.phase == ManeuverPhase.COMMITTED and e._locus_veto_latched
+    for tick in range(33, 44):
+        obs = _observation(tick=tick) if tick == 33 else _approach(tick, 21., 3.2, accel=0.)
+        _step(e, obs)
+        assert e.machine.phase == (ManeuverPhase.RECOVERING if tick < 36 else ManeuverPhase.BASE)
+        assert e._locus_veto_latched and e.preparation is None
+        if tick > 36:
+            assert e._wait_decision.activate
+            assert e._immediate[e._wait_decision.contract_id].continuation_mode == "CONTINUE_CLEAR"
+            assert not e.trigger_activate and e.trigger_reason == "locus_latched"
+
+
+def test_weaker_front_brake_cannot_extend_legacy_lateral_completion_time():
+    obs = _approach(30, 5.75, -2.4, speed=7., accel=0.)
+    scene = arms.observation_to_scene_geometry(obs, _CONFIG, lane_verifier_version="legacy",
+                                                rear_mode="candidate_conditioned")
+    q = next(q for q in lattice.GRID if q.contract_id == "dv3/y0.4/full")
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        for decel in (None, 4.2):
+            row = verify(scene, (lattice.GRID[0], q), front_stop_decel=decel)[1]
+            assert row.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE and row.reason == "dynamics"
+            assert row.front_margin > 0.
+    prep = arms._Preparation(q, 0, 7., 0., 0.)
+    bank = revision_verifier.evaluate_owned_revision_bank(
+        scene, prep, 0., (), leaf_path="", prior=.8, side_clear_fn=lambda _: True, front_stop_decel=4.2)
+    assert bank.keep_eval.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
+    assert bank.keep_eval.reason == "road"
+
+
 @pytest.mark.parametrize("veto", ["front", "rear"])
 def test_owned_veto_survives_support_exit_and_only_positive_stop_rearms(tmp_path, veto):
     # A calibrated radius admits both approach states but excludes the low-speed sample.
@@ -638,10 +799,40 @@ def test_all_flags_replay_latched_guard_exit_and_diagnostic_bank(tmp_path):
         matrix._unsupported_request(dict(denied, trigger_activate=True))
     assert ticks[39]["receipt"]["u_selected"]["brake"] == 1.
     banks = list(matrix._bank_diagnostics(dict(config=config, ticks=ticks)))
-    assert any(row["contract_id"] == "dv4.5/y0/yield" for row in banks[30]["full_bank"]["evaluations"])
+    replayed_ids = {row["contract_id"] for row in banks[30]["full_bank"]["evaluations"]}
+    assert {q.contract_id for q in lattice.GRID_V3} | {"dv4.5/y0/yield"} <= replayed_ids
     for tick, bank in zip(ticks[30:39], banks[30:39], strict=True):
         for key in ("j_base", "j_000", "j_025", "j_050"):
             assert bank[key] == tick["receipt"][key]
+
+
+@pytest.mark.parametrize("switch", ["enable_v5_locus_latch", "enable_protective_handoff"])
+def test_owned_diagnostic_replay_upgrades_legacy_geometry_like_worker(tmp_path, switch):
+    config = _tree_config(tmp_path, **asdict(_CONFIG), **{switch: True})
+    config["lane_verifier_version"] = "legacy"
+    worker = matrix._tree_worker()
+    worker.handle(dict(cmd="reset", episode_id="measured", mode="contingency", config=config))
+    observations = [_observation(tick=tick) for tick in range(30)]
+    observations.extend((_approach(30, 25., speed=13., accel=0.),
+                         _approach(31, 22., speed=13., accel=0., lateral_offset_m=.85)))
+    ticks = []
+    for obs in observations:
+        step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks), [], [], [], [])
+        offer = worker.handle(step)
+        receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        ticks.append(dict(observation=step, receipt=receipt))
+    assert ticks[30]["receipt"]["phase"] == "PREPARING"
+    assert receipt["phase"] == "PHYSICAL_FALLBACK"
+    # Omit worker scores to exercise reconstruction. A recorded score
+    # would take precedence and could hide a mismatched diagnostic bank.
+    scores = {k: receipt.pop(k) for k in ("j_base", "j_000", "j_025", "j_050")}
+    expected = {k: r.status.value for k, r in worker.executor._immediate.items()}
+    manifest = dict.fromkeys(matrix.telemetry.JOIN_KEYS, "measured")
+    run = dict(config=config, decisions=ticks)
+    row = matrix._decision_records(manifest, run, baseline=None, worker_python=None)[-1]
+    assert {k: row[k] for k in scores} == scores
+    assert {r["contract_id"]: r["status"] for r in row["full_bank"]["evaluations"]
+            if r["delay_s"] == 0.} == expected
 
 
 @pytest.mark.parametrize("name", _V5_OFF)
