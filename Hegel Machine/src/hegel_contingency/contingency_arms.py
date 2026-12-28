@@ -1564,6 +1564,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             b = min(b, 3.8)
         return min(b, max(3.5, measured)) if degraded else b
 
+    def _v5_fallback_mode(self) -> bool:
+        """True when degraded hidden-crossing physics is scoped to extended-yield fallback."""
+        return (self.enable_v5_hidden_physics
+                and self.enable_v5_unified_initiation
+                and self.enable_owned_revision)
+
+    def _owned_front_stop_decel(self, prep) -> float | None:
+        """Apply degraded hidden-crossing physics to standalone V5_phys and V5_full extended yields."""
+        if not self.enable_v5_hidden_physics:
+            return None
+        if self._v5_fallback_mode() and (prep is None or prep.contract.delta_v <= 3.):
+            return None
+        return self._front_stop_decel()
+
     def _observe_locus(self, obs):
         _, van = _front(obs)
         if van is None:
@@ -1613,10 +1627,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 fifos.append(feedback)
         return fifos
 
-    def _queued_braking_dv(self, obs):
+    def _queued_braking_dv(self, obs, *, brake_gain=_UNSET):
         """Reserve the stronger brake in each FIFO slot without borrowing future throttle."""
-        gain = self._front_stop_decel()
-        scale = gain / self.config.ego_brake_mps2 if gain is not None else 1.
+        if brake_gain is _UNSET:
+            brake_gain = self._front_stop_decel()
+        scale = brake_gain / self.config.ego_brake_mps2 if brake_gain is not None else 1.
         queued = tuple(min(a, b) for a, b in self._v42_delay_slots(obs, brake_scale=scale))
         schedule = _fifo_delay_schedule(obs, self.config.ego_delay_s, queued)
         return sum(duration * min(0., accel) for duration, accel in schedule)
@@ -1901,7 +1916,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _standard_library(self, obs, scene):
         """Route on the V4.2 grid when degraded braking is reserved for yield fallback."""
         unified = self._unified_initiation_active()
-        if unified and self.enable_owned_revision and self.enable_v5_hidden_physics:
+        if unified and self._v5_fallback_mode():
             return self._verified_library(obs, scene, front_stop_decel=None), unified, self._front_stop_decel()
         return self._verified_library(obs, scene), unified, None
 
@@ -2044,7 +2059,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.trigger_reason = "no_immediate_contract"
         return candidate if self.trigger_activate else None
 
-    def _offer(self, obs, base, proposed, selected, reason, guard, state):
+    def _offer(self, obs, base, proposed, selected, reason, guard, state, *, issued_gain=None):
         if self._use_v42_fifos:
             state.update(v42_pending_accels=tuple(self._v42_pending_accels),
                          v42_applied_accels=tuple(self._v42_applied_accels),
@@ -2053,7 +2068,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._v42_pending_accels.append(self._v42_last_issued_accel)
             if self.enable_v5_hidden_physics:
                 state["v5_last_issued_gain"] = self._v5_last_issued_gain
-                self._v5_last_issued_gain = self._front_stop_decel() or self.config.ego_brake_mps2
+                self._v5_last_issued_gain = issued_gain or self.config.ego_brake_mps2
         if self._record_v42:
             self._record_diagnostics(obs, base, proposed, selected, reason, guard)
         # Commit the full decision without duplicating it in every logged step.
@@ -2463,12 +2478,13 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 or self.machine.phase not in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)):
             return True
         elapsed = (obs.decision_ns - prep.start_ns) / 1e9
+        stop_decel = self._owned_front_stop_decel(prep)
         legacy_scene = None
         if self.enable_owned_revision or self.enable_protective_handoff:
             if self.arm != "HEGEL_TREE" or prep.revision is not None or prep.lateral_dropped:
                 return revised_front_contact(
                     scene, prep, elapsed, conditional_recovery=self.conditional_recovery,
-                    front_stop_decel=self._front_stop_decel(),
+                    front_stop_decel=stop_decel,
                     extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene)) is False
             # Certify the unrevised tree suffix with T1's configured geometry.
             # The revision bank and shared monitor keep the measured box.
@@ -2480,7 +2496,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         contact = committed_front_contact(
             legacy_scene or scene, prep.contract, elapsed, prep.a0, prep.y0, prep.override_s,
             continuation_mode=prep.continuation_mode, conditional_recovery=self.conditional_recovery,
-            front_stop_decel=self._front_stop_decel())
+            front_stop_decel=stop_decel)
         if contact is not None:
             return not contact
         if prep.continuation_mode != "STOP":
@@ -2494,7 +2510,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # The cached rows may use a different box or omit an owned yield contract.
             contracts = (self.grid[0], prep.contract)
             library = build_nested_delay_library(
-                fallback_scene, contracts=contracts, delays=(0.,), **self._library_physics())
+                fallback_scene, contracts=contracts, delays=(0.,), **self._library_physics(stop_decel))
             library = _side_filtered(library, obs, ego=fallback_scene.ego if self.common_monitor else None,
                                      contracts_by_id={q.contract_id: q for q in contracts})
             row = library.evaluations[1]
@@ -2557,7 +2573,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         previous = self._v42_last_issued_accel
         if previous is None and self._queued_accels:
             previous = _command_accel(self.last_applied, self.config)
-        brake_gain = self._front_stop_decel() if self.enable_v5_hidden_physics else None
+        brake_gain = self._owned_front_stop_decel(prep)
         # Convert the nominal FIFO value with the gain at issue, even after the brake recovers.
         gain = (self._v5_last_issued_gain
                 if self._v42_last_issued_accel is not None and self._v5_last_issued_gain is not None
@@ -2588,7 +2604,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             obs.ego, config, self.lane_verifier_version, side_blocked=bool(obs.visible_side_tracks))
         if not recovery_lane_ok(ego):
             return None
-        front_stop_decel = self._front_stop_decel()
+        front_stop_decel = self._owned_front_stop_decel(prep)
         straight = self._without_shift(obs, base_plan, base_plan, not _fresh(obs, "lidar"))
         if prep.effective_lateral and not (lane_ok and side_ok) and not prep.stop_due(obs, config):
             longitudinal = replace(prep, lateral_dropped=True)
@@ -2647,7 +2663,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 return None
         dv = prep.contract.delta_v + (prep.revision.delta_v if prep.revision else 0.)
         floor = max(0., prep.v0 - dv)
-        queued_dv = self._queued_braking_dv(obs)
+        queued_dv = self._queued_braking_dv(obs, brake_gain=front_stop_decel)
         options = []
         for target in (-5., -4.5, -3.5, -2.5):
             bounded = replace(prep, lateral_dropped=True, speed_floor_mps=floor,
@@ -2840,13 +2856,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     self.revision_applied = True
         complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
                         and not heuristic)
+        owned_brake_gain = self._owned_front_stop_decel(prep)
+        owned_degraded_brake = owned_brake_gain is not None
         bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
         matched_hold = False
         if bounded:
             # A matching BASE command (including coast) cannot strictly
             # improve the hidden margin. Verify the handback ramp instead.
             bounded_command = prep.command(obs, base_plan, self.config,
-                                           queued_dv=self._queued_braking_dv(obs), brake_gain=brake_gain)
+                                           queued_dv=self._queued_braking_dv(obs, brake_gain=owned_brake_gain),
+                                           brake_gain=owned_brake_gain)
             matched_hold = scene is not None and scene.occluder is not None and bounded_command == base_plan
             # The hidden crossing is still ahead at the van's rear bumper.
             complete = complete or scene is None or scene.occluder is None or matched_hold
@@ -2891,7 +2910,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         elif prep is not None and ((v42 and owned) or self.enable_v5_hidden_physics):
             proposed = self._owned_command(obs, scene, prep, base_plan, average_anchor=v42)
         elif prep:
-            proposed = prep.command(obs, base_plan, self.config, average_anchor=v42, brake_gain=brake_gain)
+            proposed = prep.command(obs, base_plan, self.config, average_anchor=v42, brake_gain=owned_brake_gain)
         straight_hold = self.enable_protective_handoff and (
             (prep is not None and prep.lateral_dropped) or (ramp is not None and self._recovery_side == 0.))
         if ((straight_hold and not self._side_clear(obs, proposed.steer))
@@ -2904,7 +2923,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             checked = self._without_shift(obs, base_plan, proposed, stale_lidar)
         rear_ok = not stale_control and self._command_rear_check(
             obs, scene, prep, checked, ramp is not None, ramp_profiles)
-        stop_options = dict(front_stop_decel=brake_gain) if self.enable_v5_hidden_physics else {}
+        stop_options = dict(front_stop_decel=owned_brake_gain) if owned_brake_gain is not None else {}
         hidden_crossing = scene is not None and scene.occluder is not None and scene.obstacle is not None
         if bounded:
             # The retired quintic no longer owns either longitudinal or
@@ -2916,8 +2935,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     obs, scene, base_plan, (_command_accel(checked, self.config),), **stop_options)
         else:
             front_ok = self._front_solid_check(obs, scene, prep)
-        hidden_stop_due = (degraded_brake and (extended_owned or not self.enable_owned_revision)
-                           and hidden_crossing and prep is not None and not bounded and prep.stop_due(obs, self.config))
+        hidden_stop_due = (owned_degraded_brake and hidden_crossing and prep is not None
+                           and not bounded and prep.stop_due(obs, self.config))
         if front_ok and self._use_v42_fifos and prep is not None and not bounded:
             unrevised_tree_owned = (owned and self.arm == "HEGEL_TREE"
                                     and prep.revision is None and not prep.lateral_dropped
@@ -3004,15 +3023,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
         fallback = phase == ManeuverPhase.PHYSICAL_FALLBACK
+        prior_extended = prior_prep is not None and prior_prep.contract.delta_v > 3.
+        prior_degraded = self._owned_front_stop_decel(prior_prep) is not None
         # An emerging actor can end leaf support and clear cooldown on the same tick.
         if (degraded_brake and owned and prior_prep is not None
                 and phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK)):
             self._v5_degraded_monitor_latched = True
         if self.enable_v5_hidden_physics:
+            state["v5_degraded_monitor_latched"] = self._v5_degraded_monitor_latched
             # Fallback clears the preparation, so later ticks cannot repeat its front check.
-            self._fallback_hidden_veto = degraded_brake and fallback and (not front_ok or self._fallback_hidden_veto)
+            self._fallback_hidden_veto = degraded_brake and fallback and (
+                (prior_degraded and not front_ok) or self._fallback_hidden_veto)
             state["v5_fallback_hidden_veto"] = self._fallback_hidden_veto
-        prior_extended = prior_prep is not None and prior_prep.contract.delta_v > 3.
         if latch_active and (prior_extended or not self.enable_owned_revision):
             # A protective hold can stay COMMITTED after the original veto.
             if owned and prior_prep is not None and (
@@ -3078,9 +3100,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # A due STOP also needs clearance for throttle held beyond the first tick.
             check_throttle = hidden_stop_due and selected.throttle > 0.
             check_fallback = fallback and (
-                degraded_brake or _command_accel(selected, self.config) < 0.
+                prior_degraded or _command_accel(selected, self.config) < 0.
                 or self._fallback_hidden_veto
-                or (latch_active and (not front_ok or self._locus_veto_latched)))
+                or (latch_active and ((not front_ok and (prior_extended or not self.enable_owned_revision))
+                                      or self._locus_veto_latched)))
             include_hidden = self._use_v42_fifos and hidden_crossing and (check_fallback or check_throttle)
             selected, self.monitor_record = self._shared_predictive_monitor(
                 monitor_obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden)
@@ -3129,7 +3152,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                      recovery={**asdict(machine), "phase": phase.value, "side": self._recovery_side},
                      previous_front=asdict(self.previous) if self.previous else None)
         self.previous = obs
-        return self._offer(obs, base_plan, proposed, selected, reason, command_guard, state)
+        return self._offer(obs, base_plan, proposed, selected, reason, command_guard, state,
+                           issued_gain=owned_brake_gain)
 
 
 class UnifiedPolicyWorkerServer(PolicyWorkerServer):
