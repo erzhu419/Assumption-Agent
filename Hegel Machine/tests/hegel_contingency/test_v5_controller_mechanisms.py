@@ -446,6 +446,80 @@ def test_handoff_and_monitor_reject_unsafe_bounded_decel(tmp_path):
     assert e.monitor_record["unresolved_conflict"] and e.monitor_record["front_margin_m"] < 0.
 
 
+@pytest.mark.parametrize("gap,standalone", [(24.14, False), (23.95, False), (23., True)])
+def test_weak_brake_monitor_reserves_full_stop_from_first_tick(tmp_path, gap, standalone):
+    options = dict(enable_v5_hidden_physics=True) if standalone else dict.fromkeys(_V5_OFF, True)
+    e = _ready_tree(tmp_path, **options)
+    _step(e, _approach(30, 24., speed=13., accel=0.))
+    assert e.machine.phase == ManeuverPhase.PREPARING and e._front_stop_decel() == 4.2
+    obs = _observation(_track("pedestrian", gap, 2.1, 1.), tick=31)
+    assert not e._executable_stop_clear(obs, _scene(obs), Command(0., 0., .75), front_stop_decel=4.2)
+    receipt = _step(e, obs)
+    assert receipt.u_selected.brake == 1. and receipt.u_selected.throttle == 0.
+    # Coasting through the delay, then full weak braking, with 10 cm of padding.
+    margin = gap - .1 - 13. * _CONFIG.ego_delay_s - 13.**2 / (2. * 4.2)
+    assert e.monitor_record["front_margin_m"] == pytest.approx(margin)
+    assert e.monitor_record["unresolved_conflict"] is (margin < 0.)
+
+
+def test_weak_brake_scales_matching_fifos_and_held_partial_brake():
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True,
+                                       lane_verifier_version="actual_v1")
+    full = Command(0., 0., 1.)
+    for tick in range(6):
+        e.advance(e.evaluate(_observation(tick=tick, accel_mps2=-6.), full).u_selected)
+    obs = _observation(_track("pedestrian", 30., 0.), tick=6, accel_mps2=-6.)
+    partial = Command(0., 0., .75)
+    assert e.evaluate(obs, partial).u_selected == partial
+    # All six in-flight ticks brake at 4.2, then the held command delivers 75% of that.
+    delay = _CONFIG.ego_delay_s
+    travel = 13. * delay - .5 * 4.2 * delay**2 + (13. - 4.2 * delay)**2 / (2. * .75 * 4.2)
+    assert e.monitor_record["front_margin_m"] == pytest.approx(30. - .1 - travel)
+
+
+@pytest.mark.parametrize("stop,brake", [(26.1, 1.), (26.3, .75)])
+def test_weak_brake_monitor_keeps_red_light_buffer(stop, brake):
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True,
+                                       monitor_version="predictive_v1", lane_verifier_version="actual_v1")
+    obs = _observation(_track("pedestrian", 32., 0.), rears=(60.,), red_light_stop_dist_m=stop)
+    # One tick at 75% before full braking needs 24.18 m, plus the two-metre stop buffer.
+    assert e.evaluate(obs, Command(0., 0., 1.)).u_selected.brake == brake
+
+
+@pytest.mark.parametrize("latch,geometry", [(True, {}), (True, dict(speed_limit_mps=15.)), (False, {})])
+def test_hidden_veto_survives_sustained_physical_fallback(tmp_path, latch, geometry):
+    options = dict.fromkeys(_V5_OFF, True) if latch else dict(
+        enable_protective_handoff=True, enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    e = _ready_tree(tmp_path, **options)
+    _step(e, _approach(30, 17., speed=13., accel=0., **geometry))
+    assert e.machine.phase == ManeuverPhase.PREPARING
+    with patch.object(e, "_offer", wraps=e._offer) as offer, patch.object(
+            e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        for tick, gap in ((31, 16.35), (32, 15.70), (33, 15.05)):
+            obs = _approach(tick, gap, speed=13., accel=0., rears=(30.,), **geometry)
+            receipt = _step(e, obs)
+            assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e.preparation is None
+            assert e._physical_checks["front_ok"] is (tick > 31)
+            assert e._locus_veto_latched is latch
+            assert offer.call_args.args[-1]["v5_fallback_hidden_veto"] is True
+            assert monitor.call_args.kwargs["include_hidden"]
+            assert receipt.u_selected.brake == 1. and receipt.u_selected.throttle == 0.
+        _step(e, _observation(tick=34))
+    assert e.machine.phase == ManeuverPhase.RECOVERING
+    assert offer.call_args.args[-1]["v5_fallback_hidden_veto"] is False
+
+
+def test_hidden_front_veto_blocks_base_throttle_without_locus_latch(tmp_path):
+    e = _ready_tree(tmp_path, enable_protective_handoff=True, enable_v5_hidden_physics=True,
+                    enable_v5_unified_initiation=True, enable_v5_locus_latch=False)
+    _step(e, _approach())
+    with patch.object(e, "_shared_predictive_monitor", wraps=e._shared_predictive_monitor) as monitor:
+        receipt = _step(e, _approach(31, 14., 5., speed=15.37))
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
+    assert monitor.call_args.kwargs["include_hidden"]
+    assert receipt.u_selected.throttle == 0. and receipt.u_selected.brake == 1.
+
+
 @pytest.mark.parametrize("latch", [False, True])
 def test_unrevised_hidden_veto_keeps_monitor_coverage_when_handoff_fails(tmp_path, latch):
     e = _ready_tree(tmp_path, enable_protective_handoff=True, enable_v5_locus_latch=latch)
@@ -459,6 +533,12 @@ def test_unrevised_hidden_veto_keeps_monitor_coverage_when_handoff_fails(tmp_pat
     assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
     assert monitor.call_args.kwargs["include_hidden"] is latch
     assert receipt.u_selected == (Command(0., 0., 1.) if latch else base)
+    if latch:
+        # With hidden physics off, only the locus latch carries the veto forward.
+        e.advance(receipt.u_selected)
+        receipt = _step(e, _approach(32, 14.35, speed=13., accel=0., lateral_offset_m=.85, rears=(30.,)))
+        assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and e._physical_checks["front_ok"]
+        assert receipt.u_selected.brake == 1.
 
 
 @pytest.mark.parametrize("wait_mode", ["full_wait", "masked_wait", "policy_wait"])
