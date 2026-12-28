@@ -524,19 +524,19 @@ def _swept_clear(obs, ego, shift):
                and TrackSContingencyExecutor._side_clear(obs, shift))
 
 
-def _side_filtered(library, obs, *, ego=None):
+def _side_filtered(library, obs, *, ego=None, contracts_by_id=_GRID):
     """Preserve the grid and policy identities while excluding occupied sides."""
     if ego is None and not obs.visible_side_tracks:
         return library
     clear = {0.: True}
-    for shift in {_GRID[key].lateral for key in library.contracts} - {0.}:
+    for shift in {contracts_by_id[key].lateral for key in library.contracts} - {0.}:
         clear[shift] = (TrackSContingencyExecutor._side_clear(obs, shift) if ego is None
                         else _swept_clear(obs, ego, shift))
     if all(clear.values()):
         return library
-    allowed = {key for key in library.contracts if clear[_GRID[key].lateral]}
+    allowed = {key for key in library.contracts if clear[contracts_by_id[key].lateral]}
     # Missing coverage cannot be used as a proof against a waiting policy.
-    complete = library.complete and all(clear[_GRID[q].lateral] is not None for q in library.contracts)
+    complete = library.complete and all(clear[contracts_by_id[q].lateral] is not None for q in library.contracts)
     pools = {d: {k: v for k, v in pool.items() if v[0] in allowed}
              for d, pool in library.pools.items()}
     benign = {k: library.benign_utilities[k] for k in pools[0.]} if library.benign_utilities else {}
@@ -545,13 +545,13 @@ def _side_filtered(library, obs, *, ego=None):
                    complete=complete)
 
 
-def _best_now(library: NestedPolicyLibrary, prior: float | None):
+def _best_now(library: NestedPolicyLibrary, prior: float | None, *, contracts_by_id=_GRID):
     pools = library.pools if prior is None else library.weighted_pools(prior)[0]
     # pools[0] also contains every delayed policy and a base/mitigation slot.
     now = (pools[0.][r.policy_id] for r in library.evaluations
            if r.delay_s == 0. and r.contract_id != BASE and r.policy_id in pools[0.])
-    best = max(now, key=lambda row: (row[1], -abs(_GRID[row[0]].lateral)), default=None)
-    return _GRID[best[0]] if best else None
+    best = max(now, key=lambda row: (row[1], -abs(contracts_by_id[row[0]].lateral)), default=None)
+    return contracts_by_id[best[0]] if best else None
 
 
 def _option_loss_500(library: NestedPolicyLibrary) -> float | None:
@@ -1225,7 +1225,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     """One instance per episode. Only applied feedback changes planner memory."""
 
     @classmethod
-    def from_reset_config(cls, config, mode="contingency", *, revision_yield_bank: bool = False):
+    def from_reset_config(cls, config, mode="contingency", *, revision_yield_bank: bool = False,
+                          enable_track_memory: bool = False, enable_v5_hidden_physics: bool = False,
+                          enable_v5_locus_latch: bool = False, enable_v5_unified_initiation: bool = False):
         """Use the same physical parameters and policy defaults for execution and replay."""
         options = config.copy()
         arm = options.pop("arm", "B0" if mode == "base" else "G6")
@@ -1236,9 +1238,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 "conditional_recovery", "wait_mode", "lane_verifier_version", "enable_owned_revision",
                 "enable_protective_handoff", "revision_cost")
         extra = {k: options.pop(k) for k in keys if k in options}
-        if type(revision_yield_bank) is not bool:
-            raise ValueError("revision_yield_bank must be boolean")
-        extra["revision_yield_bank"] = options.pop("revision_yield_bank", revision_yield_bank)
+        for key, default in dict(revision_yield_bank=revision_yield_bank,
+                                 enable_track_memory=enable_track_memory,
+                                 enable_v5_hidden_physics=enable_v5_hidden_physics,
+                                 enable_v5_locus_latch=enable_v5_locus_latch,
+                                 enable_v5_unified_initiation=enable_v5_unified_initiation).items():
+            if type(default) is not bool:
+                raise ValueError(f"{key} must be boolean")
+            extra[key] = options.pop(key, default)
         return cls(arm, TrackSConfig(**options), **extra)
 
     def __init__(self, arm="G6", config=TrackSConfig(), *, prior_model_path=None,
@@ -1251,7 +1258,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                  monitor_version: str = "legacy_v0", conditional_recovery: bool | None = None,
                  wait_mode: str = "full_wait", lane_verifier_version: str = "legacy",
                  enable_owned_revision: bool = False, enable_protective_handoff: bool = False,
-                 revision_cost: float = 0.0, revision_yield_bank: bool = False):
+                 revision_cost: float = 0.0, revision_yield_bank: bool = False,
+                 enable_track_memory: bool = False, enable_v5_hidden_physics: bool = False,
+                 enable_v5_locus_latch: bool = False, enable_v5_unified_initiation: bool = False):
         predictive = monitor_version == "predictive_v1"
         if conditional_recovery is None:
             # An explicit False permits the V4 ablation with only the shared monitor.
@@ -1273,6 +1282,26 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             raise ValueError("revision_yield_bank is only supported on HEGEL_TREE")
         if revision_yield_bank and not enable_owned_revision:
             raise ValueError("revision_yield_bank requires enable_owned_revision=True")
+        v5 = dict(enable_track_memory=enable_track_memory, enable_v5_hidden_physics=enable_v5_hidden_physics,
+                  enable_v5_locus_latch=enable_v5_locus_latch,
+                  enable_v5_unified_initiation=enable_v5_unified_initiation)
+        for key, enabled in v5.items():
+            if type(enabled) is not bool:
+                raise ValueError(f"{key} must be boolean")
+            if enabled and arm != "HEGEL_TREE" and not (
+                    key == "enable_track_memory" and arm in ("B0_emg", "B5", "G6")):
+                raise ValueError(f"{key} is not supported on {arm}")
+        self.enable_track_memory = enable_track_memory
+        self.enable_v5_hidden_physics = enable_v5_hidden_physics
+        self.enable_v5_locus_latch = enable_v5_locus_latch
+        self.enable_v5_unified_initiation = enable_v5_unified_initiation
+        self._v5_enabled = any(v5.values())
+        self._track_memory: list[dict] = []
+        self._measured_brake_decel: float | None = None
+        self._locus_veto_latched = False
+        self._locus_absent_ticks = 0
+        self._last_occluder_gap: float | None = None
+        enable_protective_handoff = enable_protective_handoff or enable_v5_locus_latch
         self.enable_owned_revision = enable_owned_revision
         self.enable_protective_handoff = enable_protective_handoff
         self.revision_yield_bank = revision_yield_bank
@@ -1360,6 +1389,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 settings["revision_cost"] = self.revision_cost
         if revision_yield_bank:
             settings["revision_yield_bank"] = True
+        settings.update({key: True for key, enabled in v5.items() if enabled})
         self.settings = settings
         self.settings_digest = canonical_digest(settings)
         self.active_region = self.previous = self.preparation = None
@@ -1401,6 +1431,80 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         self._queued_accels.append(accel)
         if self.enable_owned_revision or self.enable_protective_handoff:
             self._v42_applied_accels.append(accel)
+
+    def _update_track_memory(self, obs, dt):
+        """Match live tracks one-to-one, returning only short-lived monitor predictions."""
+        if not 0. < dt <= 2. * DT:
+            self._track_memory.clear()
+        speed = obs.ego["speed_mps"]
+        ego_dy = (obs.ego["lateral_offset_m"] - self.previous.ego["lateral_offset_m"]
+                  if self.previous is not None else 0.)
+        unmatched = [
+            dict(e, raw_gap_m=e["raw_gap_m"] - (speed - e["vx"]) * dt,
+                 lateral_m=e["lateral_m"] + e["vy"] * dt - ego_dy, age_ticks=e["age_ticks"] + 1)
+            for e in self._track_memory
+        ]
+        live = []
+        for track in obs.visible_front_tracks:
+            kind = track.get("kind", "vehicle")
+            if kind == "occluder":
+                continue
+            gap, y, v = track["gap_m"], track.get("lateral_m", 0.), track["speed_mps"]
+            eligible = ((math.hypot(e["raw_gap_m"] - gap, e["lateral_m"] - y), i)
+                        for i, e in enumerate(unmatched) if e["kind"] == kind
+                        and abs(e["raw_gap_m"] - gap) <= 2.5 + dt * (speed + v)
+                        and abs(e["lateral_m"] - y) <= 1. + dt * v)
+            match = min(eligible, default=None)
+            if match is not None:
+                unmatched.pop(match[1])
+            vy = _lateral_velocity(track, obs, self.previous)
+            live.append(dict(kind=kind, age_ticks=0, raw_gap_m=gap, last_seen_gap_m=gap,
+                             lateral_m=y, speed_mps=v, vy=vy, vx=math.sqrt(max(0., v**2 - vy**2))))
+        ghosts = []
+        for e in unmatched:
+            y = e["lateral_m"]
+            if (1 <= e["age_ticks"] <= 8 and e["last_seen_gap_m"] <= 16. and e["raw_gap_m"] >= -1.
+                    and (abs(y) <= 2.8 or (y * e["vy"] < -.2 and abs(y) <= 3.8))):
+                live.append(e)
+                ghosts.append(dict(kind=e["kind"], gap_m=max(0., e["raw_gap_m"]), lateral_m=y,
+                                   speed_mps=e["speed_mps"], v_y=e["vy"]))
+        self._track_memory = live
+        return tuple(ghosts)
+
+    def _update_brake_decel(self, obs, dt):
+        previous, applied = self.previous, self.last_applied
+        if (previous is None or not 0. < dt <= 1.5 * DT or not _fresh(obs, "speed")
+                or not _fresh(previous, "speed") or applied.brake < .5 or applied.throttle > .01
+                or previous.ego["speed_mps"] < 6.5):
+            return
+        dv_dt = (obs.ego["speed_mps"] - previous.ego["speed_mps"]) / dt
+        if dv_dt <= -.5:
+            estimate = min(self.config.ego_brake_mps2, max(3.6, -dv_dt / applied.brake))
+            prior = self._measured_brake_decel
+            self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
+
+    def _front_stop_decel(self) -> float | None:
+        if not self.enable_v5_hidden_physics:
+            return None
+        b = self.config.ego_brake_mps2
+        if self.last_applied.gear == 0:
+            b = min(b, 4.2)
+        if self._measured_brake_decel is not None and self._measured_brake_decel < 4.8:
+            b = min(b, max(3.6, self._measured_brake_decel))
+        return b
+
+    def _observe_locus(self, obs):
+        _, van = _front(obs)
+        if van is None:
+            self._locus_absent_ticks += 1
+            if self._locus_absent_ticks >= 4:
+                self._locus_veto_latched = False
+                self._last_occluder_gap = None
+        else:
+            if self._last_occluder_gap is not None and van["gap_m"] > self._last_occluder_gap + 10.:
+                self._locus_veto_latched = False
+            self._locus_absent_ticks = 0
+            self._last_occluder_gap = van["gap_m"]
 
     def _v42_delay_slots(self, obs):
         """Align offers and feedback at the newest tick, including a fractional oldest slot."""
@@ -1638,14 +1742,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                        gamma_d=max(self.thresholds.gamma_d, gamma_d / 10_000))
 
     @_timed_step_phase("library_ms")
-    def _verified_library(self, obs, scene):
+    def _verified_library(self, obs, scene, *, contracts=None):
         """The same grid, physical verification and side filter for execution and replay."""
         arm = self.policy
         if arm in _NO_REAR and self.rear_mode == "hard_stop_legacy":
             scene = replace(scene, rear=None)
-        contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else self.grid
+        if contracts is None:
+            contracts = _LONGITUDINAL if arm in ("B4a", "B4b") else self.grid
         library = build_nested_delay_library(scene, contracts=contracts, forward=arm == "Bforward",
-                                             conditional_recovery=self.conditional_recovery)
+                                             conditional_recovery=self.conditional_recovery,
+                                             front_stop_decel=self._front_stop_decel(),
+                                             allow_hidden_rolling=not self.enable_v5_hidden_physics)
         if arm == "Bforward":
             # Compare identical observations, including after any control
             # divergence. Only the forward verdicts drive this arm.
@@ -1661,7 +1768,26 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if b.status != f.status:
                     key = "false_safe" if b.status == Feasibility.FEASIBLE else "false_unsafe"
                     self.parity[key].append(b.policy_id)
-        return _side_filtered(library, obs, ego=scene.ego if self.common_monitor else None)
+        return _side_filtered(library, obs, ego=scene.ego if self.common_monitor else None,
+                              contracts_by_id={q.contract_id: q for q in contracts})
+
+    def _score_library(self, library, prior):
+        self._immediate.update((r.contract_id, r) for r in library.evaluations if r.delay_s == 0.)
+        pools, self.j_base = library.weighted_pools(prior)
+        best = {d: max(u for _, u in bank.values()) for d, bank in pools.items()}
+        self.j_000 = best[0.]
+        self.j_025, self.j_050 = best.get(.25), best[.5]
+        self.w_wait_full = max(u for d, u in best.items() if d > 0.)
+        return pools
+
+    def _initiation_yield_grid(self):
+        offsets = [q.lateral for i, q in enumerate(self.grid[1:])
+                   if self.mask & (1 << i) and q.delta_v == 3. and q.duration_fraction == 1.]
+        # The trigger's built-in straight-ahead tie breaker knows only V2 IDs.
+        offsets.sort(key=abs)
+        return (self.grid[0],) + tuple(
+            PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.)
+            for dv in (4.5, 5.5, 6.5, 8.) for lat in offsets)
 
     def _lattice(self, obs, scene, guard, ttc):
         if scene is None:
@@ -1669,18 +1795,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self._route(obs, None, None)
             return None
         arm = self.policy
+        contract_map = {q.contract_id: q for q in self.grid}
         library = self._verified_library(obs, scene)
-        self._immediate = {r.contract_id: r for r in library.evaluations if r.delay_s == 0.}
         prior = self.front_prior_score
-        pools, self.j_base = library.weighted_pools(prior)
-        best = {d: max(u for _, u in bank.values()) for d, bank in pools.items()}
-        self.j_000 = best[0.]
-        self.j_025, self.j_050 = best.get(.25), best[.5]
-        self.w_wait_full = max(u for d, u in best.items() if d > 0.)
+        pools = self._score_library(library, prior)
         if self.action_consistent:
             thresholds = self.thresholds
             if arm == "HEGEL_TREE":
-                thresholds = self._route(obs, scene, best[0.] - self.j_050 if library.complete else None,
+                thresholds = self._route(obs, scene, self.j_000 - self.j_050 if library.complete else None,
                                          library)
                 self._active_thresholds = thresholds
             # Use only the presently authorized mask at each prospective delay.
@@ -1707,17 +1829,36 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 if not self.tree.ownership.can_start:
                     self.trigger_reason = "maneuver_owned"
                     return None
+                if (self.enable_v5_unified_initiation and guard == "ACTIVE"
+                        and decision.contract_id is None and library.complete):
+                    extended = self._initiation_yield_grid()
+                    if len(extended) > 1:
+                        # The standard grid alone determines routing and authority.
+                        # Re-score every delay of the authorized yield bank together.
+                        contract_map.update((q.contract_id, q) for q in extended)
+                        library = self._verified_library(obs, scene, contracts=extended)
+                        self._score_library(library, prior)
+                        decision = evaluate_action_consistent_trigger(
+                            library, prior, mask={q.contract_id for q in extended[1:]}, thresholds=thresholds,
+                            guard_active=guard == "ACTIVE", wait_mode=self.wait_mode)
+                        self.library_complete = library.complete
+                        self._wait_decision = decision
             self.physically_feasible = decision.contract_id is not None
             self.j_imm = decision.u_imm
             self.vop_b0, self.vop_d = decision.vop_b0, decision.vop_d
             self.trigger_status, self.trigger_reason = decision.status, decision.reason
             self.trigger_activate = decision.activate
-            return _GRID[decision.contract_id] if decision.activate else None
+            if (self.enable_v5_unified_initiation and decision.activate and scene.occluder is not None
+                    and scene.rear is None and self._immediate[decision.contract_id].continuation_mode != "STOP"):
+                self.trigger_activate = self.physically_feasible = False
+                self.trigger_status, self.trigger_reason = "PASS", "no_immediate_stop_contract"
+                return None
+            return contract_map[decision.contract_id] if decision.activate else None
         self.j_imm = max((pools[0.][r.policy_id][1] for r in self._immediate.values()
                           if r.contract_id != BASE and r.policy_id in pools[0.]), default=None)
         if arm == "B5":
             # Earliest feasible intervention with no trigger threshold.
-            candidate = _best_now(library, None)
+            candidate = _best_now(library, None, contracts_by_id=contract_map)
             self.trigger_activate = candidate is not None
             self.trigger_reason = "earliest_feasible" if candidate else "no_immediate_contract"
             return candidate
@@ -1726,7 +1867,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         decision = evaluate_trigger(signal, inputs, self.thresholds)
         self.vop_d, self.vop_b0 = decision.vop_d, decision.vop_b0
         self.raw_shrinkage = decision.raw_shrinkage
-        candidate = _best_now(library, prior if signal == "G6" else None)
+        candidate = _best_now(library, prior if signal == "G6" else None, contracts_by_id=contract_map)
         self.trigger_activate = decision.activate
         self.trigger_reason = decision.reason
         if self.trigger_activate and candidate is None:
@@ -1793,6 +1934,50 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             failure_attribution=dict(failed_constraints=failed, emergency_active=self.emergency_active,
                                      unresolved_conflict=bool(self.monitor_record and
                                                               self.monitor_record["unresolved_conflict"])))
+        if self._v5_enabled:
+            self.last_v42_telemetry["v5_non_intervention_reason"] = self._v5_non_intervention_code()
+
+    def _v5_non_intervention_code(self):
+        """Classify the actual intervention gate, including vetoes after the shadow trigger."""
+        checks = self._physical_checks or {}
+        if self.trigger_reason == "stale_observation" or not checks.get("sensors_fresh", True):
+            return "STALE_OBSERVATION"
+        for key, code in (("lane_ok", "LANE_VETO"), ("side_ok", "SIDE_VETO"), ("rear_ok", "REAR_VETO"),
+                          ("front_ok", "VISIBLE_FRONT_VETO")):
+            if not checks.get(key, True):
+                return code
+        if self.emergency_active:
+            return "VISIBLE_FRONT_VETO"
+        if self.trigger_reason == "locus_latched":
+            return "LOCUS_LATCHED"
+        if self.previous is None or not any(_front(self.previous)):
+            return "NO_OBSERVABLE_LOCUS"
+        if self.route_status == "UNSUPPORTED_LEAF_PASS":
+            return "UNSUPPORTED_LEAF"
+        if self.trigger_activate:
+            return "ACTIVATE"
+        if self.trigger_reason == "no_immediate_contract" and self.mask:
+            # The side filter removes policies from pools but retains verified rows.
+            allowed = {q.contract_id for i, q in enumerate(self.grid[1:]) if self.mask & (1 << i)}
+            reasons = {r.reason for key, r in self._immediate.items() if key in allowed or key.endswith("/yield")}
+            if "verified" in reasons:
+                return "SIDE_VETO"
+            if reasons - {"dynamics"} == {"road"}:
+                return "LANE_VETO"
+            if reasons - {"dynamics"} == {"rear"}:
+                return "REAR_VETO"
+        return {
+            "no_locus": "NO_OBSERVABLE_LOCUS",
+            "unbound_locus": "NO_OBSERVABLE_LOCUS",
+            "history_not_ready": "STALE_OBSERVATION",
+            "maneuver_owned": "MANEUVER_OWNED",
+            "SEARCH_UNRESOLVED": "SEARCH_UNRESOLVED",
+            "no_immediate_contract": "NO_IMMEDIATE_STOP_CONTRACT",
+            "no_immediate_stop_contract": "NO_IMMEDIATE_STOP_CONTRACT",
+            "delayed_option_superior": "WAIT_SUPERIOR",
+            "insufficient_base_gain": "INSUFFICIENT_BASE_GAIN",
+            "insufficient_delay_gain": "INSUFFICIENT_DELAY_GAIN",
+        }.get(self.trigger_reason, "GUARD_INACTIVE")
 
     def _executable_front_margins(self, obs, scene, targets, fast, slow, *, horizon, include_hidden,
                                   v42_geometry=True, prep=None, profile=None, coasting=False,
@@ -2088,6 +2273,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             if self.arm != "HEGEL_TREE" or prep.revision is not None or prep.lateral_dropped:
                 return revised_front_contact(
                     scene, prep, elapsed, conditional_recovery=self.conditional_recovery,
+                    front_stop_decel=self._front_stop_decel(),
                     extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene)) is False
             # Certify the unrevised tree suffix with T1's configured geometry.
             # The revision bank and shared monitor keep the measured box.
@@ -2098,7 +2284,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 legacy_scene = replace(legacy_scene, rear=scene.rear, additional_rears=scene.additional_rears)
         contact = committed_front_contact(
             legacy_scene or scene, prep.contract, elapsed, prep.a0, prep.y0, prep.override_s,
-            continuation_mode=prep.continuation_mode, conditional_recovery=self.conditional_recovery)
+            continuation_mode=prep.continuation_mode, conditional_recovery=self.conditional_recovery,
+            front_stop_decel=self._front_stop_decel())
         if contact is not None:
             return not contact
         if prep.continuation_mode != "STOP":
@@ -2107,14 +2294,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # An immediate row restarts the quintic. Only use it when the owned
         # suffix could not be evaluated. Unresolved rows carry a sentinel -inf.
         fallback_scene = legacy_scene or scene
-        if legacy_scene is None:
-            row = self._immediate.get(prep.contract.contract_id)
-        else:
-            # The cached immediate rows were scored with the measured box.
+        row = self._immediate.get(prep.contract.contract_id)
+        if legacy_scene is not None or (row is None and self.enable_v5_unified_initiation):
+            # The cached rows may use a different box or omit an owned yield contract.
+            contracts = (self.grid[0], prep.contract)
             library = build_nested_delay_library(
-                legacy_scene, contracts=(self.grid[0], prep.contract), delays=(0.,),
-                conditional_recovery=self.conditional_recovery)
-            library = _side_filtered(library, obs, ego=legacy_scene.ego if self.common_monitor else None)
+                fallback_scene, contracts=contracts, delays=(0.,),
+                conditional_recovery=self.conditional_recovery, front_stop_decel=self._front_stop_decel(),
+                allow_hidden_rolling=not self.enable_v5_hidden_physics)
+            library = _side_filtered(library, obs, ego=fallback_scene.ego if self.common_monitor else None,
+                                     contracts_by_id={q.contract_id: q for q in contracts})
             row = library.evaluations[1]
         if fallback_scene.ego.lane_verifier_version == "legacy":
             self._legacy_stop_fallback = True
@@ -2174,7 +2363,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _handoff_eligible(self, prep, front_ok, rear_ok):
         # C01 has no revision bank. Both arms require a longitudinal veto.
         # A restarted legacy STOP alone does not prove owned suffix contact.
-        return ((prep.revision is not None or not self.enable_owned_revision)
+        return ((prep.revision is not None or self.enable_v5_locus_latch or not self.enable_owned_revision)
                 and (not rear_ok or (not front_ok and not self._legacy_stop_fallback)))
 
     def _protective_handoff(self, obs, base_plan, scene, prep, *, front_ok, rear_ok, side_ok, lane_ok):
@@ -2284,6 +2473,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return self._offer(obs, base_plan, base_plan, base_plan, "base", "BYPASSED", state)
         self._clear_telemetry()
         v42 = self.enable_owned_revision or self.enable_protective_handoff
+        monitor_obs = obs
+        if self.enable_track_memory or self.enable_v5_hidden_physics:
+            dt = (obs.decision_ns - self.previous.decision_ns) * 1e-9 if self.previous is not None else DT
+            if self.enable_track_memory:
+                ghosts = self._update_track_memory(obs, dt)
+                state["v5_track_memory"] = self._track_memory
+                if ghosts:
+                    monitor_obs = replace(obs, visible_front_tracks=obs.visible_front_tracks + ghosts)
+            if self.enable_v5_hidden_physics:
+                self._update_brake_decel(obs, dt)
+                state["v5_measured_brake_decel"] = self._measured_brake_decel
+        if self.enable_v5_locus_latch:
+            self._observe_locus(obs)
         sensors_fresh = all(_fresh(obs, sensor) for sensor in ("front", "speed", "rear"))
         stale_lidar = v42 and not _fresh(obs, "lidar")
         predictive = self.monitor_version == "predictive_v1" or v42
@@ -2291,7 +2493,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             state["queued_accels"] = tuple(self._queued_accels)
         if self.arm == "B0_emg" and not predictive:
             self.hard_stop_rear_gap_m = self._rear_gap(obs)
-            self.emergency_active = _imminent_visible_threat(obs, self.previous, self.config)
+            self.emergency_active = _imminent_visible_threat(monitor_obs, self.previous, self.config)
             command = replace(base_plan, throttle=0., brake=1.) if self.emergency_active else base_plan
             reason = "visible_emergency" if self.emergency_active else "base"
             state.update(previous_front=asdict(self.previous) if self.previous else None)
@@ -2343,7 +2545,16 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if command_guard != "ACTIVE":
             self._handoff_rearm_required = False
         machine = self.machine
-        if self._handoff_rearm_required and machine.phase == ManeuverPhase.BASE:
+        if self.enable_v5_locus_latch and self._locus_veto_latched and machine.phase == ManeuverPhase.BASE:
+            row = self._immediate.get(candidate.contract_id) if candidate is not None else None
+            if (row is not None and row.status == Feasibility.FEASIBLE
+                    and row.continuation_mode == "STOP" and row.front_margin > 0.):
+                self._locus_veto_latched = False
+            else:
+                self.trigger_activate = False
+                self.trigger_status, self.trigger_reason = "PASS", "locus_latched"
+                candidate = None
+        elif self._handoff_rearm_required and machine.phase == ManeuverPhase.BASE:
             if candidate is not None:
                 self.trigger_activate = False
                 self.trigger_status, self.trigger_reason = "PASS", "handoff_cooldown"
@@ -2387,6 +2598,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                     scene, prep, elapsed, allowed, leaf_path=self.authority_path, prior=self.front_prior_score,
                     thresholds=self._active_thresholds, revision_cost=self.revision_cost,
                     allow_yield_bank=self.revision_yield_bank,
+                    front_stop_decel=self._front_stop_decel(),
                     owned_continuation_mode=prep.continuation_mode,
                     extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene),
                     conditional_recovery=self.conditional_recovery,
@@ -2488,19 +2700,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=False)
                 # Once the active STOP is due, its anchored switch can
                 # precede the earliest brake that can reach the actuator.
-                # Only veto an unrevised straight tree owner on the hidden STOP
-                # when protective handoff can replace it (C01). Under owned
-                # revision (C10/C11) an unrevised veto would release BASE throttle.
+                # V5 also permits a protective handoff before the first revision.
                 if (front_ok and prep.stop_due(obs, self.config)
                         and scene is not None and scene.occluder is not None
-                        and not (unrevised_tree_owned and self.enable_owned_revision)):
+                        and not (unrevised_tree_owned and self.enable_owned_revision
+                                 and not self.enable_v5_locus_latch)):
                     front_ok = self._executable_stop_clear(obs, scene, checked, include_hidden=True)
         # Retain the historical binary override only for legacy policies.
         protecting = (machine.phase in (ManeuverPhase.PREPARING, ManeuverPhase.COMMITTED)
                       or candidate is not None)
+        binary_monitor = self.common_monitor or self.enable_track_memory
         self.emergency_active = (not predictive
-                                 and (self.common_monitor or (not heuristic and rear_ok and protecting))
-                                 and _imminent_visible_threat(obs, self.previous, self.config))
+                                 and (binary_monitor or (not heuristic and rear_ok and protecting))
+                                 and _imminent_visible_threat(monitor_obs, self.previous, self.config))
         if self.emergency_active:
             proposed = replace(proposed, throttle=0., brake=1.)
 
@@ -2554,8 +2766,15 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self.physically_feasible = physical_ok
         phase = machine.step(guard, physical_ok, start=prep is not None,
                              commit=prep is not None, complete=complete)
-        # A revision consumes this window even on a pure lane or side veto.
-        if (v42 and owned and prior_prep is not None and command_guard == "ACTIVE"
+        if self.enable_v5_locus_latch:
+            if (owned and prior_prep is not None and (not physical_ok or handoff_reason)
+                    and phase in (ManeuverPhase.PHYSICAL_FALLBACK, ManeuverPhase.RECOVERING)):
+                self._locus_veto_latched = True
+            state.update(v5_locus_veto_latched=self._locus_veto_latched,
+                         v5_locus_absent_ticks=self._locus_absent_ticks,
+                         v5_last_occluder_gap=self._last_occluder_gap)
+        # In V4 a revision consumes this window even on a pure lane or side veto.
+        elif (v42 and owned and prior_prep is not None and command_guard == "ACTIVE"
                 and phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK)
                 and (handoff_reason or prior_prep.revision is not None
                      or prior_prep.lateral_dropped or bounded)):
@@ -2609,7 +2828,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                               and scene.occluder is not None and scene.obstacle is not None
                               and _command_accel(selected, self.config) < 0.)
             selected, self.monitor_record = self._shared_predictive_monitor(
-                obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden)
+                monitor_obs, base_plan, selected, scene, monitor_prep, include_hidden=include_hidden)
             self.emergency_active = self.monitor_record["override_applied"]
             if self.emergency_active:
                 reason = "visible_emergency"
@@ -2625,7 +2844,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                        if self.rear_margin_m is not None else None)
                 self.rear_feasible = (self.rear_margin_m >= 0. if self.rear_margin_m is not None
                                       else not obs.visible_rear_tracks)
-        elif self.common_monitor and self.emergency_active:
+        elif binary_monitor and self.emergency_active:
             # PASS, UNKNOWN, a physical veto, and a cold prior cannot disable
             # this longitudinal override. Preserve the selected safe steering.
             selected = replace(selected, throttle=0., brake=1.)

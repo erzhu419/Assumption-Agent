@@ -273,11 +273,14 @@ def _unsupported_request(receipt):
     """Recognize a denied leaf request only with a consistent, fail-closed receipt."""
     if receipt.get("route_status") != "UNSUPPORTED_LEAF_PASS":
         return False
+    # A physical latch can still own the veto when support drops at BASE.
+    latched = (receipt.get("trigger_reason") == "locus_latched" and receipt.get("phase") == "BASE"
+               and receipt.get("selected_contract_id") is None)
     if (receipt.get("raw_route_status") != "REQUEST" or type(receipt.get("raw_mask")) is not int
             or receipt["raw_mask"] <= 0 or type(receipt.get("mask")) is not int or receipt["mask"] != 0
             or receipt.get("guard_state") != "INSUFFICIENT_SUPPORT" or receipt.get("command_guard_state") != "OUT"
             or receipt.get("trigger_activate") is not False or receipt.get("trigger_status") != "PASS"
-            or receipt.get("trigger_reason") != "unsupported_leaf"):
+            or not (latched or receipt.get("trigger_reason") == "unsupported_leaf")):
         raise ValueError("inconsistent unsupported leaf guard state")
     return True
 
@@ -1321,6 +1324,12 @@ V4_ARMS = ("B0_emg", "HEGEL_TREE", "B3_fixture_rule", "Bsim_fixture", "Bretrieva
 MECHANISMS = ("occ_ped_dart", "adj_cut_in", "lead_hard_brake", "occ_cross_emerg")
 DEFAULT_ARMS = "B0,B1,B1+,B2,B3,B4a,B4b,B4c,B5,G0,G1,G2,G3,G4,G5,G6"
 MATRIX_ARMS = tuple((DEFAULT_ARMS + ",Bsim,Bforward,Bretrieval").split(",")) + V4_ARMS
+V5_SWITCH_ARMS = {
+    "enable_track_memory": ("B0_emg", "B5", "G6", "HEGEL_TREE"),
+    "enable_v5_hidden_physics": ("HEGEL_TREE",),
+    "enable_v5_locus_latch": ("HEGEL_TREE",),
+    "enable_v5_unified_initiation": ("HEGEL_TREE",),
+}
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 SEALED_PARTITIONS = frozenset({"selection", "selection_v3", "replication_sealed", "unopened_confirmation",
                                "certification"})
@@ -2973,7 +2982,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
 SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar.jsonl")
 
 
-def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history):
+def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history, *, previous_phase="BASE"):
     """Reconstruct an extended library from the same packets and recorded prior as the worker."""
     from hegel_contingency import contingency_arms as arms
     from hegel_contingency.lattice import BASE, DELAYS
@@ -2991,6 +3000,18 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history):
     if scene.rear and executor.rear_mode == "candidate_conditioned":
         scene = replace(scene, rear=replace(scene.rear, prior_history=prior_history))
     library = executor._verified_library(obs, scene)
+    if (executor.enable_v5_unified_initiation and previous_phase == "BASE" and library.complete
+            and receipt.get("route_status") == "REQUEST" and receipt.get("bound")
+            and receipt.get("guard_state") == "ACTIVE"):
+        # The recorded mask already includes leaf support. Reconstruct the same
+        # bank even when its best immediate policy lost to a delayed option.
+        executor.mask = receipt["mask"]
+        allowed = {q.contract_id for i, q in enumerate(executor.grid[1:]) if executor.mask & (1 << i)}
+        if not any(r.delay_s == 0. and r.contract_id in allowed and r.policy_id in library.pools[0.]
+                   for r in library.evaluations):
+            extended = executor._initiation_yield_grid()
+            if len(extended) > 1:
+                library = executor._verified_library(obs, scene, contracts=extended)
     prior = receipt["front_prior_score"]
     pools, base = library.weighted_pools(prior)
     now = pools[0.]
@@ -3017,35 +3038,44 @@ def _geometry_bank(executor, obs, previous, receipt, anchor, prior_history):
 
 def _bank_diagnostics(request):
     from hegel_contingency.contingency_arms import UnifiedContingencyExecutor, _record_rear_sample
+    from hegel_contingency.contracts import Command
     from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation
 
     config = request["config"]
     executor = None
-    if config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1":
+    if (config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
+            or config.get("enable_v5_hidden_physics") or config.get("enable_v5_unified_initiation")):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical
         # options alone, without reopening any model, tree or support files.
         keys = ("arm", "library_version", "lane_verifier_version", "follower_tail", "rear_mode",
                 "monitor_version", "conditional_recovery", "action_consistent", "clean_projection",
-                "require_full_history")
+                "require_full_history", "enable_v5_hidden_physics", "enable_v5_unified_initiation")
         keys += tuple(f.name for f in fields(TrackSConfig))
         executor = UnifiedContingencyExecutor.from_reset_config({k: config[k] for k in keys if k in config})
     max_delay = config.get("follower_delay_s", TrackSConfig().follower_delay_s) + .3
     history = deque(maxlen=round(max_delay / DT))
     previous = previous_obs = None
+    previous_receipt = None
     for entry in request["ticks"]:
         step = entry["observation"]
         # Include non-anchor ticks in the same fresh rear history as the worker.
         last_ns = previous_obs.decision_ns if previous_obs else None
         obs = TrackSObservation.from_step(step, last_ns=last_ns if executor and previous_obs else -1)
         prior = _record_rear_sample(history, obs, last_ns)
+        if executor and executor.enable_v5_hidden_physics and previous_obs is not None:
+            # Include feedback from every intervening tick, never the current one.
+            executor.previous = previous_obs
+            executor.advance(Command(**previous_receipt["u_applied"]))
+            executor._update_brake_decel(obs, (obs.decision_ns - last_ns) * 1e-9)
         if entry["replay"] and executor is not None:
-            yield _geometry_bank(executor, obs, previous_obs, entry["receipt"], entry["anchor"], prior)
+            yield _geometry_bank(executor, obs, previous_obs, entry["receipt"], entry["anchor"], prior,
+                                 previous_phase=(previous_receipt or {}).get("phase", "BASE"))
         elif entry["replay"]:
             yield telemetry.bank_diagnostics(step, previous, entry["receipt"], config=config,
                                              is_anchor=entry["anchor"], prior_history=prior)
         else:
             yield {}
-        previous, previous_obs = step, obs
+        previous, previous_obs, previous_receipt = step, obs, entry.get("receipt")
 
 
 def _decision_records(manifest, run, baseline, worker_python):
@@ -3118,6 +3148,19 @@ def _validate_revision_yield_bank(args, arms):
         raise ValueError("revision_yield_bank requires HEGEL_TREE")
 
 
+def _enabled_v5_switches(args, arms=None):
+    enabled = []
+    for name, supported in V5_SWITCH_ARMS.items():
+        value = getattr(args, name, False)
+        if type(value) is not bool:
+            raise ValueError(name + " must be a boolean")
+        if value:
+            if arms is not None and not any(arm in supported for arm in arms):
+                raise ValueError(name + " requires " + " or ".join(supported))
+            enabled.append(name)
+    return enabled
+
+
 def _policy_config(args, arm):
     # Only policy inputs cross hc-ipc/1. The follower, partition and event
     # clock belong to the evaluator and are deliberately absent from reset.
@@ -3179,6 +3222,10 @@ def _policy_config(args, arm):
             config["revision_yield_bank"] = True
     if getattr(args, "enable_protective_handoff", False) and arm not in ("B0", "B0_emg"):
         config["enable_protective_handoff"] = True
+    # A mixed CLI run can include unmodified comparators alongside opted-in arms.
+    for name in _enabled_v5_switches(args):
+        if arm in V5_SWITCH_ARMS[name]:
+            config[name] = True
     return config
 
 
@@ -3829,7 +3876,7 @@ def _load_arm_batch(args):
                    wait_mode=WAIT_MODES, rear_mode=("hard_stop_legacy", "candidate_conditioned"))
     switches = {"conditional_recovery", "action_consistent", "clean_projection", "discover_prior_probe",
                 "include_lane_geometry", "allow_learned_residual", "enable_owned_revision",
-                "enable_protective_handoff", "revision_yield_bank"}
+                "enable_protective_handoff", "revision_yield_bank", *V5_SWITCH_ARMS}
     allowed = path_fields.union(switches, choices, {"label", "arm", "require_prior_digest", "revision_cost"})
     inputs = set(_input_paths(args))
     inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
@@ -3846,7 +3893,8 @@ def _load_arm_batch(args):
         labels.add(row["label"])
         entry = copy.copy(args)
         for name, value in row.items():
-            if name in ("label", "arm") or (value is None and name != "revision_yield_bank"):
+            if name in ("label", "arm") or (value is None and name != "revision_yield_bank"
+                                            and name not in V5_SWITCH_ARMS):
                 continue
             if name in path_fields:
                 if not isinstance(value, str) or not value.strip():
@@ -3862,6 +3910,7 @@ def _load_arm_batch(args):
         if getattr(args, "protocol_version", None) == "v3" and entry.include_lane_geometry is not True:
             raise ValueError("v3 requires include_lane_geometry for every arm")
         _validate_revision_yield_bank(entry, (row["arm"],))
+        _enabled_v5_switches(entry, (row["arm"],))
         if row.get("wait_mode") is not None:
             entry.wait_mode_explicit = True
         if row.get("lane_verifier_version") is not None:
@@ -4594,6 +4643,14 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--revision-yield-bank", action="store_true",
                         help="allow verified braking/yield fallback with --enable-owned-revision on HEGEL_TREE")
     parser.add_argument("--enable-protective-handoff", action="store_true")
+    parser.add_argument("--enable-track-memory", action="store_true",
+                        help="retain short-lived monitor tracks on B0_emg, B5, G6 and HEGEL_TREE")
+    parser.add_argument("--enable-v5-hidden-physics", action="store_true",
+                        help="use causal front braking estimates and hidden stop checks on HEGEL_TREE")
+    parser.add_argument("--enable-v5-locus-latch", action="store_true",
+                        help="retain physical vetoes across transient support exits on HEGEL_TREE")
+    parser.add_argument("--enable-v5-unified-initiation", action="store_true",
+                        help="verify deeper yield contracts before activation on authorized HEGEL_TREE leaves")
     parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
@@ -4649,9 +4706,11 @@ def _run_cli(parser, args):
         if args.prehistory_s not in (0., criticality.PREHISTORY_S):
             parser.error("criticality prehistory is fixed at 3.5 s")
     continuation = bool(args.continuation_request_json or args.continuation_out_jsonl)
-    if args.revision_yield_bank and not args.arm_batch_json:
+    if not args.arm_batch_json and (args.revision_yield_bank or any(getattr(args, k, False) for k in V5_SWITCH_ARMS)):
         try:
-            _validate_revision_yield_bank(args, ("HEGEL_TREE",) if continuation else _csv(args.arms, MATRIX_ARMS))
+            arms = ("HEGEL_TREE",) if continuation else _csv(args.arms, MATRIX_ARMS)
+            _validate_revision_yield_bank(args, arms)
+            _enabled_v5_switches(args, arms)
         except ValueError as exc:
             parser.error(str(exc))
     if args.require_cached_triggers and not args.corridor_triggers_cache:

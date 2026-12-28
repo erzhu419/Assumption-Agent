@@ -943,7 +943,8 @@ def _rear_checks(scene, prep, elapsed, branches):
             yield min(gaps), min(margins), min(analytic), min(continuous), causal[4]
 
 
-def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False):
+def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False,
+                  front_stop_decel: float | None = None):
     p = combined_profile(scene, prep, elapsed_s)
     reveal = _reveal(scene, p, conditional_recovery)
     response = _causal_switch(scene, reveal)
@@ -956,7 +957,8 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
     switch = math.inf if rolling else response
     if not rolling and not extras_only:
         switch = _hidden_switch(scene, prep, elapsed_s, response)
-    motion = _Motion(p, switch, scene.ego.max_decel)
+    br_front = scene.ego.max_decel if rolling else lattice._front_brake(scene.ego, front_stop_decel)
+    motion = _Motion(p, switch, br_front)
     sweeps = _front_windows(scene, prep, p, extra_front_obstacles, extras_only=extras_only)
     if switch < response:
         # Only scene.obstacle is virtual. The occluding box itself and
@@ -968,9 +970,9 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
 
 
 def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=(),
-                          extras_only=False):
+                          extras_only=False, front_stop_decel: float | None = None):
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
-                           extras_only=extras_only)
+                           extras_only=extras_only, front_stop_decel=front_stop_decel)
     if result is None:
         return None
     _, _, (margin, benign_hit, _) = result
@@ -1073,7 +1075,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                  thresholds=TriggerThresholds(), revision_cost=0., eps_exec=1.e-9,
                                  conditional_recovery=False, side_clear_fn=None,
                                  owned_continuation_mode=None, extra_front_obstacles=(),
-                                 allow_yield_bank: bool = False):
+                                 allow_yield_bank: bool = False, front_stop_decel: float | None = None):
     """Verify KEEP and standard requests before considering a braking/yield fallback."""
     if type(allow_yield_bank) is not bool:
         raise ValueError("allow_yield_bank must be boolean")
@@ -1085,6 +1087,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
     if owned_continuation_mode != prep.continuation_mode:
         raise ValueError("KEEP must retain the owned continuation")
     e = scene.ego
+    br_front = lattice._front_brake(e, front_stop_decel)
     owned = combined_profile(scene, prep, elapsed_s)
     stop_deadline = owned_continuation_mode == "STOP" and prep.override_s is not None
     deadline = math.inf if prep.override_s is None else max(0., prep.override_s - elapsed_s)
@@ -1124,7 +1127,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         response = _causal_switch(scene, reveal)
         for mode in modes:
             switch = response if mode == "STOP" else math.inf
-            motion = _Motion(p, switch, e.max_decel)
+            motion = _Motion(p, switch, br_front if mode == "STOP" else e.max_decel)
             front, hit, end = _front(scene, motion, response, sweeps)
             row = RevisionEvaluation(target, delay, unresolved, "recovery_budget", reveal_time=reveal,
                                      switch_s=switch, continuation_mode=mode, handback_s=elapsed_s+end,
@@ -1172,7 +1175,16 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
     def resolve():
         if not branches:
             return
-        rears = _rear_checks(scene, prep, elapsed_s, [(b.motion, b.end, b.row.reveal_time) for b in branches])
+        # Followers must clear the earliest stop, including its full-brake
+        # evidence clock and replay horizon, even on a low-deceleration approach.
+        rear_branches = []
+        for b in branches:
+            motion, end = b.motion, b.end
+            if motion.brake != e.max_decel:
+                motion = replace(motion, brake=e.max_decel)
+                end = motion.stop
+            rear_branches.append((motion, end, b.row.reveal_time))
+        rears = _rear_checks(scene, prep, elapsed_s, rear_branches)
         roads = _lane_batch([b.motion.profile for b in branches], e, prep.y0, elapsed_s,
                             np.asarray([b.motion.switch for b in branches]), lateral=[b.lateral for b in branches])
 
@@ -1208,7 +1220,10 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             or standard.best_eval is not None):
         return standard
     lats = sorted(laterals, key=lambda lat: (abs(lat), lat))
-    for dv in (4., 5., 5.5, 6., 6.5):
+    levels = (4., 5., 5.5, 6., 6.5)
+    if front_stop_decel is not None and front_stop_decel < 5.:
+        levels += (7.5, 8.)
+    for dv in levels:
         if dv > prep.contract.delta_v:
             for lat in lats:
                 propose(lattice.PreventiveContract(f"dv{dv:g}/y{lat:g}/yield", dv, lat, 1.), yielding=True)

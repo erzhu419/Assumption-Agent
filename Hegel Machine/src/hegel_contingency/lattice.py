@@ -1095,7 +1095,16 @@ def _complement(forbidden):
     return tuple(allowed)
 
 
-def _backward_front(scene, p, r, x, v, windows):
+def _front_brake(ego, front_stop_decel: float | None) -> float:
+    """Keep the front braking estimate separate from the full rear/dynamics envelope."""
+    if front_stop_decel is None:
+        return ego.max_decel
+    if not isfinite(front_stop_decel) or front_stop_decel <= 0.:
+        raise ValueError("front_stop_decel must be finite and positive")
+    return front_stop_decel
+
+
+def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | None = None):
     """Invert both corridor faces, conditioned on each policy's reveal time.
 
     For t >= r write s(t) = x - v*r + displacement(v,t,b,r), v = v0 + c.
@@ -1111,7 +1120,7 @@ def _backward_front(scene, p, r, x, v, windows):
     if not len(i):
         return margin, intervals
     t = np.array([last, first])
-    br = e.max_decel
+    br = _front_brake(e, front_stop_decel)
     speed, switch, pos = v[i], r[i], x[i]
     net = distance - pos + speed * switch
     # At infinity the stopped branch is exact. A finite horizon long
@@ -1532,8 +1541,8 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s, con
 def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, elapsed_s: float,
                             initial_accel: float, initial_y: float,
                             override_s: float | None = None,
-                            continuation_mode: str = "STOP", *, conditional_recovery: bool = False
-                            ) -> bool | None:
+                            continuation_mode: str = "STOP", *, conditional_recovery: bool = False,
+                            front_stop_decel: float | None = None) -> bool | None:
     """Sweep the owned suffix through current front geometry and benign solids."""
     profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
                                 continuation_mode, conditional_recovery, initial_y)
@@ -1542,7 +1551,7 @@ def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, 
     suffix, p, r, x, v = profile
     windows = _front_windows(suffix, p, connected=continuation_mode != "STOP")
     if continuation_mode == "STOP":
-        margin, _ = _backward_front(suffix, p, r, x, v, windows)
+        margin, _ = _backward_front(suffix, p, r, x, v, windows, front_stop_decel=front_stop_decel)
     else:
         margin = _rolling_front(suffix, p, windows)
     solid_hit = _benign_hits(suffix, p, windows, lambda idx, t: _prefix(
@@ -1603,26 +1612,31 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
     return np.concatenate((edges.ravel(), hi))
 
 
-def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=False, requested=None):
+def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=False, requested=None,
+             front_stop_decel: float | None = None):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
     """
     e, o, rear = scene.ego, scene.obstacle, scene.rear
-    br = e.max_decel
+    br = _front_brake(e, front_stop_decel)
     fraction = np.clip((r-p.start)/p.duration, 0., 1.)
     v = np.maximum(0., e.v0 + e.a0*np.minimum(scene.T, r) - p.dv*_quintic(fraction))
     # In the rolling branch these are handback epochs. Continue integrating
     # through the follower's response and all relative velocity extrema.
     stops = _handback(scene, windows, r) if rolling else r + v/br
+    # A weaker brake lengthens the front stop. Followers must still clear
+    # the earliest full-brake stop on their own sampling and event clocks.
+    split_stop = not rolling and rear is not None and br != e.max_decel
+    rear_stops = r + v/e.max_decel if split_stop else stops
 
     def nominal_speed(t, idx=np.s_[:, None]):
         u = np.clip((t-p.start[idx])/p.duration[idx], 0., 1.)
         return e.v0 + e.a0*np.minimum(t, scene.T) - p.dv[idx]*_quintic(u)
 
-    def speed(t, idx=np.s_[:, None]):
+    def speed(t, idx=np.s_[:, None], *, brake_decel=e.max_decel):
         if rolling:
             return nominal_speed(t, idx)
-        brake = np.maximum(0., v[idx] - br*(t-r[idx]))
+        brake = np.maximum(0., v[idx] - brake_decel*(t-r[idx]))
         return np.where(t < r[idx], nominal_speed(t, idx), brake)
 
     nominal = windows
@@ -1636,14 +1650,14 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     followers = (_follower_brake_times(scene, p, None if rolling else r,
                                        round_evidence=conditional and not rolling)
                  if rear is not None else ())
-    events.extend(_rear_events(scene, p, r, stops, bf, rf, speed) for bf, rf in followers)
+    events.extend(_rear_events(scene, p, r, rear_stops, bf, rf, speed) for bf, rf in followers)
     events = np.concatenate(events)
     end = events.max()
     if end > dt * max_steps:
         return None
     conditioned = rear is not None and (rolling or conditional or rear.evidence_delay_fn == "candidate_evidence")
     if conditioned:
-        ticks = _follower_ticks(stops)
+        ticks = _follower_ticks(rear_stops)
         events = np.concatenate((events, ticks))
     times = np.unique(np.concatenate((np.arange(0., end, dt), events)))
 
@@ -1659,7 +1673,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         np.cumsum(ds, axis=1, out=positions[:, 1:])
         return positions
 
-    s = integrate(speed)
+    s = integrate(lambda t: speed(t, brake_decel=br))
     benign_hit = np.zeros(len(r), bool)
     if solid_start < len(i):
         benign_s = s if rolling else integrate(nominal_speed)
@@ -1689,6 +1703,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     s_last = s[i, np.searchsorted(times, np.minimum(last, end))]
     clearance = _window_clearance(scene, windows, s_first, s_last, rolling=rolling)
     np.minimum.at(front, i, clearance)
+    rear_s = integrate(speed) if split_stop else s
     gap = np.full(len(r), inf)
     for bf, rf in followers:
         # Integrate only once if every policy sees the same follower.
@@ -1697,12 +1712,12 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         follower = np.empty_like(vf)
         follower[:, 0] = 0.
         np.cumsum(.5*step*(vf[:, 1:]+vf[:, :-1]), axis=1, out=follower[:, 1:])
-        gap = np.minimum(gap, (rear.gap0 + s - follower).min(axis=1))
+        gap = np.minimum(gap, (rear.gap0 + rear_s - follower).min(axis=1))
         if rolling:
             gap[_unresolved_rolling_tail(scene, p, rf, stops)] = -inf
     continuous = np.full_like(gap, inf)
     if conditioned:
-        continuous = _continuous_rear(rear, s[:, np.searchsorted(times, ticks)],
+        continuous = _continuous_rear(rear, rear_s[:, np.searchsorted(times, ticks)],
                                       np.maximum(0., speed(ticks)))
     return front, _RearGaps(gap, continuous), road, stops, s[:, np.searchsorted(times, scene.T)], benign_hit
 
@@ -1732,13 +1747,14 @@ def _binding_rear(scene, track_gaps):
 
 
 def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling, conditional,
-                     _precomputed_reveal=None, _precomputed_road=None):
+                     front_stop_decel: float | None = None, _precomputed_reveal=None, _precomputed_road=None):
     if dt is not None and scene.additional_rears:
         # Each forward integration has its own follower-dependent event grid.
         tracks = (scene.rear, *scene.additional_rears)
         same_buffer = all(track.buffer_m == scene.rear.buffer_m for track in tracks)
         banks = (_evaluate_branch(replace(scene, rear=rear, additional_rears=()), contracts, delays,
-                                  budget, dt, max_steps, rolling=rolling, conditional=conditional)
+                                  budget, dt, max_steps, rolling=rolling, conditional=conditional,
+                                  front_stop_decel=front_stop_decel)
                  for rear in tracks)
 
         def combine(rows):
@@ -1801,10 +1817,11 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         else:
             x, v = _prefix(e, scene.T, p.start, p.duration, p.dv, r)
             v = np.maximum(0., v)
-            stops = r + v/e.max_decel
-            tau = np.clip(scene.T - r, 0., v/e.max_decel)
-            travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*e.max_decel*tau))
-            front, intervals = _backward_front(scene, p, r, x, v, windows)
+            br = _front_brake(e, front_stop_decel)
+            stops = r + v/br
+            tau = np.clip(scene.T - r, 0., v/br)
+            travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*br*tau))
+            front, intervals = _backward_front(scene, p, r, x, v, windows, front_stop_decel=br)
             samples = None
             if scene.additional_rears and (conditional or any(
                     track.rear.evidence_delay_fn == "candidate_evidence" for track in tracks)):
@@ -1815,7 +1832,8 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
             e, scene.T, p.start[idx], p.duration[idx], p.dv[idx], t)[0])
     else:
         result = _forward(scene, p, r, dt, max_steps, windows,
-                          rolling=rolling, conditional=conditional, requested=requested)
+                          rolling=rolling, conditional=conditional, requested=requested,
+                          front_stop_decel=front_stop_decel)
         if result is None:
             return unresolved(0, "rollout_budget")
         front, gaps, contained, stops, travel, benign_hit = result
@@ -1872,7 +1890,8 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     return tuple(rows) + unresolved(n, "candidate_budget")
 
 
-def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False):
+def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False,
+              front_stop_decel: float | None = None, allow_hidden_rolling: bool = True):
     """Resolve every follower for each continuation before selecting a branch.
 
     A positive-speed alternative is specific to one contract. Prefer a
@@ -1881,8 +1900,10 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
     """
     contracts, delays = tuple(contracts), tuple(delays)
     args = scene, contracts, delays, budget, dt, max_steps
+    allow_rolling = conditional_recovery and (
+        allow_hidden_rolling or scene.occluder is None or scene.rear is not None)
     reveal = road = None
-    if conditional_recovery and dt is None:
+    if allow_rolling and dt is None:
         # Visibility uses the original requests, before either branch cancels them.
         e = scene.ego
         p = _profiles(contracts, delays, scene.T, e.sigma, budget)
@@ -1896,8 +1917,9 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
                 if _lane_stop_mask(p.start, r).all() and (r <= scene.T).all():
                     road = _actual_lane_and_recovery_ok(scene, p)
     stop = _evaluate_branch(*args, rolling=False, conditional=conditional_recovery,
-                            _precomputed_reveal=reveal, _precomputed_road=road)
-    if not conditional_recovery:
+                            front_stop_decel=front_stop_decel, _precomputed_reveal=reveal,
+                            _precomputed_road=road)
+    if not allow_rolling:
         return stop
     rolling = _evaluate_branch(*args, rolling=True, conditional=True,
                                _precomputed_reveal=reveal, _precomputed_road=road)
@@ -1938,20 +1960,26 @@ def evaluate_branch_diagnostics(scene, contracts=None, delays=DELAYS, *,
 
 def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
                               budget: int | None = None,
-                              conditional_recovery: bool = False) -> tuple[PolicyEvaluation, ...]:
+                              conditional_recovery: bool = False,
+                              front_stop_decel: float | None = None,
+                              allow_hidden_rolling: bool = True) -> tuple[PolicyEvaluation, ...]:
     """Verify the full grid, or a deterministic prefix of the candidate budget."""
-    return _evaluate(scene, contracts, delays, budget, conditional_recovery=conditional_recovery)
+    return _evaluate(scene, contracts, delays, budget, conditional_recovery=conditional_recovery,
+                     front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling)
 
 
 def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
                              budget: int | None = None, dt: float = .02,
                              max_steps: int = 10000,
-                             conditional_recovery: bool = False) -> tuple[PolicyEvaluation, ...]:
+                             conditional_recovery: bool = False,
+                             front_stop_decel: float | None = None,
+                             allow_hidden_rolling: bool = True) -> tuple[PolicyEvaluation, ...]:
     """Bforward on the identical policy IDs. Exhausted rollouts are unresolved."""
     if not isfinite(dt) or dt <= 0 or type(max_steps) is not int or max_steps < 1:
         raise ValueError("invalid rollout step or step budget")
     return _evaluate(scene, contracts, delays, budget, dt, max_steps,
-                     conditional_recovery=conditional_recovery)
+                     conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
+                     allow_hidden_rolling=allow_hidden_rolling)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1974,12 +2002,14 @@ class ParityReport:
 
 def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DELAYS,
                                 *, budget=None, dt=.02, max_steps=10000,
-                                conditional_recovery: bool = False) -> ParityReport:
+                                conditional_recovery: bool = False,
+                                front_stop_decel: float | None = None,
+                                allow_hidden_rolling: bool = True) -> ParityReport:
     contracts, delays = tuple(contracts), tuple(delays)
-    backward = evaluate_backward_library(scene, contracts, delays, budget=budget,
-                                         conditional_recovery=conditional_recovery)
-    forward = evaluate_forward_library(scene, contracts, delays, budget=budget,
-                                       dt=dt, max_steps=max_steps, conditional_recovery=conditional_recovery)
+    options = dict(budget=budget, conditional_recovery=conditional_recovery,
+                   front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling)
+    backward = evaluate_backward_library(scene, contracts, delays, **options)
+    forward = evaluate_forward_library(scene, contracts, delays, dt=dt, max_steps=max_steps, **options)
     false_safe, false_unsafe, unresolved = [], [], []
     nb = nf = 0
     for b, f in zip(backward, forward, strict=True):
@@ -2069,8 +2099,9 @@ class NestedPolicyLibrary:
 
 def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS, *,
                                budget=None, forward=False, dt=.02, max_steps=10000,
-                               conditional_recovery: bool = False
-                               ) -> NestedPolicyLibrary:
+                               conditional_recovery: bool = False,
+                               front_stop_decel: float | None = None,
+                               allow_hidden_rolling: bool = True) -> NestedPolicyLibrary:
     """Score each causal policy once, then union suffixes on the fixed grid.
 
     B0 never diverges and belongs to every pool. If unsafe or missing, the
@@ -2079,12 +2110,12 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
     feasibility or extends the latest verified intervention deadline.
     """
     contracts, delays = tuple(contracts), tuple(delays)
+    options = dict(budget=budget, conditional_recovery=conditional_recovery,
+                   front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling)
     if forward:
-        rows = evaluate_forward_library(scene, contracts, delays, budget=budget,
-                                        dt=dt, max_steps=max_steps, conditional_recovery=conditional_recovery)
+        rows = evaluate_forward_library(scene, contracts, delays, dt=dt, max_steps=max_steps, **options)
     else:
-        rows = evaluate_backward_library(scene, contracts, delays, budget=budget,
-                                         conditional_recovery=conditional_recovery)
+        rows = evaluate_backward_library(scene, contracts, delays, **options)
     base = rows[0]
     fallback = BASE if base.status == Feasibility.FEASIBLE else "mitigation"
     suffix = {fallback: (BASE, base.utility)}

@@ -1,0 +1,657 @@
+"""Causal executor, verifier and runner regressions for the opt-in V5 mechanisms."""
+from dataclasses import asdict, replace
+import json
+from unittest.mock import patch
+
+import pytest
+
+from hegel_contingency import contingency_arms as arms, lattice, revision_verifier
+from hegel_contingency._native_kernel import use_lattice_backend
+from hegel_contingency.continuation_bank import continuation_action
+from hegel_contingency.contracts import Command
+from hegel_contingency.guard import ManeuverPhase
+from hegel_contingency.ipc_protocol import make_step
+from hegel_contingency.receipts import canonical_digest
+from hegel_contingency.track_s import DT, TrackSConfig, TrackSObservation
+from hegel_contingency.tree_compile import compile_tree
+from hegel_contingency.triggers import evaluate_action_consistent_trigger
+
+from test_ctrl01_front_sweeps import _observation, _track
+from test_ctrl02_matrix import matrix
+
+
+_V5_OFF = dict(enable_track_memory=False, enable_v5_hidden_physics=False,
+               enable_v5_locus_latch=False, enable_v5_unified_initiation=False)
+_BASE = Command(1., 0., 0.)
+_CONFIG = TrackSConfig(ego_brake_mps2=6., ego_delay_s=.3)
+_FIRM = dict(mode="PREP", dv="FIRM", lat="ZERO", duration="FULL", gate="STANDARD")
+
+
+def _tree_config(tmp_path, action=None, **options):
+    """One supported V3 leaf with the same calibrated heavy-occluder guard as the parent replay."""
+    tree = dict(schema="hegel-tree/1", library_version="v3",
+                root=dict(leaf=action or continuation_action("FULL_ADMISSIBLE")))
+    path = tmp_path / "tree.json"
+    path.write_bytes(json.dumps(tree, sort_keys=True).encode())
+    compiled = compile_tree(tree, library_version="v3")
+    leaf = dict(status="ACTIVE_ELIGIBLE", eligible=True, n_families=4, n_independent_roots=4,
+                n_towns=2, n_distinct_towns=2, category=["tree"], dimensions=["heavy"],
+                center=[1.], shrinkage=.2, covariance=[[.01]], enter_radius=2., exit_radius=4.)
+    support = dict(tree_sha256=compiled.tree_sha256, compiled_bytecode_digest=compiled.compiled_bytecode_digest,
+                   leaves={"": leaf})
+    return dict(arm="HEGEL_TREE", tree_json_path=str(path), leaf_support=support,
+                library_version="v3", lane_verifier_version="actual_v1", monitor_version="predictive_v1",
+                **options)
+
+
+def _legacy_replay(config):
+    worker = arms.UnifiedPolicyWorkerServer()
+    reset = worker.handle(dict(cmd="reset", mode="contingency", episode_id="legacy", config=config))
+    ego = _observation().ego
+    rows = []
+    for tick in range(35):
+        tracks = []
+        if 30 <= tick <= 32:
+            tracks.append(_track("occluder", 25. - .65 * (tick - 30), 2.4))
+        elif tick == 33:
+            tracks.append(_track("pedestrian", 4., -1.4, 2.4))
+        step = make_step(tick * 50_000_000, ego, tracks, [], [], [], [])
+        offer = worker.handle(step)
+        feedback = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+        for row in (offer, feedback):
+            row.pop("plan_ms")
+            rows.append(row)
+    return reset["settings_digest"], rows
+
+
+def _legacy_config(label, tmp_path):
+    if label in ("empty_v3_T1", "V4.2"):
+        config = _tree_config(tmp_path, enable_owned_revision=label == "V4.2",
+                              enable_protective_handoff=label == "V4.2")
+    else:
+        v2 = label == "B5"
+        config = dict(arm=label, library_version="v2" if v2 else "v3",
+                      lane_verifier_version="legacy" if v2 else "actual_v1", monitor_version="predictive_v1")
+    return dict(config, ego_brake_mps2=6., ego_delay_s=.3, follower_brake_mps2=5.,
+                follower_delay_s=1.3, follower_tail=True)
+
+
+# Recorded at 4bcc33557. The second digest covers every deterministic offer and feedback
+# field, including decision_state_digest, trace_digest and all four commands at every tick.
+_LEGACY = {
+    "B0": (
+        "5b64fb2ff8795546e6ef37202fa78f57c984fc746a01b1dfb8d457d05d0eb779",
+        "3074fe931cd3a13d5a3732059122c5a1c1f553b46f04ddd707a8b3810198794c"),
+    "B0_emg": (
+        "b9cf65cf6a02f3008b335dbc7f17eda09413400dd4844aff24409f00c945de2c",
+        "45a323f3d01af5d9ad786f16542319f24936204ad625378d273e4127c4fe0ac8"),
+    "B5": (
+        "c91f03bce5c152b9755fdb732d2e47b96750da396cebad5bc391b4fb32d88e80",
+        "f776d9c2fa53245117119772161664cecae4e0593997a9d8e6cc4c68c447fc77"),
+    "G6": (
+        "efc5062eef5d4b0d7db62fe8cde7f8ffed1f0798d12b9c10f54500160780fb80",
+        "fda8d748470e81bcd6aaad81a7bf4853c572dfe4fc32f6cd9b90cdcf543b2b47"),
+    "empty_v3_T1": (
+        "1c162fda5e0c6d7447be9aa31b89628833446dad042fc3038bf910bcdf8d0bbe",
+        "cb200884818746a88fa4c51eed883463dd6b84003b1a2f7b9b4a0d1d89e861bf"),
+    "V4.2": (
+        "d229b4d25e87d59d166190a9c2598f3aa00434ee4bae8da1cb147510d7a4c1dd",
+        "15ad977ef07b7685634990871660969e00a833d127234d01256ea4b151053755"),
+}
+
+
+@pytest.mark.parametrize("label", _LEGACY)
+def test_legacy_worker_receipts_are_bit_identical(tmp_path, label):
+    config = _legacy_config(label, tmp_path)
+    settings, rows = _legacy_replay(config)
+    assert (settings, canonical_digest(rows)) == _LEGACY[label]
+    assert _legacy_replay(dict(config, **_V5_OFF)) == (settings, rows)
+
+
+def _step(executor, obs, *, applied=None):
+    receipt = executor.evaluate(obs, _BASE)
+    executor.advance(applied or receipt.u_selected)
+    return receipt
+
+
+@pytest.mark.parametrize("arm,monitor", [
+    ("B0_emg", "predictive_v1"), ("B0_emg", "legacy_v0"), ("HEGEL_TREE", "predictive_v1"),
+    ("G6", "predictive_v1"), ("B5", "predictive_v1"),
+])
+def test_crossing_dropout_stays_braked_and_replays_only_logged_observations(arm, monitor):
+    ego = _observation(speed_mps=7.).ego
+    packets = []
+    for tick in range(8):
+        tracks = [_track("pedestrian", 4. - .35*tick, -1.4 + .12*tick, 2.4)] if tick < 3 else []
+        packets.append(make_step(tick*50_000_000, ego, tracks, [], [], [], []))
+
+    def replay(enabled):
+        executor = arms.UnifiedContingencyExecutor(arm, monitor_version=monitor, enable_track_memory=enabled)
+        results = []
+        for tick, packet in enumerate(packets):
+            obs = TrackSObservation.from_step(packet)
+            results.append(_step(executor, obs))
+            assert executor.previous is obs
+            assert executor.bindings["observation_digest"] == canonical_digest(dict(cmd="step", **asdict(obs)))
+            if tick >= 3:
+                assert obs.visible_front_tracks == ()
+                if executor._front_history:
+                    assert executor._front_history[-1][1]["visible_front_tracks"] == []
+                assert not executor._bound
+            if enabled:
+                entry, = executor._track_memory
+                assert entry["age_ticks"] == max(0, tick - 2)
+                assert entry["raw_gap_m"] == pytest.approx(4. - .35*tick)
+                assert entry["lateral_m"] == pytest.approx(-1.4 + .12*tick)
+        return results
+
+    legacy, held = replay(False), replay(True)
+    assert all(r.u_selected.brake == 1. for r in legacy[:3])
+    assert all(r.u_selected == _BASE for r in legacy[3:])
+    assert all(r.u_selected.brake == 1. and r.u_selected.throttle == 0. for r in held)
+    assert [r.trace_digest for r in held] == [r.trace_digest for r in replay(True)]
+
+
+@pytest.mark.parametrize("arm", ["B5", "G6"])
+def test_memory_protects_legacy_comparators_outside_an_owned_maneuver(arm):
+    e = arms.UnifiedContingencyExecutor(arm, enable_track_memory=True)
+    assert _step(e, _observation(_track("pedestrian", 3.3, -1.38, 2.4), tick=0)).u_selected.brake == 1.
+    assert _step(e, _observation(tick=1)).u_selected.brake == 1.
+
+
+def test_memory_expires_at_ninth_missing_frame_or_behind_ego_and_resets_on_time_gap():
+    e = arms.UnifiedContingencyExecutor("B0_emg", monitor_version="predictive_v1", enable_track_memory=True)
+    _step(e, _observation(_track("pedestrian", 3.3, -1.38, 2.4), tick=0, speed_mps=9.))
+    for tick in range(1, 9):
+        receipt = _step(e, _observation(tick=tick, speed_mps=9.))
+        assert receipt.u_selected.brake == 1.
+        assert e._track_memory[0]["age_ticks"] == tick
+    assert e._track_memory[0]["raw_gap_m"] == pytest.approx(-.3)
+    assert _step(e, _observation(tick=9, speed_mps=9.)).u_selected == _BASE
+    assert e._track_memory == []
+    for tick, gap, elapsed in ((10, .1, 2), (13, 10., 3), (17, 16.1, 1)):
+        _step(e, _observation(_track("vehicle", gap, 0.), tick=tick, speed_mps=13.))
+        _step(e, _observation(tick=tick + elapsed, speed_mps=13.))
+        assert e._track_memory == []
+
+
+def test_same_class_matching_reacquisition_and_ego_relative_motion():
+    e = arms.UnifiedContingencyExecutor("B0_emg", enable_track_memory=True)
+    _step(e, _observation(_track("cyclist", 7., -3.5, 2.), _track("cyclist", 8., .5, 3.),
+                          _track("vehicle", 8., .5, 3.), _track("pedestrian", 16., 4., 1.), tick=0))
+    _step(e, _observation(_track("cyclist", 7.5, .4, 3.), tick=1, lateral_offset_m=.1))
+    live, crossing, vehicle = e._track_memory
+    assert live["age_ticks"] == 0 and vehicle["kind"] == "vehicle"
+    assert crossing["lateral_m"] == pytest.approx(-3.5)
+    assert vehicle["raw_gap_m"] == 7.5 and vehicle["lateral_m"] == pytest.approx(.4)
+    _step(e, _observation(_track("cyclist", 5.7, -3.3, 2.), tick=2))
+    assert [t["age_ticks"] for t in e._track_memory] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("rears", [(), (18.,)])
+def test_nominal_occluder_only_has_no_ghosts_or_control_changes(rears):
+    original, v5 = (arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", monitor_version="predictive_v1", enable_track_memory=enabled) for enabled in (False, True))
+    for tick in range(4):
+        obs = _observation(_track("occluder", 20. - tick, 3.5), tick=tick, rears=rears)
+        assert v5._update_track_memory(obs, DT) == ()
+        with patch.object(v5, "_shared_predictive_monitor", wraps=v5._shared_predictive_monitor) as monitor:
+            before, after = _step(original, obs), _step(v5, obs)
+        assert monitor.call_args.args[0] is obs
+        assert not v5._track_memory
+        assert (before.u_proposed, before.u_selected, before.arbitration_reason) == (
+            after.u_proposed, after.u_selected, after.arbitration_reason)
+        assert original.telemetry() == v5.telemetry()
+
+
+def test_braking_estimate_uses_fresh_observations_and_applied_feedback_only():
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
+    assert e._front_stop_decel() == 4.2  # initial gear zero
+    brake = Command(0., 0., 1., gear=1)
+    _step(e, _observation(tick=0, speed_mps=14.), applied=brake)
+    assert e._front_stop_decel() == 6.
+    _step(e, _observation(tick=1, speed_mps=13.8), applied=replace(brake, brake=.5))
+    assert e._front_stop_decel() == pytest.approx(4.)
+    _step(e, _observation(tick=2, speed_mps=13.69), applied=brake)
+    assert e._front_stop_decel() == pytest.approx(4.2)
+    _step(e, _observation(tick=3, speed_mps=13.59), applied=brake)
+    assert e._front_stop_decel() == pytest.approx(3.9)  # lower clip at 3.6
+    _step(e, _observation(tick=4, speed_mps=13.19), applied=brake)
+    assert e._measured_brake_decel == pytest.approx(4.95)
+    assert e._front_stop_decel() == 6.
+
+
+@pytest.mark.parametrize("tick,speed,brake,stale", [
+    (2, 13., 1., None), (1, 6., 1., None), (1, 13., .49, None),
+    (1, 13., 1., 0), (1, 13., 1., 1),
+])
+def test_no_estimate_from_invalid_braking_samples(tick, speed, brake, stale):
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", _CONFIG, enable_v5_hidden_physics=True)
+    for i in (0, tick):
+        obs = _observation(tick=i, speed_mps=speed - .2*i)
+        if stale == i:
+            obs = replace(obs, packets=tuple(p for p in obs.packets if p.sensor != "speed"))
+        _step(e, obs, applied=Command(0., 0., brake, gear=1))
+    assert e._measured_brake_decel is None
+
+
+def _scene(obs):
+    return arms.observation_to_scene_geometry(obs, _CONFIG, lane_verifier_version="actual_v1",
+                                               rear_mode="candidate_conditioned")
+
+
+def _approach(tick=30, gap=21., y=2.4, speed=15.5, accel=-2.6, **kwargs):
+    return _observation(_track("occluder", gap, y), tick=tick, speed_mps=speed, accel_mps2=accel, **kwargs)
+
+
+def test_hidden_rolling_suppression_removes_phantom_base_and_delayed_shift():
+    scene = _scene(_approach(gap=15., y=-3.02, accel=0.))
+    mask = {"dv3/y0/full", "dv3/y0.4/full"}
+    legacy = lattice.build_nested_delay_library(scene, lattice.GRID_V3, conditional_recovery=True)
+    decision = evaluate_action_consistent_trigger(legacy, .6, mask=mask)
+    assert legacy.evaluations[0].continuation_mode == "CONTINUE_CLEAR"
+    assert legacy.evaluations[0].status == lattice.Feasibility.FEASIBLE
+    assert decision.u_b0 > .6 and decision.reason == "delayed_option_superior"
+    assert decision.best_wait_policy_id == "dv0/y0.4/full@0.25"
+    for decel in (None, 4.2):
+        stop = lattice.build_nested_delay_library(scene, lattice.GRID_V3, conditional_recovery=True,
+                                                  front_stop_decel=decel, allow_hidden_rolling=False)
+        assert all(r.continuation_mode == "STOP" for r in stop.evaluations)
+        assert stop.evaluations[0].status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
+        decision = evaluate_action_consistent_trigger(stop, .6, mask=mask)
+        assert decision.u_b0 == .4 and decision.reason == "no_immediate_contract"
+        assert "dv0/y0.4/full@0.25" not in stop.pools[.25]
+
+
+@pytest.mark.parametrize("obs", [
+    _approach(gap=15., y=-3.02, accel=0., rears=(50.,)),
+    _observation(_track("pedestrian", 15., -4.1, 2.), speed_mps=15.5),
+])
+def test_visible_actor_or_rear_conflict_keeps_rolling_recovery(obs):
+    scene = _scene(obs)
+    options = dict(conditional_recovery=True, front_stop_decel=4.2)
+    rows = lattice.evaluate_backward_library(scene, allow_hidden_rolling=False, **options)
+    assert rows == lattice.evaluate_backward_library(scene, **options)
+    assert rows[0].continuation_mode == "CONTINUE_CLEAR"
+    assert rows[0].status == lattice.Feasibility.FEASIBLE
+
+
+@pytest.mark.parametrize("verify", [lattice.evaluate_backward_library, lattice.evaluate_forward_library])
+def test_longer_front_stop_preserves_full_brake_rear_and_owned_checks(verify):
+    scene = _scene(_observation(_track("pedestrian", 22., 0.), speed_mps=13., rears=(26.,)))
+    q = lattice.GRID[22]
+    grid = (lattice.GRID[0], q)
+    old, new = (verify(scene, grid, front_stop_decel=br) for br in (None, 4.2))
+    assert new[1].front_margin < 0. < old[1].front_margin
+    assert new[1].handback_s > old[1].handback_s
+    assert scene.ego.max_decel == 6.
+    for a, b in zip(old, new, strict=True):
+        assert a.rear_margin == pytest.approx(b.rear_margin, abs=1.e-10)
+        assert a.analytic_rear_gap == pytest.approx(b.analytic_rear_gap, abs=1.e-10)
+        assert a.continuous_rear_gap == pytest.approx(b.continuous_rear_gap, abs=1.e-10)
+    prep = arms._Preparation(q, 0, 13., 0., 0., override_s=.3)
+    for br, contact in ((None, False), (4.2, True)):
+        assert lattice.committed_front_contact(scene, q, 0., 0., 0., .3, front_stop_decel=br) is contact
+        assert revision_verifier.revised_front_contact(scene, prep, 0., front_stop_decel=br) is contact
+
+
+def test_owned_yield_extension_retains_full_brake_follower_evidence():
+    ego = lattice.KinematicEnvelope(v0=13.643, a0=-.614, rho=.3, sigma=.1, max_decel=6.,
+                                    lane_verifier_version="actual_v1")
+    scene = lattice.SceneGeometry(ego, lattice.CorridorObstacle(29.5, 30.5, -.4, .4, t_onset=1.1),
+                                  lattice.RearFollowerState(45., 11., 5., 1., 1.5))
+    prep = arms._Preparation(lattice.GRID[15], 1_000_000_000, 14.6, .25, 0.,
+                             braking_ns=1_300_000_000, override_s=1.6)
+
+    def bank(br, enabled=True):
+        return revision_verifier.evaluate_owned_revision_bank(
+            scene, prep, 1., (lattice.GRID[22],), leaf_path="", prior=.8, conditional_recovery=True,
+            allow_yield_bank=enabled, front_stop_decel=br, side_clear_fn=lambda _: True)
+
+    old, new = bank(None), bank(4.2)
+    assert max(r.target.delta_v for r in bank(5.).evaluations) == 6.5
+    assert max(r.target.delta_v for r in bank(4.2, False).evaluations) == 3.
+    assert {r.target.delta_v for r in new.evaluations[len(old.evaluations):]} == {7.5, 8.}
+    assert new.activate and new.best_eval.target.delta_v == 7.5
+    for a, b in zip((old.keep_eval, *old.evaluations), (new.keep_eval, *new.evaluations)):
+        assert (a.rear_margin, a.analytic_rear_gap, a.continuous_rear_gap, a.evidence_s) == (
+            b.rear_margin, b.analytic_rear_gap, b.continuous_rear_gap, b.evidence_s)
+
+
+@pytest.mark.parametrize("obs", [
+    _approach(), _approach(gap=15., y=-3.02, accel=0.), _approach(rears=(28., 31.)),
+    _observation(_track("pedestrian", 22., 0.), rears=(26.,)),
+])
+def test_v5_forward_backward_and_native_parity(obs):
+    grid = lattice.GRID_V3 + tuple(
+        lattice.PreventiveContract(f"dv{dv:g}/y{q.lateral:g}/yield", dv, q.lateral, 1.)
+        for dv in (4.5, 5.5, 6.5, 8.) for q in lattice.GRID_V3
+        if q.delta_v == 3. and q.duration_fraction == 1.)
+    scene = _scene(obs)
+    options = dict(conditional_recovery=True, front_stop_decel=4.2, allow_hidden_rolling=False)
+    results = []
+    for backend in ("python_reference", "c99_lattice_v1"):
+        required = "1" if backend == "c99_lattice_v1" else "0"
+        with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND=required), use_lattice_backend(backend):
+            report = lattice.compare_backward_vs_forward(scene, grid, **options)
+            report.assert_exact_parity()
+            assert report.compared == 1 + (len(grid) - 1) * len(lattice.DELAYS)
+            results.append(tuple(lattice.build_nested_delay_library(scene, grid, forward=forward, **options)
+                                 for forward in (False, True)))
+    assert results[0] == results[1]
+
+
+def _ready_tree(tmp_path, *, action=None, support=None, **options):
+    config = _tree_config(tmp_path, action, **asdict(_CONFIG), **options)
+    if support is not None:
+        config["leaf_support"]["leaves"][""].update(support)
+    executor = arms.UnifiedContingencyExecutor.from_reset_config(config)
+    executor.enable_v42_telemetry()
+    for tick in range(30):
+        executor._record_front(_observation(tick=tick))
+    return executor
+
+
+def _code(executor):
+    return executor.last_v42_telemetry["v5_non_intervention_reason"]
+
+
+@pytest.mark.parametrize("veto", ["front", "rear"])
+def test_owned_veto_survives_support_exit_and_only_positive_stop_rearms(tmp_path, veto):
+    # A calibrated radius admits both approach states but excludes the low-speed sample.
+    support = dict(dimensions=["stop_margin_mm"], center=[0.], covariance=[[4000.**2]])
+    e = _ready_tree(tmp_path, support=support, enable_owned_revision=True,
+                    enable_protective_handoff=True, enable_v5_locus_latch=True)
+    _step(e, _approach(30, 25., speed=13., accel=0.))
+    assert e.machine.phase == ManeuverPhase.PREPARING and e.preparation.revision is None
+    receipt = _step(e, _approach(31, 18. if veto == "front" else 25., speed=13., accel=0.,
+                                 rears=() if veto == "front" else (.5,)))
+    assert not e.revision_applied and e._locus_veto_latched
+    if veto == "front":
+        assert e.machine.phase == ManeuverPhase.RECOVERING
+        assert e.protective_handoff_mode == "BOUNDED_DECEL"
+        assert receipt.arbitration_reason == "protective_handoff_bounded_decel"
+        assert receipt.u_selected.brake > 0.
+    else:
+        assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+        assert _code(e) == "REAR_VETO"
+    for tick in range(32, 38):
+        if tick in (32, 36):
+            receipt = _step(e, _approach(tick, 26., speed=7., accel=0.))
+            assert e.route_status == "UNSUPPORTED_LEAF_PASS" and receipt.guard_state == "OUT"
+        else:
+            _step(e, _approach(tick, 21., 3.2, accel=0.))
+        assert e._locus_veto_latched and e.preparation is None
+    # The raw trigger would initiate a rolling continuation on this same locus.
+    assert e._wait_decision.activate and e.machine.phase == ManeuverPhase.BASE
+    assert e._immediate[e._wait_decision.contract_id].continuation_mode == "CONTINUE_CLEAR"
+    assert (e.trigger_activate, e.trigger_status, e.trigger_reason) == (False, "PASS", "locus_latched")
+    assert _code(e) == "LOCUS_LATCHED"
+    _step(e, _approach(38, 25., speed=13., accel=0.))
+    assert not e._locus_veto_latched and _code(e) == "ACTIVATE"
+    assert e.preparation.continuation_mode == "STOP" and e._immediate[e.selected_contract_id].front_margin > 0.
+
+
+def test_latch_clears_on_fourth_absent_tick_or_strictly_downstream_occluder():
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", enable_v5_locus_latch=True)
+    assert e.enable_protective_handoff
+    _step(e, _approach(0, 15.))
+    e._locus_veto_latched = True
+    for tick in range(1, 5):
+        _step(e, _observation(tick=tick))
+        assert e._locus_absent_ticks == tick
+        assert e._locus_veto_latched == (tick < 4)
+    assert e._last_occluder_gap is None
+    _step(e, _approach(5, 15.))
+    e._locus_veto_latched = True
+    _step(e, _approach(6, 25.))
+    assert e._locus_veto_latched and e._locus_absent_ticks == 0
+    _step(e, _approach(7, 35.01))
+    assert not e._locus_veto_latched and e._last_occluder_gap == 35.01
+
+
+def test_due_unrevised_straight_stop_reaches_bounded_hold():
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", library_version="v3", monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+        enable_owned_revision=True, enable_protective_handoff=True, enable_v5_locus_latch=True)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = arms._Preparation(lattice.GRID[16], 0, 13., 0., 0., override_s=1.45)
+    obs = _approach(25, 4.640625, speed=12., accel=-1.5)
+    assert e.preparation.stop_due(obs, e.config)
+    r = e.evaluate(obs, Command(0., 0., 0.))
+    assert not e._physical_checks["front_ok"]
+    assert e.protective_handoff_mode == "BOUNDED_DECEL" and e.preparation.revision is None
+    assert r.u_selected.brake == pytest.approx(.35)
+
+
+@pytest.mark.parametrize("wait_mode", ["full_wait", "masked_wait", "policy_wait"])
+def test_unified_initiation_uses_only_verified_authorized_yield_contracts(tmp_path, wait_mode):
+    opts = dict(action=_FIRM, enable_v5_hidden_physics=True, wait_mode=wait_mode)
+    standard = _ready_tree(tmp_path, **opts)
+    obs = _approach()
+    _step(standard, obs)
+    assert standard._wait_decision.contract_id is None
+    assert all(row.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE
+               for row in standard._immediate.values())
+    assert _code(standard) == "NO_IMMEDIATE_STOP_CONTRACT"
+
+    e = _ready_tree(tmp_path, **opts, enable_v5_unified_initiation=True)
+    assert e.last_applied.gear == 0 and e.tree.ownership.can_start
+    receipt = _step(e, obs)
+    assert e.snapshot == standard.snapshot and e.mask == standard.mask
+    assert e.leaf_support_state == "ACTIVE" and e.authority_mode == "CALIBRATED_GUARD"
+    assert set(e._immediate) - set(standard._immediate) == {
+        f"dv{dv:g}/y0/yield" for dv in (4.5, 5.5, 6.5, 8.)}
+    assert e.selected_contract_id == "dv4.5/y0/yield" and e.machine.phase == ManeuverPhase.PREPARING
+    assert e.preparation.revision is None and receipt.u_selected.brake > 0.
+    row = e._immediate[e.selected_contract_id]
+    assert row.reason == "verified" and row.continuation_mode == "STOP" and row.front_margin > .3
+    decision = e._wait_decision
+    assert decision.wait_mode == wait_mode and decision.activate and _code(e) == "ACTIVATE"
+    assert (e.j_base, e.j_imm, e.vop_b0, e.vop_d, e.w_wait_full) == (
+        decision.u_b0, decision.u_imm, decision.vop_b0, decision.vop_d, decision.w_wait_full)
+    _step(e, _approach(31, 20.23, speed=15.37))
+    assert _code(e) == "MANEUVER_OWNED"
+    assert not any(key.endswith("/yield") for key in e._immediate)
+
+
+def test_unified_initiation_never_expands_an_unsupported_or_early_only_leaf(tmp_path):
+    options = dict(enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    for action, support in ((_FIRM, dict(center=[0.])), (dict(_FIRM, duration="EARLY"), None)):
+        e = _ready_tree(tmp_path, action=action, support=support, **options)
+        r = _step(e, _approach())
+        assert r.u_selected == _BASE and e.preparation is None
+        assert not any(key.endswith("/yield") for key in e._immediate)
+        if support:
+            assert e.leaf_support_state == "OUT" and e.route_status == "UNSUPPORTED_LEAF_PASS"
+            assert _code(e) == "UNSUPPORTED_LEAF"
+        else:
+            assert e.route_status == "REQUEST" and _code(e) == "NO_IMMEDIATE_STOP_CONTRACT"
+    # High speed and gear alone do not certify the deeper bank at zero initial deceleration.
+    e = _ready_tree(tmp_path, action=_FIRM, **options)
+    _step(e, _approach(accel=0.))
+    assert e.preparation is None and _code(e) == "NO_IMMEDIATE_STOP_CONTRACT"
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_extended_side_filter_respects_leaf_direction_and_occupied_side(tmp_path, blocked):
+    e = _ready_tree(tmp_path, action=dict(_FIRM, lat="AWAY"), enable_v5_hidden_physics=True,
+                    enable_v5_unified_initiation=True)
+    obs = _approach(y=-3.2, accel=-2.625, blocked=blocked)
+    _step(e, obs)
+    grid = e._initiation_yield_grid()
+    assert {q.lateral for q in grid[1:]} == {.15, .25, .4}
+    bank = e._verified_library(obs, _scene(obs), contracts=grid)
+    best = arms._best_now(bank, e.front_prior_score, contracts_by_id={q.contract_id: q for q in grid})
+    assert (best is None) == blocked
+    assert e.selected_contract_id == (None if blocked else "dv4.5/y0.15/yield")
+    assert _code(e) == ("SIDE_VETO" if blocked else "ACTIVATE")
+
+
+def test_arrival_guard_is_independent_of_hidden_physics_and_telemetry_is_local(tmp_path):
+    obs = _approach(y=3.2, accel=0.)
+    legacy = _ready_tree(tmp_path)
+    _step(legacy, obs)
+    assert legacy.continuation_mode == "CONTINUE_CLEAR"
+    assert "v5_non_intervention_reason" not in legacy.last_v42_telemetry
+    e = _ready_tree(tmp_path, enable_v5_unified_initiation=True)
+    silent = _ready_tree(tmp_path, enable_v5_unified_initiation=True)
+    silent.enable_v42_telemetry(False)
+    assert _step(e, obs) == _step(silent, obs)
+    assert e._wait_decision.activate and e.preparation is None
+    assert not e.trigger_activate and _code(e) == "NO_IMMEDIATE_STOP_CONTRACT"
+
+
+def test_structured_wait_and_missing_locus_telemetry(tmp_path):
+    e = _ready_tree(tmp_path, action=_FIRM, enable_v5_unified_initiation=True)
+    _step(e, _approach(gap=15., y=3.5, accel=0.))
+    assert e.trigger_reason == "delayed_option_superior" and _code(e) == "WAIT_SUPERIOR"
+    _step(e, _observation(tick=31))
+    assert _code(e) == "NO_OBSERVABLE_LOCUS"
+
+
+@pytest.mark.parametrize("thresholds,expected", [
+    (dict(gamma_b=1.), "INSUFFICIENT_BASE_GAIN"), (dict(gamma_d=1.), "INSUFFICIENT_DELAY_GAIN"),
+])
+def test_extended_grid_respects_gain_thresholds(tmp_path, thresholds, expected):
+    e = _ready_tree(tmp_path, action=_FIRM, thresholds=thresholds, enable_v5_hidden_physics=True,
+                    enable_v5_unified_initiation=True)
+    _step(e, _approach())
+    assert e._wait_decision.contract_id == "dv4.5/y0/yield"
+    assert not e.trigger_activate and _code(e) == expected
+
+
+def test_missing_inputs_and_guard_failures_do_not_authorize_initiation(tmp_path):
+    options = dict(enable_v5_hidden_physics=True, enable_v5_unified_initiation=True)
+    for sensor, code in (("rear", "STALE_OBSERVATION"), ("lidar", "SEARCH_UNRESOLVED")):
+        e = _ready_tree(tmp_path, action=_FIRM, **options)
+        obs = _approach()
+        _step(e, replace(obs, packets=tuple(p for p in obs.packets if p.sensor != sensor)))
+        assert _code(e) == code and e.preparation is None
+    e = _ready_tree(tmp_path, action=_FIRM, **options)
+    _step(e, _approach(speed=32.))
+    assert _code(e) == "GUARD_INACTIVE" and not any(k.endswith("/yield") for k in e._immediate)
+    e = _ready_tree(tmp_path, action=dict(_FIRM, lat="AWAY"), **options)
+    _step(e, _approach(geometry_valid=False))
+    assert _code(e) == "LANE_VETO" and e.preparation is None
+
+
+@pytest.mark.parametrize("name", _V5_OFF)
+def test_independent_reset_flags_bind_only_enabled_state(name):
+    factory = arms.UnifiedContingencyExecutor.from_reset_config
+    e = factory(dict(arm="HEGEL_TREE"), **{name: True})
+    assert e.settings.keys() & _V5_OFF.keys() == {name}
+    assert e.settings == factory(dict(arm="HEGEL_TREE", **{name: True})).settings
+    assert e.settings_digest != factory(dict(arm="HEGEL_TREE")).settings_digest
+    with patch.object(e, "_offer", wraps=e._offer) as offer:
+        _step(e, _observation())
+    state = offer.call_args.args[-1]
+    expected = {
+        "enable_track_memory": {"v5_track_memory"},
+        "enable_v5_hidden_physics": {"v5_measured_brake_decel"},
+        "enable_v5_locus_latch": {"v5_locus_veto_latched", "v5_locus_absent_ticks", "v5_last_occluder_gap"},
+        "enable_v5_unified_initiation": set(),
+    }
+    assert {k for k in state if k.startswith("v5_")} == expected[name]
+    with pytest.raises(ValueError, match=name):
+        factory(dict(arm="B0", **{name: True}))
+
+
+def _batch(tmp_path, **options):
+    path = tmp_path / "batch.json"
+    row = dict(label="v5", arm="HEGEL_TREE", out_jsonl=str(tmp_path / "v5.jsonl"))
+    row.update(options)
+    path.write_text(json.dumps(dict(schema="arm-batch/1", entries=[row])))
+    args = matrix._matrix_parser().parse_args(["--arm-batch-json", str(path)])
+    (entry, (arm,)), = matrix._load_arm_batch(args)
+    return matrix._policy_config(entry, arm)
+
+
+def test_cli_and_batch_switches_round_trip_into_worker_settings(tmp_path):
+    enabled = dict.fromkeys(_V5_OFF, True)
+    parser = matrix._matrix_parser()
+    defaults = parser.parse_args([])
+    args = parser.parse_args(["--" + key.replace("_", "-") for key in enabled])
+    legacy = matrix._policy_config(defaults, "HEGEL_TREE")
+    assert all(getattr(defaults, name) is False for name in enabled)
+    assert not legacy.keys() & enabled.keys()
+    assert _batch(tmp_path, **_V5_OFF) == _batch(tmp_path) == legacy
+    config = _batch(tmp_path, **enabled)
+    assert config == matrix._policy_config(args, "HEGEL_TREE") == dict(legacy, **enabled)
+    worker = matrix._tree_worker()
+    ack = worker.handle(dict(cmd="reset", episode_id="v5", mode="contingency", config=config))
+    assert ack["settings_digest"] == worker.executor.settings_digest
+    assert all(worker.executor.settings[key] is True for key in enabled)
+    assert not matrix._policy_config(args, "B0").keys() & enabled.keys()
+    for arm in ("B0_emg", "B5", "G6"):
+        other = matrix._policy_config(args, arm)
+        assert other.keys() & enabled.keys() == {"enable_track_memory"}
+        assert _batch(tmp_path, arm=arm, enable_track_memory=True) == other
+        assert arms.UnifiedContingencyExecutor.from_reset_config(other).enable_track_memory
+        with pytest.raises(ValueError, match="enable_v5_hidden_physics"):
+            _batch(tmp_path, arm=arm, enable_v5_hidden_physics=True)
+
+
+def test_all_flags_replay_latched_guard_exit_and_diagnostic_bank(tmp_path):
+    config = _tree_config(tmp_path, **asdict(_CONFIG), **dict.fromkeys(_V5_OFF, True))
+    config["leaf_support"]["leaves"][""].update(
+        dimensions=["stop_margin_mm"], center=[0.], covariance=[[4000.**2]])
+
+    def replay():
+        worker = matrix._tree_worker()
+        worker.handle(dict(cmd="reset", episode_id="combined", mode="contingency", config=config))
+        ticks = []
+        for tick in range(40):
+            obs = _observation(tick=tick)
+            if tick == 29:
+                obs = _observation(tick=tick, speed_mps=15.71)
+            elif tick == 30:
+                obs = _approach(tick)
+            elif tick == 31:
+                obs = _approach(tick, 18., speed=13., accel=0., rears=(.5,))
+            elif tick in (32, 36):
+                obs = _approach(tick, 26., speed=7., accel=0.)
+            elif tick in (33, 34, 35, 37):
+                obs = _approach(tick, y=3.2, accel=0.)
+            elif tick == 38:
+                obs = _observation(_track("pedestrian", 3.3, -1.38, 2.4), tick=tick)
+            step = make_step(obs.decision_ns, obs.ego, list(obs.visible_front_tracks),
+                             list(obs.visible_rear_tracks), [], [], [])
+            offer = worker.handle(step)
+            # A non-anchor's applied brake in gear 1 supplies the 4.2 m/s² estimate.
+            applied = asdict(Command(0., 0., 1., gear=1)) if tick == 29 else offer["u_selected"]
+            receipt = worker.handle(dict(cmd="feedback", applied=applied))
+            ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
+                              anchor=tick >= 30, replay=tick >= 30))
+        return ticks
+
+    with patch.dict("os.environ", HC_REQUIRE_NATIVE_BACKEND="0"), use_lattice_backend("python_reference"):
+        reference = replay()
+    with use_lattice_backend("c99_lattice_v1"):
+        ticks = replay()
+        assert len(matrix._trace(ticks, "HEGEL_TREE", causal_config=config)) == len(ticks)
+    assert [t["receipt"]["trace_digest"] for t in ticks] == [t["receipt"]["trace_digest"] for t in reference]
+    assert ticks[30]["receipt"]["selected_contract_id"] == "dv4.5/y0/yield"
+    denied = ticks[36]["receipt"]
+    assert denied["trigger_reason"] == "locus_latched" and matrix._unsupported_request(denied)
+    with pytest.raises(ValueError, match="unsupported leaf"):
+        matrix._unsupported_request(dict(denied, trigger_activate=True))
+    assert ticks[39]["receipt"]["u_selected"]["brake"] == 1.
+    banks = list(matrix._bank_diagnostics(dict(config=config, ticks=ticks)))
+    assert any(row["contract_id"] == "dv4.5/y0/yield" for row in banks[30]["full_bank"]["evaluations"])
+    for tick, bank in zip(ticks[30:39], banks[30:39], strict=True):
+        for key in ("j_base", "j_000", "j_025", "j_050"):
+            assert bank[key] == tick["receipt"][key]
+
+
+@pytest.mark.parametrize("name", _V5_OFF)
+def test_non_boolean_switches_rejected_by_batch_policy_and_executor(tmp_path, name):
+    args = matrix._matrix_parser().parse_args([])
+    for value in (None, 0, 1, "true"):
+        with pytest.raises(ValueError, match=name):
+            _batch(tmp_path, **{name: value})
+        setattr(args, name, value)
+        with pytest.raises(ValueError, match=name):
+            matrix._policy_config(args, "HEGEL_TREE")
+        with pytest.raises(ValueError, match=name):
+            arms.UnifiedContingencyExecutor.from_reset_config(dict(arm="HEGEL_TREE", **{name: value}))
