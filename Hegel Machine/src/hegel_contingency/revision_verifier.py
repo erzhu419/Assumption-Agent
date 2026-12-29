@@ -10,6 +10,7 @@ from functools import cached_property
 import numpy as np
 
 from . import lattice
+from .braking_profile import BrakingProfile
 from .lattice import Feasibility
 from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
@@ -32,6 +33,7 @@ class RevisionOverlay:
     handback_s: float = 2.5
     horizon_s: float | None = None
     override_s: float | None = None  # STOP deadline from the original preparation start
+    revision_profile: BrakingProfile | None = None  # replaces the remaining longitudinal curve
 
 
 def is_strengthening(owned: lattice.PreventiveContract, target: lattice.PreventiveContract) -> bool:
@@ -142,6 +144,12 @@ class CombinedProfile:
     lat1: float = 0.
     anchor_T: float | None = None
     command_anchor: float | None = None  # original feedforward, before measured reanchoring
+    use_executable_profile: bool = False
+    front_stop_decel: float | None = None
+    max_decel: float = 6.
+    j_max: float = 10.
+    owned_profile: BrakingProfile | None = None
+    revision_profile: BrakingProfile | None = None
 
     def __post_init__(self):
         lattice._finite(self.T, self.v_anchor, self.a_anchor, self.y_anchor,
@@ -153,6 +161,76 @@ class CombinedProfile:
             raise ValueError("invalid anchor horizon")
         if self.command_anchor is not None:
             lattice._finite(self.command_anchor)
+        if type(self.use_executable_profile) is not bool:
+            raise ValueError("use_executable_profile must be boolean")
+        if not self.use_executable_profile and (self.owned_profile is not None or self.revision_profile is not None):
+            raise ValueError("explicit brake profiles require executable verification")
+        if self.use_executable_profile and self.front_stop_decel is not None:
+            if self.owned_profile is None:
+                object.__setattr__(self, "owned_profile", BrakingProfile(
+                    self.dv0, self.duration0, self.front_stop_decel, self.max_decel, self.j_max))
+            if self.dv1 and self.revision_profile is None:
+                object.__setattr__(self, "revision_profile", self._saturated_revision())
+
+    def _saturated_revision(self):
+        """Test the superposition first. Splice once at the authorized overlay clock."""
+        b = min(self.max_decel, self.front_stop_decel)
+        # A negative anchor also consumes braking authority. Reserve enough
+        # for both the measured suffix and the original command feedforward.
+        capacity = b + min(0., self.a_anchor, self.command_anchor or 0.)
+        at = self.start1 - self.start0
+        owned = self.owned_profile
+        if self._overlay.peak_decel <= capacity + 1.e-12:
+            if (owned.peak_decel + self._overlay.peak_decel <= capacity + 1.e-12
+                    and owned.peak_jerk + self._overlay.peak_jerk <= self.j_max + 1.e-12):
+                return None
+            # Use a separate trial so its critical times cannot leak into
+            # the cached roots of the eventual residual.
+            # Include the splice even on a reanchored suffix.
+            shift = max(0., -self.start1)
+            trial = replace(self, front_stop_decel=None, T=self.T + shift, start0=self.start0 + shift,
+                            start1=self.start1 + shift, anchor_T=None)
+            if (max(trial._braking(t, "decel") for t in trial._accel_points) <= capacity + 1.e-12
+                    and trial._longitudinal_jerk_peak <= self.j_max + 1.e-12):
+                return None
+        remaining = self.dv0 + self.dv1 - owned.drop(at)
+        # Only an explicit extended horizon can authorize a longer ramp.
+        horizon = self.T - self.start1
+        authorized = horizon if self.anchor_T is not None or horizon < self.duration1 else None
+        return BrakingProfile.residual(remaining, self.duration1, capacity, self.j_max, owned.decel(at),
+                                       authorized_horizon=authorized)
+
+    @cached_property
+    def _overlay(self):
+        return BrakingProfile(self.dv1, self.duration1)
+
+    @cached_property
+    def _splice(self):
+        at = self.start1 - self.start0
+        return self.owned_profile.drop(at), self.owned_profile.integrated_drop(at)
+
+    def _braking(self, t, quantity):
+        """Cumulative drop, its integral or derivatives on the original clock."""
+        owned, residual = self.owned_profile, self.revision_profile
+        z = t - self.start1
+        if residual is None:
+            before = getattr(owned, quantity)(t - self.start0)
+            return before + getattr(self._overlay, quantity)(z) if self.dv1 else before
+        if not isinstance(z, np.ndarray) and z < 0.:
+            return getattr(owned, quantity)(t - self.start0)
+        after = getattr(residual, quantity)(z)
+        if quantity == "drop":
+            after += self._splice[0]
+        elif quantity == "integrated_drop":
+            drop, integral = self._splice
+            after += integral + drop * z
+        if isinstance(z, np.ndarray) and np.any(z < 0.):
+            return np.where(z < 0., getattr(owned, quantity)(t - self.start0), after)
+        return after
+
+    @cached_property
+    def _initial_loss(self):
+        return self._braking(0., "integrated_drop")
 
     @property
     def anchor_end(self):
@@ -160,12 +238,17 @@ class CombinedProfile:
 
     def x(self, t):
         h = np.minimum(t, self.anchor_end) if isinstance(t, np.ndarray) else min(t, self.anchor_end)
+        if self.owned_profile is not None:
+            loss = self._braking(t, "integrated_drop") - self._initial_loss
+            return self.v_anchor*t + self.a_anchor*h*(t - .5*h) - loss
         return (self.v_anchor*t + self.a_anchor*h*(t - .5*h)
                 - self.dv0*_integral(t, self.start0, self.duration0)
                 - self.dv1*_integral(t, self.start1, self.duration1))
 
     def v(self, t):
         h = np.minimum(t, self.anchor_end) if isinstance(t, np.ndarray) else min(t, self.anchor_end)
+        if self.owned_profile is not None:
+            return self.v_anchor + self.a_anchor*h - self._braking(t, "drop")
         return (self.v_anchor + self.a_anchor*h
                 - self.dv0*_q(_unit(t, self.start0, self.duration0))
                 - self.dv1*_q(_unit(t, self.start1, self.duration1)))
@@ -176,6 +259,8 @@ class CombinedProfile:
 
     def a_long(self, t):
         active = t <= self.T if self.anchor_T is None else t < self.anchor_T
+        if self.owned_profile is not None:
+            return self.a_anchor*active - self._braking(t, "decel")
         return (self.a_anchor*active
                 - self.dv0*_slope(_unit(t, self.start0, self.duration0))/self.duration0
                 - self.dv1*_slope(_unit(t, self.start1, self.duration1))/self.duration1)
@@ -185,6 +270,8 @@ class CombinedProfile:
                 + self.lat1*_slope(_unit(t, self.start1, self.duration1))/self.duration1)
 
     def j_long(self, t):
+        if self.owned_profile is not None:
+            return -self._braking(t, "jerk")
         return (-self.dv0*_bend(_unit(t, self.start0, self.duration0))/self.duration0**2
                 - self.dv1*_bend(_unit(t, self.start1, self.duration1))/self.duration1**2)
 
@@ -199,6 +286,11 @@ class CombinedProfile:
             points.add(self.anchor_end)
         if self.dv1 or self.lat1:
             points.update((self.start1, self.start1 + self.duration1))
+        if self.owned_profile is not None:
+            points.update(self.start0 + t for t in self.owned_profile.knots()
+                          if self.revision_profile is None or self.start0 + t <= self.start1)
+        if self.revision_profile is not None:
+            points.update(self.start1 + t for t in self.revision_profile.knots())
         return tuple(sorted(t for t in points if 0. <= t <= self.T))
 
     def _cubic_extrema(self, w0, w1):
@@ -229,11 +321,53 @@ class CombinedProfile:
 
     @cached_property
     def _jerk_points(self):
+        if self.owned_profile is not None:
+            # Trapezoid jerk is constant between knots. Only an active
+            # quintic contributes roots to the derivative of the jerk.
+            return self._cubic_extrema(-self.dv0 if self.owned_profile.mode == "quintic" else 0.,
+                                       -self.dv1 if self.revision_profile is None else 0.)[0]
         return self._cubic_extrema(-self.dv0, -self.dv1)[0]
 
     @cached_property
+    def _piecewise_extrema(self):
+        """Take both one-sided jerk limits at ramp boundaries before finding zeros."""
+        peak, points = 0., set(self.knots)
+        for a, b in zip(self._jerk_points, self._jerk_points[1:]):
+            mid = .5 * (a + b)
+            if self.revision_profile is not None and a >= self.start1:
+                # After the splice only the residual ramp or hold remains.
+                peak = max(peak, abs(self.revision_profile.jerk(mid - self.start1)))
+                continue
+            if self.owned_profile.mode == "quintic":
+                if self.revision_profile is None:
+                    jerk = self.j_long
+                else:
+                    # The right endpoint may be the start of a new ramp.
+                    def jerk(t):
+                        return -self.owned_profile.jerk(t - self.start0)
+            else:
+                fixed = -self.owned_profile.jerk(mid - self.start0)
+                if not self.dv1 or self.revision_profile is not None:
+                    peak = max(peak, abs(fixed))
+                    continue
+                def jerk(t, fixed=fixed):
+                    return fixed - self._overlay.jerk(t - self.start1)
+            peak = max(peak, abs(jerk(a)), abs(jerk(b)))
+            points.update(_zeros(jerk, (a, b)))
+        return peak, points
+
+    @property
+    def _longitudinal_jerk_peak(self):
+        if self.owned_profile is not None:
+            return self._piecewise_extrema[0]
+        return max(abs(self.j_long(t)) for t in self._jerk_points)
+
+    @cached_property
     def _accel_points(self):
-        points = set(self.knots).union(_zeros(self.j_long, self._jerk_points))
+        if self.owned_profile is not None:
+            points = set(self._piecewise_extrema[1])
+        else:
+            points = set(self.knots).union(_zeros(self.j_long, self._jerk_points))
         # The original feedforward ends abruptly even when the overlay
         # continues. Check the limits on both sides of that change.
         if self.a_anchor and self.anchor_T is not None and self.anchor_T > 0.:
@@ -284,7 +418,8 @@ class CombinedProfile:
         return _range_over(self.v, self._v_points, a, b)
 
 
-def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None) -> CombinedProfile:
+def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None,
+                     use_executable_profile: bool = False, front_stop_decel: float | None = None) -> CombinedProfile:
     """Undo the measured contributions of both curves exactly once."""
     if elapsed_s < 0. or not math.isfinite(elapsed_s):
         raise ValueError("invalid elapsed time")
@@ -316,9 +451,29 @@ def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None) -> C
         lat0 = lat1 = 0.
     u0 = _unit(0., -elapsed_s, duration0)
     u1 = _unit(0., start1, duration1)
+    shift = lat0*_q(u0) + lat1*_q(u1)
+    envelope = getattr(prep, "execution_envelope", None)
+    residual = revision.revision_profile if revision is not None else None
+    if envelope is not None or residual is not None or (use_executable_profile and front_stop_decel is not None):
+        # Replaying a committed suffix never re-synthesizes its reference
+        # from a new gear or acceleration measurement. A fresh proposal may
+        # still request a weaker STOP bound for the unchanged owned curve.
+        gain = front_stop_decel if use_executable_profile else None
+        owned = envelope.owned_profile if envelope is not None else None
+        if envelope is not None and revision is not None and revision is prep.revision:
+            residual = envelope.revision_profile or residual
+            gain = None
+        if owned is None:
+            owned = BrakingProfile(q.delta_v, duration0, gain, e.max_decel, e.j_max)
+        profile = CombinedProfile(
+            remaining, e.v0, prep.a0, e.y0 - shift, -elapsed_s, duration0, q.delta_v, lat0,
+            start1, duration1, dv1, lat1, anchor_T, command_anchor=prep.a0 if revision is not None else None,
+            use_executable_profile=True, front_stop_decel=gain, max_decel=e.max_decel, j_max=e.j_max,
+            owned_profile=owned, revision_profile=residual)
+        accel = min(prep.a0, e.a0 + profile._braking(0., "decel")) if base_rem else 0.
+        return replace(profile, v_anchor=e.v0 + profile._braking(0., "drop"), a_anchor=accel)
     drop = q.delta_v*_q(u0) + dv1*_q(u1)
     rate = q.delta_v*_slope(u0)/duration0 + dv1*_slope(u1)/duration1
-    shift = lat0*_q(u0) + lat1*_q(u1)
     accel = min(prep.a0, e.a0 + rate) if base_rem else 0.
     return CombinedProfile(remaining, e.v0 + drop, accel, e.y0 - shift,
                            -elapsed_s, duration0, q.delta_v, lat0, start1, duration1, dv1, lat1, anchor_T,
@@ -349,19 +504,21 @@ def combined_profile_extrema(profile: CombinedProfile) -> ProfileExtrema:
     p = profile
     accelerations = tuple(map(p.a_long, p._accel_points))
     times, max_j_lat = p._lat_extrema
-    max_j_long = max(abs(p.j_long(t)) for t in p._jerk_points)
+    max_j_long = p._longitudinal_jerk_peak
     cut = p.anchor_end
     if 0. < cut <= p.T and (p.anchor_T is not None or p.command_anchor is not None):
         # STOP and handback can outlast even a terminal cutoff. Keep the
         # centred bound and also check the two actual tick averages used by
         # _Preparation.command. A completed quintic contributes zero.
-        def quintic_accel(a, b):
+        def tick_accel(a, b):
+            if p.owned_profile is not None:
+                return -(p._braking(b, "drop") - p._braking(a, "drop")) / DT
             return -sum(dv * (_q(_unit(b, start, duration)) - _q(_unit(a, start, duration))) / DT
                         for dv, start, duration in ((p.dv0, p.start0, p.duration0),
                                                     (p.dv1, p.start1, p.duration1)))
 
-        before = quintic_accel(cut - DT, cut)
-        after = quintic_accel(cut, cut + DT)
+        before = tick_accel(cut - DT, cut)
+        after = tick_accel(cut, cut + DT)
         centered = p.a_long(max(0., cut - .5 * DT)) - p.a_long(cut + .5 * DT)
         max_j_long = max(max_j_long, abs(centered) / DT)
         for anchor in (p.a_anchor, p.command_anchor):
@@ -729,6 +886,8 @@ def _rear_batch(scene, prep, elapsed, motions):
         p = motion.profile
         curve = struct.pack("9d", p.start0, p.duration0, p.dv0, p.start1, p.duration1, p.dv1,
                             p.T, p.anchor_end, motion.switch)
+        if p.owned_profile is not None:
+            curve = (curve, p.owned_profile, p.revision_profile, p.v_anchor, p.a_anchor, motion.brake)
         if curve not in curves:
             curves[curve] = len(unique)
             unique.append(motion)
@@ -871,7 +1030,10 @@ def _lane_group(profiles, e, initial_y, elapsed, switches, lateral):
     y = first.y_anchor + first.lat0*q0 + lat*q1
     rate = first.lat0*_slope(u0)/first.duration0 + lat*_slope(u1)/durations
     anchor_end = np.asarray([p.anchor_end for p in profiles])[:, None]
-    speed = first.v_anchor + first.a_anchor*np.minimum(t, anchor_end) - first.dv0*q0 - dv*q1
+    if any(p.owned_profile is not None for p in profiles):
+        speed = np.asarray([p.v(t) for p in profiles])
+    else:
+        speed = first.v_anchor + first.a_anchor*np.minimum(t, anchor_end) - first.dv0*q0 - dv*q1
     y_min, y_max = _interval_bounds(t, y, lateral, lambda p: p.lateral_knots, CombinedProfile.y)
     d_min, d_max = _interval_bounds(t, rate, lateral, lambda p: p._rate_points, CombinedProfile.y_dot)
     v_min, v_max = _interval_bounds(t, speed, profiles, lambda p: p._v_points, CombinedProfile.v)
@@ -958,8 +1120,9 @@ def _rear_checks(scene, prep, elapsed, branches):
 
 
 def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False,
-                  front_stop_decel: float | None = None):
-    p = combined_profile(scene, prep, elapsed_s)
+                  front_stop_decel: float | None = None, use_executable_profile: bool = False):
+    p = combined_profile(scene, prep, elapsed_s, use_executable_profile=use_executable_profile,
+                         front_stop_decel=front_stop_decel)
     reveal = _reveal(scene, p, conditional_recovery)
     response = _causal_switch(scene, reveal)
     rolling = prep.continuation_mode != "STOP"
@@ -984,9 +1147,11 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
 
 
 def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=(),
-                          extras_only=False, front_stop_decel: float | None = None):
+                          extras_only=False, front_stop_decel: float | None = None,
+                          use_executable_profile: bool = False):
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
-                           extras_only=extras_only, front_stop_decel=front_stop_decel)
+                           extras_only=extras_only, front_stop_decel=front_stop_decel,
+                           use_executable_profile=use_executable_profile)
     if result is None:
         return None
     _, _, (margin, benign_hit, _) = result
@@ -994,20 +1159,39 @@ def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False,
 
 
 def revised_rear_gap(scene, prep, elapsed_s, *, conditional_recovery=False, with_margin=False,
-                     extra_front_obstacles=()):
+                     extra_front_obstacles=(), front_stop_decel: float | None = None,
+                     use_executable_profile: bool = False):
     """Return the worst gap and optional margin across applicable stop clocks."""
-    result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles)
+    result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
+                           front_stop_decel=front_stop_decel, use_executable_profile=use_executable_profile)
     gap = margin = -math.inf
     if result is not None:
         motion, reveal, (_, _, end) = result
+        if motion.brake != scene.ego.max_decel:
+            motion = motion.full_braking(scene.ego)
+            end = motion.stop
         rear, = _rear_checks(scene, prep, elapsed_s, [(motion, end, reveal)])
         if rear is not None and rear[3] != -math.inf:
             gap, margin = rear[:2]
     return (gap, margin) if with_margin else gap
 
 
-def revised_lane_ok(scene, prep, elapsed_s, *, conditional_recovery=False, side_clear_fn=None):
-    p = combined_profile(scene, prep, elapsed_s)
+def _lane_ego(ego, prep, front_stop_decel, use_executable_profile):
+    """Bound drift through the longest stop, leaving the rear's full brake intact."""
+    envelope = getattr(prep, "execution_envelope", None)
+    if envelope is None and not use_executable_profile:
+        return ego
+    brake = lattice._front_brake(ego, front_stop_decel)
+    if envelope is not None:
+        brake = min(brake, envelope.brake_lower_mps2)
+    return replace(ego, max_decel=brake) if brake < ego.max_decel else ego
+
+
+def revised_lane_ok(scene, prep, elapsed_s, *, conditional_recovery=False, side_clear_fn=None,
+                    front_stop_decel: float | None = None, use_executable_profile: bool = False):
+    p = combined_profile(scene, prep, elapsed_s, use_executable_profile=use_executable_profile,
+                         front_stop_decel=front_stop_decel)
+    lane_ego = _lane_ego(scene.ego, prep, front_stop_decel, use_executable_profile)
     switch = hidden = math.inf
     if prep.continuation_mode == "STOP":
         switch = _causal_switch(scene, _reveal(scene, p, conditional_recovery))
@@ -1015,8 +1199,8 @@ def revised_lane_ok(scene, prep, elapsed_s, *, conditional_recovery=False, side_
             return False
         hidden = _hidden_switch(scene, prep, elapsed_s, switch)
     return bool(_side_clear(p, scene.ego, prep.y0, side_clear_fn)
-                and _lane_ok(p, scene.ego, prep.y0, elapsed_s, hidden)
-                and (hidden == switch or _lane_ok(p, scene.ego, prep.y0, elapsed_s, switch)))
+                and _lane_ok(p, lane_ego, prep.y0, elapsed_s, hidden)
+                and (hidden == switch or _lane_ok(p, lane_ego, prep.y0, elapsed_s, switch)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1092,12 +1276,14 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                  conditional_recovery=False, side_clear_fn=None,
                                  owned_continuation_mode=None, extra_front_obstacles=(),
                                  allow_yield_bank: bool = False, front_stop_decel: float | None = None,
-                                 allow_v5_yield_escalation: bool = False):
+                                 allow_v5_yield_escalation: bool = False, use_executable_profile: bool = False):
     """Verify KEEP and standard requests before considering a braking/yield fallback."""
     if type(allow_yield_bank) is not bool:
         raise ValueError("allow_yield_bank must be boolean")
     if type(allow_v5_yield_escalation) is not bool:
         raise ValueError("allow_v5_yield_escalation must be boolean")
+    if type(use_executable_profile) is not bool:
+        raise ValueError("use_executable_profile must be boolean")
     if (not 0. <= prior <= 1. or not math.isfinite(revision_cost) or revision_cost < 0.
             or not math.isfinite(eps_exec) or eps_exec < 0. or prep.revision is not None):
         raise ValueError("invalid revision inputs")
@@ -1107,7 +1293,19 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         raise ValueError("KEEP must retain the owned continuation")
     e = scene.ego
     br_front = lattice._front_brake(e, front_stop_decel)
-    owned = combined_profile(scene, prep, elapsed_s)
+    lane_ego = _lane_ego(e, prep, front_stop_decel, use_executable_profile)
+    try:
+        owned = combined_profile(scene, prep, elapsed_s, use_executable_profile=use_executable_profile,
+                                 front_stop_decel=front_stop_decel)
+    except ValueError:
+        if (not use_executable_profile or front_stop_decel is None
+                or not 0. <= elapsed_s < math.inf):
+            raise
+        # An unexecutable owner (for example a saturated ramp longer
+        # than its admitted clock) cannot be a prefix of a revision.
+        keep = RevisionEvaluation(None, 0., Feasibility.PHYSICALLY_INFEASIBLE, "dynamics",
+                                  continuation_mode=owned_continuation_mode)
+        return _decide(keep, (), thresholds, revision_cost, eps_exec)
     stop_deadline = owned_continuation_mode == "STOP" and prep.override_s is not None
     deadline = math.inf if prep.override_s is None else max(0., prep.override_s - elapsed_s)
     unresolved = Feasibility.SEARCH_UNRESOLVED
@@ -1122,12 +1320,13 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         keep = target is None
         mode = owned_continuation_mode if keep else "STOP"
         extrema = combined_profile_extrema(p)
-        if not extrema.ok(e) or (mode != "STOP" and p.v(p.T) <= 0.):
+        if (not extrema.ok(e) or (mode != "STOP" and p.v(p.T) <= 0.)
+                or (use_executable_profile and extrema.min_a_long < -br_front - 1.e-12)):
             rows.append(RevisionEvaluation(target, delay, infeasible, "dynamics", continuation_mode=mode))
             return
         # Different reductions often share both lateral quintics. Reuse
         # their exact polynomial roots for side, front and lane intervals.
-        lateral = lateral_profiles.setdefault((p.T, p.start1, p.duration1, p.lat1), p)
+        lateral = lateral_profiles.setdefault((p.T, p.start1, p.duration1, p.lat1, p.revision_profile), p)
         clear = _side_clear(lateral, e, prep.y0, side_clear_fn)
         if not clear:
             rows.append(RevisionEvaluation(target, delay, unresolved if clear is None else infeasible,
@@ -1186,9 +1385,19 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                       leaf_path, horizon_s=elapsed_s + horizon if yielding else None)
             # All proposed overlays start in the future or at zero, so the
             # measured anchors and the owned curve are invariant across rows.
-            profile = replace(owned, T=horizon, anchor_T=owned.T if yielding else None, command_anchor=prep.a0,
-                              start1=start, duration1=duration, dv1=overlay.delta_v,
-                              lat1=0. if prep.lateral_dropped else overlay.lateral)
+            try:
+                profile = replace(owned, T=horizon, anchor_T=owned.T if yielding else None, command_anchor=prep.a0,
+                                  start1=start, duration1=duration, dv1=overlay.delta_v,
+                                  lat1=0. if prep.lateral_dropped else overlay.lateral)
+            except ValueError:
+                if not use_executable_profile:
+                    raise
+                # The remaining drop cannot fit this candidate's clock or
+                # initial braking already exceeds its physical capacity.
+                rows.append(RevisionEvaluation(target, delay, infeasible, "dynamics"))
+                continue
+            if profile.revision_profile is not None:
+                overlay = replace(overlay, revision_profile=profile.revision_profile)
             plan(profile, target, delay, overlay)
 
     def resolve():
@@ -1204,7 +1413,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                 end = motion.stop
             rear_branches.append((motion, end, b.row.reveal_time))
         rears = _rear_checks(scene, prep, elapsed_s, rear_branches)
-        roads = _lane_batch([b.motion.profile for b in branches], e, prep.y0, elapsed_s,
+        roads = _lane_batch([b.motion.profile for b in branches], lane_ego, prep.y0, elapsed_s,
                             np.asarray([b.motion.switch for b in branches]), lateral=[b.lateral for b in branches])
 
         # Prefer STOP when both are verified. An unresolved branch always
@@ -1234,10 +1443,13 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             propose(target)
 
     standard = decide()
-    # Even a feasible immediate row that loses on cost or VoP blocks the
-    # fallback. Delayed standard rows remain in the final wait comparison.
+    # A degraded, front-unsafe KEEP needs the entire authorized replacement
+    # bank. An immediate standard row can still lose to the extended yield.
+    # In ordinary searches any immediate feasible standard row blocks fallback.
+    escalate = (use_executable_profile and allow_v5_yield_escalation and br_front < e.max_decel
+                and prep.contract.delta_v <= 3. and standard.keep_eval.reason == "front")
     if (not laterals or not standard.complete or standard.keep_eval.status == Feasibility.FEASIBLE
-            or standard.best_eval is not None):
+            or (standard.best_eval is not None and not escalate)):
         return standard
     lats = sorted(laterals, key=lambda lat: (abs(lat), lat))
     if allow_v5_yield_escalation:

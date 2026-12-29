@@ -485,7 +485,11 @@ def _recorded_seal(arm, run, manifest):
     if arm == "HEGEL_TREE":
         if any(key not in run for key in _TREE_AUTHORITY_FIELDS):
             raise ValueError("missing worker tree authority")
-        authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS})
+        shared = config.get("enable_v52_shared_profile", False)
+        if run.get("enable_v52_shared_profile", shared) is not shared:
+            raise ValueError("worker braking profile disagrees with policy manifest")
+        authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS},
+                                  enable_v52_shared_profile=shared)
         probe = config.get("discover_prior_probe", False)
         if ((authority.authority_mode == "DISCOVER_PRIOR_PROBE") is not probe
                 or (authority.compiled_bytecode_digest is not None) != bool(tree)
@@ -1329,6 +1333,7 @@ V5_SWITCH_ARMS = {
     "enable_v5_hidden_physics": ("HEGEL_TREE",),
     "enable_v5_locus_latch": ("HEGEL_TREE",),
     "enable_v5_unified_initiation": ("HEGEL_TREE",),
+    "enable_v52_shared_profile": ("HEGEL_TREE",),
 }
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 SEALED_PARTITIONS = frozenset({"selection", "selection_v3", "replication_sealed", "unopened_confirmation",
@@ -3062,7 +3067,7 @@ def _bank_diagnostics(request):
     config = request["config"]
     executor = None
     physical_flags = ("enable_owned_revision", "enable_protective_handoff", "enable_v5_locus_latch",
-                      "enable_v5_hidden_physics", "enable_v5_unified_initiation")
+                      "enable_v5_hidden_physics", "enable_v5_unified_initiation", "enable_v52_shared_profile")
     if (config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
             or any(config.get(k) for k in physical_flags)):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical
@@ -3162,7 +3167,8 @@ def _validate_revision_yield_bank(args, arms):
     enabled = getattr(args, "revision_yield_bank", False)
     if type(enabled) is not bool:
         raise ValueError("revision_yield_bank must be a boolean")
-    if enabled and getattr(args, "enable_owned_revision", False) is not True:
+    if enabled and not (getattr(args, "enable_owned_revision", False) is True
+                        or getattr(args, "enable_v52_shared_profile", False) is True):
         raise ValueError("revision_yield_bank requires enable_owned_revision=True")
     if enabled and "HEGEL_TREE" not in arms:
         raise ValueError("revision_yield_bank requires HEGEL_TREE")
@@ -3236,7 +3242,8 @@ def _policy_config(args, arm):
         wait_mode = getattr(args, "wait_mode", "full_wait")
         if wait_mode != "full_wait" or getattr(args, "wait_mode_explicit", False):
             config["wait_mode"] = wait_mode
-    if arm == "HEGEL_TREE" and getattr(args, "enable_owned_revision", False):
+    if arm == "HEGEL_TREE" and (getattr(args, "enable_owned_revision", False)
+                                or getattr(args, "enable_v52_shared_profile", False)):
         config.update(enable_owned_revision=True, revision_cost=getattr(args, "revision_cost", 0.))
         if getattr(args, "revision_yield_bank", False):
             config["revision_yield_bank"] = True
@@ -4671,6 +4678,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="retain physical vetoes across transient support exits on HEGEL_TREE")
     parser.add_argument("--enable-v5-unified-initiation", action="store_true",
                         help="verify deeper yield contracts before activation on authorized HEGEL_TREE leaves")
+    parser.add_argument("--enable-v52-shared-profile", action="store_true",
+                        help="use shared braking profiles, degraded owned revisions and protective handoff on HEGEL_TREE")
     parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")

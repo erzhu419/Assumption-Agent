@@ -1,0 +1,220 @@
+"""Longitudinal speed reduction on a local clock, independent of the controller.
+
+Scalar evaluation uses only the standard library. Array operations import NumPy
+on demand and broadcast time and trajectory parameters over the same grid.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, KW_ONLY
+import math
+
+
+def _scalar(*args):
+    return all(isinstance(x, (float, int)) for x in args)
+
+
+def trapezoid_times(dv, b, j):
+    """Rise, hold and total times of a symmetric jerk-limited brake."""
+    if _scalar(dv, b, j):
+        r = min(b / j, math.sqrt(dv / j))
+        h = max(0., dv / b - r)
+    else:
+        import numpy as np
+        r = np.minimum(b / j, np.sqrt(dv / j))
+        h = np.maximum(0., dv / b - r)
+    return r, h, 2.*r + h
+
+
+def _piece(t, dv, j, c, p, r, h, length, quantity):
+    """Evaluate local polynomials, using time *left* on the final ramp.
+
+    The falling segment is anchored at the exact terminal speed drop. The
+    residual's first moment differs from the symmetric trapezoid's midpoint.
+    """
+    scalar = _scalar(t, dv, j, c, p, r, h, length)
+    if scalar:
+        if t < 0.:
+            return 0.
+        if t >= length and quantity != "integral":
+            return dv if quantity == "drop" else 0.
+        z = min(t, length)
+    else:
+        import numpy as np
+        z = np.clip(t, 0., length)
+    u, w = z - r, length - z
+    if quantity == "drop":
+        up = c*z + .5*j*z*z
+        hold = .5*(c + p)*r + p*u
+        down = dv - .5*j*w*w
+        tail = dv
+    elif quantity == "integral":
+        up = .5*c*z*z + (j/6.)*z**3
+        first = .5*c*r*r + (j/6.)*r**3
+        f1 = .5*(c + p)*r
+        hold = first + u*(f1 + .5*p*u)
+        if c == 0.:
+            tail = dv*(t - length/2.)
+        else:
+            fall = p/j
+            final = first + h*(f1 + .5*p*h) + dv*fall - (j/6.)*fall**3
+            tail = final + dv*(t - length)
+        down = tail + (j/6.)*w**3
+    elif quantity == "decel":
+        # Subtracting a ramp boundary from the total duration can move the
+        # computed peak a few ulps above capacity at the next revision splice.
+        minimum = min if scalar else np.minimum
+        up, hold, down, tail = minimum(p, c + j*z), p, minimum(p, j*w), 0.
+    else:
+        up, hold, down, tail = j, 0., -j, 0.
+    if scalar:
+        if t >= length:
+            return tail
+        return up if t < r else hold if t < r + h else down
+    return np.where(t < 0., 0., np.where(t >= length, tail,
+                    np.where(t < r, up, np.where(t < r + h, hold, down))))
+
+
+def _symmetric(t, dv, b, j, quantity):
+    r, h, length = trapezoid_times(dv, b, j)
+    if _scalar(r, b, j):
+        peak = min(b, j*r)
+    else:
+        import numpy as np
+        peak = np.minimum(b, j*r)
+    return _piece(t, dv, j, 0., peak, r, h, length, quantity)
+
+
+def trapezoid_drop(t, dv, b, j):
+    return _symmetric(t, dv, b, j, "drop")
+
+
+def trapezoid_decel(t, dv, b, j):
+    return _symmetric(t, dv, b, j, "decel")
+
+
+def trapezoid_integrated_drop(t, dv, b, j):
+    return _symmetric(t, dv, b, j, "integral")
+
+
+def legacy_trapezoid_drop(t, dv, b, j):
+    """Preserve the V5 scalar branch comparisons and multiplication order."""
+    if t <= 0. or dv <= 0.:
+        return 0.
+    r = b / j
+    if dv >= b * r:
+        h = dv / b - r
+    else:
+        r, h = math.sqrt(dv / j), 0.
+    length = h + 2. * r
+    if t <= r:
+        return .5 * j * t * t
+    if t <= r + h:
+        return .5 * b * r + b * (t - r)
+    if t < length:
+        w = length - t
+        return dv - .5 * j * w * w
+    return dv
+
+
+@dataclass(frozen=True, slots=True)
+class BrakingProfile:
+    """Cumulative reduction from the start of a preventive brake.
+
+    A residual replaces the remaining owned curve at the splice. Its reduction
+    excludes the speed already shed. The duration always bounds execution
+    unless a longer horizon is explicitly authorized.
+    """
+    delta_v: float
+    duration: float
+    brake_gain: float | None = None
+    max_decel: float = 6.
+    j_max: float = 10.
+    _: KW_ONLY
+    authorized_horizon: float | None = None
+    initial_decel: float | None = None
+    mode: str = field(init=False)
+    peak_decel: float = field(init=False)
+    peak_jerk: float = field(init=False)
+    completion_duration: float = field(init=False)
+    _rise: float = field(init=False, repr=False)
+    _hold: float = field(init=False, repr=False)
+
+    @classmethod
+    def residual(cls, delta_v, duration, brake_gain, j_max, initial_decel, *, authorized_horizon=None):
+        return cls(delta_v, duration, brake_gain, brake_gain, j_max,
+                   initial_decel=initial_decel, authorized_horizon=authorized_horizon)
+
+    def __post_init__(self):
+        d, duration, b, j = self.delta_v, self.duration, self.brake_gain, self.j_max
+        c = self.initial_decel
+        horizon = self.authorized_horizon if self.authorized_horizon is not None else duration
+        if (not all(math.isfinite(x) for x in (d, duration, self.max_decel, j, horizon))
+                or d < 0. or min(duration, j, self.max_decel, horizon) <= 0.
+                or b is not None and (not math.isfinite(b) or b <= 0.)):
+            raise ValueError("invalid braking profile")
+        peak = 1.875 * d / duration
+        if c is not None:
+            if (b is None or not math.isfinite(c) or not 0. <= c <= b
+                    or d < c**2 / (2.*j)):
+                raise ValueError("infeasible initial residual braking")
+            mode = "residual_trapezoid"
+            peak = min(b, math.sqrt(j*d + .5*c**2))
+            r = max(0., (peak - c)/j)
+            h = max(0., (d - (2.*peak**2 - c**2)/(2.*j))/peak) if peak else 0.
+            length = r + h + peak/j
+            jerk = j if d else 0.
+        elif b is not None and b < self.max_decel and d > 0. and peak > b:
+            mode = "trapezoid"
+            r, h, length = trapezoid_times(d, b, j)
+            peak, jerk = min(b, j*r), j
+        else:
+            mode = "quintic"
+            r = h = 0.
+            length = duration
+            jerk = (10 / math.sqrt(3)) * d / duration**2
+        if length > horizon + 1.e-12:
+            raise ValueError("braking profile exceeds authorized duration")
+        object.__setattr__(self, "mode", mode)
+        object.__setattr__(self, "peak_decel", peak)
+        object.__setattr__(self, "peak_jerk", jerk)
+        object.__setattr__(self, "completion_duration", length)
+        object.__setattr__(self, "_rise", r)
+        object.__setattr__(self, "_hold", h)
+
+    def knots(self):
+        if self.mode == "quintic":
+            return 0., self.duration
+        return tuple(sorted({0., self._rise, self._rise + self._hold, self.completion_duration}))
+
+    def _value(self, t, quantity):
+        if self.mode != "quintic":
+            return _piece(t, self.delta_v, self.j_max, self.initial_decel or 0., self.peak_decel,
+                          self._rise, self._hold, self.completion_duration, quantity)
+        d, duration = self.delta_v, self.duration
+        scalar = _scalar(t)
+        if scalar:
+            u = max(0., min(1., t/duration))
+        else:
+            import numpy as np
+            u = np.clip(t/duration, 0., 1.)
+        if quantity == "drop":
+            q = u**3 * (10. + u * (-15. + 6.*u))
+            return d * (max(0., min(1., q)) if scalar else np.clip(q, 0., 1.))
+        if quantity == "integral":
+            tail = max(t-duration, 0.) if scalar else np.maximum(t-duration, 0.)
+            return d * (duration * u**4 * (2.5 + u * (-3. + u)) + tail)
+        if quantity == "decel":
+            return d * (30. * u**2 * (1.-u)**2) / duration
+        return d * (60. * u * (1.-u) * (1.-2.*u)) / duration**2
+
+    def drop(self, t):
+        return self._value(t, "drop")
+
+    def integrated_drop(self, t):
+        return self._value(t, "integral")
+
+    def decel(self, t):
+        return self._value(t, "decel")
+
+    def jerk(self, t):
+        return self._value(t, "jerk")
