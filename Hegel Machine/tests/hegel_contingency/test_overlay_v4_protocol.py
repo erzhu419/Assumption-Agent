@@ -826,20 +826,20 @@ def test_matched_worker_panel_signed_selection_and_replay(tmp_path, monkeypatch,
         v4.validate_selection_lock_v4(report, reg, **options)
 
 
-def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None):
+def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None, ticks=10):
     rows, arms = {}, {}
     for index, name in enumerate(v4.ROSTER_V4):
-        row = rows[name] = _row(100*index, [(4, 2)] if name in hits else [])
+        row = rows[name] = _row(100*index, [(4, 2)] if name in hits else [], ticks=ticks)
         if timeout == name:
             row["safe"] = False
             row["metrics"].update(timeout=True, completed=False, geometric_completed=False)
         for u in _steps(row)[0]["receipt"].values():
             u["brake"] = index / 10
         profile = _contact(row)
-        arms[name] = dict(safe=row["safe"], legal=True, timeout=timeout == name, follower_tracking_ok=True,
+        arms[name] = dict(ticks=ticks, safe=row["safe"], legal=True, timeout=timeout == name, follower_tracking_ok=True,
                           completed=row["metrics"]["completed"], contact_profile=profile,
                           rescue_eligible=bool(profile.event_count),
-                          censoring=contact_censoring_metadata(profile, last_applied_frame=10))
+                          censoring=contact_censoring_metadata(profile, last_applied_frame=ticks))
     edges = {k: matrix._couple_v4(rows[a], rows[b]) for k, (a, b) in v4._PAIRS.items()}
     return dict(family_uid=family, regime=regime, arms=arms, edges=edges,
                 burden=dict(legacy_profile_burden=burden, C_completion=0. if arms[V]["completed"] else 1.))
@@ -1012,6 +1012,57 @@ def test_dev_common_primary_reference_cannot_cover_candidate_secondary_harm():
     assert report["by_edge"]["native_to_emergency"]["incompatible_episodes"] == ["4/E"]
     assert report["episodes"]["4/E"]["containment"] == "UNRESOLVED"
     assert report["episodes"]["4/E"]["extra_native_harm_atoms"][0]["actor_role"] == "rear"
+
+
+@pytest.mark.parametrize("prefix", [156, 157, 190])
+def test_dev_edge_must_fit_matched_157_tick_horizon(prefix):
+    cell = _cell("family", hits=(), ticks=157)
+    ref, cand = _row(ticks=191), _row(ticks=191)
+    _brake(cand, prefix)
+    edge = cell["edges"]["emergency_to_candidate"] = matrix._couple_v4(ref, cand)
+    assert edge.exposure_verified and edge.prefix_end_applied_frame == prefix
+    assert edge.coupling.first_divergence_applied_frame == prefix + 1
+    ledger = {"0/E": cell}
+    report = v4.diagnose_common_primary_cert_compatibility(ledger, expected_episode_ids=["0/E"])
+    assert report == v4.diagnose_common_primary_cert_compatibility(
+        v4._serialize(deepcopy(ledger)), expected_episode_ids=["0/E"])
+    left, right = cell["arms"][M], cell["arms"][V]
+    if prefix == 156:
+        assert v4._replay_edge(edge.to_dict(), left, right) == edge
+        assert report["compatible"] and report["diagnostic_status"] == "COMPATIBLE"
+    else:
+        with pytest.raises(ValueError, match="outside matched"):
+            v4._replay_edge(edge.to_dict(), left, right)
+        assert report["compatible"] is False and report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE"
+        assert report["by_edge"]["emergency_to_candidate"]["incompatible_episodes"] == ["0/E"]
+        assert report["by_edge"]["emergency_to_candidate"]["exposure_failure_families"] == ["family"]
+
+
+def test_dev_matched_horizon_allows_full_prefix_without_divergence():
+    cell = _cell("family", hits=(), ticks=157)
+    edge = cell["edges"]["native_to_b5"] = matrix._couple_v4(_row(ticks=157), _row(ticks=157))
+    assert edge.coupling.reason == "no_divergence" and edge.prefix_end_applied_frame == 157
+    left, right = cell["arms"][B], cell["arms"][B5]
+    assert v4._replay_edge(edge.to_dict(), left, right) == edge
+    assert v4.diagnose_common_primary_cert_compatibility({"0/E": cell}, expected_episode_ids=["0/E"])["compatible"]
+    right["ticks"] += 1
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(edge.to_dict(), left, right)
+    report = v4.diagnose_common_primary_cert_compatibility({"0/E": cell}, expected_episode_ids=["0/E"])
+    assert report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE" and not report["compatible"]
+
+
+def test_dev_rejects_mismatch_past_last_decision_even_on_unresolved_edge():
+    cell = _cell("family", hits=(), ticks=157)
+    ref, cand = _row(ticks=158), _row(ticks=158)
+    _steps(cand)[157]["observation"]["ego"]["speed_mps"] += .001
+    edge = matrix._couple_v4(ref, cand)
+    assert edge.classification == "UNRESOLVED" and edge.first_mismatch_tick == 157
+    data = cell["edges"]["parent_to_candidate"] = _redigest(dict(edge.to_dict(), prefix_end_applied_frame=157))
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(data, cell["arms"][P], cell["arms"][V])
+    report = v4.diagnose_common_primary_cert_compatibility({"0/E": cell}, expected_episode_ids=["0/E"])
+    assert report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE" and not report["compatible"]
 
 
 @pytest.mark.parametrize("defect", ["missing_edge", "extra_edge", "missing_episode", "extra_episode",
@@ -1490,8 +1541,8 @@ def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, mo
         legacy.setattr(v4.selection_v4, "_segment_clearance", _distance)
         legacy.setattr(v4.selection_v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1")
         legacy.setattr(v4.selection_v4._DrivingRoad, "footprint_distance", legacy_distance)
-        legacy.setattr(v4.selection_v4, "_traversal", lambda samples, *args: (
-            {s["waypoint"]["road_id"] for s in samples}, set()))
+        legacy.setattr(v4.selection_v4, "_traversal", lambda samples, *args: v4.selection_v4._Traversal(
+            {s["waypoint"]["road_id"] for s in samples}, set(), {}))
         packet = _crossval(stage, probe)
     assert packet["all_15_passed"] is True
     assert packet["sha256"] == "192a2ca903bb1534733b700354f9151fc85661861818840b72d3664eddcef4a0"

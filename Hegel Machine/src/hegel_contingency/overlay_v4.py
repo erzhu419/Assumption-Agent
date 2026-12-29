@@ -196,7 +196,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
     by_edge = {name: dict(episodes=[], incompatible_episodes=[], exposure_failure_families=[])
                for name in _PAIRS}
     details, exposure_failures, invalid = {}, set(), []
-    unresolved = incompatible = False
+    unresolved = incompatible = out_of_horizon = False
     if not isinstance(dev_ledger, Mapping) or any(type(k) is not str for k in dev_ledger):
         dev_ledger = {}
     expected = tuple(expected_episode_ids or ())
@@ -224,6 +224,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
                         for n, a in arms.items()}
             if (any(type(e) is not DirectEdgeEvidenceV4 for e in edges.values())
                     or any(type(p) is not ContactProfile or p.raw_events is None
+                           or type(arms[n]["ticks"]) is not int or not 1 <= arms[n]["ticks"] <= 310
                            or type(arms[n]["safe"]) is not bool or arms[n]["safe"] and p.event_count
                            for n, p in profiles.items())):
                 raise ValueError("invalid DEV endpoint")
@@ -239,11 +240,14 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
         failed = set()
         for name, (left, right) in _PAIRS.items():
             edge = edges[name]
-            if edge.classification == "UNRESOLVED":
-                failed.add(name)
-                continue
             try:
-                _verify_edge_endpoints(edge, arms[left], arms[right])
+                if not _edge_within_matched_horizon(edge, arms[left], arms[right]):
+                    out_of_horizon = True
+                    failed.add(name)
+                elif edge.classification == "UNRESOLVED":
+                    failed.add(name)
+                else:
+                    _verify_edge_endpoints(edge, arms[left], arms[right])
             except _ERRORS:
                 failed.add(name)
         if "emergency_to_candidate" in failed or not edges["emergency_to_candidate"].exposure_verified:
@@ -270,7 +274,8 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
     by_edge["emergency_to_candidate"]["exposure_failure_families"] = sorted(exposure_failures)
     for report in by_edge.values():
         report["compatible"] = not report["incompatible_episodes"] and not invalid
-    status = ("INVALID_EVIDENCE" if invalid else "UNRESOLVED" if unresolved else
+    status = ("OUT_OF_HORIZON_EDGE" if out_of_horizon else "INVALID_EVIDENCE" if invalid else
+              "UNRESOLVED" if unresolved else
               "INCOMPATIBLE" if incompatible else "COMPATIBLE")
     return dict(compatible=status == "COMPATIBLE", diagnostic_status=status, certification_ready=False,
                 invalid_evidence=invalid, by_edge=by_edge, episodes=details)
@@ -734,14 +739,27 @@ def _serialize(ledger):
     return ledger
 
 
+def _edge_within_matched_horizon(edge, left, right):
+    limit = min(left["ticks"], right["ticks"])
+    prefix, coupling = edge.prefix_end_applied_frame, edge.coupling
+    if prefix is None or not 0 <= prefix <= limit:
+        return False
+    if any(tick is not None and not 0 <= tick < limit for tick in (
+            edge.first_mismatch_tick, coupling.first_divergence_tick, coupling.coupling_failure_tick,
+            edge.strict_receipt.get("actuation_source_tick"))):
+        return False
+    if coupling.diverged:
+        # Decision d applies at frame d+1. A full-length prefix leaves no
+        # matched decision for a divergent application, even with FIFO lag.
+        return (coupling.first_divergence_tick <= prefix < limit
+                and coupling.first_divergence_applied_frame == prefix + 1)
+    return coupling.reason != "no_divergence" or all(
+        left[k] == right[k] for k in ("ticks", "completed", "timeout", "legal"))
+
+
 def _replay_edge(data, left, right):
     edge = DirectEdgeEvidenceV4.from_dict(data)
-    limit = min(left["ticks"], right["ticks"])
-    applied = edge.coupling.first_divergence_applied_frame
-    if (edge.prefix_end_applied_frame is None or edge.prefix_end_applied_frame > limit
-            or applied is not None and applied > limit
-            or edge.coupling.reason == "no_divergence" and any(
-                left[k] != right[k] for k in ("ticks", "completed", "timeout", "legal"))):
+    if not _edge_within_matched_horizon(edge, left, right):
         raise ValueError("edge outside matched v4/2 horizons")
     return _verify_edge_endpoints(edge, left, right)
 
