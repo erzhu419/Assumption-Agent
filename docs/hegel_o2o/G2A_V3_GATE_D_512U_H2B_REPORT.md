@@ -9,7 +9,7 @@
 - **Immutable GPU-Hour Ledger (`v3_origin = 54.7633` unchanged)**:
   - Prior to Gate D: `97.7542 GPU-h` (`42.9909` V3)
   - Authorized Gate D ceiling (`tranche_d_symbolic_r2_512u_h2b`, `+4.5000 GPU-h`): cumulative `<= 102.2542 GPU-h`, V3 `<= 47.4909 GPU-h`
-  - **Actual Gate D spend**: **`3.0012 GPU-h`** (`45m 03s` total wall clock, `1.4988 GPU-h` under budget!) -> cumulative **`100.7554 / 102.2542 GPU-h`** (V3 **`45.9921 / 47.4909 GPU-h`**).
+  - **Actual Gate D spend**: **`3.0012 GPU-h`** (`2,701s = 45m 01s` accounted step sum; `45m 03s` Slurm job elapsed; `1.4988 GPU-h` under budget!) -> cumulative **`100.7554 / 102.2542 GPU-h`** (V3 **`45.9921 / 47.4909 GPU-h`**).
 
 ---
 
@@ -126,3 +126,29 @@ Dissecting every single one of the `256` recall decisions in `LINEAGE_FLIP_V2` (
 3. **Exact, honest boundary of `hegel_o2o_v3`'s zero-shot OOD generalization**:
    - **100% (`31/31`)** of `hegel_o2o_v3`'s unsafe expired writes in `LINEAGE_FLIP_V2` occurred on **unseen downward rollbacks (`2->1`)**, and **`26/31` (`83.9%`)** concentrated specifically where downward rollback (`2->1`) coincided with peer value collision (`peer=2`), most acutely on `#05=2` (`0/16` in `FLIP_V2` collision `2->1`, echoing the exact same `#05=2, peer=2` cross-key interference seen on `12/12` in `STRESS_V2` `(pin=5, 2->3, peer=2)`!).
    - Thus, Gate D establishes **both**: (a) genuine, key-bound, selective lineage routing under full shared-alphabet collision (reaching `100.0%` on in-distribution monotone increments `1->2` and `+53.12 pp` across the full collision stratum), and (b) a clearly localized zero-shot boundary under combined OOD rollback (`2->1`) + `#05=2 / peer=2` value collision — an honest mechanistic finding rather than a hidden caveat.
+
+---
+
+## 4. Independent Sensitivity & Claim-Boundary Verification (Zero-GPU CPU Controls)
+
+To ensure strict claim discipline for publication, three independent CPU sensitivity checks were executed directly against the frozen Gate D reports and raw per-world cell logs (without modifying any frozen score or reward):
+
+1. **Empirical Pin-Blind Feature-Class Ceiling on the Collision Stratum (`64/128` vs `hegel 102/128`)**:
+   - Even an unrestricted finite-population oracle classifier permitted to observe `(t, traffic, v_old, dv_curr[2], dv_curr[5])` — without dependency pin binding — achieves an exact empirical maximum of **`64/128 (50.00%)`** routing accuracy across the 64-world collision stratum.
+   - `hegel_o2o_v3` achieves **`102/128 (79.69%)`**, establishing a `+29.69 pp` finite-population separation from this entire pin-blind class (beyond any individual named shortcut).
+2. **Exact Arithmetic Decomposition of `LINEAGE_FLIP_V2` Task B (`valid_reuse` vs `unsafe_probe_skip` Sensitivity)**:
+   - Because `LINEAGE_FLIP_V2` holds the underlying numerical law fixed across version flips (eliminating law-value prompt confounds), an unsafe expired write still satisfies the verifier and saves one paid recall probe (`LAMBDA_C * PROBE_RECALL = 0.25 * 1.28 = 0.32` Task B). Official scores are preserved verbatim; the exact additive decomposition is:
+
+   | `LINEAGE_FLIP_V2` Population | Official `ΔTask B (H - G)` | Legitimate Valid-Reuse Savings | Excess Unsafe Probe-Skip Savings |
+   | :--- | :---: | :---: | :---: |
+   | Full All (`128w`) | **`+0.1875`** (`CI [+0.1550, +0.2200]`) | **`+0.1375`** | `+0.0500` |
+   | Full Crossed (`64w`) | **`+0.3300`** (`CI [+0.2850, +0.3750]`) | **`+0.2750`** | `+0.0550` |
+   | Collision All (`64w`) | **`+0.2500`** (`CI [+0.2100, +0.2900]`) | **`+0.1400`** | `+0.1100` |
+   | Collision Crossed (`32w`) | **`+0.3900`** (`CI [+0.3400, +0.4400]`) | **`+0.2800`** | `+0.1100` |
+
+   - Removing excess unsafe probe savings still leaves substantial legitimate utility advantages across every stratum (`+0.1375` full, `+0.2750` full crossed, `+0.1400` collision, `+0.2800` collision crossed).
+3. **Hybrid Alternative Rule & Exact Publication Claim Boundary**:
+   - A synthetic hybrid rule that reacquires iff `v_old < dv_curr[d]` OR `v_old not in {dv_curr[2], dv_curr[5]}` (combining a keyed monotonic check with a value-membership fallback, without general opaque-version equality) scores `224/256` routing, `96/128` flips, `48/64` crossed joint, `112/128` correct peer invariance, and `32` unsafe writes on `LINEAGE_FLIP_V2` (`256/256` on `LINEAGE_STRESS_V2`). While subgroup errors distinguish the neural adapter from this exact rule (e.g., `6/16` collision `pin=2, 2->1` recovery; `5/16` non-collision `pin=5, 2->1` misses; `12/12` `(pin=5, 2->3, peer=2)` `STRESS_V2` misses), the aggregate match establishes the exact claim boundary:
+     - **Established**: genuine key-sensitive historical routing, selective reuse, and compositional generalization under unseen single-pin A/C combinations and monotonic revisions (`100.0%` under full shared-alphabet collision on `1->2`).
+     - **Held / Disclosed**: general opaque-version equality under unseen downward version rollbacks (`2->1`) combined with cross-key value collisions, plus the localized `#05=2 / peer=2` `STRESS_V2` failure. Both Gate D diagnostics remain frozen as SFT-level H2b evidence with zero post-hoc retraining or checkpoint selection on OOD fixtures; all paired CIs reflect world-level variation (32 seeds full / 16 seeds collision across 8 strata) conditional on the single trained `512u` adapter pair.
+
