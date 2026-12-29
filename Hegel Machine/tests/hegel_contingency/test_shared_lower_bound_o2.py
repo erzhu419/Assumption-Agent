@@ -521,3 +521,75 @@ def test_turn15_pass_before_and_shared_class_totals(dev_result):
         group["dual_verification"]["shared_tight"]["dual_fraction_str"]))
     assert round(group["shared_tight_sum"], 12) == 0.414170265836
     assert round(group["shared_tight_dual_sum"], 12) == 0.414170265836
+
+
+@pytest.fixture(scope="module")
+def r4_round4_source():
+    import os
+
+    path = os.environ.get("O2_R4_RECEIPT")
+    if not path:
+        pytest.skip("Set O2_R4_RECEIPT to the unbundled Round-4 DEV receipt")
+    return o2.validate_dev_path(path).read_bytes()
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("r1_one_bit", "measured channels differ from the full DEV archive"),
+    ("r1_fabricated", "measured channels differ from the full DEV archive"),
+    ("missing_measurement", "b0_emg_trace"),
+    ("fabricated_measurement", "b0_emg_trace"),
+    ("missing_null", "b0_emg_trace"),
+    ("feasible_count", "feasible_roots_count"),
+    ("one_certificate", "livelock certificates"),
+    ("all_certificates", "livelock certificates"),
+    ("configured_rear_margin", "follower_sensitivity roots"),
+])
+def test_r4_strict_o2_and_lp_reject_rehashed_round4_receipt(r4_round4_source, tmp_path, change, reason):
+    panel = json.loads(r4_round4_source)
+    pins = dict(expected_archive_commit=o2.TURN12, expected_analysis_commit=o2._analysis_commit())
+    provenance = panel["provenance"]
+    provenance.update(analysis_executable_commit=pins["expected_analysis_commit"],
+                      analysis_module_sha256={p.name: sha256(p.read_bytes()).hexdigest()
+                                              for p in o2._analysis_files()})
+    roots = {r["root_id"]: r for r in panel["roots"]}
+    assert len(roots) == 84 and sum(r["m_safe"] for r in roots.values()) == 51
+    assert roots[1]["m_safe"]
+    assert 1 not in {r["root_id"] for r in panel["m_safe_discrepancy_audit"]["roots"]}
+    trace = roots[1]["b0_emg_trace"]
+    assert trace["actual_ego_length_m"] == 4.800828936734309
+    if change == "r1_one_bit":
+        trace["actual_ego_length_m"] = 4.80082893673431
+    elif change == "r1_fabricated":
+        trace.update(actual_ego_length_m=40., actual_min_speed_mps=19.856371)
+    elif change == "missing_measurement":
+        roots[1]["b0_emg_trace"] = None
+    elif change in ("fabricated_measurement", "missing_null"):
+        assert not roots[4]["m_safe"] and roots[4]["b0_emg_trace"] is None
+        if change == "missing_null":
+            del roots[4]["b0_emg_trace"]
+        else:
+            roots[4]["b0_emg_trace"] = trace
+    elif change == "feasible_count":
+        branch = panel["regimes"][o2.R7]["without_ER"]
+        assert branch["feasible_roots_count"] == 84
+        branch["feasible_roots_count"] = 0
+    elif change in ("one_certificate", "all_certificates"):
+        proofs = panel["regimes"][o2.R8][o2.STRICT]["livelock_certificates"]
+        assert len(proofs) == 63
+        if change == "one_certificate":
+            proofs.pop()
+        else:
+            proofs.clear()
+    else:
+        follower = panel["follower_sensitivity"]["roots"][0]
+        assert round(follower["configured_cruise_target"], 6) == 2.448608
+        follower["configured_cruise_target"] = -1.
+
+    provenance["input_world_digest"] = o2.canonical_digest(panel["roots"])
+    raw = json.dumps(panel, allow_nan=False).encode()
+    path = tmp_path / "dev.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match=reason):
+        o2.verify_o2_v2_receipt_consistency(panel, strict_publication=True, **pins)
+    with pytest.raises(ValueError, match=reason):
+        lp.compute_shared_lp(path, expected_input_sha256=sha256(raw).hexdigest(), **pins)

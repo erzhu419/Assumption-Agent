@@ -2122,3 +2122,68 @@ def test_prospective_gear_unknown_launch_and_delayed_update(dev_v2):
         # At issue 39, only B0[38] can supply strong brake authority.
         expected = -3.7194573497 if len(tape) == 39 else -o2.GEAR_ZERO_BRAKE
         assert trial.benign.a[45] == pytest.approx(expected)
+
+
+@pytest.fixture(scope="module")
+def r4_replay():
+    source = (Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn15_receipts"
+              / "t15_o2_v2_shared_frontier_dev_crit_receipt.json")
+    record = json.loads(o2.validate_dev_path(source).read_bytes())["roots"][0]
+    panel = o2.compute_frontier_v2([o2.root_from_receipt(record)],
+                                   bank=[o2.Action(), o2.Action(40, 8.)])
+    receipt = json.loads(json.dumps(panel, allow_nan=False))
+    o2.verify_o2_v2_receipt_consistency(receipt)
+    return receipt
+
+
+@pytest.mark.parametrize("path,value", [
+    (("budget",), 0.),
+    (("primary_regime",), o2.ABS),
+    (("k_flatness_note",), "changed"),
+    (("nominal_historical_plant",), "changed"),
+    (("contact_veto_semantics",), "changed"),
+    (("hierarchy",), []),
+    (("objective",), "changed"),
+    (("information_model",), "changed"),
+    (("controller_scope",), "changed"),
+    (("braking_sensitivity", "threshold_mps"), 0.),
+    (("follower_sensitivity", "assumptions"), "changed"),
+    (("follower_sensitivity", "roots", 0, "configured_cruise_target"), -1.),
+    (("follower_sensitivity", "measured_launch_target_ray_bank", "with_ER",
+      "feasible_roots_min_burden_sum_over_N"), -1.),
+    (("regimes", o2.R7, "without_ER", "feasible_roots_count"), 0),
+    (("regimes", o2.ABS, "rejection_attribution", 0, "best_r_gap_m"), -100.),
+    (("regimes", o2.R8, o2.RAY, o2.EXACT, "model", "fifo_ticks"), float(o2.FIFO)),
+    (("regimes", o2.R8, o2.RAY, o2.UNKNOWN, "with_ER", "feasible_roots_min_burden_sum_over_N"), -1.),
+    (("regimes", o2.R8, o2.RAY, o2.WORST, "rejection_attribution", 0, "action_count"), 0),
+    (("regimes", o2.R8, o2.STRICT, "livelock_certificates", 0, "separation_m"), -1.),
+    (("causal_gear_uncertainty_sensitivity", "transition_envelopes"), []),
+])
+def test_r4_replay_binds_complete_reports(r4_replay, path, value):
+    from copy import deepcopy
+
+    receipt = deepcopy(r4_replay)
+    target = receipt
+    for key in path[:-1]:
+        target = target[key]
+    assert o2.canonical_digest(target[path[-1]]) != o2.canonical_digest(value)
+    target[path[-1]] = value
+    with pytest.raises(ValueError, match="inconsistent"):
+        o2.verify_o2_v2_receipt_consistency(receipt)
+
+
+def test_r4_replay_rejects_rehashed_relaxation_and_consistently_removed_livelock(r4_replay):
+    from copy import deepcopy
+
+    receipt = deepcopy(r4_replay)
+    receipt["roots"][0]["relaxation"]["cost"] = 1.
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match="relaxation"):
+        o2.verify_o2_v2_receipt_consistency(receipt)
+
+    receipt = deepcopy(r4_replay)
+    strict = receipt["regimes"][o2.R8][o2.STRICT]
+    assert strict["livelock_roots_count"] == len(strict["livelock_certificates"]) == 1
+    strict.update(livelock_roots_count=0, livelock_certificates=[])
+    with pytest.raises(ValueError, match="regime"):
+        o2.verify_o2_v2_receipt_consistency(receipt)

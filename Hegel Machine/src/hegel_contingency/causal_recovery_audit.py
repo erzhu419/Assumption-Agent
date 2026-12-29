@@ -192,6 +192,7 @@ def _actuation(row):
 class _VerifiedTranscript:
     fifo: ActuationFIFOV4
     commands: tuple
+    receipts: tuple
 
 
 def _v5_executor(run, settings):
@@ -271,7 +272,7 @@ def _verified_v5_commands(run, fifo, settings):
     executor = _v5_executor(run, settings)
     planner = TrackSPlanner(executor.config)
     pid = planner.controller_memory_digest
-    verified = []
+    verified, receipts = [], []
     for t, (step, tick) in enumerate(zip(decisions, trace)):
         obs = TrackSObservation.from_step(step["observation"])
         if obs.decision_ns != t * 50_000_000:
@@ -282,17 +283,24 @@ def _verified_v5_commands(run, fifo, settings):
         # after comparing its independent offer with the worker receipt.
         base, next_pid = _verified_pid_step(planner, obs, tick, final["front_history_digest"], t)
         offer = executor.evaluate(obs, base, controller_memory_digest=pid)
+        # The worker emits both nullable fields on V5_full. The monitor has
+        # already converted nonfinite margins to None before IPC encoding.
+        expected = dict(phase=executor.machine.phase.value, emergency_active=executor.emergency_active,
+                        arbitration_reason=offer.arbitration_reason, trigger_reason=executor.trigger_reason,
+                        protective_handoff_mode=executor.protective_handoff_mode,
+                        monitor_record=executor.monitor_record)
         if (offer.u_base != receipt.u_base or offer.u_proposed != receipt.u_proposed
-                or offer.u_selected != receipt.u_selected or offer.arbitration_reason != receipt.arbitration_reason
-                or offer.guard_state != receipt.guard_state or executor.machine.phase.value != final["phase"]
-                or executor.emergency_active != final["emergency_active"]):
+                or offer.u_selected != receipt.u_selected or offer.guard_state != receipt.guard_state
+                or encode_msg(expected) != encode_msg({k: final[k] for k in expected if k in final})):
             raise ValueError(f"V5 worker replay divergence at {t}")
+        # Keep the verified inputs to clearance scanning independent of the raw row.
+        receipts.append(dict(expected, u_selected=final["u_selected"].copy(), u_applied=final["u_applied"].copy()))
         executor.advance(receipt.u_applied)
         pid = next_pid
         if executor.bindings["front_history_digest"] != final["front_history_digest"]:
             raise ValueError(f"V5 causal state divergence at {t}")
         verified.append((offer.u_selected, receipt.u_applied))
-    return _VerifiedTranscript(fifo, tuple(verified))
+    return _VerifiedTranscript(fifo, tuple(verified), tuple(receipts))
 
 
 def _validate_episode(row, arm):
@@ -802,7 +810,7 @@ def _stopped_rear_margin(follower, prefix, speeds, stations):
     for i, (v, after) in enumerate(zip(history, history[1:])):
         target = driver.step(v, gap)
         j = i - len(prefix)
-        # The strong plant can reach rest partway through a slot. Feed the
+        # A plant can reach rest partway through a slot. Feed the
         # true gap back to the driver even on that last partial interval.
         ds = stations[j+1] - stations[j] if j >= 0 else .5 * DT * (v + after)
         if v < target < after:
@@ -833,11 +841,25 @@ class Sweep:
 class Terminal:
     weak: list
     weak_speeds: list
+    nominal: list
+    nominal_speeds: list
     strong: list
     strong_speeds: list
     steers: list
     weak_swept: Sweep | None
+    nominal_swept: Sweep | None
     strong_swept: Sweep | None
+
+    @property
+    def plants(self):
+        return ((self.weak, self.weak_speeds, self.weak_swept),
+                (self.nominal, self.nominal_speeds, self.nominal_swept),
+                (self.strong, self.strong_speeds, self.strong_swept))
+
+    def rear_margin(self, follower, prefix):
+        # Delayed gap feedback can make any of the three responses the worst.
+        return min(_stopped_rear_margin(follower, prefix, speeds, stations) - swept.rear_loss
+                   for stations, speeds, swept in self.plants)
 
 
 @dataclass
@@ -924,20 +946,30 @@ def _weak_backup(v, previous, brake_cap=1.):
 
 
 def _terminal_paths(trace, ego, brake_cap):
-    """Drive both plants with identical slew-limited pedals through the weak stop."""
+    """Drive all three plants with identical slew-limited pedals through the weak stop."""
     weak, fast = trace.weak.copy(), trace.weak_speeds.copy()
+    nominal, speeds = trace.stations.copy(), trace.speeds.copy()
     strong, slow = trace.strong.copy(), trace.strong_speeds.copy()
     for a, travel, v in _weak_brakes(fast[-1], trace.accelerations[-1], brake_cap):
         weak.append(weak[-1] + travel)
         fast.append(v)
+        # Uniform nominal braking stops within the slot and holds at rest
+        # while the weak plant continues to consume the same pedal sequence.
+        speed = speeds[-1]
+        if a < 0. and speed + DT * a <= 0.:
+            ds, after = speed * speed / (2. * -a), 0.
+        else:
+            ds, after = DT * (speed + .5 * DT * a), max(0., speed + DT * a)
+        nominal.append(nominal[-1] + ds)
+        speeds.append(after)
         ds, after = _brake_step(slow[-1], a, strong=True)
         strong.append(strong[-1] + ds)
         slow.append(after)
-    if fast[-1] or slow[-1]:
+    if fast[-1] or speeds[-1] or slow[-1]:
         raise ValueError("terminal brake did not reach rest")
     steers = trace.steers + [0.] * (len(weak) - len(trace.weak))
-    return Terminal(weak, fast, strong, slow, steers,
-                    _sweep(ego, weak, steers), _sweep(ego, strong, steers))
+    return Terminal(weak, fast, nominal, speeds, strong, slow, steers,
+                    _sweep(ego, weak, steers), _sweep(ego, nominal, steers), _sweep(ego, strong, steers))
 
 
 def _ramp(prefix, speed, station, v_ref, completion, delay, launch=None, *, limits=()):
@@ -1056,7 +1088,10 @@ def _front_limit(obs, suffix, retired):
     limit = math.inf if limit is None else limit - 2.
     age = MAX_ONLINE_OBS_LAG_TICKS * DT
     travel = age * (ego["speed_mps"] + .5 * age * STRONG_LOW)
-    sweeps = (suffix.swept, suffix.weak_swept, suffix.strong_swept)
+    if suffix.terminal is None:
+        sweeps = (suffix.swept, suffix.weak_swept, suffix.strong_swept)
+    else:
+        sweeps = (suffix.swept,) + tuple(sweep for _, _, sweep in suffix.terminal.plants)
     lo = min(box[2] for sweep in sweeps for box in sweep.intervals)
     hi = max(box[3] for sweep in sweeps for box in sweep.intervals)
     for tr in obs["visible_front_tracks"] + obs["visible_side_tracks"]:
@@ -1095,7 +1130,7 @@ def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None,
         trace.terminal = _terminal_paths(trace, ego, brake_cap)
         trace.weak_stop = trace.terminal.weak[-1]
         trace.weak_swept = trace.terminal.weak_swept
-        if not trace.terminal.strong_swept:
+        if not trace.terminal.nominal_swept or not trace.terminal.strong_swept:
             return Plan("LANE_GEOMETRY_VETO")
     if not trace.swept or not trace.weak_swept or not trace.strong_swept:
         return Plan("LANE_GEOMETRY_VETO")
@@ -1122,7 +1157,7 @@ def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None,
             return Plan("REAR_MARGIN_VETO")
         stop = trace.terminal
         if stop is not None:
-            if _stopped_rear_margin(follower, [], stop.strong_speeds, stop.strong) <= stop.strong_swept.rear_loss:
+            if stop.rear_margin(follower, []) <= 0.:
                 return Plan("ADVERSE_BRAKE_VETO")
         elif _rear_margin(follower, trace.strong_speeds) <= trace.strong_swept.rear_loss:
             return Plan("ADVERSE_BRAKE_VETO")
@@ -1280,27 +1315,55 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
     return True
 
 
-def _episode_front_limit(steps, boxes, t, sweeps):
-    """Offline only. Anchor even late or transient obligations to the measured road."""
-    x0, y0, _, _ = boxes["ego"][t]
+def _episode_front_limit(run, boxes, t, sweeps):
+    """Anchor each transient obligation to its earliest compatible capture pose."""
+    steps, poses = run["decisions"], boxes["ego"]
+    delay = run["timeline"].get("obs_delay_ticks")
+    if delay is None:
+        delay = round(run["criticality_profile"]["obs_delay_s"] / DT)
+    x0, y0, _, _ = poses[t]
     y0 -= steps[t]["observation"]["ego"]["lateral_offset_m"]
     lo = min(b[2] for sweep in sweeps for b in sweep.intervals)
     hi = max(b[3] for sweep in sweeps for b in sweep.intervals)
     limit = math.inf
-    for step, (x, y, _, _) in zip(steps, boxes["ego"]):
+    for i, step in enumerate(steps):
         obs = step.get("observation") or {}
+        # run_carla_dev12_matrix delays only visible_front_tracks (and
+        # front_cues) by obs_delay_ticks while keeping delivery-time packet
+        # timestamps; ego/red_light and side channels are live unless their
+        # packets explicitly carry an older capture_ns.
+        front = max(0, i - delay)
+        ego_cap = side = i
+        for packet in obs.get("packets", ()):
+            if packet["capture_ns"] >= i * 50_000_000:
+                continue
+            captured = max(0, packet["capture_ns"] // 50_000_000)
+            if packet["sensor"] in ("front", "lidar"):
+                front = min(front, captured)
+            if packet["sensor"] in ("front", "lidar", "ego", "speed"):
+                ego_cap = min(ego_cap, captured)
+            if packet["sensor"] in ("side", "lidar"):
+                side = min(side, captured)
         stop = obs.get("ego", {}).get("red_light_stop_dist_m")
         if stop is not None:
-            limit = min(limit, x + stop - 2.)
+            limit = min(limit, poses[ego_cap][0] + stop - 2.)
         # Retain stationary obstacles even if they drop out before issue.
         # Moving actors are checked on their own clock by _projected_margin.
-        for track in (*obs.get("visible_front_tracks", ()), *obs.get("visible_side_tracks", ())):
-            if track["speed_mps"] > .1:
+        for channel, capture in (("visible_front_tracks", front), ("visible_side_tracks", side)):
+            tracks = obs.get(channel)
+            if not tracks:
                 continue
-            lateral = y - y0 + track.get("lateral_m", 0.)
-            radius = .4 if track.get("kind") == "pedestrian" else 1.1
-            if lo <= lateral + radius and hi >= lateral - radius:
-                limit = min(limit, x + track["gap_m"] - .05)
+            # Enclose lateral motion across all possible capture poses.
+            window = poses[capture:i+1]
+            left = min(p[1] for p in window) - y0
+            right = max(p[1] for p in window) - y0
+            for track in tracks:
+                if track["speed_mps"] > .1:
+                    continue
+                lateral = track.get("lateral_m", 0.)
+                radius = .4 if track.get("kind") == "pedestrian" else 1.1
+                if lo <= right + lateral + radius and hi >= left + lateral - radius:
+                    limit = min(limit, poses[capture][0] + track["gap_m"] - .05)
     return limit - x0
 
 
@@ -1313,13 +1376,15 @@ def _verify(run, boxes, follower, motion, t, trace):
     rear = _rear_margin(follower, prefix + trace.speeds) - trace.swept.rear_loss
     if _preemption_tick(steps, t, trace) is not None:
         return INFEASIBLE, front, rear
-    if trace.weak_stop > boxes["ego"][-1][0] - boxes["ego"][t][0]:
+    lane_end = boxes["ego"][-1][0] - boxes["ego"][t][0]
+    if trace.weak_stop > lane_end:
         return "LANE_GEOMETRY_VETO", front, rear
     stop = trace.terminal or _terminal_paths(trace, ego, dict(_plant(run)[0].limits).get("brake", 1.))
-    paths = ((trace.stations, trace.swept), (stop.weak, stop.weak_swept), (stop.strong, stop.strong_swept))
-    if not _incumbent_lane_ok(steps, boxes, motion, t, paths, stop.steers):
+    furthest = max(stations[-1] for stations, _, _ in stop.plants)
+    paths = ((trace.stations, trace.swept),) + tuple((stations, sweep) for stations, _, sweep in stop.plants)
+    if furthest > lane_end or not _incumbent_lane_ok(steps, boxes, motion, t, paths, stop.steers):
         return "LANE_GEOMETRY_VETO", front, rear
-    limit = _episode_front_limit(steps, boxes, t, [sweep for _, sweep in paths])
+    limit = _episode_front_limit(run, boxes, t, [sweep for _, sweep in paths])
     if trace.stations[-1] >= limit or front is not None and front <= 0.:
         return "FRONT_MARGIN_VETO", front, rear
     if rear <= 0.:
@@ -1327,9 +1392,8 @@ def _verify(run, boxes, follower, motion, t, trace):
     if front is not None:
         front = min(front, *(_projected_margin(boxes, t, ego, stations, sweep)
                              for stations, sweep in paths[1:]))
-    stopped = _stopped_rear_margin(follower, prefix, stop.strong_speeds, stop.strong) - stop.strong_swept.rear_loss
-    rear = min(rear, stopped)
-    if stop.weak[-1] >= limit or (front is not None and front <= 0.) or rear <= 0.:
+    rear = min(rear, stop.rear_margin(follower, prefix))
+    if furthest >= limit or (front is not None and front <= 0.) or rear <= 0.:
         return "ADVERSE_BRAKE_VETO", front, rear
     # The witness must finish before braking, by the deadline.
     finish = 56. + run["reference_m"] - run["origin_m"]
@@ -1820,14 +1884,14 @@ def _compact_cell(row, arm, world, *, verified=None):
                                            "criticality_profile", "follower_response_delay_s", "reference_m",
                                            "origin_m", "actors")}
         if arm == "V5_full":
-            if verified is None and "offered_trace" in run["decisions"][0]:
+            if verified is None and ("seal" in row or "offered_trace" in run["decisions"][0]):
                 verified = _validate_episode(row, arm)
             cell["run"]["verified_fifo"] = verified.fifo if verified else _actuation(row)
         keys = ("u_applied", "u_selected", "phase", "emergency_active", "arbitration_reason",
                 "trigger_reason", "protective_handoff_mode", "monitor_record")
         cell["run"]["decisions"] = [
             dict(observation=d["observation"] if arm == "V5_full" else {"ego": d["observation"]["ego"]},
-                 receipt={k: d["receipt"][k] for k in keys if k in d["receipt"]},
+                 receipt=verified.receipts[t] if verified else {k: d["receipt"][k] for k in keys if k in d["receipt"]},
                  verified_commands=verified.commands[t] if verified else None) for t, d in enumerate(run["decisions"])]
         if arm == "V5_full" or (arm == "B0" and world in ("E", "N")):
             cell["run"]["snapshots"] = run["snapshots"]

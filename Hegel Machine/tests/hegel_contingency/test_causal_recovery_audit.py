@@ -1345,3 +1345,212 @@ def test_adverse_braking_decelerating_ipc_history_is_timeline_invariant():
         scans.append(audit.scan_clearance(run["decisions"]))
     assert scans[0] == scans[1] == scans[2]
     assert scans[0].clear > 103
+
+
+def _r4_rejected_candidate(run, follower, trace):
+    """Score this exact issue in isolation from any slower, independently safe retries."""
+    base, motion = map(tree_telemetry.reference_motion, (_run(speed=13.), run))
+    incumbent = audit.Estimate(*audit._scores(base, motion, 13.), front=1.5, rear=1.)
+    trial = audit._candidate(run, audit._boxes(run), follower, base, motion, 103, trace)
+    assert incumbent.legacy - trial.legacy == pytest.approx(.060264576188, abs=1.e-12)
+    assert trial.status == "ADVERSE_BRAKE_VETO"
+    signal = audit.scan_clearance(run["decisions"])
+    assert signal.eligible == 103
+    winner, increments = audit._decomposition(incumbent, {103: trial}, signal, set())
+    assert winner is incumbent and sum(increments.values()) == 0.
+    return trial
+
+
+def test_r4_weak_terminal_follower_first_overlaps_at_tick_306():
+    from hegel_contingency.overlay_screen import _scripts
+
+    run, follower, trace = _terminal_case(rear_speed=12., rear_gap=42.)
+    stop = trace.terminal
+    driver = _scripts().matrix._GapFollower(1.3, 12.)
+    gaps = [42.]
+    for i, speed in enumerate([10.] * 103 + stop.weak_speeds + [0.] * 100):
+        j = i - 103
+        distance = .5 if j < 0 else 0.
+        if 0 <= j < len(stop.weak) - 1:
+            distance = stop.weak[j+1] - stop.weak[j]
+        gaps.append(gaps[-1] + distance - .05 * driver.step(speed, gaps[-1]))
+    assert next(i for i, gap in enumerate(gaps) if gap < 0.) == 306
+    assert min(gaps) == pytest.approx(-.137396, abs=1.e-6)
+    assert audit._stopped_rear_margin(follower, [10.] * 103, stop.strong_speeds, stop.strong) == pytest.approx(
+        .288267, abs=1.e-6)
+    assert _r4_rejected_candidate(run, follower, trace).rear == pytest.approx(min(gaps))
+
+
+def test_r4_only_nominal_terminal_braking_can_violate_the_rear_margin():
+    run, follower, trace = _terminal_case(rear_speed=10.25, rear_gap=22.15)
+    follower.follower_delay_s = 1.5
+    stop = trace.terminal
+    for speeds, stations in ((stop.weak_speeds, stop.weak), (stop.strong_speeds, stop.strong)):
+        assert audit._stopped_rear_margin(follower, [10.] * 103, speeds, stations) > 0.
+    assert _r4_rejected_candidate(run, follower, trace).rear == pytest.approx(-.005515204, abs=1.e-9)
+
+
+def test_r4_pedestrian_overlaps_only_the_nominal_terminal_path_at_tick_228():
+    run, follower, trace = _terminal_case()
+    run["actors"]["pedestrian"] = 3
+    for i, snapshot in enumerate(run["snapshots"]):
+        actor = _actor(3, 119.5, 1.25 + .15 * (228 - i))
+        snapshot["actors"].append(dict(actor, extent=[.3, .3, .9]))
+    stop = trace.terminal
+    assert stop.nominal[:len(trace.stations)] == trace.stations
+    assert stop.nominal_speeds[:len(trace.speeds)] == trace.speeds
+    assert stop.nominal_speeds.index(0.) + 103 == 232
+    assert stop.nominal[-1] - stop.nominal[231 - 103] == pytest.approx(.25 ** 2 / (2. * 6.))
+    boxes, ego = audit._boxes(run), run["decisions"][103]["observation"]["ego"]
+    x, y, hx, hy = boxes["ego"][103]
+    px, py, phx, phy = boxes["pedestrian"][228]
+    assert px - (x + stop.nominal[228 - 103]) - hx - phx == pytest.approx(-1.88375)
+    assert py - y - hy - phy == pytest.approx(-.05)
+    assert audit._projected_margin(boxes, 103, ego, stop.weak, stop.weak_swept) == pytest.approx(.55)
+    assert audit._projected_margin(boxes, 103, ego, stop.strong, stop.strong_swept) == pytest.approx(.339375)
+    assert _r4_rejected_candidate(run, follower, trace).front < 0.
+
+
+def _r4_stop_limit(run, trace):
+    stop = trace.terminal
+    sweeps = (trace.swept, stop.weak_swept, stop.nominal_swept, stop.strong_swept)
+    return audit._episode_front_limit(run, audit._boxes(run), 103, sweeps)
+
+
+def test_r4_delayed_stationary_front_obligation_preserves_capture_time_reserve():
+    run, follower, trace = _terminal_case()
+    obs = run["decisions"][105]["observation"]
+    obs["visible_front_tracks"].append(dict(kind="vehicle", gap_m=74.98, lateral_m=0., speed_mps=0.))
+    run["actors"]["obstacle"] = 3
+    for snapshot in run["snapshots"]:
+        snapshot["actors"].append(_actor(3, 51.5 + 4. + 74.98, 0.))
+    _refresh_ipc(run["decisions"])
+    assert trace.weak_stop == pytest.approx(74.955903, abs=1.e-6)
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93)
+    status, front, rear = _verify_terminal(run, follower, trace)
+    assert status == "ADVERSE_BRAKE_VETO" and min(front, rear) > 0.
+    assert front == pytest.approx(.024096875, abs=1.e-9)
+    run["criticality_profile"]["obs_delay_s"] = .1
+    del run["timeline"]["obs_delay_ticks"]
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93)
+    run["timeline"]["obs_delay_ticks"] = 0
+    run["criticality_profile"]["obs_delay_s"] = 0.
+    assert _r4_stop_limit(run, trace) == pytest.approx(75.93)
+    assert _verify_terminal(run, follower, trace)[0] == audit.ADMISSIBLE
+
+
+@pytest.mark.parametrize("channel,sensor", [("visible_front_tracks", "front"), ("visible_side_tracks", "lidar")])
+def test_r4_older_packet_and_intermediate_lateral_pose_can_establish_overlap(channel, sensor):
+    run, follower, trace = _terminal_case()
+    run["snapshots"][184]["actors"][0]["y"] = -.3
+    step = run["decisions"][186]
+    step["observation"][channel].append(dict(kind="vehicle", gap_m=34.98, lateral_m=2.25, speed_mps=.1))
+    _refresh_ipc(run["decisions"])
+    packet = next(p for p in step["observation"]["packets"] if p["sensor"] == sensor)
+    packet["capture_ns"] = 183 * 50_000_000 + 1
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+
+
+@pytest.mark.parametrize("sensor", ["front", "lidar", "speed"])
+def test_r4_red_light_respects_older_packet_clock(sensor):
+    run, follower, trace = _terminal_case()
+    step = run["decisions"][186]
+    step["observation"]["ego"]["red_light_stop_dist_m"] = 36.93
+    _refresh_ipc(run["decisions"])
+    packet = next(p for p in step["observation"]["packets"] if p["sensor"] == sensor)
+    packet["capture_ns"] = 183 * 50_000_000 + 1
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+
+
+@pytest.fixture(scope="module")
+def r4_conflict_episode():
+    from hegel_contingency.ipc_protocol import decode_msg, encode_msg
+    from hegel_contingency.overlay_screen import _scripts
+
+    row = _v5_transcript()
+    run = row["run"]
+    worker = _scripts().matrix._tree_worker()
+    worker.handle(dict(cmd="reset", mode="contingency", episode_id="conflict", config=run["config"]))
+    ego = run["decisions"][0]["observation"]["ego"]
+    obs = make_step(0, ego, [dict(kind="vehicle", gap_m=5.45, lateral_m=0., speed_mps=0.)], [], [], [], [])
+    offer = worker.handle(obs)
+    final = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+    run["decisions"] = [dict(frame=5, applied_frame=6, observation=obs,
+                             offered_trace=offer["trace_digest"], receipt=final)]
+    row["metrics"]["ticks"] = 1
+    return decode_msg(encode_msg(row))
+
+
+def test_r4_verified_compaction_keeps_worker_conflict_and_explicit_nulls(r4_conflict_episode):
+    from copy import deepcopy
+
+    row = deepcopy(r4_conflict_episode)
+    final = row["run"]["decisions"][0]["receipt"]
+    monitor = final["monitor_record"]
+    assert monitor["front_margin_m"] == pytest.approx(-2.9)
+    assert monitor["unresolved_conflict"] is True and monitor["override_applied"] is False
+    assert monitor["rear_margin_m"] is final["protective_handoff_mode"] is None
+    compact = audit._compact_cell(row, "V5_full", "N")["run"]["decisions"][0]
+    assert compact["verified_commands"] is not None
+    for key in ("monitor_record", "protective_handoff_mode", "trigger_reason"):
+        assert compact["receipt"][key] == final[key]
+    monitor["unresolved_conflict"] = False
+    assert not audit._preempted(final)
+    assert audit._preempted(compact["receipt"])
+
+
+def _r4_reseal_worker_decision(row):
+    from hegel_contingency.contracts import Command
+    from hegel_contingency.overlay_screen import _scripts
+    from hegel_contingency.receipts import CommandReceipt
+
+    matrix = _scripts().matrix
+    run = row["run"]
+    step = run["decisions"][0]
+    final = step["receipt"]
+    final["decision_state_digest"] = matrix._tree_decision_digest(final)
+    state = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256", "settings_digest")}
+    base, proposed, selected, applied = (Command(**final[k])
+                                         for k in ("u_base", "u_proposed", "u_selected", "u_applied"))
+    step["offered_trace"] = CommandReceipt.create(
+        base, proposed, selected, selected, final["arbitration_reason"], final["guard_state"],
+        causal_state=dict(state, decision_state_digest=final["decision_state_digest"])).trace_digest
+    final["trace_digest"] = CommandReceipt.create(
+        base, proposed, selected, applied, final["arbitration_reason"], final["guard_state"],
+        causal_state=dict(state, decision=step["offered_trace"], memory_after=final["controller_memory_digest"])
+    ).trace_digest
+    matrix._trace(run["decisions"], "HEGEL_TREE", run["prior_sha256"], run["tree_sha256"],
+                  settings_digest=run["settings_digest"], fifo=audit._actuation(row))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("unresolved_conflict", False), ("override_applied", True), ("override_applied", 0),
+    ("selected_mode", "pass"), ("rear_margin_m", 1.), ("front_margin_m", 0.), ("extra", False),
+    ("monitor_record", None), ("monitor_record", "omit"), ("protective_handoff_mode", "omit"),
+    ("protective_handoff_mode", "PHYSICAL_FALLBACK"), ("trigger_reason", "stale_observation"),
+])
+def test_r4_resealed_preemption_fields_must_match_independent_worker(r4_conflict_episode, field, value):
+    from copy import deepcopy
+
+    row = deepcopy(r4_conflict_episode)
+    final = row["run"]["decisions"][0]["receipt"]
+    if value == "omit":
+        del final[field]
+    elif field in ("monitor_record", "protective_handoff_mode", "trigger_reason"):
+        final[field] = value
+    else:
+        final["monitor_record"][field] = value
+    _r4_reseal_worker_decision(row)
+    with pytest.raises(ValueError, match="V5 worker replay divergence at 0"):
+        audit._validate_episode(row, "V5_full")
+
+
+def test_r4_full_archive_cannot_bypass_replay_by_dropping_first_offer(r4_conflict_episode):
+    from copy import deepcopy
+
+    row = deepcopy(r4_conflict_episode)
+    del row["run"]["decisions"][0]["offered_trace"]
+    with pytest.raises(ValueError, match="missing offer"):
+        audit._compact_cell(row, "V5_full", "N")

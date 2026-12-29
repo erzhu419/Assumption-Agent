@@ -748,10 +748,15 @@ def _edge_within_matched_horizon(edge, left, right):
     if prefix is None or not 0 <= prefix <= matched_horizon:
         return False
     if coupling.reason == "unmatched_end":
-        # The first missing decision is the exclusive end of the matched prefix.
-        return (len_a != len_b and source is None
-                and receipt.get("divergence_kind") == "observation_divergence"
-                and prefix == edge.first_mismatch_tick == coupling.coupling_failure_tick == matched_horizon)
+        mismatch = edge.first_mismatch_tick
+        if (len_a == len_b or source is not None or coupling.diverged
+                or coupling.first_divergence_tick is not None or prefix != matched_horizon
+                or mismatch is None or mismatch != coupling.coupling_failure_tick):
+            return False
+        # A policy difference can still be in the FIFO when the shorter arm ends.
+        kind = receipt.get("divergence_kind")
+        return ((kind == "observation_divergence" and mismatch == matched_horizon)
+                or (kind == "policy_command_divergence" and 0 <= mismatch < matched_horizon))
     if any(tick is not None and not 0 <= tick < matched_horizon for tick in (
             edge.first_mismatch_tick, coupling.first_divergence_tick, coupling.coupling_failure_tick, source)):
         return False

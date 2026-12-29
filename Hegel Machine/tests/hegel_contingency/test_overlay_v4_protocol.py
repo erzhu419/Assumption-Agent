@@ -2129,3 +2129,95 @@ def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
     decisions.write_text("")
     with pytest.raises(ValueError, match="sidecar"):
         replay()
+
+
+def _r4_fifo_row(start, ticks, change=False):
+    launch = dict(brake=0., throttle=.2, steer=0., gear=1)
+    decisions = [dict(frame=start+i, applied_frame=start+i+1,
+                      receipt=dict(u_applied=dict(launch), u_selected=dict(launch)),
+                      observation=dict(ego=dict(speed_mps=13., accel_mps2=0.))) for i in range(ticks)]
+    decisions[0]["launch_control"] = launch
+    if change:
+        decisions[156]["receipt"]["u_selected"]["brake"] = .4
+    timeline = dict(observation_start_frame=start, actuation_delay_ticks=2, actuation_delay_s=.1)
+    run = dict(decisions=decisions, timeline=timeline, seed=123, actors=dict(ego=1, lead=2),
+               scene_contacts=[], collisions=[dict(frame=start+4, other_actor_id=2)])
+    metrics = dict(geometric_completed=True, completed=True, follower_tracking_ok=True,
+                   legal=True, script_executed=True, timeout=False)
+    row = dict(root_id=1, regime="E", timing="exogenous", safe=False, run=run, metrics=metrics)
+    fifo = v4.ActuationFIFOV4.from_row(row)
+    assert fifo.delay == 2 and fifo.verify(decisions) is None
+    return row
+
+
+def _r4_pending_fifo_ledger(len_a, len_b):
+    from hegel_contingency.contact_adjudication import extract_contact_profile
+
+    ref, cand = _r4_fifo_row(100, len_a), _r4_fifo_row(300, len_b, change=True)
+    rows = {arm: cand if arm == B5 else ref for arm in v4.ROSTER_V4}
+    arms = {name: dict(ticks=len(row["run"]["decisions"]), safe=row["safe"],
+                       contact_profile=extract_contact_profile(row["run"]), **row["metrics"])
+            for name, row in rows.items()}
+    edges = {name: screen.reconstruct_direct_edge_v4(rows[a], rows[b]) for name, (a, b) in v4._PAIRS.items()}
+    return {"0/E": dict(family_uid="family", regime="E", arms=arms, edges=edges)}
+
+
+def _r4_signed_fifo_roundtrip(ledger):
+    from hegel_contingency import _ed25519_v3 as ed
+
+    key = bytes(range(32))
+    pub = ed.ed25519_public_key_from_seed(key).hex()
+    registration = dict(selection_public_key=pub)
+    receipt = dict(episodes=ledger)
+    v4._sign_receipt(registration, receipt, key)
+    wire = json.loads(json.dumps(receipt))
+    v4._verify_signature(registration, wire)
+    return wire["episodes"]
+
+
+@pytest.mark.parametrize("len_a,len_b", [(157, 158), (158, 157)])
+def test_r4_dev_pending_fifo_at_unmatched_end(len_a, len_b):
+    ledger = _r4_pending_fifo_ledger(len_a, len_b)
+    edge = ledger["0/E"]["edges"]["native_to_b5"]
+    assert edge.classification == "COMMON_PRIMARY_ONLY" and edge.common_primary_tick == 4
+    assert edge.coupling.reason == "unmatched_end" and not edge.coupling.diverged
+    assert edge.coupling.first_divergence_tick is edge.strict_receipt["actuation_source_tick"] is None
+    assert edge.strict_receipt["divergence_kind"] == "policy_command_divergence"
+    assert edge.prefix_end_applied_frame == 157
+    assert edge.first_mismatch_tick == edge.coupling.coupling_failure_tick == 156
+    report = v4.diagnose_common_primary_cert_compatibility(ledger, expected_episode_ids=["0/E"])
+    assert report["compatible"] and report["diagnostic_status"] == "COMPATIBLE"
+    serialized = v4._serialize(ledger)
+    for replay in (serialized, _r4_signed_fifo_roundtrip(serialized)):
+        assert v4.diagnose_common_primary_cert_compatibility(replay, expected_episode_ids=["0/E"]) == report
+        cell = replay["0/E"]
+        assert v4._replay_edge(cell["edges"]["native_to_b5"], cell["arms"][B], cell["arms"][B5]) == edge
+
+
+@pytest.mark.parametrize("length,prefix,mismatch,metadata", [
+    (157, 157, 156, {}),
+    (158, 156, 156, {}),
+    (158, 158, 156, {}),
+    (158, 157, 157, {}),
+    (158, 157, 158, {}),
+    (158, 157, 156, dict(coupling_failure_tick=157)),
+    (158, 157, 156, dict(actuation_source_tick=156)),
+    (158, 157, 156, dict(divergence_kind="observation_divergence")),
+    (158, 157, 156, dict(divergence_kind="physical_applied_command_divergence")),
+])
+def test_r4_dev_rejects_resigned_invalid_pending_fifo(length, prefix, mismatch, metadata):
+    ledger = v4._serialize(_r4_pending_fifo_ledger(157, 158))
+    cell = ledger["0/E"]
+    cell["arms"][B5]["ticks"] = length
+    data = cell["edges"]["native_to_b5"]
+    data.update(prefix_end_applied_frame=prefix, first_mismatch_tick=mismatch)
+    data["strict_receipt"]["coupling_failure_tick"] = mismatch
+    data["strict_receipt"].update(metadata)
+    data.pop("evidence_digest")
+    data["evidence_digest"] = canonical_digest(data)
+    wire = _r4_signed_fifo_roundtrip(ledger)
+    report = v4.diagnose_common_primary_cert_compatibility(wire, expected_episode_ids=["0/E"])
+    assert not report["compatible"] and report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE"
+    cell = wire["0/E"]
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(cell["edges"]["native_to_b5"], cell["arms"][B], cell["arms"][B5])

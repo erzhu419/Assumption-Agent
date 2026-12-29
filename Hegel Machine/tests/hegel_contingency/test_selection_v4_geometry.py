@@ -1784,3 +1784,252 @@ def test_stage1b_neither_fallback_can_hide_candidates(archived_stage1b, tmp_path
             forged = tmp_path / "forged.json"
             forged.write_text(encode_msg(altered))
             reject(command, [flags[0], str(forged), flags[2], altered["sha256"]])
+
+
+def _r4_junction_pair(root):
+    source = root.find("road[@id='4600']")
+    target = root.find("road[@id='4602']")
+    source.find("link/successor").attrib = dict(elementType="junction", elementId="8")
+    target.find("link/predecessor").attrib = dict(elementType="junction", elementId="8")
+    connector = root.find("road[@id='4601']")
+    connector.set("junction", "8")
+    parallel = deepcopy(connector)
+    parallel.attrib.update(id="4701", junction="9")
+    root.append(parallel)
+    for node in (connector, parallel):
+        junction = v4.ET.SubElement(root, "junction", id=node.get("junction"))
+        connection = v4.ET.SubElement(junction, "connection", incomingRoad="4600",
+                                      connectingRoad=node.get("id"), contactPoint="start")
+        for number in ("-1", "-2"):
+            v4.ET.SubElement(connection, "laneLink", {"from": number, "to": number})
+
+
+def test_r4_cross_junction_fork_and_independent_exit_collisions(stage1b):
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    _r4_junction_pair(root)
+    topology = v4._DirectedTopology(root)
+    with pytest.raises(ValueError, match="junction lane mapping"):
+        topology._next((4600, 0, -1))
+    with pytest.raises(ValueError, match="ambiguous junction exit"):
+        topology._next((4601, 0, -1))
+    maps["Town13"] = v4.ET.tostring(root)
+    for report in _submetre_reports(stage1b, maps, row, obs):
+        assert not report["passed"] and "linked_opendrive_continuity" in report["failures"]
+
+    parallel = root.find("road[@id='4701']")
+    duplicate = root.find("junction[@id='9']/connection")
+    duplicate.set("incomingRoad", "4800")
+    duplicate.set("connectingRoad", "4601")
+    with pytest.raises(ValueError, match="junction lane mapping"):
+        v4._DirectedTopology(root)._connection(8, 4600, -1)
+    root.remove(root.find("junction[@id='9']"))
+    parallel.set("junction", "-1")
+    parallel.find("link/predecessor").set("elementId", "4800")
+    with pytest.raises(ValueError, match="ambiguous junction exit"):
+        v4._DirectedTopology(root)._next((4601, 0, -1))
+    parallel.find("lanes/laneSection/right/lane[@id='-1']/link/successor").set("id", "-3")
+    assert v4._DirectedTopology(root)._next((4601, 0, -1)) == (4602, 0, -1)
+
+
+def test_r4_direct_transition_rejects_independent_junction_claims(stage1b):
+    maps, _, _ = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    parallel = deepcopy(root.find("road[@id='4601']"))
+    parallel.attrib.update(id="4701", junction="9")
+    parallel.find("link/predecessor").set("elementId", "4800")
+    root.append(parallel)
+    with pytest.raises(ValueError, match="ambiguous junction exit"):
+        v4._DirectedTopology(root)._next((4601, 0, -1))
+    junction = v4.ET.SubElement(root, "junction", id="9")
+    connection = v4.ET.SubElement(junction, "connection", incomingRoad="4600",
+                                  connectingRoad="4701", contactPoint="start")
+    v4.ET.SubElement(connection, "laneLink", {"from": "-1", "to": "-1"})
+    with pytest.raises(ValueError, match="junction entry"):
+        v4._DirectedTopology(root)._next((4600, 0, -1))
+    assert v4._DirectedTopology(root)._next((4600, 0, -2)) == (4601, 0, -2)
+
+
+def test_r4_parallel_junction_branches_on_disjoint_driving_lanes(stage1b):
+    maps, _, _ = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    _r4_junction_pair(root)
+    junction = root.find("junction[@id='8']")
+    junction.append(root.find("junction[@id='9']/connection"))
+    root.remove(root.find("junction[@id='9']"))
+    for connection, unused in zip(junction, ("-2", "-1")):
+        connection.remove(connection.find(f"laneLink[@from='{unused}']"))
+        connector = root.find(f"road[@id='{connection.get('connectingRoad')}']")
+        connector.set("junction", "8")
+        connector.find(f"lanes/laneSection/right/lane[@id='{unused}']").set("type", "shoulder")
+    topology = v4._DirectedTopology(root)
+    for number, connector in ((-1, 4601), (-2, 4701)):
+        assert topology._next((4600, 0, number)) == (connector, 0, number)
+        assert topology._next((connector, 0, number)) == (4602, 0, number)
+
+
+def _r4_offset_bump(connector, start=0.):
+    lanes = connector.find("lanes")
+    lanes.insert(0, v4.ET.fromstring(cubic("laneOffset", 0, 0, .75, -2.5, s=start)))
+    lanes.insert(1, v4.ET.fromstring(cubic("laneOffset", .01, 0, -.75, 2.5, s=start+.2)))
+    if start:
+        lanes.insert(2, v4.ET.fromstring(cubic("laneOffset", 0, s=start+.4)))
+
+
+@pytest.mark.parametrize("defect", ["cross_junction", "lane_offset"])
+def test_r4_stage1b_2c_rejects_rank_seven_connector(stage1b, tmp_path_factory, tmp_path, defect):
+    original = _linked_xml
+
+    def modified_roads(single, double):
+        root = v4._parse(xml(*original(single, double)))
+        if defect == "cross_junction":
+            _r4_junction_pair(root)
+        else:
+            connector = root.find("road[@id='4601']")
+            _r4_offset_bump(connector, .3)
+            v4.ET.SubElement(connector.find("signals"), "signal", type="F", x="146.5", y="-8959.995")
+        return [v4.ET.tostring(node, encoding="unicode") for node in root]
+
+    with patch(f"{__name__}._linked_xml", modified_roads):
+        archive = archived_stage1b.__wrapped__(stage1b, tmp_path_factory)
+        try:
+            stage = next(archive)
+            flags = _extract_town13(stage, tmp_path)
+            manifest, _, receipt = _replacement_roundtrip(stage, tmp_path, "build-2c", *flags)
+        finally:
+            archive.close()
+    rejected = manifest["revision"]["ranked_summary"][6]
+    assert rejected["rank"] == 7 and rejected["corridor_uid"] == _historical_uids()[-1]
+    assert not rejected["eligible"]
+    if defect == "cross_junction":
+        assert "linked_opendrive_continuity" in rejected["failures"]
+    else:
+        assert rejected["failures"] == ["max_yaw_error_deg", "traffic_light_clearance_m"]
+        metrics = manifest["revision"]["turn14_audit"][-1]["metrics"]
+        assert metrics["max_yaw_error_deg"] == pytest.approx(math.degrees(math.atan(.075)))
+        assert metrics["traffic_light_clearance_m"] <= 39.995
+    assert manifest["corridors"][4]["family_road_ids"] == [5000, 5001, 5002]
+    assert receipt["all_15_passed"]
+
+
+def test_r4_submetre_lane_offset_yaw_drift_and_light_clearance(stage1b):
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    connector = root.find("road[@id='4601']")
+    v4.ET.SubElement(connector.find("signals"), "signal", type="F", x="145.5", y="-8959.995")
+    maps["Town13"] = v4.ET.tostring(root)
+    for report in _submetre_reports(stage1b, maps, row, obs):
+        assert report["passed"] and report["metrics"]["max_yaw_error_deg"] == 0.
+        assert report["metrics"]["traffic_light_clearance_m"] == pytest.approx(40.005)
+    _r4_offset_bump(connector)
+    maps["Town13"] = v4.ET.tostring(root)
+    for report in _submetre_reports(stage1b, maps, row, obs):
+        assert report["failures"] == ["max_yaw_error_deg", "traffic_light_clearance_m"]
+        metrics = report["metrics"]
+        assert metrics["max_yaw_error_deg"] == pytest.approx(math.degrees(math.atan(.075)), abs=1e-10)
+        assert metrics["max_lateral_drift_m"] == pytest.approx(.01)
+        assert metrics["max_adjacent_yaw_error_deg"] == pytest.approx(0.)
+        assert metrics["traffic_light_clearance_m"] == pytest.approx(39.995, abs=1e-10)
+        assert metrics["traffic_light_clearance_m"] <= 39.995
+
+
+@pytest.mark.parametrize("number", [-1, -2])
+def test_r4_submetre_width_yaw_above_minimum_width(stage1b, number):
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    element = root.find(f"road[@id='4601']/lanes/laneSection/right/lane[@id='{number}']")
+    element.remove(element.find("width"))
+    element.append(v4.ET.fromstring(cubic("width", 3.5, 0, 1.5, -5)))
+    element.append(v4.ET.fromstring(cubic("width", 3.52, 0, -1.5, 5, s=.2)))
+    maps["Town13"] = v4.ET.tostring(root)
+    for report in _submetre_reports(stage1b, maps, row, obs):
+        metrics = report["metrics"]
+        assert metrics["min_lane_width_m"] == pytest.approx(3.5)
+        assert metrics["min_adjacent_width_m"] == pytest.approx(3.5)
+        yaw = math.degrees(math.atan(.075))
+        assert metrics["max_yaw_error_deg"] == pytest.approx(yaw if number == -1 else 0.)
+        assert metrics["max_adjacent_yaw_error_deg"] == pytest.approx(
+            math.degrees(math.atan(.15))-yaw if number == -1 else yaw)
+        assert "max_adjacent_yaw_error_deg" in report["failures"]
+
+
+def test_r4_two_way_connector_opposite_ends():
+    def section():
+        forward = lane(-1, predecessor=-1, successor=-1)
+        reverse = lane(1, predecessor=1, successor=1)
+        return f'<laneSection s="0"><left>{reverse}</left><right>{forward}</right></laneSection>'
+
+    root = v4._parse(xml(*(road(n, x=5.*n, length=5., lanes=section()) for n in (1, 2, 3))))
+    first, connector, last = root.findall("road")
+    connector.set("junction", "8")
+    links = v4.ET.SubElement(connector, "link")
+    junction = v4.ET.SubElement(root, "junction", id="8")
+    for node, side, back, number, contact, departure in (
+        (first, "successor", "predecessor", "-1", "start", "end"),
+        (last, "predecessor", "successor", "1", "end", "start"),
+    ):
+        v4.ET.SubElement(v4.ET.SubElement(node, "link"), side, elementType="junction", elementId="8")
+        v4.ET.SubElement(links, back, elementType="road", elementId=node.get("id"), contactPoint=departure)
+        connection = v4.ET.SubElement(junction, "connection", incomingRoad=node.get("id"),
+                                     connectingRoad="2", contactPoint=contact)
+        v4.ET.SubElement(connection, "laneLink", {"from": number, "to": number})
+    topology = v4._DirectedTopology(root)
+    for source, target, number in ((1, 3, -1), (3, 1, 1)):
+        mid = topology._next((source, 0, number))
+        assert mid == (2, 0, number)
+        assert topology._next(mid) == (target, 0, number)
+
+
+@pytest.mark.parametrize("shape", [
+    '<arc curvature=".01"/>',
+    '<spiral curvStart="0" curvEnd=".02"/>',
+    '<poly3 a="0" b="0" c=".005" d="0"/>',
+    '<paramPoly3 aU="0" bU="2" cU="0" dU="0" aV="0" bV="0" cV=".02" dV="0"/>',
+])
+def test_r4_curved_opposing_centreline_chord_error(shape):
+    lanes = '<laneSection s="0"><left>' + lane(1) + '</left><right>' + lane(-1) + '</right></laneSection>'
+    driving = v4._DrivingRoad(v4.ET.fromstring(road(length=2., lanes=lanes, shape=shape)))
+    poses = list(driving.centreline(0, 1, 2., 0., primary=-1))
+    assert len(poses) > 2
+    for _, yaw, aligned in poses:
+        assert v4._angle(yaw, aligned) == pytest.approx(0., abs=1e-10)
+    for i, ((a, _, _), (b, _, _)) in enumerate(zip(poses, poses[1:])):
+        station = 2. - 2.*(i+.5)/(len(poses)-1)
+        x, y, h, _, _ = v4._reference(driving.plan[0], station)
+        exact = x - 1.75*math.sin(h), -(y + 1.75*math.cos(h))
+        assert v4._point_distance(exact, a, b) < 1e-6
+
+
+def test_r4_shifted_inner_width_and_offset_extrema_across_plan_knots():
+    inner = cubic("width", 3.5, -.01)
+    outer = cubic("width", 3.5) + cubic("width", 3.5, -.04, .4, s=.1)
+    sections = ('<laneSection s="0"><right>' + lane(-1) + '</right></laneSection>'
+                '<laneSection s="1"><right>' + lane(-1, width=inner)
+                + lane(-2, width=outer) + '</right></laneSection>')
+    offset = cubic("laneOffset", 0., .01, s=1.05)
+    plan = ('<geometry x="0" y="0" hdg="0" s="0" length="1.15"><line/></geometry>'
+            '<geometry x="1.15" y="0" hdg="0" s="1.15" length=".85"><line/></geometry>')
+    node = v4.ET.fromstring(road(lanes=sections, offset=offset, length=2., plan=plan))
+    poses = list(v4._DrivingRoad(node).centreline(1, -2, 1., 1.3))
+    assert {1., 1.05, 1.1, 1.15, 1.3}.issubset({xy[0] for xy, _, _ in poses})
+    (x, y), yaw, _ = min(poses, key=lambda pose: pose[0][1])
+    assert (x, y, yaw) == pytest.approx((1.2, 5.2465, 0.))
+
+
+def test_r4_continuous_centreline_checks_retired_peer_and_official_clearances(stage1b):
+    from types import SimpleNamespace
+
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    _r4_offset_bump(root.find("road[@id='4601']"))
+    row, traversal = v4._complete_candidate(row, obs, v4._DirectedTopology(root))
+    paths = {row["corridor_uid"]: v4._polylines(row, obs["samples"], obs["links"], traversal)}
+    retired = SimpleNamespace(points=[(145.5, 8849.995)], roads=set())
+    paths["peer"] = [(retired.points, ())]
+    official = [[(145.5, 8843.995)]]
+    report = v4._corridor_report(row, obs["samples"], paths, [retired], official,
+                                 v4._OfficialRoads(set(), set(), set(), {}), [(0., 0.)], set(),
+                                 links=obs["links"], traversal=traversal)
+    for key in ("excluded_clearance_m", "peer_clearance_m", "official_clearance_m"):
+        assert key in report["failures"]
+        assert report["metrics"][key] == pytest.approx(149.995, abs=1e-9)

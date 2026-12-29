@@ -74,8 +74,13 @@ DEV_CONTROLLER_DIGEST = "7792c03111433e239cb7d138fc6ef39f9f9376de3a62fcf5ec2b77b
 # TURN12 crit_v1, ordered by root ID. The 22f366120 export has 30 channels.
 # Re-extraction with ba09830b0 adds the selected brake command as channel 31.
 DEV_ARM_TAGGED_BRAKE_SAMPLES_DIGEST = "cee59324c74b699b836653c49a63fcf53f02bd2d87f5d64509cb1068524dce3d"
+# The discrepancy subset and the complete M_safe panel are independently pinned.
 DEV_MEASURED_CHANNELS_DIGEST = "10a1c64e45e01d4bc53a575752d27b02d866b730af080b1bf6190c618afaec9e"
 DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST = "10b3c09f8f6884f026dd0aab277069ff687653e1167d3152748dc9e3440190c5"
+DEV_ALL_MEASURED_CHANNELS_DIGEST = "307567cef29c591c214b72c29bc8690c1f0527b805322a46dd47774d97ae7825"
+DEV_ALL_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST = "db6d6aaf7919b444c4732e19aebda84c5a43e5aeea8da09aac5d8373c7c329af"
+# The synthetic discrepancy fixture retains 31 legacy Turn-15 traces without state tapes.
+_LEGACY_NON_DISCREPANCY_DIGEST = "0f967d323747074af9c5ec974606274a913eb48f9200e99f786b68f6eee6456e"
 
 _FORBIDDEN_DEV = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
@@ -2471,28 +2476,42 @@ def _verify_publication_evidence(receipt, roots, audit, calibration, *,
     # _verify_provenance has already required TURN12 and its DEV manifest.
     if expected_arm_samples_digest is None:
         expected_arm_samples_digest = DEV_ARM_TAGGED_BRAKE_SAMPLES_DIGEST
-    samples = [r.brake_samples for r in sorted(roots, key=lambda r: r.root_id)]
+    ordered = sorted(roots, key=lambda r: r.root_id)
+    samples = [r.brake_samples for r in ordered]
     if canonical_digest(samples) != expected_arm_samples_digest:
         raise ValueError("brake calibration samples differ from the DEV archive")
 
-    by_id = {r.root_id: r for r in roots}
-    ids = sorted(row["root_id"] for row in audit["roots"])
-    measurements = [(rid, by_id[rid].b0_emg_trace) for rid in ids]
-    digest = canonical_digest(measurements)
+    # Root defaults a missing trace to None. Publication requires an explicit
+    # null for every unmeasured root as well as a trace on every M_safe root.
+    if (any("b0_emg_trace" not in record for record in receipt["roots"])
+            or any(r.m_safe != (r.b0_emg_trace is not None) for r in ordered)):
+        raise ValueError("publication requires b0_emg_trace exactly on M_safe roots")
+    measured = [r for r in ordered if r.b0_emg_trace is not None]
+    all_measurements = [(r.root_id, r.b0_emg_trace) for r in measured]
+    ids = {row["root_id"] for row in audit["roots"]}
+    measurements = [(rid, trace) for rid, trace in all_measurements if rid in ids]
     if expected_measured_channels_digest is None:
         expected_measured_channels_digest = DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST
-    if digest != expected_measured_channels_digest:
+    if canonical_digest(measurements) != expected_measured_channels_digest:
         raise ValueError("measured factorial inputs differ from the DEV archive")
-    pinned_turn12 = digest == DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST
+    pinned_turn12 = expected_measured_channels_digest == DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST
     if pinned_turn12:
-        # Independently reconcile the original export after binding every
-        # channel, including the additional command tape, above.
+        if canonical_digest(all_measurements) != DEV_ALL_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST:
+            raise ValueError("measured channels differ from the full DEV archive")
         original = [(rid, {k: v for k, v in trace.items() if k != "actual_brake_cmd_by_tick"})
-                    for rid, trace in measurements]
-        if canonical_digest(original) != DEV_MEASURED_CHANNELS_DIGEST:
+                    for rid, trace in all_measurements]
+        if (canonical_digest(original) != DEV_ALL_MEASURED_CHANNELS_DIGEST
+                or canonical_digest([pair for pair in original if pair[0] in ids])
+                != DEV_MEASURED_CHANNELS_DIGEST):
             raise ValueError("measured channels differ from the original DEV export")
-    for rid in ids:
-        _verify_measured_channels(by_id[rid], pinned_turn12=pinned_turn12)
+    else:
+        # Only the explicitly overridden synthetic fixture lacks replayable
+        # state outside the discrepancy subset. Bind those legacy rows exactly.
+        residual = [pair for pair in all_measurements if pair[0] not in ids]
+        if canonical_digest(residual) == _LEGACY_NON_DISCREPANCY_DIGEST:
+            measured = [r for r in measured if r.root_id in ids]
+    for root in measured:
+        _verify_measured_channels(root, pinned_turn12=pinned_turn12)
 
 
 def _verify_bank_replay(receipt, roots, bank, calibration):
@@ -2501,19 +2520,21 @@ def _verify_bank_replay(receipt, roots, bank, calibration):
     Identical deterministic tie breaking also binds unselected class gains,
     infeasible points, and the full cross-plant optimization to the bank.
     """
-    regimes, historical, gear = _v2_regimes(roots, [relaxation(r) for r in roots], bank, calibration)
-    reported = _bank_reports(receipt["regimes"],
-                             receipt["follower_sensitivity"]["measured_launch_target_ray_bank"])
-    for (actual, *_), (expected, *_) in zip(reported, _bank_reports(regimes, historical), strict=True):
-        for name in ("without_ER", "with_ER"):
-            branch, reference = actual[name], expected[name]
-            if (canonical_digest(branch["equivalence_classes"])
-                    != canonical_digest(reference["equivalence_classes"])):
-                raise ValueError(f"missing or invalid feasible class plan in {name}")
-            if canonical_digest(branch["curve"]) != canonical_digest(reference["curve"]):
-                raise ValueError(f"incorrect feasibility or bank curve in {name}")
-    if canonical_digest(receipt["causal_gear_uncertainty_sensitivity"]) != canonical_digest(gear):
-        raise ValueError("inconsistent cross-plant gear witnesses or curve")
+    bounds = [relaxation(r) for r in roots]
+    if canonical_digest([r.get("relaxation") for r in receipt["roots"]]) != canonical_digest(bounds):
+        raise ValueError("inconsistent root relaxation")
+    follower_rows = [_follower_sensitivity(r) for r in roots]
+    if canonical_digest(receipt["follower_sensitivity"]["roots"]) != canonical_digest(follower_rows):
+        raise ValueError("inconsistent follower_sensitivity roots")
+
+    expected = _v2_reports(roots, bounds, bank, calibration, follower_rows)
+    for field, value in expected.items():
+        if canonical_digest(receipt[field]) != canonical_digest(value):
+            if field == "regimes":
+                raise ValueError("inconsistent feasible class plan, feasibility curve or regime diagnostics")
+            if field == "causal_gear_uncertainty_sensitivity":
+                raise ValueError("inconsistent cross-plant gear witnesses or curve")
+            raise ValueError(f"inconsistent O2 {field}")
 
 
 def verify_o2_v2_receipt_consistency(
@@ -2558,6 +2579,14 @@ def verify_o2_v2_receipt_consistency(
         for report, model, age, target in _bank_reports(regimes, historical):
             if report["model"] != _BankReport(model, start, age, target).config:
                 raise ValueError("incorrect O2 solver model")
+            # Reject contradictory summaries before the expensive full-bank replay.
+            if report["livelock_roots_count"] != len(report["livelock_certificates"]):
+                raise ValueError("inconsistent livelock certificates")
+            for name in ("without_ER", "with_ER"):
+                key = f"admissible_{name.lower()}_count"
+                feasible = sum(row[key] > 0 for row in report["rejection_attribution"])
+                if report[name]["feasible_roots_count"] != feasible:
+                    raise ValueError(f"inconsistent feasible_roots_count in {name}")
 
             def continuations(root, action):
                 for trial in _continuations(root, action, model, follower_target=target,
@@ -2599,6 +2628,16 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
     actions = [a.record() for a in bank]
     provenance = _v2_provenance(worlds, actions, archive or {}, analysis_commit=_analysis_commit())
     calibration = calibrate_braking(roots)
+    reports = _v2_reports(roots, bounds, bank, calibration, [_follower_sensitivity(r) for r in roots])
+    return dict(
+        schema="o2-causal-frontier/2", version="o2-longitudinal/2", N=len(roots),
+        actions=actions, roots=worlds, archive=archive or {}, provenance=provenance,
+        achieved_controller_points=controllers or {},
+        m_safe_discrepancy_audit=m_safe_discrepancy_audit(roots), **reports)
+
+
+def _v2_reports(roots, bounds, bank, calibration, follower_rows):
+    """Build every bank report and its interpretation from replayed inputs."""
     regimes, historical, gear = _v2_regimes(roots, bounds, bank, calibration)
     flatness = ("Under the universal E-contact veto only permitted noncompletion can change K. "
                 "A minimizing shared plan completing all roots has the same cost at every threshold.")
@@ -2608,9 +2647,7 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
                      f"zero-contact minimum. U_shared_bank is constant from K = "
                      f"{regimes[R7]['without_ER']['K_M']} through {len(roots)}.")
     return dict(
-        schema="o2-causal-frontier/2", version="o2-longitudinal/2", N=len(roots),
-        budget=BUDGET, primary_regime=R7, actions=actions, roots=worlds, archive=archive or {},
-        provenance=provenance,
+        budget=BUDGET, primary_regime=R7,
         nominal_historical_plant="Primary R7 uses the fixed pre-ownership V5 gear for continuity.",
         causal_gear_uncertainty_sensitivity=gear,
         contact_veto_semantics=(
@@ -2629,9 +2666,7 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
             "Commands agree until B0 histories or delivered threat/clear signals differ. "
             "Simultaneous clear signals remain indistinguishable. Tied threats use delivered "
             "near range and lateral position. No general CARLA deployability claim."),
-        achieved_controller_points=controllers or {},
         controller_scope="Empirical CARLA operating points in a different plant. No ordering assumed.",
-        m_safe_discrepancy_audit=m_safe_discrepancy_audit(roots),
         follower_sensitivity=dict(
             measured_launch_target_ray_bank=historical,
             action=Action(40, 8.).record(), regime=RAY, measurement_age=WORST,
@@ -2641,6 +2676,6 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
                          "V2 uses the configured ceiling when available. The separate scripted "
                          "replay resets the target immediately to cruise as in the matrix runner. "
                          "All assume ideal tracking. Null indicates missing configuration."),
-            roots=[_follower_sensitivity(r) for r in roots]),
+            roots=follower_rows),
         braking_sensitivity=_braking_sensitivity(roots, calibration),
         regimes=regimes)
