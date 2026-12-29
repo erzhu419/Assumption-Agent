@@ -1683,3 +1683,115 @@ def test_r6_stationary_crossing_vehicle_uses_measured_lateral_extent(lag):
     _refresh_ipc(run["decisions"])
     assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1e-9)
     assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+
+
+def _r7_matrix_track(ego, other):
+    from types import SimpleNamespace
+    from hegel_contingency.overlay_screen import _scripts
+
+    def actor(snap):
+        tf = SimpleNamespace(location=SimpleNamespace(x=snap["x"], y=snap["y"]),
+                             rotation=SimpleNamespace(yaw=snap["yaw"]))
+        ox, oy, _ = snap["box_offset"]
+        hx, hy, _ = snap["extent"]
+        box = SimpleNamespace(location=SimpleNamespace(x=ox, y=oy), extent=SimpleNamespace(x=hx, y=hy))
+        return SimpleNamespace(get_transform=lambda: tf, bounding_box=box)
+
+    matrix = _scripts().matrix
+    own, crossing = actor(ego), actor(other)
+    x, lateral = matrix.fixtures.project(own.get_transform(), crossing.get_transform().location)
+    gap = matrix._Episode.gap(SimpleNamespace(ego=own), crossing)
+    channel = "visible_front_tracks" if x >= 0. else "visible_rear_tracks"
+    if abs(lateral) > max(2., abs(x)):
+        channel = "visible_side_tracks"
+    return channel, dict(kind="vehicle", gap_m=max(0., gap), lateral_m=lateral, speed_mps=0.)
+
+
+def _r7_crossing_case(lag, yaw0, crossing, capture_y, heading, exit_y, capture=191):
+    def shift(x, start, end, y1, y2):
+        # Join straight segments with zero slope and curvature at both ends.
+        u = max(0., min(1., (x - start) / (end - start)))
+        y = y1 + (y2 - y1) * u**3 * (10. - 15. * u + 6. * u**2)
+        return y, math.atan((y2 - y1) * 30. * u**2 * (1. - u)**2 / (end - start))
+
+    run, follower, trace = _terminal_case(lag=lag)
+    run["actors"]["crossing"] = crossing["actor_id"]
+    slope = math.tan(heading)
+    c, s = math.cos(math.radians(yaw0)), math.sin(math.radians(yaw0))
+    for i, (snap, step) in enumerate(zip(run["snapshots"], run["decisions"])):
+        ego, van = snap["actors"]
+        obs = step["observation"]
+        # Preserve the tick-103 sightline when the front FIFO is one tick longer.
+        van["x"] -= .5 * (lag - 2)
+        van_x = van["x"] - .5 * max(0, i - lag)
+        if van_x >= abs(van["y"]):
+            obs["visible_front_tracks"][0]["gap_m"] = max(0., van_x - 4.)
+        else:
+            obs["visible_front_tracks"] = []
+
+        # A cosine pulse in dy/dx peaks at capture tick 191. The incumbent
+        # then clears the stationary box while the proposed stop stays straight.
+        x = ego["x"]
+        if x < 90.5:
+            y, psi = shift(x, 51.5, 90.5, 0., capture_y - 2.5 * slope)
+        elif x > 100.5:
+            y, psi = shift(x, 100.5, 125.5, capture_y + 2.5 * slope, exit_y)
+        else:
+            phase = math.pi * (x - 95.5) / 5.
+            y = capture_y + 2.5 * slope * (phase + math.sin(phase)) / math.pi
+            psi = math.atan(.5 * slope * (1. + math.cos(phase)))
+        ego.update(y=y, yaw=math.degrees(psi))
+        obs["ego"].update(lateral_offset_m=y, relative_heading_rad=psi, yaw_rad=math.radians(yaw0) + psi,
+                          lane_width_m=8., left_boundary_m=-4., right_boundary_m=4.)
+        snap["actors"].append(crossing.copy())
+        for actor in snap["actors"]:
+            x, y = actor["x"], actor["y"]
+            actor.update(x=c * x - s * y, y=s * x + c * y, yaw=actor["yaw"] + yaw0)
+
+    ego, _, other = run["snapshots"][capture]["actors"]
+    channel, track = _r7_matrix_track(ego, other)
+    delivery = capture + lag if channel == "visible_front_tracks" else capture
+    run["decisions"][delivery]["observation"][channel].append(track)
+    _refresh_ipc(run["decisions"])
+    boxes = audit._boxes(run)
+    assert audit._front_margin(boxes, 0, [b[0] for b in boxes["ego"]]) > 0.
+    assert trace.weak_stop == pytest.approx(74.955903, abs=1.e-6)
+    stop = trace.terminal
+    margin = audit._projected_margin(boxes, 103, run["decisions"][103]["observation"]["ego"],
+                                     stop.weak, stop.weak_swept)
+    assert margin == pytest.approx(.024097, abs=1.e-6)
+    return run, follower, trace
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+@pytest.mark.parametrize("yaw0", [0., 37.])
+def test_r7_crossing_offset_uses_measured_lateral_center(lag, yaw0):
+    crossing = dict(actor_id=3, x=129.23, y=2.35, yaw=-90., box_offset=[.05, 0., 0.], extent=[1.32, .75, .8])
+    run, follower, trace = _r7_crossing_case(lag, yaw0, crossing, capture_y=0., heading=0., exit_y=-.2)
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+@pytest.mark.parametrize("yaw0", [0., 37.])
+def test_r7_crossing_capture_heading_uses_corridor_near_face(lag, yaw0):
+    crossing = dict(actor_id=3, x=129.27573124, y=-.35, yaw=-87.994648,
+                    box_offset=[0., 0., 0.], extent=[1.32, .75, .8])
+    run, follower, trace = _r7_crossing_case(lag, yaw0, crossing, capture_y=-.4508, heading=.035, exit_y=2.3)
+    assert 74.929999 <= _r4_stop_limit(run, trace) <= 74.930001
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
+
+
+def test_r7_rotated_side_track_matches_actor_origin_and_box_center_independently():
+    crossing = dict(actor_id=3, x=129.23, y=2.50, yaw=-90., box_offset=[.20, 0., 0.], extent=[1.32, .75, .8])
+    run, _, trace = _r7_crossing_case(3, 37., crossing, capture_y=0., heading=0., exit_y=-.2, capture=260)
+    # The actor is now beside the incumbent, behind its origin. Both projections
+    # have zero gap, but their laterals differ by more than the match tolerance.
+    track = run["decisions"][260]["observation"]["visible_side_tracks"][0]
+    assert track["gap_m"] == 0. and track["lateral_m"] == pytest.approx(2.70)
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)
+    track["lateral_m"] = 2.50
+    _refresh_ipc(run["decisions"])
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)

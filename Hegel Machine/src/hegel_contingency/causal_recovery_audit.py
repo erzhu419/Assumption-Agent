@@ -1351,8 +1351,8 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
     return True
 
 
-def _capture_headings(run, steps):
-    """Corridor-relative ego heading candidates at each decision tick."""
+def _capture_geometry(run, steps):
+    """Index snapshots and express candidate capture headings in the same corridor."""
     start = run["timeline"]["observation_start_frame"]
     ego_id = run.get("actors", {}).get("ego")
     frames = {s["frame"] - start: {a["actor_id"]: a for a in s["actors"]}
@@ -1369,24 +1369,71 @@ def _capture_headings(run, steps):
             cands.append(float(ego["relative_heading_rad"]))
         if obs_yaw0 is not None and "yaw_rad" in ego:
             cands.append(math.remainder(float(ego["yaw_rad"]) - float(obs_yaw0), 2. * math.pi))
-        headings.append(tuple(cands) if cands else (0.,))
-    return headings
+        headings.append(tuple(dict.fromkeys(cands)) or (0.,))
+    return headings, frames, yaw0 if yaw0 is not None else 0.
 
 
 def _episode_front_limit(run, boxes, t, sweeps):
-    """Anchor each transient obligation to its earliest compatible capture pose."""
+    """Use measured stationary boxes and bound unmatched tracks from their earliest capture."""
     steps, poses = run["decisions"], boxes["ego"]
     delay = run["timeline"].get("obs_delay_ticks")
     if delay is None:
         delay = round(run["criticality_profile"]["obs_delay_s"] / DT)
-    headings = _capture_headings(run, steps)
+    headings, frames, yaw0 = _capture_geometry(run, steps)
+    actors = run.get("actors", {})
+    ego_id, rear_id = actors.get("ego"), actors.get("rear")
     first = steps[t]["observation"]["ego"]
     psi0 = first.get("relative_heading_rad", 0.)
     dx0, dy0 = first.get("ego_box_offset_x_m", 0.), first.get("ego_box_offset_y_m", 0.)
     x0 = poses[t][0]
+    ego_x_origin_t = x0 - (dx0 * math.cos(psi0) - dy0 * math.sin(psi0))
     y0 = poses[t][1] - (first["lateral_offset_m"] + dx0 * math.sin(psi0) + dy0 * math.cos(psi0))
+    min_b0 = min(b[0] for sweep in sweeps for b in sweep.intervals)
+    # Sweep x starts at the actor origin. Bound the furthest front corner
+    # relative to the issue box centre plus each sweep's actual progress.
+    front_reach = max([poses[t][2]] + [
+        ego_x_origin_t + max(b[1] for b in sweep.intervals) - sweep.progress - x0
+        for sweep in sweeps])
     lo = min(b[2] for sweep in sweeps for b in sweep.intervals)
     hi = max(b[3] for sweep in sweeps for b in sweep.intervals)
+
+    @lru_cache(maxsize=None)
+    def stationary_projections(k, theta):
+        """Replay the actor-origin measurements once per compatible capture pose."""
+        frame = frames.get(k, {})
+        if ego_id not in frame:
+            return ()
+        ego_snap = frame[ego_id]
+        ego_ox, ego_ex = ego_snap["box_offset"][0], ego_snap["extent"][0]
+        ego_yaw_k = yaw0 + theta
+        ce, se = math.cos(ego_yaw_k), math.sin(ego_yaw_k)
+        previous = frames.get(k - 1, {})
+        projections = []
+        for actor_id, other in frame.items():
+            if actor_id in (ego_id, rear_id):
+                continue
+            if math.hypot(other.get("vx", 0.), other.get("vy", 0.)) > .1 + 1.e-6:
+                continue
+            box = _box(other, yaw0)
+            ax, ay, ahx, _ = box
+            if k > 0 and actor_id in previous:
+                px, py, _, _ = _box(previous[actor_id], yaw0)
+                if math.hypot(ax - px, ay - py) > .1 * DT + 1.e-6:
+                    continue
+            dx_w, dy_w = other["x"] - ego_snap["x"], other["y"] - ego_snap["y"]
+            x_loc_snap = ce * dx_w + se * dy_w
+            lat_snap = ce * dy_w - se * dx_w
+            rel_yaw = math.radians(other["yaw"]) - ego_yaw_k
+            cr, sr = math.cos(rel_yaw), math.sin(rel_yaw)
+            ox, oy, _ = other["box_offset"]
+            ex, ey, _ = other["extent"]
+            gap_matrix = max(0., abs(x_loc_snap + cr * ox - sr * oy - ego_ox)
+                             - ego_ex - abs(cr) * ex - abs(sr) * ey)
+            gap_fixtures = max(0., abs(x_loc_snap + ox - ego_ox) - ego_ex - ex)
+            gap_corridor = max(0., abs(x_loc_snap) - ego_ex - ahx)
+            projections.append((box, x_loc_snap, lat_snap, (gap_matrix, gap_fixtures, gap_corridor)))
+        return projections
+
     limit = math.inf
     for i, step in enumerate(steps):
         obs = step.get("observation") or {}
@@ -1446,20 +1493,25 @@ def _episode_front_limit(run, boxes, t, sweeps):
                                 y_min = y_obs
                             if y_obs > y_max:
                                 y_max = y_obs
-                        for role, tape in boxes.items():
-                            if role in ("ego", "rear") or k >= len(tape):
+                        for box, x_loc_snap, lat_snap, gaps in stationary_projections(k, theta):
+                            if channel == "visible_front_tracks" and x_loc_snap < -1.e-6:
                                 continue
-                            ax, ay, ahx, ahy = tape[k]
-                            if k > 0 and math.hypot(ax - tape[k - 1][0], ay - tape[k - 1][1]) > .1 * DT + 1e-6:
+                            ax, ay, ahx, ahy = box
+                            dx_c, dy_c = ax - ego_x, ay - ego_y
+                            lat_box_c = c * dy_c - s * dx_c
+                            gap_box_c = max(0., abs(c * dx_c + s * dy_c) - ego_half - ahx)
+                            matched_origin = (abs(lat_snap - lateral) <= .05
+                                              and min(abs(g - gap) for g in gaps) <= .05)
+                            matched_box = abs(lat_box_c - lateral) <= .05 and abs(gap_box_c - gap) <= .05
+                            if not (matched_origin or matched_box):
                                 continue
-                            dx_w, dy_w = ax - ego_x, ay - ego_y
-                            lat_snap = c * dy_w - s * dx_w
-                            gap_snap = abs(c * dx_w + s * dy_w) - ego_half - ahx
-                            if abs(lat_snap - lateral) <= .75 and abs(gap_snap - gap) <= max(ahx, ahy) + .75:
-                                if ahy > radius:
-                                    radius = ahy
+                            # The track identifies the solid. Enforce its measured corridor
+                            # faces directly (including offsets), without relaxing the IPC bound.
+                            if (ax + ahx >= ego_x_origin_t + min_b0
+                                    and lo <= ay - y0 + ahy and hi >= ay - y0 - ahy):
+                                limit = min(limit, ax - ahx - front_reach - .05)
                         if k == capture:
-                            dx_rot = c * gap - s * lateral - (1. - c) * (ego_half + obs_half_max)
+                            dx_rot = c * gap - s * lateral + s * oy_off - (1. - c) * (ego_half + obs_half_max)
                             if dx_rot < min_gap:
                                 min_gap = dx_rot
                 if lo <= y_max + radius and hi >= y_min - radius:
