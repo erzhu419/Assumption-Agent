@@ -57,7 +57,7 @@ _REMEASURE_WEIGHT_SEEDS = (1042, 2042, 3042)
 _REMEASURE_WARMUPS = 10
 _REMEASURE_SAMPLES = 50
 _REMEASURE_PROBES = 3
-_HOST_STAGE_BYTES = 256 * 1024 * 1024
+_HOST_STAGE_BYTES = 1800 * 1024 * 1024
 _BATCH_AXES = {"L3_34_VanillaRNNHidden": (1, 0)}
 
 
@@ -540,13 +540,17 @@ def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_s
         torch.cuda.empty_cache()
     events = {"compile": [], "cand": []}
     probe_indices = random.SystemRandom().sample(range(_REMEASURE_SAMPLES), _REMEASURE_PROBES)
+    staged_idx = orig = exp = None
     for i in range(-_REMEASURE_WARMUPS, _REMEASURE_SAMPLES):
         if i == 0:
             torch.cuda.synchronize()
         idx = (i // 2) % len(inputs_seq)
-        orig, exp = inputs_seq[idx], expected_seq[idx]
-        if host_staged:
-            orig, exp = _to_device(orig), _to_device(exp)
+        if not host_staged:
+            orig, exp = inputs_seq[idx], expected_seq[idx]
+        elif idx != staged_idx:
+            del orig, exp  # Free the previous pair before restoring the next one.
+            orig, exp = _to_device(inputs_seq[idx]), _to_device(expected_seq[idx])
+            staged_idx = idx
         order = ("compile", "cand") if i % 2 == 0 else ("cand", "compile")
         for side in order:
             baseline = side == "compile"
@@ -564,14 +568,16 @@ def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_s
                 if not baseline and launches() <= before:
                     raise VerificationError("not_using_triton", "Missing Triton launch during remeasurement")
                 _check_precision(torch)
-                _check_output(torch, exp, out, f"{side} call {i}")
+                if not baseline or i < -_REMEASURE_WARMUPS + 2 * len(inputs_seq):
+                    _check_output(torch, exp, out, f"{side} call {i}")
                 _check_inputs_equal_gpu(torch, copies, orig)
                 del copies, out
-        del orig, exp
         if i in probe_indices:
             if host_staged:
+                staged_idx = orig = exp = None
                 torch.cuda.empty_cache()
             probe()
+    del orig, exp
     torch.cuda.synchronize()
     for batch, before in zip(inputs_seq, snapshots):
         if host_staged:
@@ -612,7 +618,7 @@ def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, ro
         copies = _clone_inputs(torch, inputs)
         _check_output(torch, target, forward(candidate, copies), label)
         _check_inputs_equal_gpu(torch, copies, inputs)
-        check_state(torch, reference, candidate, ref_digests=ref_digests)
+        check_state(torch, reference, candidate, ref_digests=None)
 
     rng = random.SystemRandom()
     probe_seeds = iter(rng.sample(range(2_000_000, 10_000_000), _REMEASURE_PROBES))
@@ -642,10 +648,10 @@ def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, ro
             del first, second, expected, other_expected
         timings = _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq,
                                   probe, snapshots=snapshots, host_staged=host_staged)
-        check_state(torch, reference, candidate, ref_digests=ref_digests)
         if host_staged:
             first, expected = _to_device(inputs_seq[0]), _to_device(expected_seq[0])
         check(first, expected, "After timing")
+        check_state(torch, reference, candidate, ref_digests=ref_digests)
         row.update(timings, passed=True)
 
 

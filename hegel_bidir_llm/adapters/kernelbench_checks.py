@@ -263,7 +263,14 @@ def _mismatch(torch, ref, out):
         return f"shape mismatch: expected {list(ref.shape)}, got {list(out.shape)}"
     if ref.dtype != out.dtype or ref.device != out.device:
         return f"dtype/device mismatch: expected {ref.dtype}/{ref.device}, got {out.dtype}/{out.device}"
-    # Bound peak temporary storage for large elementwise outputs.
+    # Bound temporary storage and synchronize only once for a passing output.
+    all_ok = None
+    for x, y in _chunks(ref, out):
+        chunk_ok = torch.isfinite(y).all() & torch.isclose(y, x, atol=1e-3, rtol=1e-3).all()
+        all_ok = chunk_ok if all_ok is None else (all_ok & chunk_ok)
+    if all_ok is None or all_ok.item():
+        return None
+    # Locate the first failing chunk for the original diagnostic.
     for x, y in _chunks(ref, out):
         if not torch.isfinite(y).all() or not torch.allclose(y, x, atol=1e-3, rtol=1e-3):
             return f"numerical divergence: max abs diff {(x - y).abs().max().item():.6g} in chunk"

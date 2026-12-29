@@ -284,6 +284,44 @@ def test_remeasurement_checks_strided_inputs_across_chunks(monkeypatch):
     assert error.value.failure_class == "static_bypass_violation"
 
 
+@pytest.mark.parametrize(("expected", "actual"), [
+    (0., 1e-3), (0., 0.001000001), (999., 1000.), (999., 1000.0005),
+    (math.inf, math.inf), (-math.inf, 0.), (0., math.inf),
+    (math.nan, 1.), (1., math.nan), (3.4e38, -3.4e38),
+])
+def test_mismatch_matches_finite_allclose_across_chunks(monkeypatch, expected, actual):
+    monkeypatch.setattr(checks, "_CHUNK", 2)
+    ref = torch.tensor([1., 2., expected, 3., 4.], dtype=torch.float32)
+    out = ref.clone()
+    out[2] = actual
+    matches = torch.allclose(out, ref, atol=1e-3, rtol=1e-3) and torch.isfinite(out).all().item()
+    assert (checks._mismatch(torch, ref, out) is None) == matches
+
+
+def test_mismatch_reads_one_scalar_on_success_and_reports_first_bad_chunk(monkeypatch):
+    monkeypatch.setattr(checks, "_CHUNK", 2)
+    ref = torch.arange(12.).reshape(3, 4).T
+    out = ref.clone()
+    reads = []
+    item = torch.Tensor.item
+
+    def read(tensor):
+        reads.append(tensor.dtype)
+        return item(tensor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch.Tensor, "item", read)
+        patch.setattr(torch, "allclose", lambda *args, **kwargs: pytest.fail("Per-chunk sync"))
+        assert checks._mismatch(torch, ref[:0], out[:0]) is None
+        assert not reads
+        assert checks._mismatch(torch, ref, out) is None
+        assert reads == [torch.bool]
+
+    out[1, 0] += 2
+    out[-1, -1] += 4
+    assert checks._mismatch(torch, ref, out) == "numerical divergence: max abs diff 2 in chunk"
+
+
 def test_chunked_tolerance_margin_and_invalid_outputs(monkeypatch):
     monkeypatch.setattr(checks, "_CHUNK", 3)
     ref = torch.arange(12, dtype=torch.float32).reshape(4, 3).T
@@ -937,7 +975,26 @@ def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_
     assert trace == hashes + ["call", "check"] * 20 + ["event", "call", "event", "check"] * 100 + hashes
 
 
+def test_paired_timings_check_every_candidate_and_first_compiled_cycle(cpu_worker, monkeypatch):
+    batches = [[torch.tensor(i)] for i in (0, 1)]
+    model = MagicMock(side_effect=lambda x: x)
+    precision = MagicMock()
+    verify = MagicMock(wraps=worker._check_output)
+    monkeypatch.setattr(worker, "_check_precision", precision)
+    monkeypatch.setattr(worker, "_check_output", verify)
+    worker._paired_timings(torch, model, model, lambda: model.call_count, batches,
+                           [batch[0].clone() for batch in batches], lambda: None)
+    assert model.call_count == precision.call_count == 120
+    calls = [(call.args[3], call.args[1].item()) for call in verify.call_args_list]
+    assert [label for label, _ in calls if label.startswith("cand")] == [
+        f"cand call {i}" for i in range(-10, 50)]
+    assert [(label, idx) for label, idx in calls if label.startswith("compile")] == [
+        ("compile call -10", 1), ("compile call -9", 1),
+        ("compile call -8", 0), ("compile call -7", 0)]
+
+
 def test_paired_timings_stage_only_above_threshold_and_outside_events(cpu_worker, monkeypatch):
+    assert worker._HOST_STAGE_BYTES == 1800 * 1024 * 1024
     batches = [(torch.tensor([i], dtype=torch.float32), 3) for i in (1, 2)]
     targets = [x + offset for x, offset in batches]
     clock = 0
@@ -1001,9 +1058,12 @@ def test_staged_paired_timings_reject_candidate_input_mutation(cpu_worker, monke
     assert error.value.failure_class == "static_bypass_violation"
 
 
-def test_staged_condition_releases_batches_before_and_after_probes(cpu_worker, monkeypatch):
+def test_staged_condition_reuses_pairs_and_releases_batches_around_probes(cpu_worker, monkeypatch):
     jit, ref, _ = cpu_worker
     monkeypatch.setattr(worker, "_HOST_STAGE_BYTES", 0)
+    # Only probe 0 splits two consecutive iterations using the same batch.
+    monkeypatch.setattr(worker.random.SystemRandom, "sample", MagicMock(side_effect=[
+        [2_000_001, 2_000_002, 2_000_003], [0, 1, 47]]))
     live = []
     trace = []
 
@@ -1038,6 +1098,8 @@ def test_staged_condition_releases_batches_before_and_after_probes(cpu_worker, m
             return transfer(tensor)
         if tensor.ndim == 2:  # The input starts a batch. Its expected output is 1-D.
             boundary("restore")
+        else:
+            trace.append("expected")
         return track(transfer(tensor, device))
 
     ref.get_inputs = get_inputs
@@ -1047,11 +1109,34 @@ def test_staged_condition_releases_batches_before_and_after_probes(cpu_worker, m
     worker._remeasure_condition(torch, ref, TASK.task_id, Reference(), Candidate(), (), row,
                                 perturb=False)
     assert row["passed"] and trace[0] == "empty"
-    assert trace.count("restore") == 60 + 2 + 1  # Pairs, SHA-256 checks, after-timing guard.
+    assert trace.count("restore") == 30 + 1 + 2 + 1  # Pairs, split pair, SHA-256 checks, final guard.
+    assert trace.count("expected") == 30 + 1 + 1
     assert trace.count("empty") == 7 and trace.count("probe") == 3
     for i, label in enumerate(trace):
         if label == "probe":
             assert trace[i - 1] == trace[i + 1] == "empty"
+
+
+def test_remeasure_condition_checks_state_on_probes_and_hashes_after_final_guard(cpu_worker, monkeypatch):
+    jit, ref, _ = cpu_worker
+
+    class Candidate(_Reference):
+        def forward(self, x):
+            jit().run()
+            return super().forward(x)
+
+    reference, candidate = _Reference(), Candidate()
+    digests = checks.align_state(torch, reference, candidate)
+    state = MagicMock(wraps=checks.check_state)
+    monkeypatch.setattr(worker, "check_state", state)
+    row = {"shape": "stock", "input_seed": 1_000_000}
+    with torch.no_grad():
+        worker._remeasure_condition(torch, ref, TASK.task_id, reference, candidate, digests, row,
+                                    perturb=False)
+    assert row["passed"]
+    # Before timing, contrast, three probes, after timing, final reference verification.
+    assert [call.kwargs["ref_digests"] for call in state.call_args_list] == [
+        None, digests, None, None, None, None, digests]
 
 
 def test_timing_hooks_and_probes_are_outside_events(cpu_worker, monkeypatch):
