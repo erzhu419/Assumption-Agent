@@ -15,6 +15,7 @@ with patch.object(sys, "path", [str(PROJECT / "src"),
                                 str(PROJECT / "scripts/hegel_contingency"), *sys.path]):
     import compute_o2_causal_frontier as cli
     from hegel_contingency import causal_frontier_o2 as o2, tree_telemetry as telemetry
+    from hegel_contingency.dev_criticality_v1 import STRATA
 
 
 @pytest.mark.parametrize("marker", [
@@ -29,6 +30,46 @@ def test_dev_firewall_rejects_direct_and_resolved_names(tmp_path, marker):
     for name in (destination, alias):
         with pytest.raises(ValueError, match="FIREWALL"):
             cli.validate_dev_path(name)
+
+
+@pytest.mark.parametrize("marker", [
+    "selection", "selection_v3", "selection_v4", "certification", "replication_sealed",
+    "unopened_confirmation", "SELECTION-v12", "selection%255fv4",
+])
+def test_sealed_partition_never_opened(tmp_path, marker):
+    with patch("builtins.open") as plain, patch.object(gzip, "open") as compressed:
+        for suffix in (".jsonl", ".jsonl.gz"):
+            paths = [tmp_path / "discover" / "first.jsonl", tmp_path / marker / ("data" + suffix)]
+            with pytest.raises(ValueError, match="FIREWALL"):
+                list(cli.read_dev_episodes(paths))
+        plain.assert_not_called()
+        compressed.assert_not_called()
+
+
+@pytest.mark.parametrize("name", [
+    "v5_dev_ablation_a7c6ba6/crit_v1", "discover", "dev_stress", "dev_criticality",
+    "compute_o2_causal_frontier.py", "t15_o2_v2_shared_frontier_dev_crit_receipt.json",
+])
+def test_valid_dev_paths_pass_firewall(tmp_path, name):
+    assert cli.validate_dev_path(tmp_path / name) == tmp_path / name
+
+
+def test_turn12_source_pins_apply_only_to_exact_dev_seal_entries():
+    sources = {
+        "cert_cohort_adapter.py": "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b",
+        "track_n_vad.py": "9a6301c982618e39809fb1525e23fa1f2de147006a468d9249ab3264296d1f0c",
+        "certification.py": "95294b81e29ca09f61cdd782ed0f5633b92792155d1dc4f8c623525364b656de",
+        "selection_v3.py": "4c788f8e0c3cf9f89d3cab3c463cee77d985e6f721b741557b2f88e925fe2a0b",
+    }
+    partition = "dev_criticality"
+    row = dict(root=dict(partition=partition), seal=dict(code_commit=cli.TURN12, sources=sources))
+    cli._check_document(row, partition, episode=True)
+    for name, digest in sources.items():
+        for invalid in (dict(row, seal=dict(code_commit=cli.TURN12, sources={name: "0" * 64})),
+                        dict(row, seal=dict(code_commit="0" * 40, sources={name: digest})),
+                        dict(row, extra={name: digest}), dict(row, input_path=name)):
+            with pytest.raises(ValueError, match="FIREWALL"):
+                cli._check_document(invalid, partition, episode=True)
 
 
 @pytest.mark.parametrize("marker", [
@@ -532,8 +573,8 @@ def test_historical_510_points_and_witnesses_and_s2_attribution(dev_receipt):
     for row in failures:
         for extra in (o2.Action(28, 8.), o2.Action(40, 11.)):
             assert extra not in o2.action_bank()
-            assert o2.evaluate_action(roots[row["root_id"]], extra, o2.RAY).admissible(
-                roots[row["root_id"]], True)
+            root = roots[row["root_id"]]
+            assert o2.evaluate_action(root, extra, o2.RAY, historical=True).admissible(root, True)
     points = 0
     for regime in (result["regimes"][o2.R7], *result["regimes"][o2.R8].values()):
         assert len(regime.pop("rejection_attribution")) == 84
@@ -589,18 +630,118 @@ def test_pre_decision_key_uses_only_delivered_history(dev_receipt):
     assert key(a, prefix, 45) != key(a, [1.] + prefix, 45)
     short = replace(a, occ_gaps_m=(None,) * 45)
     long = replace(a, occ_gaps_m=(None,) * 46)
-    assert key(short, prefix, 45) == key(long, prefix, 45)
-    assert key(short, prefix, 46) != key(long, prefix, 46)
-    assert o2._history_split(short, long) == 46
+    assert key(short, prefix, 44) == key(long, prefix, 44)
+    assert key(short, prefix, 45) != key(long, prefix, 45)
+    assert o2._history_split(short, long) == 45
+    assert key(a, prefix, 45) != key(replace(a, v_ref=a.v_ref + 1.), prefix, 45)
+    gears = list(a.metadata["b0_gears"])
+    gears[40] = 1 - gears[40]
+    other = replace(a, metadata=dict(a.metadata, b0_gears=gears))
+    assert key(a, prefix, 39) == key(other, prefix, 39)
+    assert key(a, prefix, 40) != key(other, prefix, 40)
+    assert o2._history_split(a, other) == 40
     changed = dict(next(r for r in records["roots"] if r["root_id"] == 20))
     for field in ("b0_brake", "b0_steer", "b0_speed_mps", "b0_accel_mps2", "occ_gaps_m"):
         future = list(changed[field])
         future[45] += .01
         other = o2.root_from_receipt(dict(changed, **{field: future}))
-        assert key(a, prefix, 45) == key(other, prefix, 45)
-        assert key(a, prefix, 46) != key(other, prefix, 46)
+        assert key(a, prefix, 44) == key(other, prefix, 44)
+        assert key(a, prefix, 45) != key(other, prefix, 45)
+        assert o2._history_split(a, other) == 45
     with pytest.raises(ValueError):
         key(a, [], -1)
+
+
+def test_future_v5_gear_cannot_separate_otherwise_identical_histories():
+    roots = [replace(_root(i, gear=gear, end=138), sightline_m=61.7, follower_gap_m=60.,
+                     hazard_near_m=80.5, hazard_far_m=81.3,
+                     metadata=dict(v5_gear_tick=99, b0_gears=[1] * 157))
+             for i, gear in enumerate((1, 0))]
+    bank = [o2.Action(40, 8.), o2.Action(70, 1., True), o2.Action(70, 3.)]
+    left, right = roots
+    assert o2.pre_decision_info_key(left, (), 40) == o2.pre_decision_info_key(right, (), 40)
+    assert o2._history_split(left, right) == math.inf
+    # The two independent optima first differ at issue 76, well before either delivery.
+    a, b = (o2.evaluate_action(r, action) for r, action in zip(roots, bank[1:]))
+    assert a.admissible(left, True) and b.admissible(right, True)
+    assert (a.benign.delivery, b.benign.delivery) == (96, 98)
+    assert next(j for j, pair in enumerate(zip(a.benign.a, b.benign.a))
+                if pair[0] != pair[1]) == 76 + o2.FIFO
+    assert not o2._compatible(left, right, a, b, math.inf)
+    arm = o2.compute_frontier_v2(roots, bank=bank)["regimes"][o2.R7]["with_ER"]
+    group, = arm["equivalence_classes"]
+    assert group["root_ids"] == [0, 1]
+    point = arm["curve"][-1]
+    assert point["K"] == 2 and point["U_root_bank"] == pytest.approx(.029894949209405)
+    assert point["U_shared_bank"] is None and point["status"] == "shared_bank_infeasible"
+
+
+def test_dev_cruise_issues_share_every_observed_prefix(dev_receipt):
+    records, roots = dev_receipt
+    a, b = roots[4], roots[7]
+    split = o2._history_split(a, b)
+    assert split == 36  # sample 36 is the first difference, before the bank opens
+    assert o2.pre_decision_info_key(a, (), split - 1) == o2.pre_decision_info_key(b, (), split - 1)
+    for model in (o2.R7, o2.RAY, o2.STRICT):
+        for action in (o2.Action(), o2.Action(40, 8.)):
+            ta, tb = (o2.evaluate_action(r, action, model) for r in (a, b))
+            assert o2._compatible(a, b, ta, tb, split)
+            for x, y in ((ta.benign, tb.benign), (ta.emergency, tb.emergency)):
+                assert x.a[:split + o2.FIFO] == y.a[:split + o2.FIFO]
+
+    # A future peak must not change the launch ceiling or early age displacement.
+    record = next(r for r in records["roots"] if r["root_id"] == 4)
+    speeds = list(record["b0_speed_mps"])
+    speeds[99] = 25.
+    other = o2.root_from_receipt(dict(record, b0_speed_mps=speeds))
+    assert o2._history_split(a, other) == 99
+    first, second = (o2.evaluate_action(r, o2.Action(), o2.RAY) for r in (a, other))
+    assert o2._compatible(a, other, first, second, 99)
+    assert first.benign.age_shift == second.benign.age_shift
+
+
+def test_tied_threat_delivery_requires_common_brake_even_if_keep_is_safe():
+    roots = [replace(_root(i, entry=entry), sightline_m=0., hazard_onset_tick=80,
+                     follower_gap_m=60.) for i, entry in enumerate((116, 126))]
+    action = o2.Action()
+    (keep_a, brake_a), (keep_b, brake_b) = [list(o2._continuations(r, action)) for r in roots]
+    assert keep_a.contact and keep_b.admissible(roots[1], True)
+    assert not o2._compatible(*roots, brake_a, keep_b, math.inf)
+    assert o2._compatible(*roots, brake_a, brake_b, math.inf)
+    for r, brake in zip(roots, (brake_a, brake_b)):
+        assert brake.admissible(r, True) and brake.front_margin == pytest.approx(2.04)
+    arm = o2.compute_frontier_v2(roots, bank=[action])["regimes"][o2.R7]["with_ER"]
+    assert arm["curve"][-1]["K"] == 2 and arm["curve"][-1]["U_shared_bank"] == 0.
+    plan, = arm["equivalence_classes"]
+    assert [(m["delivery_tick"], m["E_recourse"]) for m in plan["member_actions"]] == [
+        (80, "BRAKE_UNTIL_CLEAR"), (80, "BRAKE_UNTIL_CLEAR")]
+
+
+def test_later_b0_split_cannot_authorize_different_earlier_recourse():
+    # The bank opens at 90. An observation at 85 cannot justify KEEP
+    # versus BRAKE at a tied threat delivered five decisions earlier.
+    roots = [replace(_root(i, entry=entry), sightline_m=0., hazard_onset_tick=80,
+                     follower_gap_m=60., metadata=dict(b0_gears=[1] * 85 + [i]))
+             for i, entry in enumerate((116, 126))]
+    assert o2._history_split(*roots) == 85
+    bank = [o2.Action(), o2.Action(90, 1.)]
+    arm = o2.compute_frontier_v2(roots, bank=bank)["regimes"][o2.R7]["with_ER"]
+    assert arm["curve"][-1]["U_shared_bank"] == 0.
+    assert [m["E_recourse"] for c in arm["equivalence_classes"] for m in c["member_actions"]] == [
+        "BRAKE_UNTIL_CLEAR", "BRAKE_UNTIL_CLEAR"]
+
+
+def test_singleton_price_compares_at_least_gain_even_for_costly_timeout():
+    root = _root(entry=126, completion=145.)
+    bank = [o2.Action(), o2.Action(62, 1., True)]
+    result = o2.compute_frontier_v2([root], bank=bank)["regimes"][o2.R7]["without_ER"]
+    group, = result["equivalence_classes"]
+    timeout, safe = group["options"]
+    assert timeout["achieved_K"] == 0 and timeout["shared_sum_burden"] == pytest.approx(.190847325)
+    assert safe["achieved_K"] == 1 and safe["shared_sum_burden"] == 0.
+    for option in group["options"]:
+        assert option["independent_sum_burden"] == option["shared_at_least_sum_burden"] == 0.
+        assert option["nonanticipativity_price"] == 0.
 
 
 def test_shared_dev_trio_and_hierarchy(dev_receipt):
@@ -609,8 +750,8 @@ def test_shared_dev_trio_and_hierarchy(dev_receipt):
     result = o2.compute_frontier_v2(group, controllers=records["controllers"])
     assert result["achieved_controller_points"] == records["controllers"]
     assert result["primary_regime"] == o2.R7 and o2.ABS in result["regimes"]
-    for bind, cost, shared, tick in (("without_ER", .559439176, .825504845, 109),
-                                     ("with_ER", .756605622, .997237811, 114)):
+    for bind, cost, shared, tick in (("without_ER", .544018661, .840040331, 110),
+                                     ("with_ER", .743214715, 1.011843763, 115)):
         arm = result["regimes"][o2.R7][bind]
         plan, = arm["equivalence_classes"]
         assert plan["root_ids"] == [20, 21, 23]
@@ -628,11 +769,11 @@ def test_shared_dev_trio_and_hierarchy(dev_receipt):
 
 def test_shared_dp_matches_exhaustive_legal_timeouts_across_classes():
     roots = [_root(i, gear=0, completion=145., end=end) for i, end in enumerate((153, 164, 179))]
-    roots[2] = replace(roots[2], occ_y_m=4.)  # observed discriminator
+    roots[2] = replace(roots[2], occ_gaps_m=(69.6,))  # delivered B0 discriminator
     bank = [o2.Action(40, 8.), o2.Action(55, 8., True), o2.Action(62, 1., True)]
     panel = o2.compute_frontier_v2(roots, bank=bank)["regimes"][o2.R7]["without_ER"]
     assert [c["root_ids"] for c in panel["equivalence_classes"]] == [[0, 1], [2]]
-    trials = [[o2.evaluate_action(r, a) for a in bank] for r in roots]
+    trials = [[t for a in bank for t in o2._continuations(r, a)] for r in roots]
     feasible = []
     for items in itertools.product(*trials):
         if not all(t.admissible(r, False) for r, t in zip(roots, items)):
@@ -724,6 +865,18 @@ def test_b0_emg_archive_separates_delivery_decision_actuation_and_response():
     assert record["primary_discrepancy_cause"] == "stronger_measured_prefix_braking"
 
 
+def test_ego_posted_limit_is_never_a_follower_cruise_target():
+    run = dict(posted_speed_limit_mps=8.333)
+    assert cli._follower_cruise(run, {}) is None
+    assert cli._follower_cruise(dict(run, config=None), None) is None
+    assert cli._follower_cruise(run, dict(rear_speed_mps=17.)) == 17.
+    for key in ("rear_speed_mps", "follower_cruise_speed_mps", "cruise_speed_mps"):
+        for parent in ("profile", "criticality_profile", "follower_control", "config"):
+            assert cli._follower_cruise(dict(run, **{parent: {key: 14.}}), {}) == 14.
+        assert cli._follower_cruise(dict(run, config={"follower_control": {key: 15.}}), {}) == 15.
+        assert cli._follower_cruise(dict(run, **{key: 16.}), {}) == 16.
+
+
 def test_r92_measured_launch_cruise_ceiling_and_scripted_target(dev_receipt):
     _, roots = dev_receipt
     root = replace(roots[92], follower_cruise_speed_mps=17.)
@@ -735,7 +888,8 @@ def test_r92_measured_launch_cruise_ceiling_and_scripted_target(dev_receipt):
     assert row["configured_cruise_target"] == pytest.approx(-.000129, abs=5.e-7)
     # The Turn-14 sign flip resets the command on interval zero as the runner does.
     assert row["scripted_target_velocity"] == pytest.approx(.008361, abs=5.e-7)
-    assert o2.evaluate_action(root, o2.Action(40, 8.), o2.RAY).r_gap == row["configured_cruise_target"]
+    historical = o2.evaluate_action(root, o2.Action(40, 8.), o2.RAY, historical=True)
+    assert historical.r_gap == row["configured_cruise_target"]
     with pytest.raises(ValueError):
         replace(root, follower_cruise_speed_mps=-1.)
 
@@ -772,6 +926,56 @@ def test_measurement_age_variants_and_missing_return():
     ray = o2.compute_frontier_v2([root], bank=[o2.Action()])["regimes"][o2.R8][o2.RAY]
     assert set(ray) == {"exact_timestamp_odometry", "unknown_age_set_membership",
                         "worst_case_6tick_displacement"}
+
+
+def _physical_reserves(root, trace):
+    """Recompute the committed endpoint independently of _age_shift and _pulse."""
+    limit, ray = o2._crossing_limit(root), o2._ray_station(root)
+    for j, command in enumerate(trace.a):
+        capture = j - o2.FIFO - root.lag
+        if capture >= 0 and trace.x[capture] > ray:
+            break
+        endpoint = trace.x[j + 1] + o2._backup(trace.v[j + 1], command, root.high_brake)
+        yield j, limit - endpoint
+
+
+@pytest.mark.parametrize("rid", [56, 57, 59])
+def test_unknown_age_cannot_move_the_physical_crossing_downstream(dev_receipt, rid):
+    _, roots = dev_receipt
+    root = replace(roots[rid], follower_cruise_speed_mps=17.)
+    action = o2.Action(40, 8.)
+    for historical in (True, False):
+        trial = o2.evaluate_action(root, action, o2.RAY, measurement_age=o2.UNKNOWN,
+                                   historical=historical)
+        assert trial.admissible(root, True)
+        margins = dict(_physical_reserves(root, trial.benign))
+        assert min(margins.values()) >= 0.
+        if historical:
+            # Hold the original cruise schedule fixed to exercise the exact
+            # interval where the odometry residual used to allow -0.013470 m.
+            assert margins[192] == pytest.approx(.00002877226758)
+
+
+@pytest.mark.parametrize("age", [o2.EXACT, o2.UNKNOWN, o2.WORST])
+def test_all_dev_admissible_ray_continuations_have_physical_clearance(dev_receipt, age):
+    _, roots = dev_receipt
+    assert len(roots) == 84
+    checked = 0
+    for original in roots.values():
+        cruise = STRATA[original.criticality_stratum]["rear_speed_mps"]
+        root = replace(original, follower_cruise_speed_mps=cruise)
+        for action in o2.action_bank():
+            for trial in o2._continuations(root, action, o2.RAY, measurement_age=age):
+                # ER binding can only remove trials from this set.
+                if not trial.admissible(root, False) or root.occ_near_m is None:
+                    continue
+                for trace in (trial.benign, trial.emergency):
+                    for j, margin in _physical_reserves(root, trace):
+                        assert margin >= 0., (root.root_id, age, action, j, margin)
+                        checked += 1
+                    if trial.emergency is trial.benign:
+                        break
+    assert checked > 0
 
 
 def test_abs_calibration_conditions_on_speed_gear_pedal_history_and_grade():

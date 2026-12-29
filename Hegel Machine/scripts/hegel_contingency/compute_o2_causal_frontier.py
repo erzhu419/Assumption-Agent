@@ -33,6 +33,14 @@ from hegel_contingency.ipc_protocol import decode_msg
 
 PARTITIONS = ("dev_criticality", "discover", "dev_stress")
 TURN12 = "a7c6ba678401ce7281c5eb985a811c9f35a2db5b"
+# policy_seal() inventories the whole package, including modules named
+# after sealed partitions. Pin only the matching source entries at TURN12.
+TURN12_SOURCE_HASHES = {
+    "cert_cohort_adapter.py": "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b",
+    "track_n_vad.py": "9a6301c982618e39809fb1525e23fa1f2de147006a468d9249ab3264296d1f0c",
+    "certification.py": "95294b81e29ca09f61cdd782ed0f5633b92792155d1dc4f8c623525364b656de",
+    "selection_v3.py": "4c788f8e0c3cf9f89d3cab3c463cee77d985e6f721b741557b2f88e925fe2a0b",
+}
 SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar.jsonl")
 WORLDS = ("E", "E_R", "N", "R")
 ARMS = ("B0", "B0_emg", "empty_v3_T1", "V4.2", "V5_full")
@@ -40,6 +48,7 @@ HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
 FORBIDDEN = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
+    r"(?:^|[\W_])(?:selection(?:[\W_]*v\d+)?|certification)(?=$|[\W_])|"
     r"fresh[\W_]*selection|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
     r"track[\W_]*n(?![a-z0-9])|"
     r"bench2drive[\W_]*220|bench2drive[\W_]*0\.0\.4[\W_]*val|halos", re.I)
@@ -65,8 +74,7 @@ def validate_dev_path(path):
 
 
 def _check_document(doc, partition, *, episode=False):
-    # policy_seal() hashes every package source, including this adapter.
-    # Allow only the exact frozen source entry in a labelled DEV episode.
+    # Allow only exact frozen source entries in a labelled DEV episode.
     # No data path, cohort field, or arbitrary value receives this exemption.
     if partition not in PARTITIONS:
         raise ValueError("FIREWALL_VIOLATION: only DEV panels are admissible")
@@ -85,11 +93,8 @@ def _check_document(doc, partition, *, episode=False):
             if item.get("regime") == "T":
                 raise ValueError("FIREWALL_VIOLATION: regime T is not DEV")
             for key, value in item.items():
-                if (item is sources and (
-                        (key == "cert_cohort_adapter.py"
-                         and value == "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b")
-                        or (key == "track_n_vad.py"
-                            and value == "9a6301c982618e39809fb1525e23fa1f2de147006a468d9249ab3264296d1f0c"))):
+                if (item is sources and key in TURN12_SOURCE_HASHES
+                        and value == TURN12_SOURCE_HASHES[key]):
                     continue
                 _check_text(key)
                 if key.endswith("_path") and isinstance(value, str):
@@ -192,16 +197,15 @@ def _actor_tape(snapshots, actor_id, yaw, x0, y0):
 
 
 def _follower_cruise(run, profile):
-    """The matrix _GapFollower uses the scenario's rear_speed_mps at reset."""
-    config = run.get("config", {})
-    for settings in (profile, run.get("criticality_profile"), run.get("follower_control"),
-                     config.get("follower_control"), config, run):
+    """Only explicit follower targets qualify. The posted limit belongs to ego."""
+    config = run.get("config") or {}
+    for settings in (profile, run.get("criticality_profile"), run.get("profile"),
+                     run.get("follower_control"), config.get("follower_control"), config, run):
         if isinstance(settings, dict):
             for key in ("rear_speed_mps", "follower_cruise_speed_mps", "cruise_speed_mps"):
                 if settings.get(key) is not None:
                     return settings[key]
-    # Older exports may provide only a posted target or no target at all.
-    return run.get("posted_speed_limit_mps")
+    return None
 
 
 def _brake_samples(run):
@@ -447,6 +451,8 @@ def _extract_root(scenario, worlds):
     # all four worlds and every policy, independently of attempt/frame IDs.
     identity["root_uid"] = scenario.get("root_uid") or "root-" + canonical_digest(identity)
     trial["root"] = identity
+    # Keep V5's pre-ownership gear for historical replay. Only the B0
+    # gear prefix in metadata is observable to the shared policy.
     root = o2.Root(
         **identity, **geometry, **e[source]["geometry"]["hazard"], **worlds["E_R"]["B0"]["geometry"],
         gear=trial["gear"], b0_motion=base["motion"], v_ref=base["v_ref"],
