@@ -58,6 +58,23 @@ def stop_speed(v, br, max_decel, low_speed_brake_threshold_mps=0.0, *, elapsed):
                     np.maximum(0., low - max_decel * (elapsed - high_time)))
 
 
+def preventive_brake_capacity(gain, anchor, max_decel):
+    """Reserve the negative feedforward when fitting a degraded brake.
+
+    The emergency STOP replaces that feedforward and retains the full gain.
+    If the anchor alone exhausts the gain, leave finite samples for the
+    verifier, whose combined acceleration limit rejects any additional drop.
+    """
+    if gain is None or gain >= max_decel:
+        return gain
+    capacity = gain + min(0., anchor)
+    # The inverse subtraction in the acceleration check can overshoot by
+    # one ulp. Round the fit inward and leave the physical limit untouched.
+    if anchor - capacity < -gain:
+        capacity = math.nextafter(capacity, 0.)
+    return capacity if capacity > 0. else gain
+
+
 def authorized_profile_horizon(dv, duration, brake_gain, j_max, *, max_decel=6., max_horizon=3.5):
     """Allow a degraded extended yield enough time for both jerk ramps."""
     if brake_gain is None:

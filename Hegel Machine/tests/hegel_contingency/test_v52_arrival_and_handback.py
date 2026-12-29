@@ -842,6 +842,66 @@ def test_hidden_veto_exits_physical_fallback_at_seven(early):
     assert e.machine.phase == ManeuverPhase.RECOVERING and not e._fallback_hidden_veto
 
 
+def test_arrival_window_does_not_restart_a_finished_shifted_brake():
+    e = _executor(enable_v52_early_handback=False)
+    q = next(q for q in e.grid if q.contract_id == "dv2/y0/early")
+    overlay = rv.RevisionOverlay(86*arms._TICK_NS, 1.5, 1., .15, "dv3/y0.15/full", "",
+                                 handback_s=3., override_s=1.6)
+    prep = arms._Preparation(q, 70*arms._TICK_NS, 13.82, 0., 0., override_s=1.6,
+                             revision=overlay, handback_s=3.)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = e._with_envelope(prep, None, "nominal")
+    applied = Command(.64, 0., 0., gear=1)
+    for _ in range(6):
+        e.advance(applied)
+    for tick in range(119, 124):
+        obs = v5._approach(tick, 3.69 - .45*(tick-119), 3.5, 8.8, 1.94)
+        if tick == 119:
+            command = e._owned_command(obs, v5._scene(obs), e.preparation, v5._BASE)
+            assert command.throttle == pytest.approx(.64, abs=.001) and not command.brake
+        receipt = v5._step(e, obs, applied=applied)
+        if tick == 119:
+            assert not e._physical_checks["front_ok"] and receipt.u_selected == v5._BASE
+        assert e.protective_handoff_mode != "BOUNDED_DECEL"
+        assert receipt.u_selected.throttle > 0. and not receipt.u_selected.brake
+    assert e.machine.phase == ManeuverPhase.BASE
+
+
+@pytest.mark.parametrize("gap,speed,can_stop", [(3.93, 9.51, False), (7., 9.51, True), (16., 11., True)])
+@pytest.mark.parametrize("early", [False, True])
+def test_expired_floor_hold_requires_a_recoverable_stop(gap, speed, can_stop, early):
+    e = _executor(enable_v52_early_handback=early)
+    q = lattice.PreventiveContract("dv6.5/y0/yield", 6.5, 0., 1.)
+    prep = arms._Preparation(q, 55*arms._TICK_NS, 16.14, 0., 0., speed_floor_mps=9.64,
+                             protective_decel_mps2=-5., lateral_dropped=True)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = e._with_envelope(prep, 3.65, "extended_fallback")
+    for _ in range(6):
+        e.advance(_COAST)
+    obs = v5._approach(105, gap, 3.85, speed, 0.)
+    scene = v5._scene(obs)
+    before = e.snapshot_state()
+    e._update_arrival_locus(obs)
+    options = e._front_stop_options(3.65)
+    emergency = Command(0., 0., 1.)
+    above_floor = speed > prep.speed_floor_mps
+    assert e._executable_stop_clear(obs, scene, _COAST, **options) is above_floor
+    assert e._executable_stop_clear(obs, scene, emergency, **options) is can_stop
+    e.restore_state(before)
+    receipt = v5._step(e, obs)
+    if can_stop:
+        assert e.machine.phase == ManeuverPhase.COMMITTED and receipt.u_selected == emergency
+        assert e.protective_handoff_mode == "BOUNDED_DECEL"
+        return
+    assert e.machine.phase == ManeuverPhase.RECOVERING and receipt.u_selected.throttle > 0.
+    # Positive acceleration bounce must not re-arm the full pedal on the
+    # following ramp or on the final BASE handoff alongside the parked box.
+    for tick in range(106, 118):
+        obs = v5._approach(tick, max(0., gap - .48*(tick-105)), 3.85, 9.51, .71 if tick % 2 else 0.)
+        assert v5._step(e, obs).u_selected.brake == 0.
+    assert e.machine.phase == ManeuverPhase.BASE
+
+
 def test_expired_bounded_hold_still_checks_for_a_visible_blocker():
     e = _benign_owner(bounded=True)
     e._update_arrival_locus(v5._approach(49, 0., 3.5, 6., 0.))
@@ -849,6 +909,118 @@ def test_expired_bounded_hold_still_checks_for_a_visible_blocker():
     receipt = v5._step(e, obs)
     assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
     assert receipt.u_selected.brake == 1.
+
+
+def _accelerating_owner(early=True, arrival=True):
+    e = _executor(enable_v52_early_handback=early, enable_v52_arrival_window=arrival)
+    q = next(q for q in e.grid if q.contract_id == "dv2/y0/early")
+    e.machine.phase = ManeuverPhase.COMMITTED
+    prep = arms._Preparation(q, 64*arms._TICK_NS, 12., 0., 0., override_s=1.6)
+    e.preparation = e._with_envelope(prep, None, "nominal")
+    for _ in range(6):
+        e.advance(Command(.3, 0., 0., gear=1))
+    return e
+
+
+def test_occluded_recourse_cuts_burden_before_van_disappears():
+    from hegel_contingency.tree_telemetry import compute_legacy_profile_burden
+
+    def run(early):
+        e = _accelerating_owner(early)
+        speed, gap, accel = 9., 32., .9
+        fifo = [e.last_applied] * 6
+        motion = []
+        for tick in range(94, 181):
+            base = Command(min(1., max(0., (13.-speed)/3.)), 0., 0., gear=1)
+            tracks = (v5._track("occluder", max(gap, 0.), 3.5),) if gap >= -4.5 else ()
+            obs = v5._observation(*tracks, tick=tick, speed_mps=speed, accel_mps2=accel)
+            if tick == 94:
+                before = e.snapshot_state()
+                assert e._preview_early_handback(obs, base, v5._scene(obs), e.preparation) is early
+                assert e.snapshot_state() == before
+            receipt = e.evaluate(obs, base)
+            if tick < 114:
+                assert gap > 0. and e._hidden_sweeps()
+                if early:
+                    assert e.machine.phase == (ManeuverPhase.RECOVERING if tick < 97 else ManeuverPhase.BASE)
+                    assert receipt.u_selected.throttle > .3 and not receipt.u_selected.brake
+                else:
+                    assert e.machine.phase == ManeuverPhase.COMMITTED
+            fifo.append(receipt.u_selected)
+            command = fifo.pop(0)
+            e.advance(command)
+            accel = 3.*command.throttle - 6.*command.brake
+            gap -= DT*(speed + .5*DT*accel)
+            speed += DT*accel
+            motion.append((accel, speed))
+        return compute_legacy_profile_burden([(0., 13.)]*87, motion)
+
+    ab, full = run(False), run(True)
+    assert 0. < full < ab
+    print(f"Occluded 87-tick c_n, AB {ab:.9f}, full {full:.9f}")
+
+
+@pytest.mark.parametrize("arrival", [False, True])
+def test_occluded_recourse_needs_more_than_an_immediate_stop(arrival):
+    e = _accelerating_owner(arrival=arrival)
+    obs = v5._approach(94, 16., 3.5, 9., .9)
+    scene = v5._scene(obs)
+    if arrival:
+        e._update_arrival_locus(obs)
+    ramp = e._recovery_commands(obs, v5._BASE, e.preparation, "ACTIVE", True)
+    assert e._executable_stop_clear(obs, scene, ramp[0])
+    with patch.object(arms, "_release_stop", wraps=arms._release_stop) as stops:
+        assert not e._preview_early_handback(obs, v5._BASE, scene, e.preparation)
+    # The latest usable observation and delay must leave a complete stop,
+    # even when all short prefixes clear the near face.
+    motion, switch, *_ = stops.call_args.args
+    assert switch > scene.ego.rho + len(ramp)*DT
+    x, speed = motion.sample(switch)
+    assert x + speed**2 / 12. > scene.obstacle.s_lo - 2.35
+
+
+def test_occluded_recourse_needs_a_stationary_locus_and_no_recent_dropped_actor():
+    e = _accelerating_owner()
+    moving = v5._observation(v5._track("occluder", 32., 3.5, 1.), tick=94, speed_mps=9.)
+    assert not e._preview_early_handback(moving, v5._BASE, v5._scene(moving), e.preparation)
+    seen = v5._observation(v5._track("pedestrian", 5., 0.), tick=93, speed_mps=9.)
+    e._update_track_memory(seen, DT)
+    e.previous = seen
+    obs = v5._approach(94, 32., 3.5, 9., .9, rears=(50.,))
+    assert e._update_track_memory(obs, DT)
+    with patch.object(arms, "_monitor_rear_margins", wraps=arms._monitor_rear_margins) as check:
+        assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+    assert not check.called
+
+
+def test_occluded_recourse_requires_rear_settlement_after_reveal():
+    e = _accelerating_owner()
+    obs = v5._approach(94, 32., 3.5, 9., .9, rears=(50.,))
+    with patch.object(arms, "_monitor_rear_margins", wraps=arms._monitor_rear_margins) as check:
+        assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+    profiles = check.call_args.args[2]
+    margins = arms._monitor_rear_margins(*check.call_args.args)
+    moving = [m for m, p in zip(margins, profiles) if p.v[-1] > 0.]
+    stopped = [m for m, p in zip(margins, profiles) if p.v[-1] == 0.]
+    assert min(moving) > 0. > min(stopped)
+
+
+def test_occluded_recourse_cannot_cancel_braking_or_ignore_a_new_actor():
+    e = _accelerating_owner()
+    obs = v5._approach(94, 32., 3.5, 9., .9)
+    scene = v5._scene(obs)
+    braking = replace(e.preparation, v0=10.)
+    assert e._owned_command(obs, scene, braking, v5._BASE).brake > 0.
+    assert not e._preview_early_handback(obs, v5._BASE, scene, braking)
+    assert not e._preview_early_handback(obs, v5._BASE, scene, replace(
+        e.preparation, speed_floor_mps=9., protective_decel_mps2=-5.))
+    threat = v5._track("pedestrian", 2., 0.)
+    visible = replace(obs, visible_front_tracks=(*obs.visible_front_tracks, threat))
+    assert not e._preview_early_handback(visible, v5._BASE, v5._scene(visible), e.preparation)
+    assert v5._step(e, obs).arbitration_reason == "recovery_handoff"
+    visible = v5._observation(*visible.visible_front_tracks, tick=95, speed_mps=9.)
+    assert v5._step(e, visible).u_selected.brake == 1.
+    assert e.emergency_active and e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
 
 
 def test_base_throttle_preview_reaches_cruise_and_releases_on_clear_replays():

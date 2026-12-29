@@ -469,6 +469,7 @@ class _Profiles:
     peak: np.ndarray
     jerk: np.ndarray
     brake_gain: float | None = None
+    ramp_capacity: float | None = None
     saturated: np.ndarray | None = None
     completion: np.ndarray | None = None
     long_jerk: np.ndarray | None = None
@@ -490,30 +491,34 @@ class _Profiles:
         return j_max if self.long_jerk is None else self.long_jerk[rows]
 
 
-def _executable_profiles(p, e, front_stop_decel, use_executable_profile):
+def _executable_profiles(p, e, front_stop_decel, use_executable_profile, *, initial_accel=None):
     """Derive a scene-local bank without mutating the cached layout or lateral clocks."""
     if not use_executable_profile or front_stop_decel is None:
         return p
     gain = _front_brake(e, front_stop_decel)
     if gain >= e.max_decel:
         return p
-    saturated = p.peak > gain
+    # A committed suffix must retain the original shape. Its measured
+    # acceleration already contains part of this brake.
+    anchor = e.a0 if initial_accel is None else initial_accel
+    capacity = braking_profile.preventive_brake_capacity(gain, anchor, e.max_decel)
+    saturated = p.peak > capacity
     if not saturated.any():
-        return replace(p, brake_gain=gain)
+        return replace(p, brake_gain=gain, ramp_capacity=capacity)
     dv, duration = p.dv[saturated], p.duration[saturated]
-    horizon = braking_profile.authorized_profile_horizon(p.dv, p.duration, gain, e.j_max, max_decel=e.max_decel)
-    fitted = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max, horizon[saturated])
+    horizon = braking_profile.authorized_profile_horizon(p.dv, p.duration, capacity, e.j_max, max_decel=e.max_decel)
+    fitted = braking_profile.trapezoid_jerk(dv, duration, capacity, e.j_max, horizon[saturated])
     # Keep finite samples for the whole bank, including rejected rows. Their
     # fastest ramp misses the deadline and infinite required jerk vetoes them.
     ramp_jerk = np.where(np.isfinite(fitted) & (fitted <= e.j_max + 1.e-12), fitted, e.j_max)
-    ramp, _, length = braking_profile.trapezoid_times(dv, gain, ramp_jerk)
+    ramp, _, length = braking_profile.trapezoid_times(dv, capacity, ramp_jerk)
     completion, peak, jerk = p.duration.copy(), p.peak.copy(), p.jerk.copy()
     long_jerk = np.full_like(p.dv, e.j_max)
     long_jerk[saturated] = ramp_jerk
     completion[saturated] = length
-    peak[saturated] = np.minimum(gain, ramp_jerk * ramp)
+    peak[saturated] = np.minimum(capacity, ramp_jerk * ramp)
     jerk[saturated] = np.maximum(fitted, 60*abs(p.lat[saturated]) / duration**3)
-    return replace(p, peak=peak, jerk=jerk, brake_gain=gain, saturated=saturated,
+    return replace(p, peak=peak, jerk=jerk, brake_gain=gain, ramp_capacity=capacity, saturated=saturated,
                    completion=completion, long_jerk=long_jerk, authorized_horizon=horizon)
 
 
@@ -781,21 +786,23 @@ def _lane_stop_mask(start, brake_at):
 
 
 def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at, *, elapsed_s=0.,
-                   brake_gain=None, long_jerk=None):
+                   brake_gain=None, ramp_capacity=None, long_jerk=None):
     """Certify the benign twin and every emergency transition on the same clock."""
     active = True if brake_at is None else _lane_stop_mask(start, brake_at[:, None])
     # Even a completed preparation must certify the current pose at t=0.
     t = np.linspace(0., T, max(1, ceil(T / _SENSOR_PERIOD)) + 1)
     if brake_gain is not None:
         # The ABI accepts an emergency brake but assumes a quintic prefix.
+        if ramp_capacity is None:
+            ramp_capacity = braking_profile.preventive_brake_capacity(brake_gain, e.a0, e.max_decel)
         e = replace(e, max_decel=brake_gain)
-        saturated = (1.875 * dv[:, 0] / duration[:, 0]) > brake_gain
+        saturated = (1.875 * dv[:, 0] / duration[:, 0]) > ramp_capacity
     if brake_gain is None or not saturated.any():
         ok = _lane_segment_ok(e, t, start, duration, origin, lat, e.v0, e.a0, dv,
                               elapsed_s=elapsed_s, stop_mask=active)
     else:
         ok = np.empty(len(start), bool)
-        ramp = dict(brake_gain=brake_gain, long_jerk=None if long_jerk is None else long_jerk[saturated])
+        ramp = dict(brake_gain=ramp_capacity, long_jerk=None if long_jerk is None else long_jerk[saturated])
         for rows, verify, options in ((~saturated, _lane_segment_ok, {}),
                                       (saturated, _lane_segment_ok_python, ramp)):
             if rows.any():
@@ -851,7 +858,7 @@ def _actual_lane_and_recovery_ok(scene, p, *, r=None, rolling=True):
         brake_at = np.broadcast_to(r, p.lat.shape)[moving]
     ok[moving] = _lane_paths_ok(e, T, p.start[moving, None], p.duration[moving, None],
                                 np.full_like(lat, e.y0), lat, p.dv[moving, None], brake_at,
-                                brake_gain=p.brake_gain,
+                                brake_gain=p.brake_gain, ramp_capacity=p.ramp_capacity,
                                 long_jerk=None if p.long_jerk is None else p.long_jerk[moving, None])
     return ok
 
@@ -881,14 +888,15 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
     lat, dv = contract.lateral, contract.delta_v
     drop, decel = dv*q, dv*rate
     gain = _front_brake(ego, front_stop_decel) if use_executable_profile else ego.max_decel
+    capacity = braking_profile.preventive_brake_capacity(gain, initial_accel, ego.max_decel)
     long_jerk = None
-    if gain < ego.max_decel and 1.875 * dv / duration > gain:
-        horizon = braking_profile.authorized_profile_horizon(dv, duration, gain, ego.j_max, max_decel=ego.max_decel)
-        long_jerk = braking_profile.trapezoid_jerk(dv, duration, gain, ego.j_max, horizon)
+    if gain < ego.max_decel and 1.875 * dv / duration > capacity:
+        horizon = braking_profile.authorized_profile_horizon(dv, duration, capacity, ego.j_max, max_decel=ego.max_decel)
+        long_jerk = braking_profile.trapezoid_jerk(dv, duration, capacity, ego.j_max, horizon)
         if not isfinite(long_jerk):
             return False
-        drop = braking_profile.trapezoid_drop(elapsed_s, dv, gain, long_jerk)
-        decel = braking_profile.trapezoid_decel(elapsed_s, dv, gain, long_jerk)
+        drop = braking_profile.trapezoid_drop(elapsed_s, dv, capacity, long_jerk)
+        decel = braking_profile.trapezoid_decel(elapsed_s, dv, capacity, long_jerk)
     suffix = replace(ego, v0=ego.v0 + drop, a0=ego.a0 + decel,
                      psi0=ego.psi0 - atan2(lat*rate, max(1., ego.v0)))
     # Cover both the absolute target and the suffix from the observed
@@ -920,14 +928,14 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
             suffix = replace(suffix, a0=min(initial_accel, suffix.a0))
             _, speed = _prefix(suffix, remaining, -elapsed_s, duration, dv, switch,
                                use_executable_profile=use_executable_profile, front_stop_decel=front_stop_decel,
-                               long_jerk=long_jerk)
+                               ramp_capacity=capacity, long_jerk=long_jerk)
             if speed < 0.:
                 return False
         brake_at = np.full(len(origin), switch)
     return bool(_lane_paths_ok(suffix, remaining, np.full_like(origin, -elapsed_s),
                                np.full_like(origin, duration), origin, np.full_like(origin, lat),
                                np.full_like(origin, dv), brake_at, elapsed_s=elapsed_s,
-                               brake_gain=gain if gain < ego.max_decel else None,
+                               brake_gain=gain if gain < ego.max_decel else None, ramp_capacity=capacity,
                                long_jerk=None if long_jerk is None else np.full_like(origin, long_jerk)).all())
 
 
@@ -945,7 +953,7 @@ def committed_lane_ok(scene: SceneGeometry, contract: PreventiveContract,
 
 
 def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = False,
-            front_stop_decel: float | None = None, long_jerk=None):
+            front_stop_decel: float | None = None, ramp_capacity=None, long_jerk=None):
     """Return position and speed before the emergency branch, including coasting."""
     x = t - start
     u = np.clip(x / duration, 0., 1.)
@@ -960,18 +968,20 @@ def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = Fals
     drop = dv * _quintic(u)
     if use_executable_profile and front_stop_decel is not None:
         gain = _front_brake(e, front_stop_decel)
-        saturated = (gain < e.max_decel) & (1.875 * dv / duration > gain)
+        capacity = ramp_capacity if ramp_capacity is not None else braking_profile.preventive_brake_capacity(
+            gain, e.a0, e.max_decel)
+        saturated = (gain < e.max_decel) & (1.875 * dv / duration > capacity)
         if np.any(saturated):
             j = long_jerk
             if j is None:
-                horizon = braking_profile.authorized_profile_horizon(dv, duration, gain, e.j_max, max_decel=e.max_decel)
-                j = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max, horizon)
+                horizon = braking_profile.authorized_profile_horizon(dv, duration, capacity, e.j_max, max_decel=e.max_decel)
+                j = braking_profile.trapezoid_jerk(dv, duration, capacity, e.j_max, horizon)
                 j = np.where(saturated & np.isfinite(j), j, e.j_max)
-            loss_sat = braking_profile.trapezoid_integrated_drop(x, dv, gain, j)
+            loss_sat = braking_profile.trapezoid_integrated_drop(x, dv, capacity, j)
             if np.any(start < 0.):
-                loss_sat -= braking_profile.trapezoid_integrated_drop(-start, dv, gain, j)
+                loss_sat -= braking_profile.trapezoid_integrated_drop(-start, dv, capacity, j)
             loss = np.where(saturated, loss_sat, loss)
-            drop = np.where(saturated, braking_profile.trapezoid_drop(x, dv, gain, j), drop)
+            drop = np.where(saturated, braking_profile.trapezoid_drop(x, dv, capacity, j), drop)
     return (e.v0 * t + e.a0 * h * (t - .5*h) - loss,
             e.v0 + e.a0 * h - drop)
 
@@ -979,7 +989,7 @@ def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = Fals
 def _profile_prefix(scene, p, t, idx=np.s_[:]):
     return _prefix(scene.ego, scene.T, p.start[idx], p.duration[idx], p.dv[idx], t,
                    use_executable_profile=p.saturated is not None, front_stop_decel=p.brake_gain,
-                   long_jerk=p.ramp_jerk(scene.ego.j_max, idx))
+                   ramp_capacity=p.ramp_capacity, long_jerk=p.ramp_jerk(scene.ego.j_max, idx))
 
 
 def _minimum_speed(scene, p):
@@ -1569,9 +1579,9 @@ def _rolling_brake_evidence(scene, p):
         mask = p.saturated[rows, None]
         j = p.ramp_jerk(e.j_max, (rows, None))
         speed = np.where(mask, e.v0 + e.a0*np.minimum(ticks, scene.T)
-                         - braking_profile.trapezoid_drop(z, dv, p.brake_gain, j), speed)
+                         - braking_profile.trapezoid_drop(z, dv, p.ramp_capacity, j), speed)
         accel = np.where(mask, e.a0 * (ticks[1:] <= scene.T)
-                         - braking_profile.trapezoid_decel(z[:, 1:], dv, p.brake_gain, j), accel)
+                         - braking_profile.trapezoid_decel(z[:, 1:], dv, p.ramp_capacity, j), accel)
     evidence = (accel <= -.5) | (speed[:, :-1] - speed[:, 1:] >= .5 * _FOLLOWER_DT)
     return np.where(evidence, ticks[1:], inf).min(axis=1)[inverse]
 
@@ -1991,14 +2001,14 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s, con
         return None
     p = _profiles((GRID[0], contract), (0.,), scene.T, 0., None)
     p = _executable_profiles(replace(p, start=p.start - elapsed_s), scene.ego,
-                             front_stop_decel, use_executable_profile)
+                             front_stop_decel, use_executable_profile, initial_accel=initial_accel)
     u = min(1., elapsed_s / p.duration[1])
     if p.saturated is not None:
         if p.completion[1] > p.authorized_horizon[1] + 1.e-12 or not isfinite(p.jerk[1]):
             return None
         j = p.ramp_jerk(scene.ego.j_max, 1)
-        drop = braking_profile.trapezoid_drop(elapsed_s, contract.delta_v, p.brake_gain, j)
-        decel = braking_profile.trapezoid_decel(elapsed_s, contract.delta_v, p.brake_gain, j)
+        drop = braking_profile.trapezoid_drop(elapsed_s, contract.delta_v, p.ramp_capacity, j)
+        decel = braking_profile.trapezoid_decel(elapsed_s, contract.delta_v, p.ramp_capacity, j)
     else:
         drop = contract.delta_v * _quintic(u)
         decel = contract.delta_v * 30. * u**2 * (1.-u)**2 / p.duration[1]
@@ -2083,7 +2093,7 @@ def _ramp_events(p, j_max):
     """Add rise, fall and completion knots to the independent integration grid."""
     if p.saturated is None:
         return ()
-    ramp, hold, length = braking_profile.trapezoid_times(p.dv, p.brake_gain, p.ramp_jerk(j_max))
+    ramp, hold, length = braking_profile.trapezoid_times(p.dv, p.ramp_capacity, p.ramp_jerk(j_max))
     return tuple(np.where(p.saturated, p.start + t, p.start) for t in (ramp, ramp + hold, length))
 
 
@@ -2136,7 +2146,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         drop = p.dv[idx]*_quintic(u)
         if p.saturated is not None:
             drop = np.where(p.saturated[idx], braking_profile.trapezoid_drop(
-                z, p.dv[idx], p.brake_gain, p.ramp_jerk(e.j_max, idx)), drop)
+                z, p.dv[idx], p.ramp_capacity, p.ramp_jerk(e.j_max, idx)), drop)
         return e.v0 + e.a0*np.minimum(t, scene.T) - drop
 
     v = np.maximum(0., nominal_speed(r, np.s_[:]))
@@ -2399,7 +2409,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         extended = p.start + p.completion > scene.T + 1.e-12
         if extended.any():
             loss[extended] = braking_profile.trapezoid_integrated_drop(
-                scene.T - p.start[extended], p.dv[extended], p.brake_gain, p.ramp_jerk(e.j_max, extended))
+                scene.T - p.start[extended], p.dv[extended], p.ramp_capacity, p.ramp_jerk(e.j_max, extended))
     windows = _front_windows(scene, p, connected=rolling, overlaps=_overlaps, hidden_sweeps=hidden_sweeps)
     br = _front_brake(e, front_stop_decel)
     if dt is None:

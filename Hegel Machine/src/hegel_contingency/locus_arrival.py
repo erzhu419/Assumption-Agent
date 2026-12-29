@@ -202,3 +202,18 @@ class ArrivalState:
 
     def hidden_sweeps(self) -> tuple[CorridorObstacle, ...]:
         return tuple(o for box in self.loci for o in box.hidden_sweeps(self.history[-1].end_ns, self.lateral_band))
+
+    def late_crossings(self):
+        """Latest starts at the nearest admissible crossing for visibility replay.
+
+        The centre of an inflated occupancy sweep represents only an
+        intermediate pedestrian. Its sightline can clear too soon.
+        """
+        for box in self.loci:
+            if box.occlusion_cleared:
+                continue
+            outer = box.y_hi if box.sign > 0 else box.y_lo
+            for speed, offset, span, radius in _CROSSINGS:
+                near = box.s_near + _VAN_LENGTH_M + offset
+                yield CorridorObstacle(near, near + span, outer - radius, outer + radius,
+                                       t_onset=_LATE_START_S, v_y=-box.sign * speed)

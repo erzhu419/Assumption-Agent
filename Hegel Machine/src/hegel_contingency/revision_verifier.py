@@ -11,7 +11,9 @@ from itertools import islice
 import numpy as np
 
 from . import lattice
-from .braking_profile import BrakingProfile, authorized_profile_horizon, stop_distance, stop_duration, stop_speed
+from .braking_profile import (
+    BrakingProfile, authorized_profile_horizon, preventive_brake_capacity, stop_distance, stop_duration, stop_speed,
+)
 from .lattice import Feasibility
 from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
@@ -168,8 +170,10 @@ class CombinedProfile:
             raise ValueError("explicit brake profiles require executable verification")
         if self.use_executable_profile and self.front_stop_decel is not None:
             if self.owned_profile is None:
+                anchor = self.a_anchor if self.command_anchor is None else self.command_anchor
+                capacity = preventive_brake_capacity(self.front_stop_decel, anchor, self.max_decel)
                 object.__setattr__(self, "owned_profile", BrakingProfile(
-                    self.dv0, self.duration0, self.front_stop_decel, self.max_decel, self.j_max))
+                    self.dv0, self.duration0, capacity, self.max_decel, self.j_max))
             if self.dv1 and self.revision_profile is None:
                 object.__setattr__(self, "revision_profile", self._saturated_revision())
         active = self.revision_profile or self.owned_profile
@@ -187,7 +191,8 @@ class CombinedProfile:
         b = min(self.max_decel, self.front_stop_decel)
         # A negative anchor also consumes braking authority. Reserve enough
         # for both the measured suffix and the original command feedforward.
-        capacity = b + min(0., self.a_anchor, self.command_anchor or 0.)
+        anchor = min(0., self.a_anchor, self.command_anchor or 0.)
+        capacity = b + anchor
         at = self.start1 - self.start0
         owned = self.owned_profile
         if self._overlay.peak_decel <= capacity + 1.e-12:
@@ -212,8 +217,24 @@ class CombinedProfile:
             authorized = authorized_profile_horizon(
                 remaining, min(self.duration1, horizon), capacity, self.j_max,
                 max_decel=self.max_decel, max_horizon=3.5 - at)
-        return BrakingProfile.residual(remaining, self.duration1, capacity, self.j_max, owned.decel(at),
-                                       authorized_horizon=authorized)
+        residual = BrakingProfile.residual(remaining, self.duration1, capacity, self.j_max, owned.decel(at),
+                                           authorized_horizon=authorized)
+        # Cutting a negative feedforward adds to the release jerk for one
+        # controller tick. Spend the remaining authorized time on a gentler
+        # ramp only where the two changes coincide.
+        cut = self.anchor_end - self.start1
+        available = self.j_max + anchor / DT
+        if b < self.max_decel and 0. < available < residual.peak_jerk and residual.jerk(cut) < 0.:
+            # The tick check takes a second difference of three cumulative
+            # drops (weights 1, -2, 1). Round the jerk budget inward.
+            available -= 4. * math.ulp(self.dv0 + self.dv1) / DT**2
+            try:
+                return replace(residual, j_max=available)
+            except ValueError:
+                # A partial tick of overlap can still be admissible. The
+                # exact centred and command-average checks remain decisive.
+                pass
+        return residual
 
     @cached_property
     def _overlay(self):
@@ -500,7 +521,8 @@ def combined_profile(scene, prep, elapsed_s, revision=None, *, start1=None,
             residual = envelope.revision_profile or residual
             gain = None
         if owned is None:
-            owned = BrakingProfile(q.delta_v, duration0, gain, e.max_decel, e.j_max)
+            capacity = preventive_brake_capacity(gain, prep.a0, e.max_decel)
+            owned = BrakingProfile(q.delta_v, duration0, capacity, e.max_decel, e.j_max)
         profile = CombinedProfile(
             remaining, e.v0, prep.a0, e.y0 - shift, -elapsed_s, duration0, q.delta_v, lat0,
             start1, duration1, dv1, lat1, anchor_T, command_anchor=prep.a0 if revision is not None else None,
@@ -1454,25 +1476,50 @@ def _score_branch(branch, road, rear_result, prior, elapsed, ego):
                    overlay=verified)
 
 
-def _decide(keep, rows, thresholds, revision_cost, eps_exec):
+def _decide(keep, rows, thresholds, revision_cost, eps_exec, *, use_executable_profile=False):
     complete = all(r.status != Feasibility.SEARCH_UNRESOLVED for r in (keep, *rows))
     j_keep = keep.mixed_utility if keep.status == Feasibility.FEASIBLE else None
     feasible = [r for r in rows if r.status == Feasibility.FEASIBLE and not r.preempted]
+    immediate = [r for r in feasible if r.delay_s == 0.]
 
-    def wait(delay):
-        return max([j_keep or 0., *(r.mixed_utility for r in feasible if r.delay_s == delay)])
+    def rank(r):
+        return -r.mixed_utility, abs(r.target.lateral), r.target.delta_v, r.target.contract_id
 
+    def wait(delay, limit=math.inf):
+        return max([j_keep or 0., *(r.mixed_utility for r in feasible
+                                    if r.delay_s == delay and r.target.delta_v <= limit)])
+
+    def compare(best, j025, j050):
+        j_wait = max(j_keep or 0., j025, j050)
+        j_rev = best.mixed_utility if best else 0.
+        vop_keep, vop_050 = j_rev - (j_keep or 0.), j_rev - j050
+        activate = (complete and best is not None and j_rev - j_wait > eps_exec + revision_cost + _TIE_EPS
+                    and vop_050 > thresholds.gamma_d + revision_cost + _TIE_EPS
+                    and vop_keep > (thresholds.gamma_b if j_keep is not None else 0.) + revision_cost + _TIE_EPS)
+        return RevisionDecision(activate, complete, keep, best, rows, j_keep, j025, j050, j_wait, j_rev,
+                                j_rev - j_wait, vop_keep, vop_050)
+
+    if not use_executable_profile or not immediate or any(r.target.delta_v <= 3. for r in immediate):
+        return compare(min(immediate, default=None, key=rank), wait(.25), wait(.5))
+
+    # Prefer the smallest verified yield. Waiting for a larger speed loss
+    # cannot veto it just because that loss buys more front margin.
+    immediate.sort(key=lambda r: (r.target.delta_v, rank(r)))
+    drop = immediate[0].target.delta_v
+    least = compare(immediate[0], wait(.25, drop), wait(.5, drop))
+    if least.activate or j_keep is not None or not complete:
+        return least
+    # A same-burden wait can still defeat the minimum yield's VoP test.
+    # With unsafe KEEP preserve the least escalation that already cleared
+    # every gate against the full wait bank before authority can expire.
     j025, j050 = wait(.25), wait(.5)
-    j_wait = max(j_keep or 0., j025, j050)
-    best = min((r for r in feasible if r.delay_s == 0.), default=None,
-               key=lambda r: (-r.mixed_utility, abs(r.target.lateral), r.target.delta_v, r.target.contract_id))
-    j_rev = best.mixed_utility if best else 0.
-    vop_keep, vop_050 = j_rev - (j_keep or 0.), j_rev - j050
-    activate = (complete and best is not None and j_rev - j_wait > eps_exec + revision_cost + _TIE_EPS
-                and vop_050 > thresholds.gamma_d + revision_cost + _TIE_EPS
-                and vop_keep > (thresholds.gamma_b if j_keep is not None else 0.) + revision_cost + _TIE_EPS)
-    return RevisionDecision(activate, complete, keep, best, rows, j_keep, j025, j050, j_wait, j_rev,
-                            j_rev - j_wait, vop_keep, vop_050)
+    for row in immediate:
+        if row.target.delta_v > drop:
+            drop = row.target.delta_v  # first row has the highest utility at this drop
+            candidate = compare(row, j025, j050)
+            if candidate.activate:
+                return candidate
+    return least
 
 
 def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path, prior,
@@ -1511,7 +1558,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         # than its admitted clock) cannot be a prefix of a revision.
         keep = RevisionEvaluation(None, 0., Feasibility.PHYSICALLY_INFEASIBLE, "dynamics",
                                   continuation_mode=owned_continuation_mode)
-        return _decide(keep, (), thresholds, revision_cost, eps_exec)
+        return _decide(keep, (), thresholds, revision_cost, eps_exec, use_executable_profile=use_executable_profile)
     stop_deadline = owned_continuation_mode == "STOP" and prep.override_s is not None
     deadline = math.inf if prep.override_s is None else max(0., prep.override_s - elapsed_s)
     unresolved = Feasibility.SEARCH_UNRESOLVED
@@ -1692,7 +1739,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         keep = rows[0]
         evaluations = tuple(replace(keep, target=row.target, delay_s=row.delay_s, reason="preempted", preempted=True)
                             if row.preempted else row for row in rows[1:])
-        return _decide(keep, evaluations, thresholds, revision_cost, eps_exec)
+        return _decide(keep, evaluations, thresholds, revision_cost, eps_exec,
+                       use_executable_profile=use_executable_profile)
 
     laterals = set()
     for target in contracts:
