@@ -13,6 +13,20 @@ def _scalar(*args):
     return all(isinstance(x, (float, int)) for x in args)
 
 
+def authorized_profile_horizon(dv, duration, brake_gain, j_max, *, max_decel=6., max_horizon=3.5):
+    """Allow a degraded extended yield enough time for both jerk ramps."""
+    if brake_gain is None:
+        return duration
+    if _scalar(dv, duration, brake_gain, j_max, max_decel, max_horizon):
+        if dv <= 3. or brake_gain >= max_decel:
+            return duration
+        return min(max_horizon, max(duration, dv / brake_gain + brake_gain / j_max + 1.e-6))
+    import numpy as np
+    minimum = dv / brake_gain + brake_gain / j_max + 1.e-6
+    return np.where((dv > 3.) & (brake_gain < max_decel),
+                    np.minimum(max_horizon, np.maximum(duration, minimum)), duration)
+
+
 def trapezoid_jerk(dv, duration, brake_gain, j_max, authorized_horizon=None):
     """Match the nominal jerk while fitting a symmetric brake in the allowed time.
 
@@ -60,6 +74,29 @@ def trapezoid_times(dv, b, j):
     return r, h, 2.*r + h
 
 
+def _residual_jerk(d, duration, b, j_max, c, horizon):
+    """Fit the remaining area with equal-magnitude rise and release slopes."""
+    if not d:
+        return 0.
+    if d >= b * horizon:
+        raise ValueError("braking profile exceeds authorized duration")
+    # At the smallest possible slope the brake can only release from c.
+    # For a larger area, solve d = (2*peak² - c²)/(2*j) with
+    # 2*peak = j*horizon + c, then allow a hold if the peak exceeds b.
+    if d <= .5 * c * horizon:
+        fit = c**2 / (2.*d)
+    else:
+        area = 2.*d - c*horizon
+        fit = (area + math.hypot(area, c*horizon)) / horizon**2
+        if fit*horizon + c > 2.*b:
+            fit = ((b - c)**2 + b**2) / (2.*(b*horizon - d))
+    # An extended residual can spend its authorized time smoothing the
+    # release instead of inheriting the shorter overlay's peak jerk.
+    nominal = (10. / math.sqrt(3.)) * d / max(duration, horizon)**2
+    # A fit beyond j_max is rejected by the final completion-time check.
+    return min(j_max, max(nominal, fit))
+
+
 def _piece(t, dv, j, c, p, r, h, length, quantity):
     """Evaluate local polynomials, using time *left* on the final ramp.
 
@@ -68,7 +105,7 @@ def _piece(t, dv, j, c, p, r, h, length, quantity):
     """
     scalar = isinstance(t, (float, int)) and _scalar(dv, j, c, p, r, h, length)
     if scalar:
-        if t < 0.:
+        if t < 0. or (t == 0. and quantity in ("drop", "integral")):
             return 0.
         if t >= length and quantity != "integral":
             return dv if quantity == "drop" else 0.
@@ -105,7 +142,8 @@ def _piece(t, dv, j, c, p, r, h, length, quantity):
         if t >= length:
             return tail
         return up if t < r else hold if t < r + h else down
-    return np.where(t < 0., 0., np.where(t >= length, tail,
+    before = t <= 0. if quantity in ("drop", "integral") else t < 0.
+    return np.where(before, 0., np.where(t >= length, tail,
                     np.where(t < r, up, np.where(t < r + h, hold, down))))
 
 
@@ -156,8 +194,8 @@ class BrakingProfile:
     """Cumulative reduction from the start of a preventive brake.
 
     A residual replaces the remaining owned curve at the splice. Its reduction
-    excludes the speed already shed. The duration always bounds execution
-    unless a longer horizon is explicitly authorized.
+    excludes the speed already shed. Only degraded extended yields receive
+    additional ramp time by default.
     """
     delta_v: float
     duration: float
@@ -173,7 +211,6 @@ class BrakingProfile:
     completion_duration: float = field(init=False)
     _rise: float = field(init=False, repr=False)
     _hold: float = field(init=False, repr=False)
-    _ramp_jerk: float = field(init=False, repr=False)
 
     @classmethod
     def residual(cls, delta_v, duration, brake_gain, j_max, initial_decel, *, authorized_horizon=None):
@@ -188,17 +225,20 @@ class BrakingProfile:
                 or d < 0. or min(duration, j, self.max_decel, horizon) <= 0.
                 or b is not None and (not math.isfinite(b) or b <= 0.)):
             raise ValueError("invalid braking profile")
+        if self.authorized_horizon is None:
+            horizon = authorized_profile_horizon(d, duration, b, j, max_decel=self.max_decel)
+            object.__setattr__(self, "authorized_horizon", horizon)
         peak = 1.875 * d / duration
         if c is not None:
             if (b is None or not math.isfinite(c) or not 0. <= c <= b
                     or d < c**2 / (2.*j)):
                 raise ValueError("infeasible initial residual braking")
             mode = "residual_trapezoid"
-            peak = min(b, math.sqrt(j*d + .5*c**2))
-            r = max(0., (peak - c)/j)
-            h = max(0., (d - (2.*peak**2 - c**2)/(2.*j))/peak) if peak else 0.
-            length = r + h + peak/j
-            jerk = j if d else 0.
+            jerk = _residual_jerk(d, duration, b, j, c, horizon)
+            peak = max(c, min(b, math.sqrt(jerk*d + .5*c**2)))
+            r = (peak - c)/jerk if jerk else 0.
+            h = max(0., (d - (2.*peak**2 - c**2)/(2.*jerk))/peak) if peak else 0.
+            length = r + h + peak/jerk if jerk else 0.
         elif b is not None and b < self.max_decel and d > 0. and peak > b:
             mode = "trapezoid"
             jerk = trapezoid_jerk(d, duration, b, j, authorized_horizon=horizon)
@@ -219,7 +259,6 @@ class BrakingProfile:
         object.__setattr__(self, "completion_duration", length)
         object.__setattr__(self, "_rise", r)
         object.__setattr__(self, "_hold", h)
-        object.__setattr__(self, "_ramp_jerk", jerk if mode == "trapezoid" else j)
 
     def knots(self):
         if self.mode == "quintic":
@@ -228,7 +267,7 @@ class BrakingProfile:
 
     def _value(self, t, quantity):
         if self.mode != "quintic":
-            return _piece(t, self.delta_v, self._ramp_jerk, self.initial_decel or 0., self.peak_decel,
+            return _piece(t, self.delta_v, self.peak_jerk, self.initial_decel or 0., self.peak_decel,
                           self._rise, self._hold, self.completion_duration, quantity)
         d, duration = self.delta_v, self.duration
         scalar = isinstance(t, (float, int))

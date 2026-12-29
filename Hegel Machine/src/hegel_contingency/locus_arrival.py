@@ -1,8 +1,8 @@
 """Stationary occlusion geometry in the ego-centred, lane-aligned scene frame.
 
 The front channel can carry an older measurement even with a current packet
-timestamp. A live range uses only the excess longitudinal age allowance.
-Lateral emergence and travel across missing observations retain their full clocks.
+timestamp. Live ranges and pedestrian emergence reserve only age beyond
+the ego delay. Missing observations retain their full elapsed time.
 """
 from __future__ import annotations
 
@@ -14,21 +14,16 @@ from .track_s import DT, TrackSObservation
 
 
 OBSERVATION_AGE_S = (0., .30)
-_EXCESS_AGE_S = max(0., OBSERVATION_AGE_S[1] - .25)
 _HISTORY_TICKS = round(OBSERVATION_AGE_S[1] / DT)
 _EDGE_EPS_M = .05  # half the nominal 10 cm longitudinal pose allowance
 _VAN_LENGTH_M = 5.5
 _VAN_RADIUS_M = 1.
 
-# (crossing speed, near edge beyond the van, longitudinal span, lateral
-# radius). The car crosses broadside. Both shapes are centred 1.4 m past
-# the van's far face, consistent with the original pedestrian geometry.
+# Pedestrian speed, near edge beyond the van, longitudinal span, lateral radius.
 _CROSSINGS = (
     (1.5, 1., .8, .4),
     (2.8, 1., .8, .4),
     (3.2, 1., .8, .4),
-    (6., .4, 2., 2.25),
-    (8., .4, 2., 2.25),
 )
 _MAX_REACH_M = max(offset + span for _, offset, span, _ in _CROSSINGS)
 _LATE_START_S = .30  # allow new starts over the next six decisions while occluded
@@ -82,6 +77,7 @@ class LocusState:
     gap_censored: bool
     last_clear_ns: int
     occlusion_cleared: bool = False
+    excess_age_s: float = 0.
 
     @property
     def onset_ns(self):
@@ -91,14 +87,14 @@ class LocusState:
         """Bound unseen motion since the oldest possible clear lane scan."""
         if self.occlusion_cleared:
             return
-        age = OBSERVATION_AGE_S[1] + max(0., (now_ns - self.last_clear_ns) * 1.e-9)
+        age = self.excess_age_s + max(0., (now_ns - self.last_clear_ns) * 1.e-9)
         left, right = lateral_band
         outer = self.y_hi if self.sign > 0 else self.y_lo
         for speed, offset, span, radius in _CROSSINGS:
             vy = -self.sign * speed
-            # At capture the pedestrian centre or vehicle bumper is at the
+            # At capture the pedestrian centre is at the
             # outer edge. Keep delayed starts and clip only the outgoing edge.
-            lead = outer - self.sign * (radius if speed < 6. else 0.)
+            lead = outer - self.sign * radius
             trail = lead + self.sign * (2. * radius) - vy * _LATE_START_S
             if vy < 0.:
                 lo, hi = max(left, lead + vy * age), trail
@@ -118,29 +114,31 @@ def _associate(loci, measurements, age_slack):
             if i in matched or old.sign != observation.sign:
                 continue
             dy = .5 * abs(old.y_lo + old.y_hi - observation.y_lo - observation.y_hi)
-            if dy > _VAN_RADIUS_M or old.s_near > observation.s_far - _VAN_LENGTH_M:
+            if dy > _VAN_RADIUS_M:
                 continue
-            # A repeated range can lag the translated box. Use the full
-            # age only for association and prefer a live overlap.
-            lagged = observation.s_near > old.s_far - _VAN_LENGTH_M
-            if lagged and (observation.gap_censored or observation.s_near - age_slack > old.s_far - _VAN_LENGTH_M):
+            # A repeated range can lag the translated box, then catch up
+            # on the next live frame. Use the full age only for matching.
+            separation = max(old.s_near - observation.s_far, observation.s_near - old.s_far) + _VAN_LENGTH_M
+            if separation > (0. if observation.gap_censored else age_slack) + _ROUND_OFF_M:
                 continue
-            score = (lagged, abs(old.s_far - observation.s_far) + dy, i)
+            score = (separation > _ROUND_OFF_M, abs(old.s_far - observation.s_far) + dy, i)
             if best is None or score < best:
                 best = score
         if best is None:
             matched.add(len(loci))
             loci.append(observation)
             continue
-        lagged, _, i = best
+        disjoint, _, i = best
         matched.add(i)
         old = loci[i]
-        # Intersect the translated prior with the current range evidence.
-        # Even a clamped gap has a finite lower bound from the front sector.
+        # Intersect consistent ranges. A disjoint positive range supersedes
+        # a repeated startup packet, retaining only the live age allowance.
+        near = observation.s_near if disjoint else max(old.s_near, observation.s_near)
+        far = observation.s_far if disjoint else min(old.s_far, observation.s_far)
         loci[i] = replace(old,
-                          s_near=old.s_near if lagged else max(old.s_near, observation.s_near),
-                          s_far=min(old.s_far, observation.s_far),
+                          s_near=near, s_far=far,
                           y_lo=min(old.y_lo, observation.y_lo), y_hi=max(old.y_hi, observation.y_hi),
+                          occlusion_cleared=old.occlusion_cleared and observation.gap_censored,
                           last_seen_ns=observation.last_seen_ns, gap_censored=observation.gap_censored)
 
 
@@ -169,7 +167,8 @@ class ArrivalState:
         loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel)
                 for box in self.loci if box.s_far - travel + _MAX_REACH_M >= rear - _ROUND_OFF_M]
         if any(p.sensor == "front" and p.capture_ns == now for p in obs.packets):
-            d_excess = _age_distance(history, ego.max_decel, window_s=_EXCESS_AGE_S)
+            excess_age_s = max(0., OBSERVATION_AGE_S[1] - ego.rho)
+            d_excess = _age_distance(history, ego.max_decel, window_s=excess_age_s)
             observations = []
             for track in obs.visible_front_tracks:
                 if track.get("kind") != "occluder" or track["speed_mps"] > .5:
@@ -185,9 +184,10 @@ class ArrivalState:
                     y - _VAN_RADIUS_M, y + _VAN_RADIUS_M, 1 if y >= 0. else -1, now, now, gap == 0.,
                     last_clear_ns=now))
             _associate(loci, observations, d_max - d_excess)
-            # A fresh scan can clear the far face with the same range allowance.
-            loci = [replace(box, last_clear_ns=now,
-                            occlusion_cleared=box.occlusion_cleared or box.s_far + d_excess <= front)
+            # The solid can still be alongside after the shadow has cleared.
+            loci = [replace(box, last_clear_ns=now, excess_age_s=excess_age_s,
+                            occlusion_cleared=(box.occlusion_cleared or box.s_far + d_excess <= front
+                                               or (box.s_near <= front and box.last_seen_ns != now)))
                     for box in loci]
         band = min(ego.y_min, ego.y0 + left), max(ego.y_max, ego.y0 + right)
         return ArrivalState(tuple(loci), history, d_max, band, rear)

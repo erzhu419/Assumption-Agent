@@ -471,10 +471,18 @@ class _Profiles:
     saturated: np.ndarray | None = None
     completion: np.ndarray | None = None
     long_jerk: np.ndarray | None = None
+    authorized_horizon: np.ndarray | None = None
 
     @property
     def longitudinal_duration(self):
         return self.duration if self.completion is None else self.completion
+
+    def preparation_end(self, T):
+        """The anchor ends at T even when the brake has a longer release ramp."""
+        if self.completion is None:
+            return T
+        extended = (self.completion > self.duration + 1.e-12) & np.isfinite(self.jerk)
+        return np.where(extended, np.maximum(T, self.start + self.completion), T)
 
     def ramp_jerk(self, j_max, rows=np.s_[:]):
         """Lateral jerk affects scoring and limits, never the brake shape."""
@@ -492,7 +500,8 @@ def _executable_profiles(p, e, front_stop_decel, use_executable_profile):
     if not saturated.any():
         return replace(p, brake_gain=gain)
     dv, duration = p.dv[saturated], p.duration[saturated]
-    fitted = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max)
+    horizon = braking_profile.authorized_profile_horizon(p.dv, p.duration, gain, e.j_max, max_decel=e.max_decel)
+    fitted = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max, horizon[saturated])
     # Keep finite samples for the whole bank, including rejected rows. Their
     # fastest ramp misses the deadline and infinite required jerk vetoes them.
     ramp_jerk = np.where(np.isfinite(fitted) & (fitted <= e.j_max + 1.e-12), fitted, e.j_max)
@@ -504,7 +513,7 @@ def _executable_profiles(p, e, front_stop_decel, use_executable_profile):
     peak[saturated] = np.minimum(gain, ramp_jerk * ramp)
     jerk[saturated] = np.maximum(fitted, 60*abs(p.lat[saturated]) / duration**3)
     return replace(p, peak=peak, jerk=jerk, brake_gain=gain, saturated=saturated,
-                   completion=completion, long_jerk=long_jerk)
+                   completion=completion, long_jerk=long_jerk, authorized_horizon=horizon)
 
 
 def _decel_crossings(p, j_max, threshold, rows):
@@ -873,7 +882,8 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
     gain = _front_brake(ego, front_stop_decel) if use_executable_profile else ego.max_decel
     long_jerk = None
     if gain < ego.max_decel and 1.875 * dv / duration > gain:
-        long_jerk = braking_profile.trapezoid_jerk(dv, duration, gain, ego.j_max)
+        horizon = braking_profile.authorized_profile_horizon(dv, duration, gain, ego.j_max, max_decel=ego.max_decel)
+        long_jerk = braking_profile.trapezoid_jerk(dv, duration, gain, ego.j_max, horizon)
         if not isfinite(long_jerk):
             return False
         drop = braking_profile.trapezoid_drop(elapsed_s, dv, gain, long_jerk)
@@ -951,7 +961,11 @@ def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = Fals
         gain = _front_brake(e, front_stop_decel)
         saturated = (gain < e.max_decel) & (1.875 * dv / duration > gain)
         if np.any(saturated):
-            j = e.j_max if long_jerk is None else long_jerk
+            j = long_jerk
+            if j is None:
+                horizon = braking_profile.authorized_profile_horizon(dv, duration, gain, e.j_max, max_decel=e.max_decel)
+                j = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max, horizon)
+                j = np.where(saturated & np.isfinite(j), j, e.j_max)
             loss_sat = braking_profile.trapezoid_integrated_drop(x, dv, gain, j)
             if np.any(start < 0.):
                 loss_sat -= braking_profile.trapezoid_integrated_drop(-start, dv, gain, j)
@@ -1005,7 +1019,7 @@ def _profile_dynamics(scene, p, proposal):
     dynamics = ((v_min >= 0.) & (e.a0 <= e.max_accel)
                 & (e.a0 - p.peak >= -(p.brake_gain or e.max_decel)) & (p.jerk <= e.j_max))
     if p.saturated is not None:
-        dynamics &= p.completion <= p.duration + 1.e-12
+        dynamics &= p.completion <= p.authorized_horizon + 1.e-12
     if e.lane_verifier_version == "actual_v1":
         dynamics &= _lateral_limits_ok(proposal.lat, proposal.duration, e.j_max)
     return dynamics
@@ -1367,8 +1381,9 @@ def _benign_hits(scene, p, windows, positions):
     i, first, last = i[start:], first[start:], last[start:]
     near, far = faces[:, start:]
     x0 = positions(i, first)
-    x1 = positions(i, np.minimum(last, scene.T))
-    # At T the benign reference coasts indefinitely along its final heading.
+    end = p.preparation_end(scene.T)[i] if p.completion is not None else scene.T
+    x1 = positions(i, np.minimum(last, end))
+    # After completion the benign reference coasts along its final heading.
     moving = scene.ego.v0 + scene.ego.a0 * scene.T - p.dv[i] > 0.
     x1 = np.where(np.isinf(last) & moving, inf, x1)
     overlap = (x0 <= far + _ROUND_OFF_M) & (x1 >= near - _ROUND_OFF_M)
@@ -1513,9 +1528,8 @@ def _longitudinal_rows(p, r=None, *, subset=None):
 
 def _rolling_brake_evidence(scene, p):
     """First 20 Hz acceleration or speed-drop observation on each continuation."""
-    # All profiles coast after T. Include the tick straddling an off-clock
-    # T for its final speed drop. Handback is always at least one tick later.
-    ticks = _follower_ticks(np.asarray(scene.T))
+    # Include the tick straddling an off-clock completion for its final drop.
+    ticks = _follower_ticks(np.asarray(p.preparation_end(scene.T)))
     rows, inverse = _longitudinal_rows(p)
     duration, dv = p.duration[rows, None], p.dv[rows, None]
     u = np.clip((ticks - p.start[rows, None]) / duration, 0., 1.)
@@ -1607,6 +1621,7 @@ def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
     analytically and bisect only those lying inside the smooth transition.
     """
     e, vf = scene.ego, rear.v_f
+    after_cutoff = ()
     if e.a0 and (r > scene.T).any():
         # After T the nominal acceleration vanishes. The constant-speed
         # suffix has a single possible minimum during follower braking.
@@ -1615,10 +1630,16 @@ def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
         for t in (np.minimum(r, scene.T), np.minimum(r, np.maximum(scene.T, root))):
             pos, _ = _profile_prefix(scene, p, t)
             gap[:] = np.minimum(gap, rear.gap0 + pos - _travel(vf, bf, rf, t))
+        if p.completion is not None and (p.start + p.completion > scene.T + 1.e-12).any():
+            # The anchor has ended but an extended ramp can still change
+            # speed. Only a braking follower can produce an interior minimum.
+            after_cutoff = ((np.maximum(rf, scene.T), np.minimum(r, rf + vf/bf),
+                             bf, e.v0 + e.a0*scene.T - vf - bf*rf),)
         r = np.minimum(r, scene.T)
     for left, right, A, c in (
         (0., np.minimum(r, rf), e.a0, e.v0 - vf),
         (rf, np.minimum(r, rf + vf/bf), e.a0 + bf, e.v0 - vf - bf*rf),
+        *after_cutoff,
     ):
         if isinstance(A, np.ndarray):
             # Different follower brakes may put only part of an ensemble
@@ -1795,14 +1816,14 @@ def _backward_rear(scene, p, r, x, v, evidence_age=None, *, conditional=False, s
     return _RearGaps(worst, continuous)
 
 
-def _handback(scene, windows, r):
+def _handback(scene, windows, r, p=None):
     """First full tick beyond preparation, response and every finite conflict.
 
     Persistent lateral overlaps can only be safe if the ego has already
     passed the far face at entry. The longitudinal sweep checks this even
     for obstacles whose onset is later than the planned maneuver.
     """
-    end = np.maximum(scene.T, r)
+    end = np.maximum(scene.T if p is None else p.preparation_end(scene.T), r)
     np.maximum.at(end, windows.rows, np.where(np.isfinite(windows.last), windows.last, windows.first))
     return _usable_tick(end) + _FOLLOWER_DT
 
@@ -1940,7 +1961,7 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s, con
                              front_stop_decel, use_executable_profile)
     u = min(1., elapsed_s / p.duration[1])
     if p.saturated is not None:
-        if p.completion[1] > p.duration[1] + 1.e-12 or not isfinite(p.jerk[1]):
+        if p.completion[1] > p.authorized_horizon[1] + 1.e-12 or not isfinite(p.jerk[1]):
             return None
         j = p.ramp_jerk(scene.ego.j_max, 1)
         drop = braking_profile.trapezoid_drop(elapsed_s, contract.delta_v, p.brake_gain, j)
@@ -2015,7 +2036,7 @@ def committed_rear_gap(scene: SceneGeometry, contract: PreventiveContract, elaps
     suffix, p, r, x, v = profile
     tracks = (scene.rear, *scene.additional_rears)
     if continuation_mode != "STOP":
-        end = _handback(suffix, _front_windows(suffix, p, connected=True), r)
+        end = _handback(suffix, _front_windows(suffix, p, connected=True), r, p)
         return min(float(_rolling_rear(replace(suffix, rear=rear), p, end, evidence_age).minimum[1])
                    for rear in tracks)
     return min(float(_backward_rear(replace(suffix, rear=rear), p, r, x, v, evidence_age,
@@ -2041,7 +2062,10 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
     edges.extend(_ramp_events(p, scene.ego.j_max))
     # Split at both acceleration zeros so adjacent relative velocity roots
     # cannot hide in a single grid cell.
-    for A in (scene.ego.a0, scene.ego.a0 + bf):
+    slopes = (scene.ego.a0, scene.ego.a0 + bf)
+    if p.completion is not None and scene.ego.a0:
+        slopes += (bf,)  # the anchor can end before an extended ramp
+    for A in slopes:
         if 0 < A < p.peak.max():
             edges.extend(_decel_crossings(p, scene.ego.j_max, A, np.s_[:]))
     edges = np.sort(np.stack(edges, axis=1), axis=1)
@@ -2082,7 +2106,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     v = np.maximum(0., nominal_speed(r, np.s_[:]))
     # In the rolling branch these are handback epochs. Continue integrating
     # through the follower's response and all relative velocity extrema.
-    stops = _handback(scene, windows, r) if rolling else r + v/br
+    stops = _handback(scene, windows, r, p) if rolling else r + v/br
     # Both stop epochs are events, even without a follower. Full braking
     # sets the earliest stop for lateral completion and all rear checks.
     split_stop = not rolling and br < e.max_decel
@@ -2250,7 +2274,9 @@ def _follower_horizons(scene, contracts, delays=DELAYS, *, conditional_recovery=
     if conditional_recovery and not (hidden_sweeps and (not allow_hidden_rolling or e.a0 > 0.)):
         canceled = (reveal + e.rho <= p.delay + 1.e-12) & (np.arange(len(r)) != 0)
         p = replace(p, lat=np.where(canceled, 0., p.lat))
-        handback = _handback(scene, _front_windows(scene, p, connected=True, hidden_sweeps=hidden_sweeps), r)
+        if p.completion is not None:
+            p = replace(p, completion=np.where(canceled, p.duration, p.completion))
+        handback = _handback(scene, _front_windows(scene, p, connected=True, hidden_sweeps=hidden_sweeps), r, p)
         replayable = handback <= scene.T + _FOLLOWER_TAIL_TICKS * _FOLLOWER_DT
         rolling = handback[replayable].max(initial=0.)
     return stop, rolling
@@ -2321,6 +2347,12 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     road, dynamics = _dynamics(scene, p, r=r, rolling=rolling, requested=requested, road=_precomputed_road)
     base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
     loss = p.dv * (scene.T - p.start - .5*p.longitudinal_duration)
+    if p.completion is not None:
+        # The midpoint formula only applies after the brake is complete.
+        extended = p.start + p.completion > scene.T + 1.e-12
+        if extended.any():
+            loss[extended] = braking_profile.trapezoid_integrated_drop(
+                scene.T - p.start[extended], p.dv[extended], p.brake_gain, p.ramp_jerk(e.j_max, extended))
     windows = _front_windows(scene, p, connected=rolling, overlaps=_overlaps, hidden_sweeps=hidden_sweeps)
     br = _front_brake(e, front_stop_decel)
     if dt is None:
@@ -2329,7 +2361,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
             tracks = tuple(replace(scene, rear=rear, additional_rears=())
                            for rear in (scene.rear, *scene.additional_rears))
         if rolling:
-            stops_fast = stops = _handback(scene, windows, r)
+            stops_fast = stops = _handback(scene, windows, r, p)
             travel = base_distance - loss
             front = _rolling_front(scene, p, windows)
             intervals = [()] * n
@@ -2390,6 +2422,10 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
             front_for_score = np.where(eligible, np.maximum(front, front_nom), front)
     score = (.50*np.clip(front_for_score/10., 0., 1.) + .20*np.clip(rear/8., 0., 1.)
              + .15*comfort + .15*retained)
+    if p.completion is not None and not rolling:
+        # Keep the benign twin owned until the extended ramp finishes even
+        # if an emergency STOP in the hazard branch reaches rest sooner.
+        stops = np.where(extended, np.maximum(stops, p.start + p.completion), stops)
     rows = []
     for i in range(n):
         if not known[i]:

@@ -11,7 +11,7 @@ import pytest
 
 from hegel_contingency import contingency_arms as arms, lattice, revision_verifier as rv
 from hegel_contingency._native_kernel import use_lattice_backend
-from hegel_contingency.braking_profile import BrakingProfile, trapezoid_jerk
+from hegel_contingency.braking_profile import BrakingProfile, authorized_profile_horizon, trapezoid_jerk
 from hegel_contingency.contracts import Command
 from hegel_contingency.guard import ManeuverPhase
 from hegel_contingency.track_s import DT
@@ -23,6 +23,47 @@ import test_v5_controller_mechanisms as v5
 
 _YIELD = lattice.PreventiveContract("dv8/y0/yield", 8., 0., 1.)
 _OPTS = dict(use_executable_profile=True, front_stop_decel=3.8)
+
+
+@pytest.mark.parametrize("weak", [False, True])
+def test_unowned_base_at_rest_ignores_distant_lead_jitter(weak):
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", v5._CONFIG, lane_verifier_version="actual_v1", monitor_version="predictive_v1",
+        enable_v52_shared_profile=True, **v5._V5_FULL)
+    if weak:
+        # Even genuine prior evidence does not turn on an unlatched BASE monitor.
+        e._measured_brake_gear, e._measured_brake_decel = 0, 3.5
+    rear = v5._track("occluder", 5., 3.2)
+    with patch.object(e, "_executable_front_margins", wraps=e._executable_front_margins) as sweep:
+        for tick in range(4):
+            lead = v5._track("vehicle", 105., .01 * tick * DT, .1)
+            obs = replace(v5._observation(lead, tick=tick, speed_mps=0.), visible_rear_tracks=(rear,))
+            if tick:
+                assert arms._lateral_velocity(lead, obs, e.previous) == pytest.approx(.01)
+            receipt = v5._step(e, obs)
+            assert e.machine.phase == ManeuverPhase.BASE and e.preparation is None
+            assert e.last_applied.gear == 0 and receipt.u_selected == v5._BASE
+            assert e.monitor_record["selected_mode"] != "yield1"
+        sweep.assert_not_called()
+
+
+def test_active_sweep_bounds_lateral_exit_and_held_throttle():
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", v5._CONFIG, lane_verifier_version="actual_v1", enable_v52_shared_profile=True)
+    for speed, vy in ((0., .01), (0., .3), (24., .3)):
+        lead = v5._track("vehicle", 105., -5., vy)
+        obs = v5._observation(lead, speed_mps=speed)
+        prev = v5._observation(dict(lead, lateral_m=-5. - vy * DT), tick=0, speed_mps=speed)
+        stop = arms._v42_stop_horizon(obs, e.config, (), front_stop_decel=3.65)
+        horizon = arms._v42_sweep_horizon(obs, prev, e.config, (), front_stop_decel=3.65, v52=True)
+        assert horizon == (stop if vy < .3 else max(stop, arms._MONITOR_HORIZON + 4.))
+    # At 3 m/s² for ten seconds the uncapped path hits the lead. A cruise
+    # at 5 m/s reaches less than half that distance.
+    obs = v5._observation(v5._track("vehicle", 105., -1.1, .3), speed_mps=0., speed_limit_mps=5.)
+    e.previous = v5._observation(v5._track("vehicle", 105., -1.1 - .3 * DT, .3), tick=0, speed_mps=0.)
+    margin, = e._executable_front_margins(
+        obs, v5._scene(obs), (3.,), (), (), horizon=10., include_hidden=False, front_stop_decel=3.65)
+    assert margin > 50.
 
 
 @pytest.mark.parametrize("gain", [None, 6., 7., 3.8, 3.75])
@@ -71,7 +112,7 @@ def test_trapezoid_knots_coasting_and_authorized_duration():
     with pytest.raises(FrozenInstanceError):
         p.delta_v = 7.
     with pytest.raises(ValueError, match="braking profile exceeds authorized duration"):
-        BrakingProfile(8., 2.5, 3.65)
+        BrakingProfile(8., 2.5, 3.65, authorized_horizon=2.5)
     extended = BrakingProfile(8., 2.5, 3.65, authorized_horizon=2.6)
     assert extended.completion_duration == pytest.approx(2.6)
     triangular = BrakingProfile(.45, .2, 3.8, authorized_horizon=.5)
@@ -79,20 +120,22 @@ def test_trapezoid_knots_coasting_and_authorized_duration():
     assert triangular.peak_decel == pytest.approx(sqrt(4.5))
 
 
-@pytest.mark.parametrize("remaining", [.5, 5.])
-def test_residual_is_continuous_at_every_segment(remaining):
-    initial, b, j = 1.25, 3.8, 10.
+@pytest.mark.parametrize("remaining,initial", [(.5, 1.25), (5., 1.25), (5., 3.8), (5., 0.)])
+def test_residual_is_continuous_at_every_segment(remaining, initial):
+    b, j = 3.8, 10.
     p = BrakingProfile.residual(remaining, 2.5, b, j, initial)
     assert p.mode == "residual_trapezoid"
-    peak = min(b, sqrt(j*remaining + .5*initial**2))
-    hold = max(0., (remaining - (2*peak**2-initial**2)/(2*j)) / peak)
+    fit = p.peak_jerk
+    assert 0. < fit < j and p.completion_duration <= 2.5 + 1.e-12
+    peak = min(b, sqrt(fit*remaining + .5*initial**2))
+    hold = max(0., (remaining - (2*peak**2-initial**2)/(2*fit)) / peak)
     assert p.peak_decel == pytest.approx(peak)
-    assert p.completion_duration == pytest.approx((2*peak - initial) / j + hold)
+    assert p.completion_duration == pytest.approx((2*peak - initial) / fit + hold)
     assert (p.decel(0.), p.drop(0.), p.integrated_drop(0.)) == (initial, 0., 0.)
     assert p.decel(p.completion_duration) == 0.
     assert p.drop(p.completion_duration) == remaining
     t = np.linspace(0., 3., 1021)
-    assert np.max(np.abs(p.jerk(t))) <= j
+    assert np.max(np.abs(p.jerk(t))) == fit
     assert np.min(p.decel(t)) >= 0. and np.max(p.decel(t)) <= b + 1.e-12
     for f in (p.drop, p.integrated_drop, p.decel, p.jerk):
         np.testing.assert_allclose(f(t), [f(s) for s in t.tolist()], atol=1.e-13, rtol=1.e-13)
@@ -110,9 +153,21 @@ def test_residual_is_continuous_at_every_segment(remaining):
         assert p.integrated_drop(z) == pytest.approx(x, abs=1.e-12)
         assert p.drop(z) == pytest.approx(v, abs=1.e-12)
         a = z
-    for d, duration, c in ((remaining, .05, initial), (.05, 2.5, initial), (3., 2.5, b+.01)):
+    for d, duration, c in ((remaining, .05, initial), (.05, 2.5, 1.25), (3., 2.5, b+.01)):
         with pytest.raises(ValueError):
             BrakingProfile.residual(d, duration, b, j, c)
+
+
+def test_residual_zero_and_minimum_drop_at_maximum_jerk():
+    zero = BrakingProfile.residual(0., 2., 3.65, 10., 0.)
+    assert zero.completion_duration == zero.peak_jerk == zero.peak_decel == 0.
+    for f in (zero.drop, zero.integrated_drop, zero.decel, zero.jerk):
+        assert f(1.) == 0.
+    p = BrakingProfile.residual(.2, 2., 3.65, 10., 2.)
+    assert p.peak_jerk == pytest.approx(10.)
+    assert p.completion_duration == pytest.approx(.2)
+    assert p.decel(.1) == pytest.approx(1.) and p.drop(.2) == pytest.approx(.2)
+    assert p.integrated_drop(.2) == pytest.approx(.4 / 15.)
 
 
 def _turn12():
@@ -175,7 +230,7 @@ def test_turn12_false_safe_rejected_by_both_verifiers_and_owned_suffix():
         late = verify(replace(scene, obstacle=replace(scene.obstacle, s_lo=99., s_hi=100.)), grid,
                       (0., .25), **_OPTS)
         assert late[1].status == lattice.Feasibility.FEASIBLE
-        assert late[2].reason == "dynamics"  # completion exceeds the remaining 2.25 seconds
+        assert late[2].status == lattice.Feasibility.FEASIBLE
     for elapsed in (0., .15, .55, 1.4):
         ego = replace(scene.ego, v0=16. - p.drop(elapsed), a0=-p.decel(elapsed))
         x = 16.*elapsed - p.integrated_drop(elapsed)
@@ -184,6 +239,52 @@ def test_turn12_false_safe_rejected_by_both_verifiers_and_owned_suffix():
         _check_owned_stops(suffix, prep, elapsed, command_stop - x, conditional=False)
         assert lattice.committed_front_contact(suffix, _YIELD, elapsed, 0., 0., 1.75, **_OPTS)
         assert rv.revised_front_contact(suffix, prep, elapsed, **_OPTS)
+
+
+def test_extended_yield_completes_after_nominal_clock_with_exact_profile_parity():
+    gain = 3.65
+    horizon = 8. / gain + gain / 10. + 1.e-6
+    assert authorized_profile_horizon(8., 2.5, gain, 10.) == horizon
+    assert authorized_profile_horizon(3., 1., gain, 10.) == 1.
+    assert authorized_profile_horizon(8., 1., 6., 10.) == 1.
+    assert authorized_profile_horizon(14., 2.5, gain, 10.) == 3.5
+    with pytest.raises(ValueError):
+        BrakingProfile(14., 2.5, gain)
+
+    scene = _turn12()
+    # Reveal after the final ramp so the position at STOP includes all
+    # 57 ms of additional braking and the short coast before the switch.
+    scene = replace(scene, obstacle=replace(scene.obstacle, s_lo=99., s_hi=100., t_onset=2.66))
+    grid = (lattice.GRID[0], _YIELD)
+    options = dict(front_stop_decel=gain, use_executable_profile=True)
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", v5._CONFIG, enable_v52_shared_profile=True)
+    prep = e._with_envelope(arms._Preparation(_YIELD, 0, 16., 0., 0., override_s=2.95),
+                            gain, "extended_fallback")
+    p = prep.execution_envelope.owned_profile
+    assert p == BrakingProfile(8., 2.5, gain)
+    assert abs(p.completion_duration - horizon) < 1.e-12
+    assert prep.handback_s >= p.completion_duration and p.drop(2.5) < 8.
+    bank = lattice._executable_profiles(lattice._profiles(grid, (0.,), scene.T, 0., None),
+                                        scene.ego, gain, True)
+    assert abs(bank.completion[1] - horizon) < 1.e-12
+    profile = rv.combined_profile(scene, prep, 0., **options)
+    assert abs(profile.T - horizon) < 1.e-12
+    for t in (*p.knots(), *np.arange(56) * DT, 2.53):
+        x, v = lattice._profile_prefix(scene, bank, t)
+        distance, speed = 16.*t - p.integrated_drop(t), 16. - p.drop(t)
+        assert max(abs(x[1] - distance), abs(profile.x(t) - distance)) < 1.e-12
+        assert max(abs(v[1] - speed), abs(profile.v(t) - speed)) < 1.e-12
+    stop = _command_stop(prep)
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        row = verify(scene, grid, (0.,), **options)[1]
+        assert row.status == lattice.Feasibility.FEASIBLE and row.handback_s >= p.completion_duration
+        assert abs(99. - 2.35 - row.front_margin - stop) < 1.e-12
+    for elapsed in (0., .3, 2.5, 2.52, 2.6):
+        distance = 16.*elapsed - p.integrated_drop(elapsed)
+        ego = replace(scene.ego, v0=16. - p.drop(elapsed), a0=-p.decel(elapsed))
+        obstacle = replace(scene.obstacle, t_onset=round((2.66 - elapsed) * 50) * .02)
+        _check_owned_stops(replace(scene, ego=ego, obstacle=obstacle), prep, elapsed, stop - distance,
+                           conditional=False)
 
 
 def test_delayed_yield_uses_longitudinal_jerk_even_with_a_sharper_lateral_move():
@@ -205,7 +306,7 @@ def test_delayed_yield_uses_longitudinal_jerk_even_with_a_sharper_lateral_move()
     assert np.max(abs(v[-2:] - (16. - p.drop(1.5)))) < 1.e-12
 
 
-def test_r21_e_saturated_yield_clears_the_base_gain_at_tick_59(tmp_path):
+def test_saturated_yield_rechecks_visible_backup_after_weak_brake_revision(tmp_path):
     e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
                        enable_v52_shared_profile=True, **v5._V5_FULL)
     # Reconstruct the rounded 21/E approach on a straight lane, with the
@@ -217,21 +318,27 @@ def test_r21_e_saturated_yield_clears_the_base_gain_at_tick_59(tmp_path):
         obs = v5._approach(tick, gap, 3.5, 16.16, .10)
         receipt = v5._step(e, obs, base=base)
         assert e.last_applied.gear == 0 and e._front_stop_decel() == 3.65
-        if tick < 59:
+        if tick < 60:
             assert e.machine.phase == ManeuverPhase.BASE and e.preparation is None
+            if tick == 59:
+                assert e.front_prior_score == pytest.approx(.3816, abs=.0003)
+                assert e._immediate["dv8/y0/yield"].status == lattice.Feasibility.FEASIBLE
             continue
-        assert e.selected_contract_id == "dv5.5/y0/yield"
-        if tick > 59:
+        assert e.selected_contract_id == ("dv5.5/y0/yield" if tick < 64 else "dv6.5/y0/yield")
+        if tick > 60:
             assert e.machine.phase == ManeuverPhase.COMMITTED
+            assert e._physical_checks["front_ok"] and e.protective_handoff_mode is None
             if tick == 61:
                 assert e.front_prior_score == pytest.approx(.4182, abs=.0003)
+            if tick == 64:
+                assert e.revision_applied
+                assert not e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
             continue
 
         assert e.machine.phase == ManeuverPhase.PREPARING and receipt.u_selected.brake > 0.
         assert e.config.ego_delay_s == .30
-        assert e.front_prior_score == pytest.approx(.3816, abs=.0003)
         assert e.trigger_activate and e.vop_b0 >= .05
-        assert e._immediate["dv8/y0/yield"].reason == "dynamics"
+        assert e._immediate["dv8/y0/yield"].status == lattice.Feasibility.FEASIBLE
         row = e._immediate[e.selected_contract_id]
         prep = e.preparation
         p = prep.execution_envelope.owned_profile
@@ -249,12 +356,12 @@ def test_r21_e_saturated_yield_clears_the_base_gain_at_tick_59(tmp_path):
         assert abs(row.front_margin - forward.front_margin) < 1.e-12
 
 
-@pytest.mark.parametrize("speed,accel,gaps,initial", [
-    pytest.param(16.16, .10, (36.99, 36.18, 35.38, 34.57), "dv5.5/y0/yield", id="r21-E"),
+@pytest.mark.parametrize("speed,accel,gaps,start,initial", [
+    pytest.param(16.16, .10, (36.99, 36.18, 35.38, 34.57), 59, "dv5.5/y0/yield", id="r21-E"),
     # Continue the two reported gaps at constant speed through tick 64.
-    pytest.param(14.9, 0., (34.32, *(33.57 - 14.9 * DT * i for i in range(6))), "dv2/y0/early", id="r64-E"),
+    pytest.param(14.9, 0., (34.32, *(33.57 - 14.9 * DT * i for i in range(6))), 58, "dv2/y0/early", id="r64-E"),
 ])
-def test_arrival_window_preserves_activation_and_owned_escalation(tmp_path, speed, accel, gaps, initial):
+def test_arrival_window_preserves_standard_or_extended_grant(tmp_path, speed, accel, gaps, start, initial):
     e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
                        enable_v52_shared_profile=True, enable_v52_arrival_window=True, **v5._V5_FULL)
     base = Command(accel / 3., 0., 0., gear=0)
@@ -266,56 +373,106 @@ def test_arrival_window_preserves_activation_and_owned_escalation(tmp_path, spee
     for tick, gap in enumerate(gaps, 58):
         v5._step(e, v5._approach(tick, gap, 3.5, speed, accel), base=base)
         assert e.last_applied.gear == 0 and e._hidden_sweeps()
-        if tick == 58:
+        if tick < start:
+            assert e.machine.phase == ManeuverPhase.BASE
+            continue
+        if tick == start:
             assert e.machine.phase == ManeuverPhase.PREPARING
             assert e.trigger_activate and e.vop_b0 >= .05
             assert e._immediate[initial].front_margin > 0.
         else:
             assert e.machine.phase == ManeuverPhase.COMMITTED
-        if tick <= 59:
-            assert e.selected_contract_id == initial and e.protective_handoff_mode is None
-        if e.revision_applied:
-            assert e._revision_decision.best_eval.front_margin > 0.
-            assert e.preparation.execution_envelope.authority_mode == "degraded_escalated"
-    assert e.selected_contract_id == "dv5.5/y0/yield"
-    assert e.tree.ownership.revision_count == (1 if initial == "dv2/y0/early" else 0)
+        assert e.selected_contract_id == initial and e.protective_handoff_mode is None
+        mode = "nominal" if initial == "dv2/y0/early" else "extended_fallback"
+        assert e.preparation.execution_envelope.authority_mode == mode
+        assert e.tree.ownership.revision_count == 0
 
 
-def test_saturated_revision_replaces_remaining_drop_and_reanchors_once():
+@pytest.mark.parametrize("speed", [16., 16.15])
+def test_delayed_yield_holds_until_the_emerging_pedestrian_clears(tmp_path, speed):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, **v5._V5_FULL)
+    gap, van_y, accel = 37., 3.2, .1
+    for tick in range(30, 58):
+        e._record_front(v5._approach(tick, gap + (58 - tick) * DT * speed, van_y, speed, accel))
+    # Instantiate A's own hidden pedestrian at the initial observation.
+    # Keep the actor moving independently of the subsequent ego trajectory.
+    scene = v5._scene(v5._approach(58, gap, van_y, speed, accel))
+    actor = scene.obstacle
+    offset = actor.s_lo - scene.occluder.s_lo
+    exit_s = (actor.y_hi + .5 * scene.ego.width) / -actor.v_y
+    base = Command(accel / 3., 0., 0., gear=0)
+    pending = [base] * round(e.config.ego_delay_s / DT)
+    assert len(pending) == 6
+    activated = guarded = emerged = False
+    for tick in range(58, 58 + int(np.ceil(exit_s / DT))):
+        t = (tick - 58) * DT
+        obs = v5._approach(tick, max(0., gap), van_y, speed, accel)
+        if gap <= .8:
+            if not emerged:
+                assert gap > 0.
+            emerged = True
+            y = .5 * (actor.y_lo + actor.y_hi) + actor.v_y * t
+            ped = v5._track("pedestrian", gap + offset, y, abs(actor.v_y))
+            obs = replace(obs, visible_front_tracks=obs.visible_front_tracks + (ped,))
+        applied = pending.pop(0)
+        selected = v5._step(e, obs, base=base, applied=applied).u_selected
+        pending.append(selected)
+        if e.machine.phase == ManeuverPhase.PREPARING:
+            assert 58 <= tick <= 61 and e.selected_contract_id == "dv5.5/y0/yield"
+            assert e._immediate["dv8/y0/yield"].status == lattice.Feasibility.FEASIBLE
+            activated = True
+        if e.protective_handoff_mode == "BOUNDED_DECEL" and not e._physical_checks["front_ok"]:
+            assert selected.brake > 0. and selected.throttle == 0.
+            guarded |= speed <= e.preparation.speed_floor_mps
+        accel = 3. * applied.throttle - 3.65 * applied.brake
+        dt = min(DT, exit_s - t)
+        gap -= dt * (speed + .5 * accel * dt)
+        speed += accel * dt
+        # Positive speed makes the end of the interval the closest approach.
+        assert speed > 0. and gap + offset > 0.
+    assert activated and guarded and emerged
+
+
+@pytest.mark.parametrize("gain,duration", [(3.8, 2.6), (3.65, 2.1)])
+def test_saturated_revision_replaces_remaining_drop_and_reanchors_once(gain, duration):
     scene = _turn12()
     q = next(c for c in lattice.GRID if c.contract_id == "dv2/y0/early")
-    owned = BrakingProfile(2., 1.5, 3.8)
+    owned = BrakingProfile(2., 1.5, gain)
     prep = arms._Preparation(q, 0, 16., 0., 0.)
     elapsed = .1
     ego = replace(scene.ego, v0=16.-owned.drop(elapsed), a0=-owned.decel(elapsed))
-    revision = rv.RevisionOverlay(100_000_000, 2.6, 6., 0., _YIELD.contract_id, "", horizon_s=2.7)
-    profile = rv.combined_profile(replace(scene, ego=ego), prep, elapsed, revision, **_OPTS)
+    revision = rv.RevisionOverlay(100_000_000, duration, 6., 0., _YIELD.contract_id, "",
+                                  horizon_s=elapsed + duration)
+    options = dict(use_executable_profile=True, front_stop_decel=gain)
+    profile = rv.combined_profile(replace(scene, ego=ego), prep, elapsed, revision, **options)
     residual = profile.revision_profile
     assert residual.mode == "residual_trapezoid"
     assert profile.a_long(0.) == pytest.approx(ego.a0)
     assert profile.v(0.) == pytest.approx(ego.v0)
     assert profile.v(profile.T) == pytest.approx(8.)
     extrema = rv.combined_profile_extrema(profile)
-    assert extrema.min_a_long == pytest.approx(-3.8)
-    assert extrema.max_abs_j_long == pytest.approx(10.)
+    assert extrema.min_a_long == pytest.approx(-gain)
+    assert extrema.max_abs_j_long == pytest.approx(residual.peak_jerk)
+    assert 0. < residual.peak_jerk < residual.j_max
     assert set(residual.knots()) <= set(profile.knots)
-    revision = replace(revision, revision_profile=residual)
-    prep = replace(prep, revision=revision)
+    assert abs(profile.T - residual.completion_duration) < 1.e-12
+    assert profile.anchor_T == scene.T - elapsed
+    revision = replace(revision, revision_profile=residual, horizon_s=elapsed + profile.T)
+    prep = replace(prep, revision=revision, handback_s=revision.horizon_s)
     executor = arms.UnifiedContingencyExecutor("HEGEL_TREE", v5._CONFIG, enable_v52_shared_profile=True)
-    prep = executor._with_envelope(prep, 3.8, "degraded_escalated")
+    prep = executor._with_envelope(prep, gain, "degraded_escalated")
     assert prep.execution_envelope.revision_profile == residual
-    for tick in range(52):
+    for tick in range(55):
         t = tick * DT
         speed = profile.v(t)
         obs = v5._observation(tick=tick+2, speed_mps=speed)
-        command = prep.command(obs, v5._BASE, v5._CONFIG, brake_gain=3.8)
-        assert speed + DT*(3.*command.throttle - 3.8*command.brake) == pytest.approx(
-            profile.v(t+DT), abs=1.e-11)
-        if tick in (3, 25, 46):
-            measured = replace(scene.ego, v0=speed, a0=profile.a_long(t))
-            suffix = rv.combined_profile(replace(scene, ego=measured), prep, elapsed+t, **_OPTS)
-            assert suffix.x(.25) == pytest.approx(profile.x(t+.25)-profile.x(t), abs=1.e-11)
-            assert suffix.v(.25) == pytest.approx(profile.v(t+.25), abs=1.e-11)
+        command = prep.command(obs, v5._BASE, v5._CONFIG, brake_gain=gain)
+        assert abs(speed + DT*(3.*command.throttle - gain*command.brake) - profile.v(t+DT)) < 1.e-12
+        measured = replace(scene.ego, v0=speed, a0=profile.a_long(t))
+        suffix = rv.combined_profile(replace(scene, ego=measured), prep, elapsed+t, **options)
+        assert abs(suffix.x(.25) - (profile.x(t+.25)-profile.x(t))) < 1.e-12
+        assert abs(suffix.v(.25) - profile.v(t+.25)) < 1.e-12
 
 
 def test_switch_default_cli_batch_reset_and_seal(tmp_path):
@@ -351,17 +508,26 @@ def test_switch_default_cli_batch_reset_and_seal(tmp_path):
 
 
 @pytest.mark.parametrize("gear", [0, 1])
-@pytest.mark.parametrize("decel", [-.1, 0., .49, 3.1])
-def test_weak_response_needs_sustained_strong_braking(gear, decel):
+@pytest.mark.parametrize("pedal,decel", [(.45, -.1), (.45, 0.), (.45, .49), (.45, 1.62), (.9, 3.1)])
+def test_weak_response_needs_sustained_strong_braking(gear, pedal, decel):
     e = arms.UnifiedContingencyExecutor("HEGEL_TREE", v5._CONFIG,
                                        enable_v5_hidden_physics=True, enable_v52_shared_profile=True)
     assert e._front_stop_decel() == 3.65
-    brake = Command(0., 0., .90, gear=gear)
+    brake = Command(0., 0., pedal, gear=gear)
     for tick in range(7):
         v5._step(e, v5._observation(tick=tick, speed_mps=16.), applied=brake)
         assert e._measured_brake_decel is None
     v5._step(e, v5._observation(tick=7, speed_mps=16. - decel*DT), applied=brake)
-    assert e._front_stop_decel() == pytest.approx(max(3.2, decel/.90))
+    assert e._front_stop_decel() == pytest.approx(max(3.2, decel/pedal))
+
+
+@pytest.mark.parametrize("pedals", [(.38,) * 7, (.45,) * 6 + (.449,), (.45,) * 3 + (.41,) + (.45,) * 3])
+def test_gentle_or_interrupted_pedal_cannot_supply_weak_evidence(pedals):
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", v5._CONFIG,
+                                       enable_v5_hidden_physics=True, enable_v52_shared_profile=True)
+    for tick, pedal in enumerate((*pedals, .45)):
+        v5._step(e, v5._observation(tick=tick, speed_mps=16.), applied=Command(0., 0., pedal))
+    assert e._measured_brake_decel is None
 
 
 def _witness_observation(tick):
@@ -404,11 +570,90 @@ def _committed_witness(tmp_path, *, two_leaf=False):
     assert executor.machine.phase == ManeuverPhase.COMMITTED
     assert executor.tree.ownership.revision_count == 0
     assert executor.preparation.contract.contract_id == "dv2/y0/early"
+    assert executor._owned_front_stop_decel(executor.preparation) is None
     return executor
+
+
+def _weak_witness(e):
+    # Introduce evidence after a nominal GRID_V3 grant. Gear alone no longer
+    # establishes this authority for an ordinary owner.
+    e._measured_brake_gear, e._measured_brake_decel = 0, 3.65
+    e._latch_brake_decel(3.65, fresh=True)
+
+
+def test_standard_search_stays_nominal_until_a_yield_needs_weak_verification(tmp_path):
+    # The rounded two-leaf trace has a tighter 20.29 m final gap than
+    # the verified replacement below. It cannot grant that same revision.
+    e = _committed_witness(tmp_path, two_leaf=True)
+    for tick in range(60, 79):
+        obs = _witness_observation(tick)
+        with patch.object(arms, "evaluate_owned_revision_bank", wraps=rv.evaluate_owned_revision_bank) as bank:
+            receipt = v5._step(e, obs, base=witness.BASE)
+        if tick < 78:
+            assert all(call.kwargs["front_stop_decel"] is None for call in bank.call_args_list)
+        assert e.preparation.execution_envelope.authority_mode == "nominal"
+        assert e.selected_contract_id == "dv2/y0/early" and e.tree.ownership.revision_count == 0
+    assert [c.kwargs["front_stop_decel"] for c in bank.call_args_list] == [None, 3.65]
+    row, = (r for r in e._revision_decision.evaluations
+            if r.target.contract_id == "dv8/y-0.15/yield" and r.delay_s == 0.)
+    assert row.reason == "front" and row.front_margin < -.5
+    assert receipt.u_selected.brake > 0.
+    scene = witness._scene(obs)
+    assert e._executable_stop_clear(obs, scene, receipt.u_selected)
+    assert not e._executable_stop_clear(obs, scene, receipt.u_selected, front_stop_decel=3.65)
+
+
+def test_verified_shifted_revision_does_not_require_a_straight_hidden_backup(tmp_path):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, lat="AWAY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, **v5._V5_FULL)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.owner_leaf = e.tree.ownership.update("COMMITTED", "")
+    e.preparation = e._with_envelope(witness._executor().preparation, None, "nominal")
+    gap = 22.2
+    for tick in range(48, 78):
+        e._record_front(witness._observation(tick, gap + .7 * (78 - tick)))
+    obs = witness._observation(78, gap)
+    scene = witness._scene(obs)
+    with patch.object(arms, "evaluate_owned_revision_bank", wraps=rv.evaluate_owned_revision_bank) as bank:
+        receipt = e.evaluate(obs, witness.BASE)
+    assert [c.kwargs["front_stop_decel"] for c in bank.call_args_list] == [None, 3.65]
+    assert bank.call_args.kwargs["use_executable_profile"] and e._revision_decision.best_eval.front_margin > 1.
+    assert e.revision_applied and e.tree.ownership.revision_count == 1
+    assert e.selected_contract_id == "dv8/y-0.15/yield" and e.protective_handoff_mode is None
+    grant = e.preparation.execution_envelope
+    assert grant.authority_mode == "degraded_escalated" and grant.brake_lower_mps2 == 3.65
+    assert grant.revision_profile == e._revision_decision.overlay.revision_profile
+    assert grant.revision_profile.peak_jerk < 10.
+    assert e._front_solid_check(obs, scene, e.preparation)
+    assert e._executable_stop_clear(obs, scene, receipt.u_selected, include_hidden=False, front_stop_decel=3.65)
+    assert not e._executable_stop_clear(obs, scene, receipt.u_selected, front_stop_decel=3.65)
+
+
+def test_zero_response_to_sustained_partial_pedal_escalates_in_the_same_tick(tmp_path):
+    e = _committed_witness(tmp_path)
+    v5._step(e, _witness_observation(60), base=witness.BASE)
+    obs = _witness_observation(68)
+    # Fill the entire delay window from *applied* pedals. The final two
+    # speed samples are equal despite the sustained 45% request.
+    for tick in range(61, 68):
+        sample = _witness_observation(tick)
+        if tick == 67:
+            sample = replace(sample, ego=dict(sample.ego, speed_mps=obs.ego["speed_mps"]))
+        v5._step(e, sample, base=witness.BASE, applied=Command(0., 0., .45))
+        assert e._measured_brake_decel is None and e._owned_front_stop_decel(e.preparation) is None
+    prior = e.preparation.execution_envelope
+    v5._step(e, obs, base=witness.BASE)
+    assert prior.authority_mode == "nominal" and prior.evidenced_brake_mps2 is None
+    grant = e.preparation.execution_envelope
+    assert grant.owner_epoch == prior.owner_epoch and grant.owned_profile == prior.owned_profile
+    assert e._measured_brake_decel == grant.evidenced_brake_mps2 == grant.brake_lower_mps2 == 3.2
+    assert e.revision_applied and grant.authority_mode == "degraded_escalated"
+    assert e.tree.ownership.revision_count == 1 and grant.effective_delta_v > 3.
 
 
 def test_28e_tick_60_keeps_owner_while_emergency_reserve_is_positive(tmp_path):
     e = _committed_witness(tmp_path, two_leaf=True)
+    _weak_witness(e)
     prep = e.preparation
     obs = _witness_observation(60)
     scene = witness._scene(obs)
@@ -439,20 +684,20 @@ def test_28e_tick_60_keeps_owner_while_emergency_reserve_is_positive(tmp_path):
             scene = witness._scene(obs)
             command = e._owned_command(obs, scene, e.preparation, witness.BASE)
             assert e._executable_stop_clear(obs, scene, command, front_stop_decel=b) == (tick < 74)
-        if tick == 74:
-            queued = e._queued_braking_dv(obs)
         receipt = v5._step(e, obs, base=witness.BASE)
+        if tick >= 74:
+            # The measured response is now weaker than the grant. A partial
+            # pedal at the floor can no longer preserve the crossing stop.
+            assert e._measured_brake_decel == 3.2
+            assert e.preparation is None and receipt.u_selected.brake == 1.
+            if tick == 74:
+                assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+                assert not e._physical_checks["front_ok"]
+            continue
         assert e.machine.phase == ManeuverPhase.COMMITTED and e.owner_leaf == "0"
         assert e.preparation.execution_envelope == prep.execution_envelope
         assert not e.revision_applied and e.tree.ownership.revision_count == 0
-        assert e.protective_handoff_mode == ("BOUNDED_DECEL" if tick >= 74 else None)
-        if tick == 74:
-            # Full pedal would overspend the remaining 0.234858 m/s at 6 m/s².
-            assert receipt.u_selected.brake == pytest.approx(.7828600964) and receipt.u_selected.throttle == 0.
-            speed = obs.ego["speed_mps"] + queued - DT * witness.CONFIG.ego_brake_mps2 * receipt.u_selected.brake
-            assert speed == pytest.approx(e.preparation.speed_floor_mps)
-            assert e.monitor_record["selected_mode"] == "base" and receipt.u_selected == receipt.u_proposed
-            assert e.monitor_record["front_margin_m"] is None  # no visible overlap
+        assert e.protective_handoff_mode is None
 
 
 def _pre_revision_witness(tmp_path):
@@ -461,6 +706,7 @@ def _pre_revision_witness(tmp_path):
         v5._step(e, _witness_observation(tick), base=witness.BASE)
         assert e.machine.phase == ManeuverPhase.COMMITTED
         assert not e.revision_applied and e.tree.ownership.revision_count == 0
+    _weak_witness(e)
     return e
 
 
@@ -479,7 +725,12 @@ def test_atomic_escalation_and_snapshot_replay_through_bounded_handoff(tmp_path)
     assert envelope.revision_profile == e.preparation.revision.revision_profile
     assert envelope.start_ns == prep.start_ns and envelope.handback_s == e.preparation.handback_s
     assert envelope.effective_delta_v == prep.contract.delta_v + e.preparation.revision.delta_v
-    assert envelope.effective_delta_v == 6.5
+    assert envelope.effective_delta_v == 8.
+    assert envelope.revision_profile.peak_jerk < 10.
+    splice = (e.preparation.revision.start_ns - prep.start_ns) * 1.e-9
+    completion = splice + envelope.revision_profile.completion_duration
+    assert completion <= e.preparation.revision.horizon_s + 1.e-12
+    assert completion <= envelope.handback_s
     with pytest.raises(FrozenInstanceError):
         envelope.brake_lower_mps2 = 6.
 
@@ -494,12 +745,12 @@ def test_atomic_escalation_and_snapshot_replay_through_bounded_handoff(tmp_path)
         assert replay == actual
         for item in (e, restored):
             item.advance(replace(actual.u_selected, gear=int(tick == 69)))
-            # Only the last speed sample has a full window of strong braking.
-            evidence = 3.2 if tick == 78 else None
+            # The revised pedal fills the lowered detector window by tick 75.
+            evidence = 3.2 if tick >= 75 else 3.65
             assert item.preparation.execution_envelope == replace(envelope, evidenced_brake_mps2=evidence)
-            assert item._owned_front_stop_decel(item.preparation) == (evidence or 3.65)
+            assert item._owned_front_stop_decel(item.preparation) == evidence
             assert item.tree.ownership.revision_count == 1
-            assert item.protective_handoff_mode == ("BOUNDED_DECEL" if tick >= 76 else None)
+            assert item.protective_handoff_mode == ("BOUNDED_DECEL" if tick >= 75 else None)
     restored.restore_state(state)
     assert restored.previous.decision_ns == 68*witness.TICK_NS
     assert restored.preparation.execution_envelope == envelope
@@ -567,6 +818,7 @@ def test_recovery_backup_expiry_protects_every_tick_through_base(tmp_path):
 
 def test_backup_expiry_has_no_unprotected_tick(tmp_path):
     e = _committed_witness(tmp_path)
+    _weak_witness(e)
     obs = witness._observation(60, 21., 14.605, .253)
     scene = witness._scene(obs)
     command = e._owned_command(obs, scene, e.preparation, witness.BASE)
@@ -601,9 +853,12 @@ def _degraded_bank(scene, gain, grid):
 
 
 @pytest.mark.parametrize("gap,alternative", [(8., None), (10., "dv2/y0/early")])
-def test_nominal_activation_rechecks_anchored_degraded_dynamics(tmp_path, gap, alternative):
+@pytest.mark.parametrize("measured", [False, True])
+def test_standard_activation_rechecks_degraded_dynamics_only_on_evidence(tmp_path, gap, alternative, measured):
     e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
                        enable_v52_shared_profile=True, **v5._V5_FULL)
+    if measured:
+        e._measured_brake_gear, e._measured_brake_decel = 0, 3.65
     obs = v5._approach(30, gap, 3.85, 9., -.5)
     scene = v5._scene(obs)
     nominal = e._verified_library(obs, scene, front_stop_decel=None)
@@ -613,6 +868,13 @@ def test_nominal_activation_rechecks_anchored_degraded_dynamics(tmp_path, gap, a
     assert route.call_count == 1 and route.call_args.args[3] == nominal
     decision = expand.call_args.args[3]
     assert decision.activate and decision.contract_id == "dv3/y0/early"
+    if not measured:
+        assert e.selected_contract_id == decision.contract_id and e.last_applied.gear == 0
+        grant = e.preparation.execution_envelope
+        assert grant.authority_mode == "nominal" and grant.evidenced_brake_mps2 is None
+        assert grant.brake_lower_mps2 == grant.brake_upper_mps2 == 6.
+        assert e._owned_front_stop_decel(e.preparation) is None
+        return
     rejected = e._immediate[decision.contract_id]
     assert rejected.reason == "dynamics"
     assert e.selected_contract_id == alternative
@@ -640,10 +902,12 @@ def test_dynamics_only_degradation_searches_authorized_firm_yields(tmp_path):
     assert e._front_solid_check(obs, scene, e.preparation)
     suffix = rv.combined_profile(scene, e.preparation, .1)
     assert rv.combined_profile_extrema(suffix).min_a_long == pytest.approx(-3.75)
+    assert e._owned_front_stop_decel(e.preparation) is None
+    e._measured_brake_gear, e._measured_brake_decel = 0, 3.65
     assert e._owned_front_stop_decel(e.preparation) == 3.65
     v5._step(e, obs)
     assert e._revision_decision.keep_eval.reason == "dynamics"
-    assert e._revision_decision.best_eval.front_margin > 2.87
+    assert e._revision_decision.best_eval.front_margin == pytest.approx(1.75345, abs=1.e-5)
     assert e.machine.phase == ManeuverPhase.COMMITTED and e.revision_applied
     assert e.selected_contract_id == "dv5.5/y0/yield"
     assert e.tree.ownership.revision_count == 1
@@ -744,7 +1008,7 @@ def test_rediscovered_pre_grant_brake_measurement_survives_return_to_gear_zero()
         v5._step(e, obs, base=coast, applied=replace(coast, gear=gear))
         assert e.machine.phase == ManeuverPhase.COMMITTED
         gains.append(e._owned_front_stop_decel(e.preparation))
-    assert gains == [3.65, 3.2, 3.2]
+    assert gains == [None, 3.2, 3.2]
     assert e.preparation.execution_envelope.evidenced_brake_mps2 == 3.2
 
     obs = v5._approach(10, 11., 3.85, 9.5, 0.)
@@ -820,7 +1084,7 @@ def test_bounded_decel_entry_caps_both_owned_hold_and_single_tick_release(gap, r
     pytest.param(85, 119, 16., 3.85, 12.6, 16.14, id="r20-N"),
     pytest.param(78, 121, witness.GAP, 3.2, 13.643, 14.608, id="r28-N"),
 ])
-def test_bounded_decel_does_not_chatter_on_hidden_stop_deficit(first, last, gap, y, speed, v0):
+def test_bounded_decel_at_floor_brakes_only_while_hidden_stop_is_negative(first, last, gap, y, speed, v0):
     # Reconstruct both nominal approaches with a stationary van and no
     # emerging actor. Feed the selected pedal back after the actuator delay.
     e = arms.UnifiedContingencyExecutor(
@@ -835,18 +1099,28 @@ def test_bounded_decel_does_not_chatter_on_hidden_stop_deficit(first, last, gap,
     for command in queue:
         e.advance(command)
     accel = 0.
+    protected = released = False
     for tick in range(first, last + 1):
         obs = v5._approach(tick, max(0., gap), y, speed, accel)
+        floor_command = e.preparation.command(obs, v5._BASE, e.config, queued_dv=e._queued_braking_dv(obs))
+        deficit = not e._executable_stop_clear(obs, v5._scene(obs), floor_command, front_stop_decel=3.65)
         receipt = e.evaluate(obs, v5._BASE)
         assert e.machine.phase == ManeuverPhase.COMMITTED
-        assert e.protective_handoff_mode == "BOUNDED_DECEL" and e._physical_checks["front_ok"]
-        assert receipt.u_selected == receipt.u_proposed and not e.emergency_active
+        assert e.protective_handoff_mode == "BOUNDED_DECEL"
+        if floor_command.brake < .9 and deficit:
+            assert not e._physical_checks["front_ok"]
+            assert receipt.u_selected.brake > floor_command.brake and not receipt.u_selected.throttle
+            protected = True
+        else:
+            assert e._physical_checks["front_ok"] and receipt.u_selected == floor_command
+            if protected and not deficit:
+                assert receipt.u_selected.brake == 0.
+                released = True
         queue.append(receipt.u_selected)
         applied = queue.pop(0)
         e.advance(applied)
         accel = -e.config.ego_brake_mps2 * applied.brake
         gap -= DT * (speed + .5 * DT * accel)
         speed += DT * accel
-    assert speed == pytest.approx(prep.speed_floor_mps)
-    assert e.monitor_record["selected_mode"] == "base"
-    assert not e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
+    assert protected and released
+    assert 6. < speed < prep.speed_floor_mps

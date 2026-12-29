@@ -11,7 +11,7 @@ from itertools import islice
 import numpy as np
 
 from . import lattice
-from .braking_profile import BrakingProfile
+from .braking_profile import BrakingProfile, authorized_profile_horizon
 from .lattice import Feasibility
 from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
@@ -172,6 +172,15 @@ class CombinedProfile:
                     self.dv0, self.duration0, self.front_stop_decel, self.max_decel, self.j_max))
             if self.dv1 and self.revision_profile is None:
                 object.__setattr__(self, "revision_profile", self._saturated_revision())
+        active = self.revision_profile or self.owned_profile
+        if active is not None and active.completion_duration > active.duration + 1.e-12:
+            end = (self.start1 if self.revision_profile else self.start0) + active.completion_duration
+            if end > self.T:
+                # The longitudinal release may outlive the original reference.
+                # Extending it must never grant extra feedforward acceleration.
+                if self.anchor_T is None:
+                    object.__setattr__(self, "anchor_T", self.T)
+                object.__setattr__(self, "T", end)
 
     def _saturated_revision(self):
         """Test the superposition first. Splice once at the authorized overlay clock."""
@@ -195,9 +204,14 @@ class CombinedProfile:
                     and trial._longitudinal_jerk_peak <= self.j_max + 1.e-12):
                 return None
         remaining = self.dv0 + self.dv1 - owned.drop(at)
-        # Only an explicit extended horizon can authorize a longer ramp.
         horizon = self.T - self.start1
         authorized = horizon if self.anchor_T is not None or horizon < self.duration1 else None
+        if 0. < capacity and b < self.max_decel and self.dv0 + self.dv1 > 3.:
+            # The revision must fit the remaining time on the owner's clock,
+            # including any extra ramp time allowed for the unshed drop.
+            authorized = authorized_profile_horizon(
+                remaining, min(self.duration1, horizon), capacity, self.j_max,
+                max_decel=self.max_decel, max_horizon=3.5 - at)
         return BrakingProfile.residual(remaining, self.duration1, capacity, self.j_max, owned.decel(at),
                                        authorized_horizon=authorized)
 
@@ -946,6 +960,10 @@ def _front(scene, motion, response, sweeps, *, allow_hidden_rolling=True):
                 clearance = -math.inf
             front = min(front, clearance)
     end = float(lattice._usable_tick(last_conflict)) + lattice._FOLLOWER_DT if motion.rolling else motion.stop
+    if not motion.rolling and p.owned_profile is not None:
+        active = p.revision_profile or p.owned_profile
+        if active.completion_duration > active.duration + 1.e-12:
+            end = max(end, (p.start1 if p.revision_profile else p.start0) + active.completion_duration)
     return float(front), benign_hit, end
 
 
@@ -1553,7 +1571,9 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             if yielding:
                 duration = max(owned.T - start, minimum)
                 horizon = max(owned.T, start + duration)
-                if duration <= 0. or horizon > 2.5 + 1.e-12 or elapsed_s + horizon > 3.5 + 1.e-12:
+                degraded = use_executable_profile and br_front < e.max_decel
+                if (duration <= 0. or (not degraded and horizon > 2.5 + 1.e-12)
+                        or elapsed_s + horizon > 3.5 + 1.e-12):
                     continue
             else:
                 duration = target.duration_fraction * (owned.T - start)
@@ -1572,7 +1592,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             key = (horizon, yielding, start, duration, extra)
             cached = hidden_sweeps and key in splices
             try:
-                profile = replace(owned, T=horizon, anchor_T=owned.T if yielding else None, command_anchor=prep.a0,
+                profile = replace(owned, T=horizon, anchor_T=owned.anchor_end if yielding else owned.anchor_T,
+                                  command_anchor=prep.a0,
                                   start1=start, duration1=duration, dv1=overlay.delta_v,
                                   front_stop_decel=None if cached else owned.front_stop_decel,
                                   revision_profile=splices[key] if cached else owned.revision_profile,
@@ -1587,7 +1608,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             if hidden_sweeps:
                 splices[key] = profile.revision_profile
             if profile.revision_profile is not None:
-                overlay = replace(overlay, revision_profile=profile.revision_profile)
+                overlay = replace(overlay, revision_profile=profile.revision_profile,
+                                  horizon_s=elapsed_s + profile.T if yielding else overlay.horizon_s)
             plan(profile, target, delay, overlay)
 
     def resolve():
