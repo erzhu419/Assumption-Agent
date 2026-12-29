@@ -1110,15 +1110,15 @@ class _DrivingRoad:
         return any(d <= _PROJECTION_TOL for d, _ in self._nearby(point, _PROJECTION_TOL, lane_id))
 
     def footprint_distance(self, point, projected_m):
-        radius = max(self.max_half_width + _PROJECTION_TOL, projected_m)
+        projection_limit = projected_m + 1e-9
+        radius = max(self.max_half_width + _PROJECTION_TOL, projection_limit)
         best = None
         for distance, half_width in self._nearby(point, radius):
-            # A rewritten XYZ and matching distance can still contradict
-            # a closer candidate, even just outside its footprint.
             if distance + _PROJECTION_TOL < projected_m:
                 raise ValueError(_PROJECTION_ERROR)
-            if distance <= half_width + _PROJECTION_TOL and (best is None or distance < best):
-                best = distance
+            # Retain closer or tied candidates even outside the expanded footprint.
+            if distance <= half_width + _PROJECTION_TOL or distance <= projection_limit:
+                best = distance if best is None else min(best, distance)
         return best
 
 

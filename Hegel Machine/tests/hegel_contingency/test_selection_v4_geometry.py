@@ -420,7 +420,7 @@ def test_cli_directory_pairs_byte_pins_and_unsigned_draft(tmp_path):
     assert subprocess.run(cmd, capture_output=True).returncode != 0
 
 
-def _offline_carla(maps, *, shared_road=False):
+def _offline_carla(maps, *, shared_road=False, official_y=-50000.):
     """A straight two-lane map with no Client or server API."""
     from types import SimpleNamespace
 
@@ -462,9 +462,9 @@ def _offline_carla(maps, *, shared_road=False):
                 assert self.town == "Town12"
                 if shared_road and location.x >= 400.:
                     calls["project"] += 1
-                    return Waypoint(3000, -2, location.x, -49996.5)
+                    return Waypoint(3000, -2, location.x, official_y + 3.5)
                 calls["official"] += 1
-                return Waypoint(3000 if shared_road else 999, -1, location.x, -50000.)
+                return Waypoint(3000 if shared_road else 999, -1, location.x, official_y)
             calls["project"] += 1
             y = 4950. if self.town == "Town12" else 5005.25
             index = round((location.y - y) / 150.)
@@ -652,7 +652,7 @@ def _crossval(stage, probe, manifest=None):
         census=stage.census, expected_census_sha256=stage.census["sha256"])
 
 
-def test_stage1b_resealed_official_road_substitution_on_600m_road(stage1b, sources, tmp_path):
+def _stage1b_600m_road(stage1b, sources, tmp_path, *, candidate_y=-50000., alternative_y=-51000.):
     from types import SimpleNamespace
 
     # The official vertices at x=0..219 use lane -1. Lane -2 only exists
@@ -661,16 +661,22 @@ def test_stage1b_resealed_official_road_substitution_on_600m_road(stage1b, sourc
     double = '<laneSection s="0"><right>' + lane(-1) + lane(-2) + '</right></laneSection>'
     maps = dict(stage1b.maps, Town12=tmp_path / "Town12.xodr")
     maps["Town12"].write_bytes(xml(
-        road(998, -50001.75, length=220, lanes=single, junction=3),
-        road(999, -51001.75, length=220, lanes=single, signals='<signal type="F" x="2.5" y="-100"/>'),
-        road(3000, -50001.75, length=600, lanes=single + double.replace('s="0"', 's="400"')),
+        road(998, candidate_y - 1.75, length=220, lanes=single, junction=3),
+        road(999, alternative_y - 1.75, length=220, lanes=single, signals='<signal type="F" x="2.5" y="-100"/>'),
+        road(3000, candidate_y - 1.75, length=600, lanes=single + double.replace('s="0"', 's="400"')),
         road(3001, 5094.75, lanes=double)))
     inputs = dict(xodr_by_town=maps, official_xmls=stage1b.official, excluded_manifests=sources)
     census = v4.compute_offline_geometry_census_v4(**inputs, allowed_unlisted_towns=["Town11", "Town13"])
     manifest = v4.build_stage1b_manifest(**inputs, census=census, expected_census_sha256=census["sha256"])
     stage = SimpleNamespace(manifest=manifest, maps=maps, official=stage1b.official, census=census)
-    with patch.dict(sys.modules, carla=_offline_carla(maps, shared_road=True), hegel_contingency=None):
+    fake = _offline_carla(maps, shared_road=True, official_y=candidate_y)
+    with patch.dict(sys.modules, carla=fake, hegel_contingency=None):
         probe = stage1b.cli._probe(manifest, census, maps, stage.official)
+    return stage, probe
+
+
+def test_stage1b_resealed_official_road_substitution_on_600m_road(stage1b, sources, tmp_path):
+    stage, probe = _stage1b_600m_road(stage1b, sources, tmp_path)
     receipt = _crossval(stage, probe)
     assert receipt["all_15_passed"] is False
     assert sum(r["passed"] for r in receipt["corridors"]) == 14
@@ -699,6 +705,51 @@ def test_stage1b_resealed_official_road_substitution_on_600m_road(stage1b, sourc
     alternate = _crossval(stage, history.reseal(probe))
     assert alternate["all_15_passed"] is False
     assert [r for r in alternate["corridors"] if not r["passed"]] == [failed]
+
+
+def test_stage1b_closer_candidate_outside_footprint_on_600m_road(stage1b, sources, tmp_path):
+    # The first 220 queries lie at y=-50000. Road 3000 is 5 cm beyond
+    # the expanded footprint (1.75 + 0.50 m), but 40 cm closer than 999.
+    candidate_y, alternative_y = -50000. + 2.30, -50000. + 2.70
+    stage, probe = _stage1b_600m_road(stage1b, sources, tmp_path,
+                                    candidate_y=candidate_y, alternative_y=alternative_y)
+    baseline = _crossval(stage, probe)
+    assert baseline["all_15_passed"] is False
+    assert sum(r["passed"] for r in baseline["corridors"]) == 14
+    failed, = [r for r in baseline["corridors"] if not r["passed"]]
+    assert failed["failures"] == ["shared_road_ids"]
+    assert failed["metrics"]["official_clearance_m"] == pytest.approx(math.hypot(181., .2))
+    assert failed["shared_road_ids"]["official"] == [3000]
+    assert failed["official_shared_vertex_road_ids"] == [3000]
+    assert failed["official_min_projection_distance_m_by_road"] == {"3000": pytest.approx(2.30)}
+
+    for route in probe["official_road_ids"]["Town12"]:
+        for observation in route:
+            assert observation["road_id"] == 3000
+            observation["road_id"] = 999
+            observation["xyz"][1] = alternative_y
+            observation["dist_m"] += alternative_y - candidate_y
+    assert probe["official_road_ids"]["Town12"][0][0]["dist_m"] == pytest.approx(2.70)
+    alternate = _crossval(stage, history.reseal(probe))
+    assert alternate["all_15_passed"] is False
+    assert alternate["corridors"] == baseline["corridors"]
+
+
+@pytest.mark.parametrize("candidate, reported, retained", [
+    (2.25, .01, True), (2.5, 3., True), (2.5, 2.5, True),
+    (2.5 + 1e-9, 2.5, True), (2.5 + 2e-9, 2.5, False), (150., .01, False),
+])
+def test_official_candidate_distance_boundaries(candidate, reported, retained):
+    root = v4._parse(xml(road(3000, candidate - 1.75), road(999, -reported - 1.75)))
+    doc = b'<routes><route town="Town11"><waypoint x="0" y="0"/><waypoint x="2" y="0"/></route></routes>'
+    observations = [dict(road_id=999, lane_id=-1, xyz=[x, -reported, 0.], dist_m=reported, is_vertex=x != 1)
+                    for x in range(3)]
+    hits = v4._official_roads("Town11", [doc], [observations], root, {3000})
+    expected = {999: reported}
+    if retained:
+        expected[3000] = candidate
+    assert hits.ids == hits.vertices == hits.infill == set(expected)
+    assert hits.distances == pytest.approx(expected)
 
 
 def test_rewritten_official_xyz_and_distance_cannot_hide_a_closer_candidate():
