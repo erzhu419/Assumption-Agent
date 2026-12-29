@@ -207,8 +207,8 @@ def test_late_carry_in_and_inclusive_matched_deadline():
     assert pathc._matched(calls, np.full(4, 11)).tolist() == [True, True, False, False]
 
 
-def test_cusum_threshold_sleep_and_unbought_slots_cannot_change_a_trace():
-    # Start at slot 1. The first tiny positive increment must still cause sleep.
+def test_fixed_cooldown_threshold_sleep_and_unbought_slots_cannot_change_a_trace():
+    # Only the fixed-cooldown variant sleeps after a positive score of 0.1.
     ref = np.full((1, pathc.SLOTS), np.nan)
     slots = [1, 5, 6, 10, 14]
     ref[0, slots] = -.6*(np.array([.1, 1.5, 1., -.2, 3.])+.5)
@@ -227,6 +227,44 @@ def test_cusum_threshold_sleep_and_unbought_slots_cannot_change_a_trace():
     np.testing.assert_array_equal(original.exits, repeat.exits)
 
 
+def test_decusum_alg3_positive_score_undershoot_clipping_and_restart():
+    ref = np.full((1, pathc.SLOTS), np.nan)
+    # W=0.1 buys slot 1 immediately. W then drops to -0.3, skipping
+    # ceil(0.3/0.125)=3 slots. The next fall clips to -0.5 and skips four.
+    slots = [0, 1, 5, 10, 11, 12]
+    ref[0, slots] = -.6*(np.array([.1, -.4, -2., 1., .5, .5])+.5)
+    trace = pathc._decusum(ref, 6, mu=.125, h_sleep=.5, A=1.)
+    assert trace.slots.tolist() == [slots]
+    # Equality crosses. The next read starts from zero without a cooldown.
+    assert trace.exits.tolist() == [[False, False, False, True, False, True]]
+    released = np.full((1, pathc.T), 1.2)
+    released[0, 6] = .6
+    assert np.flatnonzero(pathc.confirmations(trace, released)).tolist() == [6]
+
+
+@pytest.mark.parametrize("cap,mu,h_sleep", [(0, .125, .5), (320, .03125, 1.), (600, .125, 0.)])
+def test_decusum_alg3_matches_slotwise_recovery_and_hard_cap(cap, mu, h_sleep):
+    public, _ = pathc.make_episode([19000, 19001, 19255], "null")
+    trace = pathc._decusum(public.reference, cap, mu, h_sleep, A=2.5)
+    assert trace.slots.shape == trace.exits.shape == (3, cap)
+    for row, tape in enumerate(public.reference):
+        w, bought = 0., 0
+        for slot in range(pathc.SLOTS):
+            if bought == cap:
+                break
+            if w < 0:
+                w = min(0., w+mu)
+                continue
+            assert trace.slots[row, bought] == slot
+            w = max(-h_sleep, w + (-tape[slot]/.6 - .5))
+            assert trace.exits[row, bought] == (w >= 2.5)
+            if w >= 2.5:
+                w = 0.
+            bought += 1
+        assert (trace.slots[row, bought:] == pathc.SLOTS).all()
+        assert not trace.exits[row, bought:].any()
+
+
 @pytest.mark.parametrize("cap", [320, 600])
 def test_dev_calibration_isolation_and_simultaneous_method_order(monkeypatch, cap):
     uniform = pathc._uniform
@@ -237,8 +275,13 @@ def test_dev_calibration_isolation_and_simultaneous_method_order(monkeypatch, ca
 
     monkeypatch.setattr(pathc, "_uniform", dev_only)
     params = pathc.calibrate(cap)
+    assert pathc.COOLDOWN == "Fixed-Cooldown-CuSum" and pathc.DE == "DE-CuSum-Alg3"
+    assert params[pathc.COOLDOWN] == {320: dict(mu=.125, K=22, A=2.8),
+                                      600: dict(mu=0., K=10, A=3.2)}[cap]
+    assert params["cooldown_recall"] == {320: 176/256, 600: 230/256}[cap]
+    assert params[pathc.DE] in pathc._de_grid(cap)
     for name, rates in params["dev_null_rates"].items():
-        assert max(rates) <= (.042 if name == pathc.DE else .045)
+        assert max(rates) <= (.042 if name in (pathc.COOLDOWN, pathc.DE) else .045)
     ids = [19000, 19001, 19255]
     public, _ = pathc.make_episode(ids, "V")
     schedules = pathc._schedules(ids, cap)
@@ -257,6 +300,22 @@ def test_dev_calibration_isolation_and_simultaneous_method_order(monkeypatch, ca
         np.testing.assert_array_equal(trace.exits, back[method].exits)
 
 
+def test_a8_first_proposal_uses_numpy_forecast_and_current_probe(monkeypatch):
+    from hegel_v2 import imm_a3
+
+    monkeypatch.setattr(imm_a3, "_native", None)
+    predictor = pathc._Continuation("A8")
+    model, prior = predictor.model, predictor.checkpoint
+    probe = pathc.ProbeResult("std_0", 0., -.8, PROBE_COST)
+    predictor.ingest((probe,), None, None)
+    forecast = model.predict_factored(prior)
+    state = model.read_factored(forecast, probe.value, 0., pathc.SIGMA_REF**2)
+    p = model.marginal(state).reshape(model.nh, model.nv).sum(axis=1)
+    _, _, lo, hi = imm_a3._single_band(p, predictor.atoms, 0.)
+    assert predictor.proposal() == pytest.approx((lo, hi), abs=1e-12)
+    assert predictor.checkpoint is prior
+
+
 @pytest.mark.parametrize("arm", ["A3", "A8"])
 def test_lazy_replay_matches_eager_after_multiple_released_audits(arm):
     eager, lazy = pathc._Continuation(arm), pathc._Continuation(arm)
@@ -270,6 +329,31 @@ def test_lazy_replay_matches_eager_after_multiple_released_audits(arm):
         if i in (0, 18, 23, 40, 44):
             assert lazy.proposal() == pytest.approx(band, abs=1e-11)
             np.testing.assert_allclose(lazy.checkpoint.weights, eager.checkpoint.weights, atol=1e-12)
+
+
+def test_integrated_paired_bootstrap_preserves_exact_zero_with_offsetting_holds(monkeypatch):
+    monkeypatch.setattr(pathc, "BOOTSTRAP_DRAWS", 256)
+    probes = [(None,)] + [()]*(pathc.T-1)
+    target = np.full(pathc.T, .6)
+    ledger = SimpleNamespace(verify_invariant=lambda _: True)
+
+    def episode(holds):
+        output = np.full((pathc.T, 2), .6)
+        output[:holds, 1] = 1.2
+        return pathc._decision_metrics(output, 0, ledger, probes, target, 1)
+
+    # Each episode pays two cents for a probe. One fewer hold in null
+    # saves five cents, exactly offset by one extra hold in H in bundle 1.
+    low, base, high = map(episode, range(3))
+    bundles = [{arm: dict.fromkeys(pathc.WORLDS, base) for arm in pathc.ARMS} for _ in range(2)]
+    for bundle in bundles:
+        bundle["Adaptive-Burst/A8"]["null"] = low
+    bundles[0]["Adaptive-Burst/A8"]["H"] = high
+    summary = pathc.summarize_integrated(bundles)
+    delta = summary["contrasts"]["Adaptive-Burst/A8 - Adaptive-Burst/A3"]["macro"]
+    assert delta["utility"] == dict(estimate=5/(800*pathc.T), lower95=0.0, upper95=5/(400*pathc.T))
+    for metric in ("event_loss", "non_probe_loss"):
+        assert delta[metric] == dict(estimate=-5/800, lower95=-5/400, upper95=0.0)
 
 
 def test_exact_break_even_and_full_window_null_counting():

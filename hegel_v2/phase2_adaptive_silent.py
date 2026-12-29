@@ -33,8 +33,10 @@ STRESS = range(30000, 31024)
 INTEGRATED = range(40000, 40256)
 SPLITS = dict(dev=DEV, primary=PRIMARY, stress=STRESS, integrated=INTEGRATED)
 WORLDS = ("null", "H", "V", "BOTH")
-PINNED, FIXED, BURST, DE, REPLAY = METHODS = (
-    "Pinned-Lattice", "Fixed-LR", "Adaptive-Burst", "DE-CuSum", "Null-Timing-Replay")
+PINNED, FIXED, BURST, COOLDOWN, DE, REPLAY = METHODS = (
+    "Pinned-Lattice", "Fixed-LR", "Adaptive-Burst", "Fixed-Cooldown-CuSum",
+    "DE-CuSum-Alg3", "Null-Timing-Replay")
+COMPARATORS = (FIXED, COOLDOWN, DE, REPLAY)
 STRESSES = ("opposite_sign", "staggered_onset", "gain_mismatch_0.8", "gain_mismatch_1.2")
 SIGMA_REF = .60
 SUPPORT = (.6, 1.2)
@@ -311,7 +313,7 @@ def _sequential(reference, cap, threshold, sleep, wait, *, mu=None, two_sided=Fa
         if mu is None:  # quantized burst
             score += np.rint(4*(x-.5))
             low = score <= 0
-        else:  # continuous data-efficient CuSum
+        else:  # Fixed-Cooldown-CuSum uses mu as a low-score threshold
             score = np.maximum(0., score+x-.5)
             low = score <= mu
         exits[i] = score >= threshold
@@ -337,8 +339,43 @@ def adaptive(ids, reference, cap):
     return burst(reference, cap, h, d, (_uniform(ids, 4)*d).astype(int))
 
 
-def _decusum(ids, reference, cap, mu, K, A):
-    return _sequential(reference, cap, A, K, (_uniform(ids, 5)*K).astype(int), mu=mu)
+def _cooldown(ids, reference, cap, mu, K, A, *, two_sided=False):
+    return _sequential(reference, cap, A, K, (_uniform(ids, 5)*K).astype(int),
+                       mu=mu, two_sided=two_sided)
+
+
+def _decusum(reference, cap, mu, h_sleep, A, *, two_sided=False):
+    """Banerjee & Veeravalli, arXiv:1211.3729, Algorithm 3 (p. 13).
+
+    Start at W=0. For W<0, iterating min(0, W+mu) reaches zero after
+    ceil(-W/mu) unobserved slots. Jump directly to that next purchase.
+    Path C uses an inclusive alarm and restarts at zero for repeated calls.
+    """
+    if not (mu > 0 and h_sleep >= 0 and A > 0):
+        raise ValueError("Require mu > 0, h_sleep >= 0 and A > 0")
+    rows = np.arange(len(reference))
+    pos = np.zeros(len(rows), dtype=int)
+    slots = np.full((cap, len(rows)), SLOTS, dtype=np.int16)
+    exits = np.zeros_like(slots, dtype=bool)
+    signs = np.array([1., -1.] if two_sided else [1.])[:, None]
+    score = np.zeros((len(signs), len(rows)))
+    for i in range(cap):
+        active = rows[pos < SLOTS]
+        if not len(active):
+            break
+        slots[i, active] = pos[active]
+        x = -reference[active, pos[active]]/SIGMA_REF
+        w = np.maximum(-h_sleep, score[:, active] + (signs*x - .5))
+        # The two-sided stress diagnostic shares each read and wakes when
+        # either sign recovers. Both restart on an upper exit.
+        top = np.maximum(w[0], w[1]) if two_sided else w[0]
+        alarm = top >= A
+        exits[i, active] = alarm
+        skips = np.ceil(np.maximum(-top, 0.)/mu)
+        pos[active] += 1 + np.minimum(skips, SLOTS).astype(int)
+        w[:, alarm] = 0.
+        score[:, active] = np.maximum(w, 0.)  # at the next purchase
+    return Trace(slots.T.copy(), exits.T.copy())
 
 
 def replay_ids(ids):
@@ -423,28 +460,43 @@ def _fit_lr(public, slots, tau):
     return threshold, _null_rates(best >= threshold, tau)
 
 
-def _de_grid(cap):
+def _cooldown_grid(cap):
     sleeps = (12, 14, 16, 18, 20, 22) if cap == 320 else (7, 8, 9, 10, 11, 12)
     first = 23 if cap == 320 else 27
-    return list(product((0., .125, .25, .375), sleeps, [i/10 for i in range(first, first+13)]))
+    return [dict(mu=mu, K=k, A=a/10) for mu, k, a in
+            product((0., .125, .25, .375), sleeps, range(first, first+13))]
 
 
-def _fit_de(null, changed, tau, cap):
+def _de_grid(cap):
+    # Parameterize recovery by the maximum skip count ceil(h_sleep/mu).
+    # Half steps keep a clipped undershoot away from floating point ties.
+    # Deeper floors need longer maxima because fewer undershoots reach them.
+    # Use the same alarm thresholds as the fixed-cooldown comparator.
+    floors = (.125, .25, .5, 1., 2.)
+    centers = (21, 22, 25, 32, 48) if cap == 320 else (10, 11, 12, 16, 24)
+    first = 23 if cap == 320 else 27
+    return [dict(mu=h/(center+offset-.5), h_sleep=h, A=a/10)
+            for h, center in zip(floors, centers, strict=True)
+            for offset, a in product(range(-3, 4), range(first, first+13))]
+
+
+def _fit_cusum(null, changed, tau, cap, method):
     """Maximize dev BOTH recall subject to both dev null rates, then minimize risk."""
     best = None
-    grid = _de_grid(cap)
-    for mu, K, A in grid:
-        quiet = _decusum(DEV, null.reference, cap, mu, K, A)
+    grid = _cooldown_grid(cap) if method == COOLDOWN else _de_grid(cap)
+    for candidate in grid:
+        params = {method: candidate}
+        quiet = _detect(DEV, null.reference, cap, method, params, {})
         rates = _null_rates(confirmations(quiet, null.ordinary), tau)
         if max(rates) > .042:
             continue
-        trace = _decusum(DEV, changed.reference, cap, mu, K, A)
+        trace = _detect(DEV, changed.reference, cap, method, params, {})
         recall = float(_matched(confirmations(trace, changed.ordinary), tau).mean())
         key = (recall, -rates[1], -rates[0])
         if best is None or key > best[0]:
-            best = key, dict(mu=mu, K=K, A=A), rates
+            best = key, candidate, rates
     if best is None:
-        raise RuntimeError("No admissible dev DE-CuSum")
+        raise RuntimeError(f"No admissible dev {method}")
     return best[1], best[2], best[0][0], len(grid)
 
 
@@ -458,9 +510,11 @@ def calibrate(cap):
         slots = replay_slots(DEV, cap) if method == REPLAY else lattice(DEV, cap, method)
         params[method], rates[method] = _fit_lr(null, slots, tau)
         assert max(rates[method]) <= .045
-    params[DE], rates[DE], params["de_recall"], params["grid_size"] = _fit_de(
-        null, changed, tau, cap)
-    assert max(rates[DE]) <= .042
+    for method, prefix in ((COOLDOWN, "cooldown"), (DE, "de")):
+        params[method], rates[method], recall, size = _fit_cusum(null, changed, tau, cap, method)
+        params[f"{prefix}_recall"] = recall
+        params[f"{prefix}_grid_size"] = size
+        assert max(rates[method]) <= .042
     return params
 
 
@@ -533,7 +587,10 @@ class _Continuation:
         m, e = self.model, self.engine
         history = self.pending[:-1]
         finalized = max(0, len(self.pending)-DELAY)
-        if self.factored:
+        if self.factored and not history:
+            # The first tick needs only a forecast. NumPy replay requires a past frame.
+            state = m.predict_factored(self.checkpoint)
+        elif self.factored:
             _, _, state = m.replay_factored(self.checkpoint, history, sd=e.clean_sd,
                                              reference_noise=SIGMA_REF, forecast_next=True)
             if finalized:
@@ -608,6 +665,12 @@ def _decide(public, paid, filter_name, writes):
     return output, write, ledger
 
 
+# Keep integer numerators through paired subtraction and resampling. Monetary
+# totals are cents, and coverage and service use counts of ticks or decisions.
+_METRIC_UNITS = dict(coverage=T, event_service=W*len(MAIN_THRESHOLDS), event_loss=100,
+                     service=T*len(MAIN_THRESHOLDS), utility=100*T, non_probe_loss=100)
+
+
 def _decision_metrics(output, write, ledger, probes, target, onset):
     """Evaluator only. Match EventLog's threshold normalization and full tariff."""
     lo, hi = output.T
@@ -621,14 +684,19 @@ def _decision_metrics(output, write, ledger, probes, target, onset):
     counts = np.fromiter(map(len, probes), dtype=int, count=T)
     event = slice(onset-1, onset-1+W)
     n = len(cuts)
-    cost = (wrong+HOLD_COST*holds)/n + PROBE_COST*counts
+    hold_cents, probe_cents = round(100*HOLD_COST), round(100*PROBE_COST)
+    assert 100 % n == hold_cents % n == 0
+    non_probe = (100*wrong + hold_cents*holds)//n
+    loss = non_probe + probe_cents*counts
+    totals = dict(coverage=T-int(misses.sum()), event_service=W*n-int(holds[event].sum()),
+                  event_loss=int(loss[event].sum()), service=T*n-int(holds.sum()),
+                  utility=-int(loss.sum()), non_probe_loss=int(non_probe.sum()))
     valid = ledger.verify_invariant(dict(enumerate(target, 1))) and verify_interval_invariant(misses)
-    return dict(coverage=float(1-misses.mean()), ledger_breaches=int(not valid),
+    return dict(totals=totals, ledger_breaches=int(not valid),
                 support=SUPPORT, write_tick=write, reads=int(counts.sum()),
                 pre_reads=int(counts[:onset-1].sum()), event_reads=int(counts[event].sum()),
-                wrong=int(wrong.sum()), holds=int(holds.sum()), service=float(1-holds.mean()/n),
-                utility=-float(cost.mean()), event_service=float(1-holds[event].mean()/n),
-                event_loss=float(cost[event].sum()), non_probe_loss=float((wrong.sum()+HOLD_COST*holds.sum())/n))
+                wrong=int(wrong.sum()), holds=int(holds.sum()),
+                **{k: totals[k]/unit for k, unit in _METRIC_UNITS.items()})
 
 
 def run_integrated_bundle(bundle_id, params):
@@ -671,13 +739,11 @@ def _detect(ids, reference, cap, method, params, schedules, *, two_sided=False):
             return adaptive(ids, reference, cap)
         h, d = LOCKED[cap]
         return _sequential(reference, cap, h, d, (_uniform(ids, 4)*d).astype(int), two_sided=True)
-    if method != DE:
-        raise ValueError(method)
-    if not two_sided:
-        return _decusum(ids, reference, cap, **params[DE])
-    k = params[DE]["K"]
-    return _sequential(reference, cap, params[DE]["A"], k, (_uniform(ids, 5)*k).astype(int),
-                       mu=params[DE]["mu"], two_sided=True)
+    if method == COOLDOWN:
+        return _cooldown(ids, reference, cap, **params[method], two_sided=two_sided)
+    if method == DE:
+        return _decusum(reference, cap, **params[method], two_sided=two_sided)
+    raise ValueError(method)
 
 
 def _schedules(ids, cap):
@@ -798,7 +864,7 @@ def primary(params, sample_file):
                                      null_episode=_summarize_lifetime(lifetime[cap, method]),
                                      pass4=_limits_pass(endpoints, cap, "cp4"),
                                      pass8=_limits_pass(endpoints, cap, "cp8"))
-    comparisons = [(b, m) for b in LOCKED for m in (FIXED, DE, REPLAY)]
+    comparisons = list(product(LOCKED, COMPARATORS))
     delta = np.column_stack([hits[b, BURST, "BOTH"]-hits[b, m, "BOTH"] for b, m in comparisons])
     for (b, m), ci in zip(comparisons, _bootstrap(delta), strict=True):
         rows[b][m]["adaptive_minus_recall"] = ci
@@ -854,15 +920,16 @@ def summarize_integrated(results):
     series = []
     destinations = []
 
-    def summarize(values):
+    def summarize(values, *, macro=False):
         row = {}
-        destinations.append(row)
-        series.append(np.column_stack([values[k] for k in _METRICS]))
+        destinations.append((row, len(WORLDS) if macro else 1))
+        series.append(np.column_stack([values[k].sum(1) if macro else values[k] for k in _METRICS]))
         return row
 
     for arm in ARMS:
         packed = [[b[arm][w] for w in WORLDS] for b in results]
-        matrices = {k: np.array([[r[k] for r in bundle] for bundle in packed])
+        matrices = {k: np.array([[r["totals"][k] if k in _METRIC_UNITS else r[k] for r in bundle]
+                                 for bundle in packed])
                     for k in _METRICS + ("ledger_breaches", "write_tick")}
         arrays[arm] = matrices
         worlds = {}
@@ -870,9 +937,9 @@ def summarize_integrated(results):
             worlds[world] = summarize({k: v[:, i] for k, v in matrices.items()})
             worlds[world].update(ledger_breaches=int(matrices["ledger_breaches"][:, i].sum()),
                                  writes=int(np.count_nonzero(matrices["write_tick"][:, i])))
-        arms[arm] = dict(worlds=worlds, macro=summarize({k: v.mean(1) for k, v in matrices.items()}),
+        arms[arm] = dict(worlds=worlds, macro=summarize(matrices, macro=True),
                          ledger_breaches=int(matrices["ledger_breaches"].sum()),
-                         minimum_world_coverage=float(matrices["coverage"].mean(0).min()))
+                         minimum_world_coverage=float(matrices["coverage"].mean(0).min()/T))
 
     pairs = list(product(ARMS[:4], controls))
     pairs.extend([(ARMS[1], ARMS[0]), (ARMS[3], ARMS[2]), (ARMS[2], ARMS[0]),
@@ -881,14 +948,16 @@ def summarize_integrated(results):
     for a, b in pairs:
         diff = {k: arrays[a][k]-arrays[b][k] for k in _METRICS}
         contrasts[f"{a} - {b}"] = dict(
-            macro=summarize({k: d.mean(1) for k, d in diff.items()}),
+            macro=summarize(diff, macro=True),
             worlds={w: summarize({k: d[:, i] for k, d in diff.items()})
                     for i, w in enumerate(WORLDS)},
             break_even=_break_even(arrays[a], arrays[b]))
 
     boot = iter(_bootstrap(np.column_stack(series)))
-    for dest in destinations:
-        dest.update({k: next(boot) for k in _METRICS})
+    for dest, world_count in destinations:
+        for k in _METRICS:
+            scale = world_count*_METRIC_UNITS.get(k, 1)
+            dest[k] = {stat: value/scale for stat, value in next(boot).items()}
     best = max(controls, key=lambda a: arms[a]["macro"]["utility"]["estimate"])
     for arm in ARMS[:4]:
         row = arms[arm]
@@ -912,6 +981,7 @@ def summarize_integrated(results):
                     "No-Repair uses Adaptive-Burst/A8. Zero-Probe uses unpaid A8. "
                     "Both ablations disable persistent writes.",
                     "Utility is negative full loss per tick. Event loss sums 20 ticks. "
+                    "Paired resampling uses integer cents before conversion to reported units. "
                     "Break-even totals are over paired episodes. A negative ratio against a "
                     "free control means no nonnegative price recovers the added loss."
                 ])
@@ -966,17 +1036,27 @@ def _markdown(report, decision):
     lines.extend([
         "",
         "Adaptive-Burst retained the locked parameters. Only bundles 19000–19255 were "
-        "used to fit competitors. LR cutoffs satisfy 4.5% and "
-        "DE-CuSum satisfies 4.2% on dev, both at sampled onsets and averaging over every "
-        "possible null onset. Among eligible grid points, DE-CuSum maximizes dev recall.",
+        "used to fit competitors. LR cutoffs satisfy 4.5% and both CuSum policies satisfy "
+        "4.2% on dev, both at sampled onsets and averaging over every possible null onset. "
+        "Each CuSum policy maximizes dev BOTH recall over its eligible grid points.",
         "",
-        "| Cap | Pinned LR | Fixed LR | Replay LR | DE (mu, K, A) | DE dev recall |",
-        "|---|---|---|---|---|---|"
+        "Fixed-Cooldown-CuSum sleeps K slots after a low score or alarm. "
+        "DE-CuSum-Alg3 uses the observation rule of [Banerjee and Veeravalli, Algorithm 3]"
+        "(https://arxiv.org/pdf/1211.3729#page=13). It starts at zero and skips "
+        "ceil(−W/μ) slots when W is negative, with W bounded below by −h_sleep. "
+        "Path C caps purchases, alarms at W ≥ A, resets immediately for repeated calls "
+        "and applies the same one-tick confirmation to both policies.",
+        "",
+        "| Cap | Pinned LR | Fixed LR | Replay LR | Fixed-Cooldown-CuSum (μ, K, A) | "
+        "Dev recall | DE-CuSum-Alg3 (μ, h_sleep, A) | Dev recall |",
+        "|---|---|---|---|---|---|---|---|"
     ])
     for b, params in report["calibration"].items():
-        de = params[DE]
+        cooldown, de = params[COOLDOWN], params[DE]
         lines.append(f'| {b} | {params[PINNED]:.7f} | {params[FIXED]:.7f} | {params[REPLAY]:.7f} | '
-                     f'({de["mu"]}, {de["K"]}, {de["A"]}) | {params["de_recall"]:.4%} |')
+                     f'({cooldown["mu"]}, {cooldown["K"]}, {cooldown["A"]}) | '
+                     f'{params["cooldown_recall"]:.4%} | '
+                     f'({de["mu"]:.9g}, {de["h_sleep"]}, {de["A"]}) | {params["de_recall"]:.4%} |')
     lines.extend([
         "",
         "## Matched windows", "",
@@ -1002,15 +1082,15 @@ def _markdown(report, decision):
                   "",
                   "The comparison with every measurement-independent schedule uses the "
                   "fixed-plan converse. The empirical comparisons alone cover only the "
-                  "sampled methods. DE-CuSum is itself adaptive.",
+                  "sampled methods. Both CuSum policies are adaptive.",
                   "", "### Paired recall differences", "",
                   "Adaptive-Burst minus comparator, percentile 95% intervals over 10,000 bundle draws "
                   "(seed 20261230). The cyclic replay shares neighboring bundles, so the replay "
                   "binomial limits and ordinary paired bootstrap are descriptive.", "",
-                  "| Cap | Fixed-LR | DE-CuSum | Null-Timing-Replay |", "|---|---|---|---|"])
+                  "| Cap | "+" | ".join(COMPARATORS)+" |", "|---|"+"---|"*len(COMPARATORS)])
     for b, methods in p["by_cap"].items():
         lines.append(f"| {b} | "+" | ".join(_ci(methods[m]["adaptive_minus_recall"])
-                                            for m in (FIXED, DE, REPLAY))+" |")
+                                            for m in COMPARATORS)+" |")
     lines.extend(["", "## Null episodes and delayed writes", "",
                   "First call and exhaustion times are conditional on occurrence. "
                   "Certified lifetime lower bounds for Adaptive-Burst are 98.38% and 98.58%.",
@@ -1036,7 +1116,8 @@ def _markdown(report, decision):
     lines.extend(["", "## Stress checks outside the theorem", "",
                   "Signed policies are unchanged. The diagnostic OR updates two sign scores from "
                   "each paid read under one cap. Its adaptive versions reset on either upper exit "
-                  "and sleep when both scores are low. "
+                  "and sleep when both scores are low. In the DE-CuSum-Alg3 diagnostic, "
+                  "both signs restart at zero when the shallower undershoot recovers. "
                   "No thresholds were recalibrated. Stagger windows start at the earlier onset. "
                   "Gain scales the clean signal before adding the offset.", "",
                   "| Scenario | "+" | ".join(METHODS)+" |", "|---|"+"---|"*len(METHODS)])
