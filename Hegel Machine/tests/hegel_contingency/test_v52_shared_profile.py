@@ -1,7 +1,7 @@
 """Opt-in executable braking, owned escalation, and native primitive dispatch."""
 from dataclasses import FrozenInstanceError, asdict, replace
 from functools import partial
-from math import sqrt
+from math import inf, sqrt
 from statistics import median
 from time import perf_counter_ns
 from unittest.mock import patch
@@ -11,7 +11,7 @@ import pytest
 
 from hegel_contingency import contingency_arms as arms, lattice, revision_verifier as rv
 from hegel_contingency._native_kernel import use_lattice_backend
-from hegel_contingency.braking_profile import BrakingProfile
+from hegel_contingency.braking_profile import BrakingProfile, trapezoid_jerk
 from hegel_contingency.contracts import Command
 from hegel_contingency.guard import ManeuverPhase
 from hegel_contingency.track_s import DT
@@ -38,28 +38,42 @@ def test_quintic_keeps_operation_order(gain):
         assert p.drop(s) == 3. * arms._quintic(s / 1.5)
 
 
+def test_trapezoid_jerk_scalar_and_broadcast_feasibility():
+    # With a short authorization, the triangle and trapezoid fits dominate
+    # the nominal jerk. An impossible fit must never be silently clipped.
+    drops = np.array([-1., 0., 1., 2., 3., 3.75, 4.])
+    horizons = np.array([[2.], [1.]])
+    expected = [[0., 0., 1., 2., 4., inf, inf], [0., 0., 4., inf, inf, inf, inf]]
+    with np.errstate(all="raise"):
+        actual = trapezoid_jerk(drops, 4., 2., 10., authorized_horizon=horizons)
+    np.testing.assert_array_equal(actual, expected)
+    for horizon, row in zip(horizons[:, 0].tolist(), expected):
+        assert [trapezoid_jerk(d, 4., 2., 10., horizon) for d in drops.tolist()] == row
+
+
 def test_trapezoid_knots_coasting_and_authorized_duration():
     p = BrakingProfile(8., 2.5, 3.8)
     assert p.mode == "trapezoid"
-    ramp, end_hold = .38, 8. / 3.8
-    length = ramp + end_hold
+    # The gentlest feasible ramp uses the whole 2.5 s authorization.
+    length, end_hold = 2.5, 8. / 3.8
+    ramp = length - end_hold
     assert p.knots() == pytest.approx((0., ramp, end_hold, length))
     assert p.peak_decel == pytest.approx(3.8)
-    assert p.peak_jerk == 10.
+    assert p.peak_jerk == pytest.approx(3.8 / ramp)
     assert p.completion_duration == pytest.approx(length)
     t = np.array([-.1, 0., .2, ramp, 1.75, end_hold, 2.4, p.completion_duration, 1.e9])
     for f in (p.drop, p.integrated_drop, p.decel, p.jerk):
         np.testing.assert_allclose(f(t), [f(s) for s in t.tolist()], rtol=1.e-14, atol=1.e-14)
     for s in t.tolist():
-        assert p.drop(s) == pytest.approx(arms._trapezoid_dv(s, 8., 3.8, 10.), abs=2.e-15)
+        assert p.drop(s) == pytest.approx(arms._trapezoid_dv(s, 8., 3.8, 3.8 / ramp), abs=2.e-15)
     for s in (p.completion_duration, 1.e9):
         assert (p.decel(s), p.drop(s), p.integrated_drop(s)) == (0., 8., 8.*(s-p.completion_duration/2))
     with pytest.raises(FrozenInstanceError):
         p.delta_v = 7.
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="braking profile exceeds authorized duration"):
         BrakingProfile(8., 2.5, 3.65)
     extended = BrakingProfile(8., 2.5, 3.65, authorized_horizon=2.6)
-    assert 2.5 < extended.completion_duration < 2.6
+    assert extended.completion_duration == pytest.approx(2.6)
     triangular = BrakingProfile(.45, .2, 3.8, authorized_horizon=.5)
     assert triangular.completion_duration == pytest.approx(2*sqrt(.45/10))
     assert triangular.peak_decel == pytest.approx(sqrt(4.5))
@@ -108,45 +122,56 @@ def _turn12():
     return lattice.SceneGeometry(ego, obstacle)
 
 
-def _command_stop():
-    p = BrakingProfile(8., 2.5, 3.8, max_decel=6.)
-    envelope = arms.ExecutionEnvelope(
-        owner_epoch=1, start_ns=0, handback_s=5., profile_kind=p.mode, effective_delta_v=8.,
-        brake_lower_mps2=3.8, brake_upper_mps2=6., jerk_limit_mps3=10.,
-        authority_mode="extended_fallback", owned_profile=p, revision_profile=None)
-    prep = arms._Preparation(_YIELD, 0, 16., 0., 0., handback_s=5., execution_envelope=envelope)
+def _command_stop(prep):
+    p = prep.execution_envelope.owned_profile
+    gain = p.brake_gain
 
     def speed(t):
-        return 16. - arms._trapezoid_dv(t, 8., 3.8, 10.)
+        return prep.v0 + prep.a0*t - arms._trapezoid_dv(t, p.delta_v, gain, p.peak_jerk)
 
     # Check the actual pedal average every 50 ms. Integrate the continuous
     # command speed independently on the two pieces up to the STOP switch.
-    actual = 16.
-    for tick in range(35):
-        obs = v5._observation(tick=tick, speed_mps=actual)
-        command = prep.command(obs, v5._BASE, v5._CONFIG, brake_gain=3.8)
-        actual += DT * (3.*command.throttle - 3.8*command.brake)
-        assert actual == pytest.approx(speed((tick+1)*DT), abs=1.e-12)
+    actual = prep.v0
+    for tick in range(round(prep.override_s / DT)):
+        obs = v5._observation(tick=prep.start_ns // arms._TICK_NS + tick, speed_mps=actual)
+        command = prep.command(obs, v5._BASE, v5._CONFIG)
+        actual += DT * (3.*command.throttle - gain*command.brake)
+        assert abs(actual - speed((tick+1)*DT)) < 1.e-12
+    knots = [t for t in p.knots() if t < prep.override_s] + [prep.override_s]
     distance = sum((b-a)*(speed(a) + 4*speed((a+b)/2) + speed(b))/6
-                   for a, b in ((0., .38), (.38, 1.75)))
-    return distance + actual**2 / (2*3.8)
+                   for a, b in zip(knots, knots[1:]))
+    return distance + actual**2 / (2*gain)
+
+
+def _check_owned_stops(scene, prep, elapsed, expected, *, conditional):
+    gain = prep.execution_envelope.owned_profile.brake_gain
+    options = dict(front_stop_decel=gain, use_executable_profile=True)
+    _, _, _, x, v = lattice._committed_suffix(
+        scene, prep.contract, elapsed, prep.a0, prep.override_s, "STOP", conditional, prep.y0, **options)
+    motion, _, _ = rv._owned_motion(scene, prep, elapsed, conditional, (), **options)
+    assert abs(x[1] + v[1]**2 / (2*gain) - expected) < 1.e-12
+    assert abs(motion.x(motion.stop) - expected) < 1.e-12
 
 
 def test_turn12_false_safe_rejected_by_both_verifiers_and_owned_suffix():
     scene = _turn12()
     grid = lattice.GRID[:1] + (_YIELD,)
-    command_stop = _command_stop()
-    assert command_stop == pytest.approx(36.701347, abs=5.e-7)
-    p = BrakingProfile(8., 2.5, 3.8)
+    executor = arms.UnifiedContingencyExecutor("HEGEL_TREE", v5._CONFIG, enable_v52_shared_profile=True)
+    prep = arms._Preparation(_YIELD, 0, 16., 0., 0., override_s=1.75, handback_s=5.)
+    prep = executor._with_envelope(prep, 3.8, "extended_fallback")
+    command_stop = _command_stop(prep)
+    # Using the full ramp time moves STOP 0.116 m farther down the lane.
+    assert abs(command_stop - 36.81743421052632) < 1.e-12
+    p = prep.execution_envelope.owned_profile
     x_stop = 16.*1.75 - p.integrated_drop(1.75) + (16.-p.drop(1.75))**2/(2*3.8)
-    assert abs(x_stop - command_stop) < 1.e-9
+    assert abs(x_stop - command_stop) < 1.e-12
     for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
         old = verify(scene, grid, (0.,), front_stop_decel=3.8)[1]
         new = verify(scene, grid, (0.,), **_OPTS)[1]
         assert old.status == lattice.Feasibility.FEASIBLE
         assert 36. - old.front_margin == pytest.approx(35.117842, abs=5.e-7)
         assert new.status == lattice.Feasibility.PHYSICALLY_INFEASIBLE and new.reason == "front"
-        assert abs(36. - new.front_margin - command_stop) < 1.e-9
+        assert abs(36. - new.front_margin - command_stop) < 1.e-12
         late = verify(replace(scene, obstacle=replace(scene.obstacle, s_lo=99., s_hi=100.)), grid,
                       (0., .25), **_OPTS)
         assert late[1].status == lattice.Feasibility.FEASIBLE
@@ -155,8 +180,73 @@ def test_turn12_false_safe_rejected_by_both_verifiers_and_owned_suffix():
         ego = replace(scene.ego, v0=16. - p.drop(elapsed), a0=-p.decel(elapsed))
         x = 16.*elapsed - p.integrated_drop(elapsed)
         o = replace(scene.obstacle, s_lo=38.35-x, s_hi=39.15-x, t_onset=1.46-elapsed)
-        assert lattice.committed_front_contact(replace(scene, ego=ego, obstacle=o),
-                                               _YIELD, elapsed, 0., 0., 1.75, **_OPTS)
+        suffix = replace(scene, ego=ego, obstacle=o)
+        _check_owned_stops(suffix, prep, elapsed, command_stop - x, conditional=False)
+        assert lattice.committed_front_contact(suffix, _YIELD, elapsed, 0., 0., 1.75, **_OPTS)
+        assert rv.revised_front_contact(suffix, prep, elapsed, **_OPTS)
+
+
+def test_delayed_yield_uses_longitudinal_jerk_even_with_a_sharper_lateral_move():
+    scene = _turn12()
+    straight = lattice.PreventiveContract("dv5.5/y0/yield", 5.5, 0., 1.)
+    shifted = replace(straight, contract_id="dv5.5/y1.5/yield", lateral=1.5)
+    grid = (lattice.GRID[0], straight, shifted)
+    bank = lattice._profiles(grid, (0., .25), scene.T, 0., None)
+    bank = lattice._executable_profiles(bank, scene.ego, 3.65, True)
+    # A 250 ms wait leaves 2.25 s. Lateral jerk can reduce comfort, but
+    # both delayed vehicles must shed exactly the same speed and distance.
+    p = BrakingProfile(5.5, 2.25, 3.65)
+    assert p.peak_jerk == pytest.approx(6.272447369)
+    assert 1. - p.peak_jerk / scene.ego.j_max == pytest.approx(.373, abs=.001)
+    assert bank.jerk[-1] > bank.jerk[-2] == p.peak_jerk
+    assert np.all(bank.long_jerk[-2:] == p.peak_jerk)
+    x, v = lattice._profile_prefix(scene, bank, 1.75)
+    assert np.max(abs(x[-2:] - (16.*1.75 - p.integrated_drop(1.5)))) < 1.e-12
+    assert np.max(abs(v[-2:] - (16. - p.drop(1.5)))) < 1.e-12
+
+
+def test_r21_e_saturated_yield_clears_the_base_gain_at_tick_59(tmp_path):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, **v5._V5_FULL)
+    # Reconstruct the rounded 21/E approach on a straight lane, with the
+    # observed weak gear and acceleration. Derive the prior from front data.
+    base = Command(.10 / 3., 0., 0., gear=0)
+    for tick in range(30, 57):
+        e._record_front(v5._approach(tick, 36.18 + (59-tick)*DT*16.16, 3.5, 16.16, .10))
+    for tick, gap in enumerate((37.80, 36.99, 36.18, 35.38, 34.57, 33.76, 32.96, 32.15), 57):
+        obs = v5._approach(tick, gap, 3.5, 16.16, .10)
+        receipt = v5._step(e, obs, base=base)
+        assert e.last_applied.gear == 0 and e._front_stop_decel() == 3.65
+        if tick < 59:
+            assert e.machine.phase == ManeuverPhase.BASE and e.preparation is None
+            continue
+        assert e.selected_contract_id == "dv5.5/y0/yield"
+        if tick > 59:
+            assert e.machine.phase == ManeuverPhase.COMMITTED
+            if tick == 61:
+                assert e.front_prior_score == pytest.approx(.4182, abs=.0003)
+            continue
+
+        assert e.machine.phase == ManeuverPhase.PREPARING and receipt.u_selected.brake > 0.
+        assert e.config.ego_delay_s == .30
+        assert e.front_prior_score == pytest.approx(.3816, abs=.0003)
+        assert e.trigger_activate and e.vop_b0 >= .05
+        assert e._immediate["dv8/y0/yield"].reason == "dynamics"
+        row = e._immediate[e.selected_contract_id]
+        prep = e.preparation
+        p = prep.execution_envelope.owned_profile
+        # The immediate yield has the full 2.5 s clock, unlike the delayed row.
+        assert p.mode == "trapezoid" and p.duration == 2.5
+        assert p.peak_jerk == pytest.approx(10. / sqrt(3.) * 5.5 / 2.5**2)
+        scene = v5._scene(obs)
+        comfort = 1. - p.peak_jerk / p.j_max
+        progress = 1. - p.integrated_drop(scene.T) / (prep.v0*scene.T + .5*prep.a0*scene.T**2)
+        assert comfort > 0. and row.benign_utility == pytest.approx(.5 * (comfort + progress))
+        assert row.front_margin > 0.
+        _check_owned_stops(scene, prep, 0., _command_stop(prep), conditional=True)
+        forward = lattice.evaluate_forward_library(
+            scene, (lattice.GRID[0], prep.contract), (0.,), **e._library_physics(3.65))[1]
+        assert abs(row.front_margin - forward.front_margin) < 1.e-12
 
 
 def test_saturated_revision_replaces_remaining_drop_and_reanchors_once():

@@ -470,10 +470,15 @@ class _Profiles:
     brake_gain: float | None = None
     saturated: np.ndarray | None = None
     completion: np.ndarray | None = None
+    long_jerk: np.ndarray | None = None
 
     @property
     def longitudinal_duration(self):
         return self.duration if self.completion is None else self.completion
+
+    def ramp_jerk(self, j_max, rows=np.s_[:]):
+        """Lateral jerk affects scoring and limits, never the brake shape."""
+        return j_max if self.long_jerk is None else self.long_jerk[rows]
 
 
 def _executable_profiles(p, e, front_stop_decel, use_executable_profile):
@@ -486,13 +491,20 @@ def _executable_profiles(p, e, front_stop_decel, use_executable_profile):
     saturated = p.peak > gain
     if not saturated.any():
         return replace(p, brake_gain=gain)
-    dv = p.dv[saturated]
-    ramp, _, length = braking_profile.trapezoid_times(dv, gain, e.j_max)
-    duration, peak, jerk = p.duration.copy(), p.peak.copy(), p.jerk.copy()
-    duration[saturated] = length
-    peak[saturated] = np.minimum(gain, e.j_max * ramp)
-    jerk[saturated] = np.maximum(e.j_max, 60*abs(p.lat[saturated]) / p.duration[saturated]**3)
-    return replace(p, peak=peak, jerk=jerk, brake_gain=gain, saturated=saturated, completion=duration)
+    dv, duration = p.dv[saturated], p.duration[saturated]
+    fitted = braking_profile.trapezoid_jerk(dv, duration, gain, e.j_max)
+    # Keep finite samples for the whole bank, including rejected rows. Their
+    # fastest ramp misses the deadline and infinite required jerk vetoes them.
+    ramp_jerk = np.where(np.isfinite(fitted) & (fitted <= e.j_max + 1.e-12), fitted, e.j_max)
+    ramp, _, length = braking_profile.trapezoid_times(dv, gain, ramp_jerk)
+    completion, peak, jerk = p.duration.copy(), p.peak.copy(), p.jerk.copy()
+    long_jerk = np.full_like(p.dv, e.j_max)
+    long_jerk[saturated] = ramp_jerk
+    completion[saturated] = length
+    peak[saturated] = np.minimum(gain, ramp_jerk * ramp)
+    jerk[saturated] = np.maximum(fitted, 60*abs(p.lat[saturated]) / duration**3)
+    return replace(p, peak=peak, jerk=jerk, brake_gain=gain, saturated=saturated,
+                   completion=completion, long_jerk=long_jerk)
 
 
 def _decel_crossings(p, j_max, threshold, rows):
@@ -503,7 +515,7 @@ def _decel_crossings(p, j_max, threshold, rows):
     if p.saturated is not None:
         # The forward grid considers every row, even if the threshold
         # exceeds the peak of a very short triangular ramp.
-        ramp = np.minimum(threshold, p.peak[rows]) / j_max
+        ramp = np.minimum(threshold, p.peak[rows]) / p.ramp_jerk(j_max, rows)
         first = np.where(p.saturated[rows], start + ramp, first)
         last = np.where(p.saturated[rows], start + p.completion[rows] - ramp, last)
     return first, last
@@ -663,7 +675,7 @@ def _lane_segment_ok(e, t, start, duration, origin, shift, speed, accel=0., dv=0
 
 
 def _lane_segment_ok_python(e, t, start, duration, origin, shift, speed, accel=0., dv=0.,
-                            *, elapsed_s=0., stop_mask=None, brake_gain=None):
+                            *, elapsed_s=0., stop_mask=None, brake_gain=None, long_jerk=None):
     """Certify the oriented box on every closed time interval of a lateral quintic.
 
     Times are relative to the observation. Speed starts at the first grid
@@ -673,8 +685,9 @@ def _lane_segment_ok_python(e, t, start, duration, origin, shift, speed, accel=0
     q = _quintic(u)
     slope = 30. * (u * (1. - u))**2
     linear = speed + accel * (t - t[..., :1])
+    j = e.j_max if long_jerk is None else long_jerk
     drop = (dv*q if brake_gain is None else
-            braking_profile.trapezoid_drop(t - start, dv, brake_gain, e.j_max))
+            braking_profile.trapezoid_drop(t - start, dv, brake_gain, j))
     psi = np.arctan2(shift * slope / duration, np.maximum(1., linear - drop))
     if e.psi0:
         residual = _residual_heading(e, t, elapsed_s)
@@ -706,9 +719,9 @@ def _lane_segment_ok_python(e, t, start, duration, origin, shift, speed, accel=0
     else:
         # Clamp the peak to the interval. This covers the ramp/hold corner
         # even when it lies strictly between two lane grid nodes.
-        ramp, _, _ = braking_profile.trapezoid_times(dv, brake_gain, e.j_max)
+        ramp, _, _ = braking_profile.trapezoid_times(dv, brake_gain, j)
         z = np.clip(ramp, t[..., :-1] - start, t[..., 1:] - start)
-        decel = braking_profile.trapezoid_decel(z, dv, brake_gain, e.j_max)
+        decel = braking_profile.trapezoid_decel(z, dv, brake_gain, j)
     v_rate = np.maximum(abs(accel), abs(accel - decel))
     d_rate = abs(shift) * peak
     yaw_rate = (abs(shift) * bend + d_rate * v_rate / v_min) / v_min
@@ -757,7 +770,8 @@ def _lane_stop_mask(start, brake_at):
     return (start <= 0.) | (brake_at > start + 1.e-12)
 
 
-def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at, *, elapsed_s=0., brake_gain=None):
+def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at, *, elapsed_s=0.,
+                   brake_gain=None, long_jerk=None):
     """Certify the benign twin and every emergency transition on the same clock."""
     active = True if brake_at is None else _lane_stop_mask(start, brake_at[:, None])
     # Even a completed preparation must certify the current pose at t=0.
@@ -771,8 +785,9 @@ def _lane_paths_ok(e, T, start, duration, origin, lat, dv, brake_at, *, elapsed_
                               elapsed_s=elapsed_s, stop_mask=active)
     else:
         ok = np.empty(len(start), bool)
+        ramp = dict(brake_gain=brake_gain, long_jerk=None if long_jerk is None else long_jerk[saturated])
         for rows, verify, options in ((~saturated, _lane_segment_ok, {}),
-                                      (saturated, _lane_segment_ok_python, dict(brake_gain=brake_gain))):
+                                      (saturated, _lane_segment_ok_python, ramp)):
             if rows.any():
                 ok[rows] = verify(e, t, start[rows], duration[rows], origin[rows], lat[rows],
                                   e.v0, e.a0, dv[rows], elapsed_s=elapsed_s,
@@ -826,7 +841,8 @@ def _actual_lane_and_recovery_ok(scene, p, *, r=None, rolling=True):
         brake_at = np.broadcast_to(r, p.lat.shape)[moving]
     ok[moving] = _lane_paths_ok(e, T, p.start[moving, None], p.duration[moving, None],
                                 np.full_like(lat, e.y0), lat, p.dv[moving, None], brake_at,
-                                brake_gain=p.brake_gain)
+                                brake_gain=p.brake_gain,
+                                long_jerk=None if p.long_jerk is None else p.long_jerk[moving, None])
     return ok
 
 
@@ -855,12 +871,13 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
     lat, dv = contract.lateral, contract.delta_v
     drop, decel = dv*q, dv*rate
     gain = _front_brake(ego, front_stop_decel) if use_executable_profile else ego.max_decel
+    long_jerk = None
     if gain < ego.max_decel and 1.875 * dv / duration > gain:
-        _, _, length = braking_profile.trapezoid_times(dv, gain, ego.j_max)
-        if length > duration + 1.e-12:
+        long_jerk = braking_profile.trapezoid_jerk(dv, duration, gain, ego.j_max)
+        if not isfinite(long_jerk):
             return False
-        drop = braking_profile.trapezoid_drop(elapsed_s, dv, gain, ego.j_max)
-        decel = braking_profile.trapezoid_decel(elapsed_s, dv, gain, ego.j_max)
+        drop = braking_profile.trapezoid_drop(elapsed_s, dv, gain, long_jerk)
+        decel = braking_profile.trapezoid_decel(elapsed_s, dv, gain, long_jerk)
     suffix = replace(ego, v0=ego.v0 + drop, a0=ego.a0 + decel,
                      psi0=ego.psi0 - atan2(lat*rate, max(1., ego.v0)))
     # Cover both the absolute target and the suffix from the observed
@@ -891,14 +908,16 @@ def _committed_lane_ok(ego, T, contract, elapsed_s, initial_y, *, initial_accel=
                 return False
             suffix = replace(suffix, a0=min(initial_accel, suffix.a0))
             _, speed = _prefix(suffix, remaining, -elapsed_s, duration, dv, switch,
-                               use_executable_profile=use_executable_profile, front_stop_decel=front_stop_decel)
+                               use_executable_profile=use_executable_profile, front_stop_decel=front_stop_decel,
+                               long_jerk=long_jerk)
             if speed < 0.:
                 return False
         brake_at = np.full(len(origin), switch)
     return bool(_lane_paths_ok(suffix, remaining, np.full_like(origin, -elapsed_s),
                                np.full_like(origin, duration), origin, np.full_like(origin, lat),
                                np.full_like(origin, dv), brake_at, elapsed_s=elapsed_s,
-                               brake_gain=gain if gain < ego.max_decel else None).all())
+                               brake_gain=gain if gain < ego.max_decel else None,
+                               long_jerk=None if long_jerk is None else np.full_like(origin, long_jerk)).all())
 
 
 def committed_lane_ok(scene: SceneGeometry, contract: PreventiveContract,
@@ -915,7 +934,7 @@ def committed_lane_ok(scene: SceneGeometry, contract: PreventiveContract,
 
 
 def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = False,
-            front_stop_decel: float | None = None):
+            front_stop_decel: float | None = None, long_jerk=None):
     """Return position and speed before the emergency branch, including coasting."""
     x = t - start
     u = np.clip(x / duration, 0., 1.)
@@ -932,18 +951,20 @@ def _prefix(e, T, start, duration, dv, t, *, use_executable_profile: bool = Fals
         gain = _front_brake(e, front_stop_decel)
         saturated = (gain < e.max_decel) & (1.875 * dv / duration > gain)
         if np.any(saturated):
-            loss_sat = braking_profile.trapezoid_integrated_drop(x, dv, gain, e.j_max)
+            j = e.j_max if long_jerk is None else long_jerk
+            loss_sat = braking_profile.trapezoid_integrated_drop(x, dv, gain, j)
             if np.any(start < 0.):
-                loss_sat -= braking_profile.trapezoid_integrated_drop(-start, dv, gain, e.j_max)
+                loss_sat -= braking_profile.trapezoid_integrated_drop(-start, dv, gain, j)
             loss = np.where(saturated, loss_sat, loss)
-            drop = np.where(saturated, braking_profile.trapezoid_drop(x, dv, gain, e.j_max), drop)
+            drop = np.where(saturated, braking_profile.trapezoid_drop(x, dv, gain, j), drop)
     return (e.v0 * t + e.a0 * h * (t - .5*h) - loss,
             e.v0 + e.a0 * h - drop)
 
 
 def _profile_prefix(scene, p, t, idx=np.s_[:]):
     return _prefix(scene.ego, scene.T, p.start[idx], p.duration[idx], p.dv[idx], t,
-                   use_executable_profile=p.saturated is not None, front_stop_decel=p.brake_gain)
+                   use_executable_profile=p.saturated is not None, front_stop_decel=p.brake_gain,
+                   long_jerk=p.ramp_jerk(scene.ego.j_max, idx))
 
 
 def _minimum_speed(scene, p):
@@ -956,9 +977,10 @@ def _minimum_speed(scene, p):
         if p.saturated is not None:
             # At the descending ramp's a=0 crossing the remaining speed
             # reduction is a0²/(2*j). The other minimum is the initial speed.
-            offset = np.minimum(p.peak, e.a0) / e.j_max
+            j = p.ramp_jerk(e.j_max)
+            offset = np.minimum(p.peak, e.a0) / j
             t = p.start + p.completion - offset
-            v = np.where(p.saturated, e.v0 + e.a0*t - p.dv + .5*e.j_max*offset**2, v)
+            v = np.where(p.saturated, e.v0 + e.a0*t - p.dv + .5*j*offset**2, v)
         v_min = np.minimum(v_min, v)
     return v_min
 
@@ -1474,9 +1496,10 @@ def _longitudinal_rows(p, r=None, *, subset=None):
     """Index exact binary64 profiles, including signed zeros and STOP epochs."""
     columns = (p.start, p.duration, p.dv) if r is None else (p.start, p.duration, p.dv, r)
     if p.saturated is not None:
-        # Shape and completion distinguish the executable from the requested
-        # clock. Brake gain and jerk are uniform across this scene.
+        # Shape and completion distinguish the executable from the requested clock.
         columns += (p.saturated, p.completion)
+        if p.long_jerk is not None:
+            columns += (p.long_jerk,)
     keys = np.column_stack(columns)
     if subset is not None:
         keys = keys[subset]
@@ -1504,10 +1527,11 @@ def _rolling_brake_evidence(scene, p):
     if p.saturated is not None:
         z = ticks - p.start[rows, None]
         mask = p.saturated[rows, None]
+        j = p.ramp_jerk(e.j_max, (rows, None))
         speed = np.where(mask, e.v0 + e.a0*np.minimum(ticks, scene.T)
-                         - braking_profile.trapezoid_drop(z, dv, p.brake_gain, e.j_max), speed)
+                         - braking_profile.trapezoid_drop(z, dv, p.brake_gain, j), speed)
         accel = np.where(mask, e.a0 * (ticks[1:] <= scene.T)
-                         - braking_profile.trapezoid_decel(z[:, 1:], dv, p.brake_gain, e.j_max), accel)
+                         - braking_profile.trapezoid_decel(z[:, 1:], dv, p.brake_gain, j), accel)
     evidence = (accel <= -.5) | (speed[:, :-1] - speed[:, 1:] >= .5 * _FOLLOWER_DT)
     return np.where(evidence, ticks[1:], inf).min(axis=1)[inverse]
 
@@ -1633,7 +1657,9 @@ def _prefix_minimum(scene, p, r, rear, bf, rf, gap):
             if sat.any():
                 offset = np.broadcast_to(c, r.shape)[idx[sat]]
                 slope = A[idx[sat]] if isinstance(A, np.ndarray) else A
-                t[sat] = _trapezoid_gap_root(p, idx[sat], e.j_max, slope, offset, low[sat], high[sat])
+                rows = idx[sat]
+                t[sat] = _trapezoid_gap_root(p, rows, p.ramp_jerk(e.j_max, rows),
+                                             slope, offset, low[sat], high[sat])
                 curved &= ~sat
         if curved.any():
             lo, hi = low[curved], high[curved]
@@ -1657,7 +1683,7 @@ def _ensemble_prefix_gaps(scene, p, r, rear, followers):
     n = len(followers)
     # Only the longitudinal columns enter the relative minimum. Flatten
     # realization-major rows so one bisection handles every quintic bracket.
-    columns = ("start", "duration", "dv", "peak", "saturated", "completion")
+    columns = ("start", "duration", "dv", "peak", "saturated", "completion", "long_jerk")
     bank = replace(p, **{name: np.tile(getattr(p, name), n)
                          for name in columns if getattr(p, name) is not None})
     brakes, responses = zip(*followers)
@@ -1914,10 +1940,11 @@ def _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s, con
                              front_stop_decel, use_executable_profile)
     u = min(1., elapsed_s / p.duration[1])
     if p.saturated is not None:
-        if p.completion[1] > p.duration[1] + 1.e-12:
+        if p.completion[1] > p.duration[1] + 1.e-12 or not isfinite(p.jerk[1]):
             return None
-        drop = braking_profile.trapezoid_drop(elapsed_s, contract.delta_v, p.brake_gain, scene.ego.j_max)
-        decel = braking_profile.trapezoid_decel(elapsed_s, contract.delta_v, p.brake_gain, scene.ego.j_max)
+        j = p.ramp_jerk(scene.ego.j_max, 1)
+        drop = braking_profile.trapezoid_drop(elapsed_s, contract.delta_v, p.brake_gain, j)
+        decel = braking_profile.trapezoid_decel(elapsed_s, contract.delta_v, p.brake_gain, j)
     else:
         drop = contract.delta_v * _quintic(u)
         decel = contract.delta_v * 30. * u**2 * (1.-u)**2 / p.duration[1]
@@ -2000,7 +2027,7 @@ def _ramp_events(p, j_max):
     """Add rise, fall and completion knots to the independent integration grid."""
     if p.saturated is None:
         return ()
-    ramp, hold, length = braking_profile.trapezoid_times(p.dv, p.brake_gain, j_max)
+    ramp, hold, length = braking_profile.trapezoid_times(p.dv, p.brake_gain, p.ramp_jerk(j_max))
     return tuple(np.where(p.saturated, p.start + t, p.start) for t in (ramp, ramp + hold, length))
 
 
@@ -2049,7 +2076,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         drop = p.dv[idx]*_quintic(u)
         if p.saturated is not None:
             drop = np.where(p.saturated[idx], braking_profile.trapezoid_drop(
-                z, p.dv[idx], p.brake_gain, e.j_max), drop)
+                z, p.dv[idx], p.brake_gain, p.ramp_jerk(e.j_max, idx)), drop)
         return e.v0 + e.a0*np.minimum(t, scene.T) - drop
 
     v = np.maximum(0., nominal_speed(r, np.s_[:]))

@@ -88,8 +88,10 @@ def test_causal_prefix_reconstructs_non_anchor_locus_and_feedback(tmp_path):
     assert replay.call_args.args[0]._arrival_state == expected
 
 
-def _advance_locus(state, tick, *tracks, speed=10., accel=0., **geometry):
+def _advance_locus(state, tick, *tracks, speed=10., accel=0., fresh=True, **geometry):
     obs = v5._observation(*tracks, tick=tick, speed_mps=speed, accel_mps2=accel, **geometry)
+    if not fresh:
+        obs = replace(obs, packets=tuple(p for p in obs.packets if p.sensor != "front"))
     return state.advance(obs, arms._ego_envelope(obs.ego, v5._CONFIG, "actual_v1"))
 
 
@@ -178,13 +180,14 @@ def test_repeated_stationary_edge_constrains_feasible_age_without_restarting_clo
 
 
 @pytest.mark.parametrize("sign", [-1, 1])
-def test_hidden_crossing_clock_advances_and_retains_late_starts(sign):
+def test_hidden_crossing_age_grows_only_during_front_dropout(sign):
     from hegel_contingency.locus_arrival import ArrivalState
 
     track = v5._track("occluder", 24., 3.5*sign)
     first = _advance_locus(ArrivalState(), 10, track, speed=0.)
-    again = _advance_locus(first, 11, track, speed=0.)
+    again = _advance_locus(first, 11, speed=0., fresh=False)
     assert first.loci[0].onset_ns == again.loci[0].onset_ns == 200_000_000
+    assert again.loci[0].last_clear_ns == 500_000_000
     bank = first.hidden_sweeps()
     assert {abs(o.v_y) for o in bank} == {1.5, 2.8, 3.2, 6., 8.}
     width = first.loci[0].s_far - first.loci[0].s_near - 5.5
@@ -198,16 +201,51 @@ def test_hidden_crossing_clock_advances_and_retains_late_starts(sign):
         assert getattr(new, leading) - getattr(old, leading) == pytest.approx(old.v_y * DT)
     # An indefinite hold cannot grow the past sweep without bound or
     # declare the still-occluded lane empty when the oldest start exits.
-    held = _advance_locus(again, 300, speed=0.)
-    assert held.hidden_sweeps() == _advance_locus(held, 5000, speed=0.).hidden_sweeps()
+    held = _advance_locus(again, 300, speed=0., fresh=False)
+    assert held.hidden_sweeps() == _advance_locus(held, 5000, speed=0., fresh=False).hidden_sweeps()
     assert all(o.y_lo < 0. < o.y_hi for o in held.hidden_sweeps())
+    # A fresh scan of the open lane bounds motion again, even without a van detection.
+    assert _advance_locus(held, 301, speed=0.).hidden_sweeps() == bank
+
+
+@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_fresh_scans_keep_positive_entry_and_retire_shadow_before_solid(sign, early):
+    e = _executor(enable_v52_early_handback=early)
+    expected = {1.5: 3.65, 2.8: 3.26, 3.2: 3.14, 6.: 2.70, 8.: 2.10}
+    for tick in range(87):
+        tracks = [v5._track("occluder", 35. - .5*tick, sign*3.5)] if tick <= 70 else []
+        obs = v5._observation(*tracks, tick=tick, speed_mps=10.)
+        e._update_arrival_locus(obs)
+        locus, = e._arrival_state.loci
+        assert locus.first_seen_ns == 0 and locus.last_clear_ns == obs.decision_ns
+        sweeps = e._hidden_sweeps()
+        assert {abs(o.v_y) for o in sweeps} == expected.keys()
+        for o in sweeps:
+            lead = o.y_lo if sign > 0 else -o.y_hi
+            assert lead == pytest.approx(expected[abs(o.v_y)])
+            assert (lead - 1.05) / abs(o.v_y) > 0.
+
+    # At tick 87 the oldest possible scan first sees behind the van.
+    # A missing packet at exactly that tick cannot certify clearance.
+    rear, front, _, _ = rv.front_box_bounds(arms._ego_envelope(obs.ego, v5._CONFIG, "actual_v1"))
+    assert locus.s_far + e._arrival_state.age_distance_m > front
+    stale = _advance_locus(e._arrival_state, 87, fresh=False)
+    assert stale.loci[0].s_far + stale.age_distance_m <= front
+    assert stale.hidden_sweeps() and not stale.loci[0].occlusion_cleared
+    for tick in range(87, 92):
+        e._update_arrival_locus(v5._observation(tick=tick, speed_mps=10.))
+        state = e._arrival_state
+        assert state.loci[0].occlusion_cleared and e._hidden_sweeps() == ()
+        assert bool(state.solids) == (state.loci[0].s_far >= rear) == (tick < 91)
 
 
 @pytest.mark.parametrize("verify", [lattice.evaluate_backward_library, lattice.evaluate_forward_library])
-@pytest.mark.parametrize("tracking,stop_margin", [(.10, 1.61536924), (.15, 1.57642784)])
+@pytest.mark.parametrize("tracking,stop_margin", [(.10, 1.556421875), (.15, 1.51748046875)])
 def test_disconnected_arrival_actions_and_no_acceleration_credit(verify, tracking, stop_margin):
     # With .10 m tracking error the car overlaps from 3.25 through 4.0625 s.
     # The default .15 m bound extends that overlap by .05 / 8 seconds.
+    # The 2.5 s brake adds 8*(2.5 - (8/3.8 + .38))/2 m of travel at both exits.
     # The 3.2 m/s pedestrian has a separate, slightly later exit.
     ego = lattice.KinematicEnvelope(v0=16., lane_verifier_version="actual_v1", lateral_tracking_margin_m=tracking)
     car = lattice.CorridorObstacle(46., 48., 1., 5.5, t_onset=3.25, v_y=-8.)
@@ -342,6 +380,11 @@ def test_monitor_rechecks_hidden_stop_before_weakening_full_brake(gap, brake, co
         "HEGEL_TREE", config, monitor_version="predictive_v1", lane_verifier_version="actual_v1",
         enable_v52_arrival_window=True, enable_v52_shared_profile=True)
     obs = v5._approach(1, gap, 3.85, 10., 0., rears=(14.,))
+    # The final recovery tick still owns the STOP reserve through arbitration.
+    e.machine.phase = ManeuverPhase.RECOVERING
+    e.machine._remaining = 1
+    prep = arms._Preparation(lattice.GRID[0], 0, 10., 0., 0.)
+    e._recovery_envelope = e._with_envelope(prep, 3.65, "nominal").execution_envelope
     receipt = v5._step(e, obs, base=Command(0., 0., 1.))
     scene = e._decision_scene(obs, None, owned=False)
     margins = e._executable_front_margins(
@@ -520,7 +563,7 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
     exit_s = 64 * DT + (.9 + .4 + 1.2) / 2.8
     assert speed0 * entry > far  # uninterrupted coasting would have cleared first
 
-    def run(policy):
+    def run(policy, first_sighting=0):
         e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait", **policy)
         speed, x, accel = speed0, 0., 0.
         fifo = [_COAST] * 6
@@ -531,7 +574,7 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
             history.append(x)
             observed = history[k]
             front = []
-            if gap - observed >= -4.5:
+            if k >= first_sighting and gap - observed >= -4.5:
                 front.append(v5._track("occluder", max(0., gap - observed), y))
             if k >= 60 and observed <= far:
                 front.append(v5._track("pedestrian", max(0., near - observed), 1.2 - 2.8 * DT * (k-6-64), 2.8))
@@ -541,9 +584,13 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
             if e.preparation:
                 q = e.preparation
                 levels.append(q.contract.delta_v + (q.revision.delta_v if q.revision else 0.))
-            if k == 6:
+            if k == 3 and policy is _FULL and not first_sighting:
+                # Positive comfort now authorizes the stronger yield directly.
+                assert e.selected_contract_id == "dv5.5/y0/yield"
+                assert e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
+            if k == 6 and (policy is not _FULL or first_sighting):
                 assert e.selected_contract_id == "dv2/y0/early"
-            if k == 7 and policy is _FULL:
+            if k == 7 and policy is _FULL and first_sighting:
                 decision = e._revision_decision
                 assert decision.keep_eval.reason == "front" and decision.keep_eval.front_margin < 0.
                 assert decision.activate and decision.best_eval.front_margin > 0.
@@ -566,10 +613,13 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
     for policy in (v5._V42, v5._V5_FULL):
         positions, peak = run(policy)
         assert peak <= 3. and near < positions[64] < far
-    positions, peak = run(_FULL)
-    assert peak >= 5.5 and exit_s < 83 * DT
-    # Positive speed makes this a continuous yield certificate through exit.
-    assert positions[83] < near
+    # Keep the complete approach and also exercise the original atomic
+    # escalation when the van is first seen at the standard start window.
+    for first in (0, 6):
+        positions, peak = run(_FULL, first)
+        assert peak >= 5.5 and exit_s < 83 * DT
+        # Positive speed makes this a continuous yield certificate through exit.
+        assert positions[83] < near
 
 
 def test_zero_gap_first_recovery_stop_deficit_keeps_bounded_braking():
@@ -608,6 +658,86 @@ def _benign_owner(early=True, bounded=False):
     e.preparation = e._with_envelope(prep, 3.65, "nominal")
     e.advance(Command(0., .04, .5))
     return e
+
+
+def test_base_throttle_preview_reaches_cruise_and_releases_on_clear_replays():
+    e = _benign_owner()
+    e.preparation = replace(e.preparation, v0=13.)
+    for _ in range(6):
+        e.advance(_COAST)
+    base = Command(1., 0., 0.)
+    obs = v5._approach(1, 68., 3.5, 13., 0., speed_limit_mps=15.)
+    # The parked box is outside the routing range but inside the arrival
+    # memory. An indefinite throttle hold intersects the slow pedestrian.
+    assert v5._scene(obs) is None
+    fast = replace(obs, ego=dict(obs.ego, speed_limit_mps=40.))
+    assert not e._preview_early_handback(fast, base, None, e.preparation)
+    with patch.object(arms, "_monitor_front_margins", wraps=arms._monitor_front_margins) as check:
+        assert e._preview_early_handback(obs, base, None, e.preparation)
+    profiles = check.call_args.args[3]
+    assert len(check.call_args.kwargs["hidden_sweeps"]) == 5
+    # Three ramp commands and BASE, their pulses, and all five prefix STOPs.
+    assert len(profiles) == 13
+    for profile in profiles:
+        for motion in (profile.slow, profile.fast):
+            assert max(motion.v) <= 15. + 1.e-12
+    cruise = profiles[6].fast
+    x, v = cruise.sample(8.)
+    assert v == pytest.approx(15.)
+    assert x - cruise.travel_at(7.) == pytest.approx(15.)
+    assert all(profile.fast.v[-1] == 0. for profile in profiles[-5:])
+    for tick in range(1, 5):
+        obs = v5._approach(tick, 68.-13.*DT*(tick-1), 3.5, 13., 0., speed_limit_mps=15.)
+        receipt = v5._step(e, obs, base=base, applied=_COAST)
+        assert e.machine.phase == (ManeuverPhase.RECOVERING if tick < 4 else ManeuverPhase.BASE)
+        assert not e.emergency_active
+    assert receipt.u_selected == base and e._recovery_envelope is None
+
+
+@pytest.mark.parametrize("guard_exit", [False, True])
+def test_rejected_preview_does_not_extend_timed_owner_or_mask_guard_exit(guard_exit):
+    e = _benign_owner()
+    e.preparation = replace(e.preparation, v0=13.)
+    for _ in range(6):
+        e.advance(_COAST)
+    first = 10 if guard_exit else 49
+    for tick in range(first, first + 5):
+        if guard_exit and tick > first:
+            obs = v5._observation(tick=tick, speed_mps=13., speed_limit_mps=15.)
+        else:
+            obs = v5._approach(tick, 38.-13.*DT*(tick-first), 3.5, 13., 0., speed_limit_mps=15.)
+        # The BASE hold reaches the shadow. The monitored recovery ticks
+        # still have a STOP, but a final unprotected handback is unsafe.
+        assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+        receipt = v5._step(e, obs)
+        if tick == first:
+            assert e.machine.phase == ManeuverPhase.COMMITTED
+            assert e.preparation.handback_s == 50 * DT
+        else:
+            assert receipt.guard_state == ("OUT" if guard_exit else "ACTIVE")
+            assert e.preparation is None and e._recovery_envelope is not None
+            assert e.machine.phase == (ManeuverPhase.RECOVERING if tick < first + 4
+                                       else ManeuverPhase.PHYSICAL_FALLBACK)
+            assert receipt.u_selected.brake > 0.
+
+
+@pytest.mark.parametrize("tick,start,v0,a0,speed,gap,y", [
+    (60, 59, 16.16, .10, 16.16, 35.38, 3.5),  # 21/E first owned tick
+    (101, 71, 15., .61, 13., 12., 3.2),       # 44/E end of early preparation
+])
+def test_active_crossing_vetoes_throttle_handback(tick, start, v0, a0, speed, gap, y):
+    e = _executor()
+    early = tick - start > 1
+    q = (next(q for q in lattice.GRID_V3 if q.contract_id == "dv2/y0/early") if early else
+         lattice.PreventiveContract("dv5.5/y0/yield", 5.5, 0., 1.))
+    e.machine.phase = ManeuverPhase.COMMITTED if early else ManeuverPhase.PREPARING
+    prep = arms._Preparation(q, start * arms._TICK_NS, v0, a0, 0., override_s=1.8)
+    e.preparation = e._with_envelope(prep, 3.65, "nominal" if early else "extended_fallback")
+    obs = v5._approach(tick, gap, y, speed, 0. if early else a0, speed_limit_mps=15.)
+    assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+    receipt = v5._step(e, obs)
+    assert e.machine.phase not in (ManeuverPhase.BASE, ManeuverPhase.RECOVERING)
+    assert receipt.u_selected.brake > 0.
 
 
 @pytest.mark.parametrize("geometry", [{}, {"geometry_valid": False}, {"lateral_offset_m": 1.3}])
@@ -769,6 +899,20 @@ def test_recovery_reserves_rotating_corners_and_complete_lateral_exit():
     assert not e._preview_early_handback(late, base, v5._scene(late), e.preparation)
 
 
+def test_timed_handback_cannot_use_straight_backup_to_certify_turning_ramp():
+    e = _benign_owner()
+    e.preparation = replace(e.preparation, v0=13.)
+    obs = v5._observation(v5._track("occluder", 38., 3.5), v5._track("pedestrian", 1., 1.55),
+                          tick=50, speed_mps=13., speed_limit_mps=15.)
+    first = e._recovery_commands(obs, v5._BASE, e.preparation, "ACTIVE", True)[0]
+    assert first.steer == .03
+    assert e._executable_stop_clear(obs, v5._scene(obs), first, front_stop_decel=3.65)
+    assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+    receipt = v5._step(e, obs)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+    assert receipt.u_selected.steer == 0.
+
+
 def test_final_recovery_tick_keeps_the_base_monitor_box():
     e = _executor(enable_v52_shared_profile=False, enable_v5_hidden_physics=False)
     e.machine.phase = ManeuverPhase.RECOVERING
@@ -789,14 +933,38 @@ def test_shared_ramp_respects_strong_brake_floor_and_base_dominance():
     assert all(c.brake == 1. for c in e._recovery_commands(obs, stop, e.preparation, "ACTIVE", True))
 
 
-def test_drop_out_cannot_consume_last_unowned_stop():
+def test_unowned_shadow_does_not_brake_but_visible_threat_still_does():
     e = _executor()
     seen = v5._approach(1, 8.5, 3.2, 8., 0.)
     assert v5._step(e, seen, base=_COAST).u_selected == _COAST
     assert v5._step(e, v5._observation(tick=2, speed_mps=8.), base=_COAST).u_selected == _COAST
     absent = v5._observation(tick=3, speed_mps=8.)
-    assert v5._step(e, absent, base=_COAST).u_selected.brake > 0.
-    assert e.emergency_active and e._arrival_state.loci
+    # The old hidden STOP veto on this empty BASE frame bypassed tree authority.
+    assert v5._step(e, absent, base=_COAST).u_selected == _COAST
+    assert not e.emergency_active and e._arrival_state.loci
+    visible = v5._observation(v5._track("pedestrian", 1., 0.), tick=4, speed_mps=8.)
+    assert v5._step(e, visible, base=_COAST).u_selected.brake == 1.
+    assert e.emergency_active
+
+
+@pytest.mark.parametrize("rears", [(), (4.5,)])
+def test_parked_van_pass_in_unowned_base_matches_visible_monitor(rears):
+    e = _executor(enable_v52_early_handback=False)
+    reference = arms.UnifiedContingencyExecutor("B0_emg", v5._CONFIG, monitor_version="predictive_v1")
+    # The PASS tree sees a van approaching, a censored gap and finally a
+    # clear lane. A close follower must never be exposed to a hidden veto.
+    for tick in range(88):
+        gap = 40.3 - 13.*DT*tick
+        tracks = [v5._track("occluder", max(gap, 0.), 3.5)] if gap >= -4.5 else []
+        obs = v5._observation(*tracks, tick=tick, rears=rears, speed_mps=13.)
+        receipt = v5._step(e, obs, base=_COAST)
+        baseline = v5._step(reference, obs, base=_COAST)
+        assert e.machine.phase == ManeuverPhase.BASE and e.preparation is e._recovery_envelope is None
+        assert not e.emergency_active and receipt.arbitration_reason != "visible_emergency"
+        assert receipt.u_selected == baseline.u_selected == _COAST
+        if tick < 62:
+            assert len(e._hidden_sweeps()) == 5
+    assert not e._arrival_state.loci
 
 
 

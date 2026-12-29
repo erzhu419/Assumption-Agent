@@ -788,11 +788,22 @@ def _arrival_horizon(horizon, sweeps, ego):
     return horizon
 
 
-def _scheduled_motion(obs, delay, schedule, accel, ramp, *, command_start, horizon=_MONITOR_HORIZON):
+def _scheduled_motion(obs, delay, schedule, accel, ramp, *, command_start, horizon=_MONITOR_HORIZON,
+                      speed_cap=None):
     remaining = max(0., horizon - delay)
     for command in ramp:
         schedule.append((min(DT, remaining), command))
         remaining = max(0., remaining - DT)
+    if speed_cap is not None and accel > 0.:
+        # Replay the FIFO and ramp exactly. Only the extrapolated throttle
+        # becomes cruise, at the fractional instant it reaches the limit.
+        speed = obs.ego["speed_mps"]
+        for duration, a in schedule:
+            speed = max(0., speed + duration * a)
+        rise = min(remaining, max(0., speed_cap - speed) / accel)
+        schedule.append((rise, accel))
+        remaining -= rise
+        accel = 0.
     schedule.append((remaining, accel))
     return _LongitudinalMotion(obs.ego["speed_mps"], schedule, command_start=command_start)
 
@@ -815,7 +826,7 @@ def _rear_schedules(obs, config, slow, *fifos):
     return schedules
 
 
-def _rear_monitor_motion(obs, config, accel, ramp=(), queued_accels=(), *, schedule=None):
+def _rear_monitor_motion(obs, config, accel, ramp=(), queued_accels=(), *, schedule=None, speed_cap=None):
     """In-flight braking also supplies evidence to the following vehicle."""
     delay = config.ego_delay_s
     # The V4.2 replay must reach the command even if the queue itself
@@ -823,7 +834,8 @@ def _rear_monitor_motion(obs, config, accel, ramp=(), queued_accels=(), *, sched
     horizon = _MONITOR_HORIZON if delay + DT <= _MONITOR_HORIZON else delay + _MONITOR_HORIZON
     if schedule is None:
         schedule = _rear_delay_schedule(obs, delay, queued_accels)
-    return _scheduled_motion(obs, delay, list(schedule), accel, ramp, command_start=0., horizon=horizon)
+    return _scheduled_motion(obs, delay, list(schedule), accel, ramp, command_start=0., horizon=horizon,
+                             speed_cap=speed_cap)
 
 
 def _rear_stop_motion(obs, config, schedule, command, profile, switch):
@@ -998,7 +1010,7 @@ def _monitor_front_margins(obs, previous, scene, profiles, prep=None, *, config=
                     margins[i] = min(margins[i], margin)
     if hidden_only:
         # The comparison with BASE must not be decided by a visible box.
-        if not hidden_sweeps:
+        if not hidden_sweeps and scene is not None and scene.occluder is not None:
             sweep_obstacle(scene.obstacle)
         return margins
 
@@ -1837,12 +1849,26 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             return scene
         solids = arrival.solids
         if scene is not None:
-            return replace(scene, extra_solids=scene.extra_solids + tuple(s for s in solids if s not in scene.solids))
+            scene = replace(scene, extra_solids=scene.extra_solids + tuple(s for s in solids if s not in scene.solids))
+            if scene.occluder is None or any(not box.occlusion_cleared for box in arrival.loci):
+                return scene
+            # A censored detection can outlast the shadow. Keep the parked
+            # box itself as the primary obstacle, without a virtual crosser.
+            box = scene.occluder
+            return replace(scene, obstacle=CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi),
+                           occluder=None, extra_solids=scene.solids)
+        sweeps = arrival.hidden_sweeps()
+        if not solids and not sweeps:
+            return None
         ego = _ego_envelope(obs.ego, self.config, "actual_v1", side_blocked=bool(obs.visible_side_tracks))
         rear, others = _scene_rears(obs, self.config, self.rear_mode, self.follower_tail)
         if rear is not None:
             rear = replace(rear, prior_history=self._prior_rear_history)
-        return SceneGeometry(ego, arrival.hidden_sweeps()[0], rear, solids[0], _HORIZON, others, solids[1:])
+        if sweeps:
+            return SceneGeometry(ego, sweeps[0], rear, solids[0] if solids else None, _HORIZON, others, solids[1:])
+        box = solids[0]
+        obstacle = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
+        return SceneGeometry(ego, obstacle, rear, None, _HORIZON, others, solids)
 
     def _observe_locus(self, obs):
         _, van = _front(obs)
@@ -2492,7 +2518,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
     def _executable_front_margins(self, obs, scene, targets, fast, slow, *, horizon, include_hidden,
                                   v42_geometry=True, prep=None, profile=None, coasting=False,
                                   stop_only=False, extra_front_obstacles=(), hidden_only=False,
-                                  front_stop_decel: float | None = None, stop_before_only: bool = False):
+                                  front_stop_decel: float | None = None, stop_before_only: bool = False,
+                                  recovery_bounds=None):
         """Check held commands and the stop still available after one executable tick."""
         config = self.config
         delay, brake = config.ego_delay_s, config.ego_brake_mps2
@@ -2501,7 +2528,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         options = dict(config=config, queued_accels=fast, v42_monitor=True, v42_geometry=v42_geometry,
                        include_hidden=include_hidden, extra_front_obstacles=extra_front_obstacles,
                        horizon=_v42_stop_horizon(obs, config, fast, front_stop_decel=front_stop_decel),
-                       hidden_only=hidden_only, stop_before_only=stop_before_only)
+                       hidden_only=hidden_only, stop_before_only=stop_before_only, recovery_bounds=recovery_bounds)
         if include_hidden and self.enable_v52_arrival_window:
             arrivals = self._arrival_options(front_stop_decel)
             options.update(arrivals)
@@ -2569,10 +2596,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # for every pedal, even when no held-command hidden sweep was requested.
         active_owner = prep is not None or self._recovery_envelope is not None
         reserve_hidden = bool(
-            (self.enable_v52_arrival_window and self._arrival_state.loci)
-            or (scene is not None and scene.occluder is not None and (
-                self.enable_v52_arrival_window
-                or (active_owner and (self.enable_v52_shared_profile or self.enable_v52_early_handback)))))
+            (active_owner or include_hidden) and (
+                (self.enable_v52_arrival_window and self._arrival_state.loci)
+                or (scene is not None and scene.occluder is not None and (
+                    self.enable_v52_arrival_window or self.enable_v52_shared_profile or self.enable_v52_early_handback))))
         # Keep B0_emg's shared prefix, but retain weak braking after a veto returns control to BASE.
         front_stop_decel = (self._front_stop_decel()
                             if (prep is not None or include_hidden or reserve_hidden or self._locus_veto_latched
@@ -2834,6 +2861,24 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             commands.append(command)
         return tuple(commands)
 
+    @staticmethod
+    def _recovery_bounds(ego, gain, commands):
+        """Cover both the returning vehicle and the final BASE monitor box."""
+        rear, front, left, right = _monitor_box_bounds(ego, None)
+        if gain is None:
+            # On release the unowned monitor can return to its fixed box.
+            pad = _MONITOR_HALF_WIDTH + ego.pos_margin_y
+            left, right = min(left, -pad), max(right, pad)
+            rear = min(rear, .5 * ego.length - 4.8 - ego.pos_margin_s)
+        if ego.y0 or ego.psi0 or any(c.steer for c in commands):
+            # Endpoint boxes miss rotated corners during the quintic return.
+            # The lane certificate bounds the whole swept width. A corner
+            # radius bounds both longitudinal faces at any intervening yaw.
+            radius = .5 * math.hypot(ego.length, ego.width) + ego.pos_margin_s
+            rear, front = min(rear, -radius), max(front, radius)
+            left, right = min(left, ego.y_min - ego.y0), max(right, ego.y_max - ego.y0)
+        return rear, front, left, right
+
     def _preview_early_handback(self, obs, base_plan, scene, prep, *, guard="ACTIVE", monitor_obs=None):
         """Certify the remaining ramp, BASE and a STOP at every prefix, without acquiring authority."""
         if self.lane_verifier_version != "actual_v1" or not _has_lane_geometry(obs.ego):
@@ -2874,26 +2919,14 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             sweeps = (scene.obstacle,)
         # Use the same swept faces to set the motion horizon and to measure
         # contact. Otherwise a late lateral exit could truncate BASE throttle.
-        rear, front, left, right = _monitor_box_bounds(ego, None)
-        if gain is None:
-            # On release the unowned monitor can return to its fixed box.
-            pad = _MONITOR_HALF_WIDTH + ego.pos_margin_y
-            left, right = min(left, -pad), max(right, pad)
-            rear = min(rear, .5 * ego.length - 4.8 - ego.pos_margin_s)
-        if ego.y0 or ego.psi0 or any(c.steer for c in commands):
-            # Endpoint boxes miss rotated corners during the quintic return.
-            # The lane certificate bounds the whole swept width. A corner
-            # radius bounds both longitudinal faces at any intervening yaw.
-            radius = .5 * math.hypot(ego.length, ego.width) + ego.pos_margin_s
-            rear, front = min(rear, -radius), max(front, radius)
-            left, right = min(left, ego.y_min - ego.y0), max(right, ego.y_max - ego.y0)
-        bounds = rear, front, left, right
+        bounds = self._recovery_bounds(ego, gain, commands)
         horizon = _v42_sweep_horizon(monitor_obs, self.previous, config, fast, scene,
                                      include_hidden=True, front_stop_decel=gain, bounds=bounds)
         horizon = max(_arrival_horizon(horizon, sweeps, ego),
                       delay + len(commands) * DT + (ego.v0 + 3. * (delay + len(commands) * DT)) / (gain or brake))
         slow_queue = _rear_delay_schedule(obs, delay, slow)
         fast_queue = self._front_delay_schedule(obs, fast, scale)
+        speed_cap = max(ego.v0, obs.ego.get("speed_limit_mps") or ego.v0)
         accels = tuple(_command_accel(c, config) for c in commands)
         # Include the visible monitor's hold and pulse alternatives at each
         # decision as well as the exact ramp. The last hold is BASE itself.
@@ -2909,10 +2942,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         replays.extend((accels[:i], -brake) for i in range(len(accels) + 1))
         for prefix, tail in replays:
             shortest = _scheduled_motion(obs, delay, list(slow_queue), tail, prefix,
-                                         command_start=0., horizon=horizon)
+                                         command_start=0., horizon=horizon, speed_cap=speed_cap)
             longest = _scheduled_motion(obs, delay, list(fast_queue), _weak_accel(tail, scale),
                                         tuple(_weak_accel(a, scale) for a in prefix),
-                                        command_start=0., horizon=horizon)
+                                        command_start=0., horizon=horizon, speed_cap=speed_cap)
             profiles.append(_FrontEnvelope(shortest, longest, shortest))
         margins = _monitor_front_margins(
             monitor_obs, self.previous, scene, profiles, config=config, v42_monitor=True,
@@ -2927,7 +2960,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         schedules = _rear_schedules(obs, config, slow, *self._v42_rear_fifos())
         if fast_queue not in schedules:
             schedules.append(fast_queue)
-        rear_profiles = [_rear_monitor_motion(obs, config, tail, prefix, schedule=queue)
+        rear_profiles = [_rear_monitor_motion(obs, config, tail, prefix, schedule=queue, speed_cap=speed_cap)
                          for queue in schedules for prefix, tail in rear_replays]
         margins = _monitor_rear_margins(obs, config, rear_profiles, self._prior_rear_history)
         return len(margins) == len(rear_profiles) and all(math.isfinite(m) and m >= 0. for m in margins)
@@ -3031,17 +3064,18 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         return row.front_margin >= 0. and row.reason not in ("front", "occluder", "solid", "benign_solid")
 
     def _executable_stop_clear(self, obs, scene, command, *, include_hidden: bool = True,
-                               front_stop_decel: float | None = None):
+                               front_stop_decel: float | None = None, recovery_bounds=None):
         """Reserve a straight emergency stop after the queue and this exact command tick."""
         if scene is None and not obs.visible_front_tracks and not self._hidden_sweeps():
             return True
         fast, slow = self._v42_delay_bounds(obs)
         horizon = _v42_sweep_horizon(obs, self.previous, self.config, fast, scene, include_hidden=include_hidden,
-                                     front_stop_decel=front_stop_decel)
+                                     front_stop_decel=front_stop_decel, bounds=recovery_bounds)
         margin, = self._executable_front_margins(
             obs, scene, (_command_accel(command, self.config),), fast, slow,
             horizon=horizon, include_hidden=include_hidden, stop_only=True, front_stop_decel=front_stop_decel,
-            extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene) if scene else ())
+            extra_front_obstacles=_extra_front_obstacles(obs, self.previous, scene) if scene else (),
+            recovery_bounds=recovery_bounds)
         return margin > _ROUND_OFF_M
 
     def _protective_front_checks(self, obs, scene, base, targets, *, front_stop_decel: float | None = None):
@@ -3471,20 +3505,21 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                         prep = replacement
                         self.owner_leaf = self.tree.ownership.revise(self.authority_path, max_revisions=1)
                         self.revision_applied = True
-        # A guard exit, matched hold or elapsed timer cannot substitute for an
-        # absolute clearance certificate. Recheck even the final BASE tick.
+        # A normal preparation can end on its clock or earlier on proof of
+        # clearance. A protective hold has no safe release by timer alone.
+        bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
+        timer_complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
+                              and not heuristic)
         releasing = self.enable_v52_early_handback and (
             (owned and prep is not None) or machine.phase in (ManeuverPhase.RECOVERING, ManeuverPhase.PHYSICAL_FALLBACK))
         preview_ok = releasing and self._preview_early_handback(
             obs, base_plan, scene, prep, guard=guard, monitor_obs=monitor_obs)
-        complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
-                        and not heuristic)
+        complete = timer_complete
         if releasing:
             state.update(v52_release_clear=preview_ok, recovery_floor_mps=self._recovery_floor)
-            complete = preview_ok
+            complete = preview_ok if bounded else timer_complete or preview_ok
         owned_brake_gain = self._owned_front_stop_decel(prep)
         owned_degraded_brake = owned_brake_gain is not None
-        bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
         matched_hold = False
         if bounded:
             # A matching BASE command (including coast) cannot strictly
@@ -3496,9 +3531,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # The hidden crossing is still ahead at the van's rear bumper.
             if not releasing:
                 complete = complete or scene is None or scene.occluder is None or matched_hold
-        # Keep the actual guard in routing and receipts. An unsafe release
-        # leaves an existing owner responsible for the next physical tick.
-        transition_guard = "ACTIVE" if releasing and owned and not preview_ok else guard
+        transition_guard = "ACTIVE" if releasing and bounded and not preview_ok else guard
         ramp = machine.next_recovery_steer(transition_guard, self.last_applied, base_plan, complete=complete)
         self.continuation_mode = prep.continuation_mode if prep else self._recovery_mode
         proposed = base_plan
@@ -3566,9 +3599,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         stop_options = dict(front_stop_decel=owned_brake_gain) if owned_brake_gain is not None else {}
         hidden_crossing = bool(self._hidden_sweeps()) or (
             scene is not None and scene.occluder is not None and scene.obstacle is not None)
-        if releasing and (preview_ok or not owned):
-            # A rejected recovery tick goes straight to physical arbitration.
-            front_ok = preview_ok
+        recovery_tick = releasing and (not owned or ramp is not None)
+        if preview_ok:
+            front_ok = True
+        elif releasing and machine.phase == ManeuverPhase.RECOVERING and ramp is None and hidden_crossing:
+            # The next BASE tick has no hidden authority. A one-tick STOP
+            # alone cannot cover an uncertified BASE continuation there.
+            front_ok = False
+        elif recovery_tick:
+            # An uncertified long-term BASE hold need not veto this tick.
+            # Recheck its exact STOP reserve, even on the final BASE step.
+            ego = _ego_envelope(obs.ego, self.config, "actual_v1")
+            bounds = self._recovery_bounds(ego, owned_brake_gain, (checked, base_plan))
+            front_ok = (sensors_fresh and not stale_lidar and self._executable_stop_clear(
+                monitor_obs, scene, checked, recovery_bounds=bounds, **stop_options))
         elif bounded:
             # The retired quintic no longer owns either longitudinal or
             # lateral motion. Check the straight command and its stop.
@@ -3582,8 +3626,10 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         # The degraded suffix is a reason to seek new authority. Until the
         # replacement passes, retain a standard owner only for the exact tick
         # whose queued command still leaves a verified emergency stop.
-        if ((self.enable_v52_shared_profile and owned_degraded_brake
-             or self.enable_v52_arrival_window and hidden_crossing) and prep and not bounded and not preview_ok):
+        # A straight backup for the old suffix cannot certify a turning ramp.
+        check_suffix = prep is not None and not bounded and not recovery_tick
+        if check_suffix and ((self.enable_v52_shared_profile and owned_degraded_brake)
+                             or (self.enable_v52_arrival_window and hidden_crossing)):
             backup_clear = self._executable_stop_clear(obs, scene, checked, **stop_options)
             if (not front_ok and backup_clear and degraded_standard and prep.revision is None
                     and not prep.lateral_dropped and hidden_crossing):
@@ -3604,7 +3650,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 front_ok = combined_profile_extrema(remaining).min_a_long >= -owned_brake_gain - 1.e-12
         hidden_stop_due = (owned_degraded_brake and hidden_crossing and prep is not None
                            and not bounded and prep.stop_due(obs, self.config))
-        if (front_ok and self._use_v42_fifos and prep is not None and not bounded and not preview_ok):
+        if front_ok and self._use_v42_fifos and check_suffix:
             unrevised_tree_owned = (owned and self.arm == "HEGEL_TREE"
                                     and prep.revision is None and not prep.lateral_dropped
                                     and proposed.brake < 1.)
@@ -3671,7 +3717,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
         elif self.enable_protective_handoff and owned and prep is not None and not physical_ok:
             handoff = None
-            if self._handoff_eligible(prep, front_ok, rear_ok) and not (bounded and ramp is not None):
+            if self._handoff_eligible(prep, front_ok, rear_ok) and not (recovery_tick or (bounded and ramp is not None)):
                 handoff = self._protective_handoff(obs, base_plan, scene, prep, **self._physical_checks)
             if handoff is None:
                 self.protective_handoff_mode = "PHYSICAL_FALLBACK"
@@ -3800,8 +3846,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             include_hidden = self._use_v42_fifos and hidden_crossing and (
                 check_fallback or check_throttle or (releasing and fallback)
                 or (self.enable_v52_arrival_window and (fallback or ramp is not None)))
-            reserve_required = ((self._recovery_envelope and owned_degraded_brake)
-                                or (self.enable_v52_arrival_window and phase == ManeuverPhase.BASE))
+            reserve_required = bool(self._recovery_envelope and owned_degraded_brake)
             if (reserve_required and hidden_crossing
                     and not self._executable_stop_clear(obs, scene, selected, **stop_options)):
                 # No preparation owns the ramp. A transient gear change or the

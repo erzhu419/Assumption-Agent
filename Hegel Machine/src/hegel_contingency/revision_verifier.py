@@ -911,7 +911,7 @@ def _front(scene, motion, response, sweeps, *, allow_hidden_rolling=True):
     p, e = motion.profile, scene.ego
     # Passing must clear the far face even under full braking. Yielding
     # must clear the near face through the longest possible stopping path.
-    passing = motion.full_braking(e)
+    passing = None
     front, benign_hit = math.inf, False
     last_conflict = max(p.T, response)
     interrupted = (e.lane_verifier_version == "actual_v1" and
@@ -938,6 +938,9 @@ def _front(scene, motion, response, sweeps, *, allow_hidden_rolling=True):
             end_x = motion.x(b)
             clearance = near - end_x
             if not hidden or (allow_hidden_rolling and p.a_anchor <= 0.):
+                # Hidden STOP-only windows never use a pass-before trajectory.
+                if passing is None:
+                    passing = motion.full_braking(e)
                 clearance = max(clearance, passing.x(a) - far)
             if hazard and o.v_x > 0. and b > p.T and end_x >= near:
                 clearance = -math.inf
@@ -1105,14 +1108,21 @@ def _interval_bounds(t, samples, profiles, critical, value):
     """Tighten endpoint ranges with every interior polynomial extremum."""
     low = np.minimum(samples[:, :-1], samples[:, 1:])
     high = np.maximum(samples[:, :-1], samples[:, 1:])
+    # Lateral variants share a longitudinal curve and conversely. Evaluate
+    # off-grid extrema once per distinct curve on this group's time grid.
+    extrema = {}
     for i, p in enumerate(profiles):
-        for s in critical(p):
-            if 0. < s < p.T:
-                j = bisect_left(t, s) - 1
-                if s != t[j+1]:
-                    v = value(p, s)
-                    low[i, j] = min(low[i, j], v)
-                    high[i, j] = max(high[i, j], v)
+        points = extrema.get(id(p))
+        if points is None:
+            points = extrema[id(p)] = []
+            for s in critical(p):
+                if 0. < s < p.T:
+                    j = bisect_left(t, s) - 1
+                    if s != t[j+1]:
+                        points.append((j, value(p, s)))
+        for j, v in points:
+            low[i, j] = min(low[i, j], v)
+            high[i, j] = max(high[i, j], v)
     return low, high
 
 

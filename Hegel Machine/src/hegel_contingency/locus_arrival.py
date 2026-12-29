@@ -65,10 +65,10 @@ def _age_distance(history, brake):
 
 @dataclass(frozen=True, slots=True)
 class LocusState:
-    """Envelope of a single stationary box and its absolute crossing clock.
+    """Stationary box with separate association and visibility clocks.
 
     The feasible interval for the near edge is [s_near, s_far - van length].
-    The latest observation time can precede the current propagation time.
+    A fresh lane scan bounds crossing age even when the box is unobserved.
     """
 
     s_near: float
@@ -79,37 +79,33 @@ class LocusState:
     first_seen_ns: int
     last_seen_ns: int
     gap_censored: bool
+    last_clear_ns: int
+    occlusion_cleared: bool = False
 
     @property
     def onset_ns(self):
         return self.first_seen_ns - round(OBSERVATION_AGE_S[1] * 1e9)
 
     def hidden_sweeps(self, now_ns, lateral_band):
-        """Translate each absolute onset interval into one moving lateral band.
-
-        The first start continues across dropouts. New starts remain possible
-        while visibility is unresolved. At time zero the leading edge has
-        already travelled for the full elapsed time and the trailing edge
-        includes delayed starts. Extending the latter backwards before its
-        start is conservative. Each nonzero speed gives a finite lateral exit
-        even though the verifier may continue beyond its planning horizon.
-        """
-        elapsed = (now_ns - self.onset_ns) * 1.e-9
+        """Bound unseen motion since the oldest possible clear lane scan."""
+        if self.occlusion_cleared:
+            return
+        age = OBSERVATION_AGE_S[1] + max(0., (now_ns - self.last_clear_ns) * 1.e-9)
         left, right = lateral_band
-        # Include all observed positions of the van's outer lateral edge.
-        low = self.y_lo + (2. * _VAN_RADIUS_M if self.sign > 0 else 0.)
-        high = self.y_hi - (2. * _VAN_RADIUS_M if self.sign < 0 else 0.)
+        outer = self.y_hi if self.sign > 0 else self.y_lo
         for speed, offset, span, radius in _CROSSINGS:
             vy = -self.sign * speed
-            # Once the earliest start has fully exited on the opposite side,
-            # only younger crossings can reach the lane or the measured ego
-            # box. Clip that outgoing edge even for arbitrarily long holds.
-            first, last = vy * elapsed, -vy * _LATE_START_S
-            lo = max(left - radius, low + first) if vy < 0. else low + last
-            hi = min(right + radius, high + first) if vy > 0. else high + last
+            # At capture the pedestrian centre or vehicle bumper is at the
+            # outer edge. Keep delayed starts and clip only the outgoing edge.
+            lead = outer - self.sign * (radius if speed < 6. else 0.)
+            trail = lead + self.sign * (2. * radius) - vy * _LATE_START_S
+            if vy < 0.:
+                lo, hi = max(left, lead + vy * age), trail
+            else:
+                lo, hi = trail, min(right, lead + vy * age)
             yield CorridorObstacle(
                 self.s_near + _VAN_LENGTH_M + offset, self.s_far + offset + span,
-                lo - radius, hi + radius, v_y=vy)
+                lo, hi, v_y=vy)
 
 
 def _associate(loci, measurements):
@@ -152,6 +148,7 @@ class ArrivalState:
     history: tuple[_EgoTick, ...] = ()
     age_distance_m: float = 0.
     lateral_band: tuple[float, float] = (0., 0.)
+    rear_bumper: float = 0.
 
     def advance(self, obs: TrackSObservation, ego: KinematicEnvelope) -> ArrivalState:
         now = obs.decision_ns
@@ -164,11 +161,11 @@ class ArrivalState:
         travel = tick.travel(dt)
         d_max = _age_distance(history, ego.max_decel)
         # Retire a fully cleared prior before it can absorb a new censored gap.
-        rear, _, left, right = front_box_bounds(ego)
+        rear, front, left, right = front_box_bounds(ego)
         loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel)
                 for box in self.loci if box.s_far - travel + _MAX_REACH_M >= rear - _ROUND_OFF_M]
-        observations = []
         if any(p.sensor == "front" and p.capture_ns == now for p in obs.packets):
+            observations = []
             for track in obs.visible_front_tracks:
                 if track.get("kind") != "occluder" or track["speed_mps"] > .5:
                     continue
@@ -180,14 +177,21 @@ class ArrivalState:
                 low = edge if gap else -.5 * _VAN_LENGTH_M
                 observations.append(LocusState(
                     low - d_max - _EDGE_EPS_M, edge + _VAN_LENGTH_M + _EDGE_EPS_M,
-                    y - _VAN_RADIUS_M, y + _VAN_RADIUS_M, 1 if y >= 0. else -1, now, now, gap == 0.))
-        _associate(loci, observations)
+                    y - _VAN_RADIUS_M, y + _VAN_RADIUS_M, 1 if y >= 0. else -1, now, now, gap == 0.,
+                    last_clear_ns=now))
+            _associate(loci, observations)
+            # Even the oldest possible capture must see past the far face.
+            loci = [replace(box, last_clear_ns=now,
+                            occlusion_cleared=box.occlusion_cleared or box.s_far + d_max <= front)
+                    for box in loci]
         band = min(ego.y_min, ego.y0 + left), max(ego.y_max, ego.y0 + right)
-        return ArrivalState(tuple(loci), history, d_max, band)
+        return ArrivalState(tuple(loci), history, d_max, band, rear)
 
     @property
     def solids(self) -> tuple[OccluderBox, ...]:
-        return tuple(OccluderBox(box.s_near, box.s_far, box.y_lo, box.y_hi) for box in self.loci)
+        # A crossing beyond the van can outlive the physical box on dropout.
+        return tuple(OccluderBox(box.s_near, box.s_far, box.y_lo, box.y_hi)
+                     for box in self.loci if box.s_far >= self.rear_bumper - _ROUND_OFF_M)
 
     def hidden_sweeps(self) -> tuple[CorridorObstacle, ...]:
         return tuple(o for box in self.loci for o in box.hidden_sweeps(self.history[-1].end_ns, self.lateral_band))

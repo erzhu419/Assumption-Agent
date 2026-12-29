@@ -13,6 +13,41 @@ def _scalar(*args):
     return all(isinstance(x, (float, int)) for x in args)
 
 
+def trapezoid_jerk(dv, duration, brake_gain, j_max, authorized_horizon=None):
+    """Match the nominal jerk while fitting a symmetric brake in the allowed time.
+
+    At full capacity the two ramps together cost one ramp time of braking.
+    Below half the rectangular area, a triangle can use the whole horizon.
+    An infinite result marks an infeasible request.
+    """
+    b = brake_gain
+    horizon = duration if authorized_horizon is None else authorized_horizon
+    if _scalar(dv, duration, b, j_max, horizon):
+        if dv <= 0.:
+            return 0.
+        if dv >= b * horizon:
+            return math.inf
+        if dv >= .5 * b * horizon:
+            ramp = horizon - dv / b
+            fit = b / ramp if ramp > 0. else math.inf
+        else:
+            fit = 4. * dv / horizon**2
+        if fit > j_max + 1.e-12:
+            return math.inf
+        nominal = (10. / math.sqrt(3.)) * dv / duration**2
+        return min(j_max, max(nominal, fit))
+
+    import numpy as np
+    dv = np.asarray(dv, dtype=float)
+    nominal = (10. / math.sqrt(3.)) * dv / duration**2
+    ramp = horizon - dv / b
+    with np.errstate(divide="ignore"):
+        fit = np.where(dv >= .5 * b * horizon, b / ramp, 4. * dv / horizon**2)
+    feasible = (dv < b * horizon) & (ramp > 0.) & (fit <= j_max + 1.e-12)
+    jerk = np.minimum(j_max, np.maximum(nominal, fit))
+    return np.where(dv <= 0., 0., np.where(feasible, jerk, math.inf))
+
+
 def trapezoid_times(dv, b, j):
     """Rise, hold and total times of a symmetric jerk-limited brake."""
     if _scalar(dv, b, j):
@@ -138,6 +173,7 @@ class BrakingProfile:
     completion_duration: float = field(init=False)
     _rise: float = field(init=False, repr=False)
     _hold: float = field(init=False, repr=False)
+    _ramp_jerk: float = field(init=False, repr=False)
 
     @classmethod
     def residual(cls, delta_v, duration, brake_gain, j_max, initial_decel, *, authorized_horizon=None):
@@ -165,8 +201,11 @@ class BrakingProfile:
             jerk = j if d else 0.
         elif b is not None and b < self.max_decel and d > 0. and peak > b:
             mode = "trapezoid"
-            r, h, length = trapezoid_times(d, b, j)
-            peak, jerk = min(b, j*r), j
+            jerk = trapezoid_jerk(d, duration, b, j, authorized_horizon=horizon)
+            if not math.isfinite(jerk) or jerk > j + 1.e-12:
+                raise ValueError("braking profile exceeds authorized duration")
+            r, h, length = trapezoid_times(d, b, jerk)
+            peak = min(b, jerk*r)
         else:
             mode = "quintic"
             r = h = 0.
@@ -180,6 +219,7 @@ class BrakingProfile:
         object.__setattr__(self, "completion_duration", length)
         object.__setattr__(self, "_rise", r)
         object.__setattr__(self, "_hold", h)
+        object.__setattr__(self, "_ramp_jerk", jerk if mode == "trapezoid" else j)
 
     def knots(self):
         if self.mode == "quintic":
@@ -188,7 +228,7 @@ class BrakingProfile:
 
     def _value(self, t, quantity):
         if self.mode != "quintic":
-            return _piece(t, self.delta_v, self.j_max, self.initial_decel or 0., self.peak_decel,
+            return _piece(t, self.delta_v, self._ramp_jerk, self.initial_decel or 0., self.peak_decel,
                           self._rise, self._hold, self.completion_duration, quantity)
         d, duration = self.delta_v, self.duration
         scalar = isinstance(t, (float, int))
