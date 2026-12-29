@@ -401,6 +401,13 @@ def _size(value, seen):
     return size + (_size(vars(value), seen) if hasattr(value, "__dict__") else 0)
 
 
+def _readonly(array):
+    """Expose live bank statistics without granting a public write path."""
+    view = array.view()
+    view.setflags(write=False)
+    return view
+
+
 class Dispatch:
     """Compiled bank with optional quotient, archive and object trace replay.
 
@@ -474,35 +481,36 @@ class Dispatch:
 
     @property
     def u(self):
-        return (np.array([(r.xx, r.xr) for r in self._bank.objects]) if self.object_mode
-                else self._bank.u)
+        return _readonly(np.array([(r.xx, r.xr) for r in self._bank.objects])
+                         if self.object_mode else self._bank.u)
 
     @property
     def P(self):
-        return (np.array([r.variance for r in self._bank.objects]) if self.object_mode
-                else self._bank.P)
+        return _readonly(np.array([r.variance for r in self._bank.objects])
+                         if self.object_mode else self._bank.P)
 
     @property
     def q(self):
-        return np.array([r.xi for r in self._bank.objects]) if self.object_mode else self._bank.q
+        return _readonly(np.array([r.xi for r in self._bank.objects])
+                         if self.object_mode else self._bank.q)
 
     @property
     def debt(self):
-        return (np.array([r.debt for r in self._bank.objects]) if self.object_mode
-                else self._bank.debt)
+        return _readonly(np.array([r.debt for r in self._bank.objects])
+                         if self.object_mode else self._bank.debt)
 
     @property
     def versions(self):
-        return (np.array([r.version for r in self._bank.objects]) if self.object_mode
-                else self._bank.versions)
+        return _readonly(np.array([r.version for r in self._bank.objects])
+                         if self.object_mode else self._bank.versions)
 
     @property
     def active_idx(self):
-        return self._bank.active_idx
+        return _readonly(self._bank.active_idx)
 
     @property
     def kernel_ids(self):
-        return self._bank.kernel_ids
+        return _readonly(self._bank.kernel_ids)
 
     def _wake(self, cls):
         b = self._bank

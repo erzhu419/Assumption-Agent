@@ -33,7 +33,19 @@ from .imm_a3 import clean_dev_pool
 MAIN = ("R0", "R1", "R2", "R3", "R4", "R5")
 HEADLINES = (*MAIN, *(f"{s} d20" for s in metrics.MAIN), "recomb_4x4", "delay_alt10",
              "delay_alt10_placebo", "R4_silent", *REAL)
-VERSION = "hegel-2d-v2/wave2c"
+VERSION = "hegel-2d-v2/tierL-1"
+PAYLOAD_FIELDS = ("thresholds", "dev_pool", "grid", "Q_train", "real_scales",
+                  "flask_lag", "retro_adj", "alpha", "beta", "tariff")
+
+
+def _payload_sha256(config):
+    """Hash the same canonical JSON before and after freeze serialization."""
+    try:
+        payload = {key: config[key] for key in PAYLOAD_FIELDS}
+    except KeyError as exc:
+        raise ValueError(f"missing freeze field {exc.args[0]}") from exc
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _safe(value):
@@ -91,7 +103,7 @@ def _fit_grid(bundle):
     slopes, sensors = defaultdict(list), defaultdict(list)
     for pair in FIT_PAIRS:
         env = Environment(bundle,"recomb_4x4",pair=pair)
-        p = make_controller("A1", bundle, "recomb_4x4",probe_phase=env.probe_phase,
+        p = make_controller("A1", scenario="recomb_4x4",probe_phase=env.probe_phase,
                             dev_pool=(),fixed_trace=_fixed(env.probe_phase))
         env.run(p)
         xx = xr = 0.
@@ -121,10 +133,11 @@ def _null_maxima(job):
     for arm, cutoff in cutoffs.items():
         for delay in (2,20):
             e = Environment(bundle,"R0",delay=delay)
-            p = make_controller(arm,bundle,"main",probe_phase=e.probe_phase,alarm_threshold=cutoff)
+            p = make_controller(arm,scenario="main",probe_phase=e.probe_phase,alarm_threshold=cutoff)
             maximum = 0.
+            read = e.reader()
             for tick in range(1,e.onset+20):
-                e.commit(p(e.start_tick(),e.buy))
+                e.commit(p(e.start_tick(),read))
                 if tick >= e.onset:
                     maximum = max(maximum,p.odds)
             results[arm,delay] = maximum
@@ -154,14 +167,18 @@ def _calibrate(pool):
               for k in (0.,1.2,-1.2,.8)]
     sensors = [np.mean([v for g in runs for v in g["sensors"].get(k,())],axis=0).tolist()
                for k in ((.4,1.),(0.,.5),(0.,-1.))]
-    return dict(version=VERSION, bundles=list(DEV_BUNDLES), thresholds={
+    config = dict(version=VERSION, bundles=list(DEV_BUNDLES), thresholds={
         a:cutoffs.get(a,cutoffs["A8"]) for a in ARMS}, matched_null_odds=maxima,
         dev_pool=clean_dev_pool(), grid=[slopes,*sensors], fit_pairs=FIT_PAIRS,
         bootstrap_seed=BOOTSTRAP_SEED, bootstrap_draws=BOOTSTRAP_DRAWS,
         imm="matrix-free", Q_train=real.train_quantiles(), tariff=.02, alpha=.10, beta=2., scope_period=128,
         retro_adj=dict(ridge=.0001, step=.01, aci_projection=[.001,.49],
-                       label_clock="revealed audit prefix", wrapper="OneSidedGroupLedger"),
+                       label_clock="revealed audit prefix", wrapper="OneSidedGroupLedger",
+                       warm_start="real only, clean train leave-one-cluster-out residuals",
+                       prefixes=real.train_retro_prefixes()),
         real_scales=real.SCALES, flask_lag=real.NOAA_FLASK_LAG)
+    config["payload_sha256"] = _payload_sha256(config)
+    return config
 
 
 def _controller(arm,e,config,*,fixed=None,grid=False):
@@ -170,7 +187,7 @@ def _controller(arm,e,config,*,fixed=None,grid=False):
     design = ("main" if scenario.startswith(("R0","R1","R2","R3","R4","R5"))
               and scenario != "R4_silent" else "recomb_4x4" if scenario.startswith("recomb_")
               else "R6" if scenario.startswith("R6") else scenario)
-    return make_controller(arm,e.bundle_id,design,probe_phase=e.probe_phase,
+    return make_controller(arm,scenario=design,probe_phase=e.probe_phase,
                            reference_noise=e.reference_noise, records=e.logical_records,
                            split_grid=grid, fixed_trace=fixed,
                            dev_pool=config["dev_pool"], alarm_threshold=config["thresholds"][arm],
@@ -215,7 +232,7 @@ def _episode(arm, bundle, scenario, config, *, stream=None, policy="active", **o
     extra = {}
     if arm == "A1":
         extra["blend75"] = p.sensitivity
-        row["rmse75"] = float(np.sqrt(np.mean((np.array(targets)-p.sensitivity)**2)))
+        row["rmse75"] = float(np.sqrt(np.mean((np.array(targets)-extra["blend75"])**2)))
     if hasattr(p,"dispatch"):
         stats = p.dispatch.stats()
         if stats["failed_proofs"]:
@@ -304,16 +321,15 @@ def _bundle(job):
 
 def _real_run(episode, config, stream=None, *, check=False, cohorts=None):
     rows = []
-    if cohorts is None:
-        cohorts = defaultdict(real.ReplayCohort)
     q = real.training_quantile(config["Q_train"],episode)
+    prefix = real.training_value(config["retro_adj"]["prefixes"], episode)
+    local_primary = episode.family in ("NOAA", "Airfoil")
     for arm in ARMS:
         def factory():
             return make_controller(arm, scenario=episode.family, scale=episode.scale,
                                    train_quantile=q if arm != "A2" else None,
-                                   alarm_threshold=config["thresholds"][arm])
-        if check and not real.rekey_invariance_check(episode,factory):
-            raise ValueError("real policy used opaque key")
+                                   alarm_threshold=config["thresholds"][arm],
+                                   **({"retro_prefix": prefix} if arm == "A2" else {}))
         p = factory()
         issued = []
         def issue(view,buy):
@@ -321,64 +337,120 @@ def _real_run(episode, config, stream=None, *, check=False, cohorts=None):
                 issued.append(dict(clock=view.clock,request_id=view.request_id,
                                    coordinates=view.coordinates))
             return p.step(view,buy)
-        cohort = cohorts[arm,episode.family,episode.variant,episode.landmark]
+        # No other station or spectrum can seed the guard on a matched twin.
+        # Only disjoint short-task clusters in one independent sweep continue.
+        cohort = (real.ReplayCohort() if local_primary or cohorts is None
+                  else cohorts[arm, episode.family, episode.landmark])
         wrapped = episode.run(issue,cohort=cohort)
+        if check and not real.rekey_invariance_check(episode, factory, original=episode.log):
+            raise ValueError("real policy used opaque key")
         kwargs = dict(onset=episode.onset,scenario=episode.family,scale=episode.scale,
                       probe_cap=episode.probe_cap,expected="V" if episode.injected else "NONE")
         local = metrics.score_episode(episode.log,episode.targets,ledger=p.ledger,**kwargs)
         guarded = metrics.score_episode(wrapped,episode.targets,**kwargs)
+        if local_primary and (not cohort.ledger.verify_invariant() or
+                              any(a.report != b.report for a, b in zip(episode.log, wrapped, strict=True))):
+            raise ValueError("episode-local guard mismatch")
         raw = metrics.score_episode(metrics.raw_replay(episode.log,episode.targets),
                                     episode.targets,**kwargs)
-        result = dict(guarded, raw=raw, local_wrapped=local, cohort_wrapped=guarded,
+        result = dict(local if local_primary else guarded, raw=raw, local_wrapped=local,
+                      cohort_wrapped=guarded, primary_ledger="local" if local_primary else "cohort",
                       cohort_start=len(cohort.ledger.history)-episode.horizon+1)
         result.update(scenario=episode.family,cluster=episode.cluster,arm=arm,task=episode.task,
                       landmark=episode.landmark,variant=episode.variant,onset=episode.onset,
                       policy="rolling" if episode.landmark not in (None,80) else "active",
                       scale=episode.scale, injected=episode.injected,
                       delay=2,bundle=episode.cluster,cap=episode.probe_cap)
+        extra = {}
         if arm=="A1":
-            result["rmse75"] = float(np.sqrt(np.mean((np.array(episode.targets)-p.sensitivity)**2)))
+            extra["blend75"] = p.sensitivity
+            result["rmse75"] = float(np.sqrt(np.mean((np.array(episode.targets)-extra["blend75"])**2)))
+        if arm=="A2":
+            result["retro_train_rows"] = len(prefix)
         rows.append(result)
         if stream is not None:
-            _raw(wrapped,episode.targets,result,stream,request=issued,
-                 local_band=[(f.report.band_low,f.report.band_high) for f in episode.log],
-                 **({"blend75":p.sensitivity} if arm=="A1" else {}))
+            _raw(episode.log if local_primary else wrapped,episode.targets,result,stream,request=issued,
+                 local_band=[(f.report.band_low,f.report.band_high) for f in episode.log], **extra)
     return rows
 
 
 def _real_suite(split,config,stream=None):
-    seen, rows = set(), []
-    cohorts = defaultdict(real.ReplayCohort)
+    rows = []
+    # A short-task sweep contains one outcome per cluster. Never reuse the
+    # stream for a second intervention or a new landmark.
+    sweeps = defaultdict(list)
     for episode in real.real_episodes(split):
-        rows.extend(_real_run(episode,config,stream,check=episode.family not in seen,cohorts=cohorts))
-        seen.add(episode.family)
-    if seen != set(REAL):
+        if episode.family in ("NOAA", "Airfoil"):
+            rows.extend(_real_run(episode,config,stream,check=True))
+        else:
+            sweeps[episode.family, episode.landmark, episode.variant].append(episode)
+    for episode in real.fd003_episodes(split,real.FD003_LANDMARKS[1:]):
+        sweeps[episode.family, episode.landmark, episode.variant].append(episode)
+    for sweep in sweeps.values():
+        cohorts = defaultdict(real.ReplayCohort)
+        if len({e.cluster for e in sweep}) != len(sweep):
+            raise ValueError("repeated cluster in replay sweep")
+        for episode in sweep:
+            rows.extend(_real_run(episode,config,stream,check=True,cohorts=cohorts))
+        if not all(c.ledger.verify_invariant() for c in cohorts.values()):
+            raise ValueError("cross-cluster ledger breach")
+    if {r["scenario"] for r in rows} != set(REAL):
         raise ValueError("missing lineage")
-    if split == "eval":
-        for episode in real.fd003_episodes(split,real.FD003_LANDMARKS[1:]):
-            rows.extend(_real_run(episode,config,stream,cohorts=cohorts))
-    if not all(c.ledger.verify_invariant() for c in cohorts.values()):
-        raise ValueError("cross-cluster ledger breach")
     return rows
 
 
-def _checks():
+def _passive_features(episode):
+    """Capture the actual replay wire before purchases, excluding delayed labels."""
+    policy = make_controller("A1", scenario=episode.family, scale=episode.scale, scheduled=False)
+    features = []
+    def capture(view, buy):
+        features.append((view.x_t, view.clock, view.request_id, *view.coordinates))
+        return policy(view, buy)
+    episode.run(capture)
+    return features
+
+
+def _twin_checks(split="dev"):
+    pairs = {"R0/R4": [], "NOAA": [], "Airfoil": []}
+    for b in DEV_BUNDLES:
+        # Synthetic policies see the demand, issue tick and schedule phase.
+        # There is no synthetic request identifier on the wire.
+        twins = [Environment(b, name) for name in ("R0", "R4")]
+        for t in range(1, 129):
+            pairs["R0/R4"].append(tuple((e.x_at(t), t, None, e.probe_phase) for e in twins))
+    for loader, control, variants in (
+            (real.noaa_episodes, "null/+0", ("offset/", "ramp/")),
+            (real.airfoil_episodes, "high/+0", ("shape_ambiguity/",))):
+        controls = {}
+        for episode in loader(split):
+            if episode.variant == control:
+                controls[episode.cluster] = _passive_features(episode)
+            elif episode.variant.startswith(variants):
+                # Select pairs by design, never by equality of the IDs or
+                # features under test. Airfoil shares its full passive support.
+                stop = episode.onset - 1 if episode.family == "NOAA" else episode.horizon
+                ref = controls[episode.cluster][:stop]
+                twin = _passive_features(episode)[:stop]
+                pairs[episode.family].extend(zip(ref, twin, strict=True))
+    results = {}
+    for family, matched in pairs.items():
+        features = [row for pair in matched for row in pair]
+        auc = real.twin_id_classifier_auc(features, [0, 1] * len(matched))
+        if auc != .5 or any(a != b for a, b in matched):
+            raise ValueError(f"{family} twin covariate or identifier leakage")
+        results[family] = dict(auc=auc, pairs=len(matched))
+    return results
+
+
+def _checks(split="dev"):
     if not __debug__:
         raise RuntimeError("integrity assertions must be enabled")
     examples = theorems.verify_suffix_and_dp_ledger()
-    features,labels = [],[]
-    for b in DEV_BUNDLES:
-        for label,scenario in enumerate(("R0","R4")):
-            e = Environment(b,scenario)
-            for i in range(1,129):
-                features.append((e.x_at(i),i,hashlib.sha256(f"{b}/{i}".encode()).hexdigest()))
-                labels.append(label)
-    auc = real.twin_id_classifier_auc(features,labels)
-    if auc != .5:
-        raise ValueError("twin covariate leakage")
+    twins = _twin_checks(split)
     return dict(theorem_a=theorems.verify_theorem_a(),prop_b=theorems.verify_proposition_b(),
                 theorem_c=theorems.verify_theorem_c(),deletion=theorems.verify_distinguishing_probe_deletion_guard(),
-                routing=theorems.verify_routing_counterexample(),pulse=examples,twin_id_auc=auc)
+                routing=theorems.verify_routing_counterexample(),pulse=examples,
+                twin_id_auc=twins["R0/R4"]["auc"], twin_id_checks=twins)
 
 
 def _summarize(rows):
@@ -433,14 +505,33 @@ def _markdown(data,mode):
                     ("utility","r20","service","coverage","full_cover","cvar90","accuracy","both_recall"))
                     +f" | {null:.5f} |")
         lines += ["", "## Replay coverage and service", "",
-                  "Cohort guards receive audits at clock + 2 and flush pending labels at cluster close. "
-                  "Raw rows use the base proposals.",
+                  "NOAA and Airfoil use episode-local guards. Yacht and FD003 use separate "
+                  "single-variant cohort sweeps. Raw rows use the base proposals.",
+                  "Audits arrive on the first request at or after clock + 2. "
+                  "The cohort guard flushes pending labels at cluster close.",
+                  "NOAA exposes a relative calendar and releases one probe credit per "
+                  "six observed requests, starting at the first request.",
                   "", "| Family | "+" | ".join(ARMS)+" |", "|---|"+"---:|"*8]
         for family in REAL:
-            for label, key in (("raw","raw_coverage"),("cohort","coverage"),("service","service")):
+            for label, key in (("raw","raw_coverage"),("guarded","coverage"),("service","service")):
                 lines.append(f"| {family} {label} | "+" | ".join(
                     f"{rows[family][a][key]:.2%}" for a in ARMS)+" |")
-        lines += ["", f"Rekey checks passed on all four families. Twin ID AUC {data['checks']['twin_id_auc']:.3f}.",
+        lines += ["", "A2 RetroAdj uses a frozen warm start from clean training residuals "
+                  "with each cluster held out of its fit. Only revealed audits update ACI.",
+                  "", "| Family | Training rows per task | Finite raw intervals |",
+                  "|---|---:|---:|"]
+        for family in REAL:
+            cases = [r for r in data["episodes"] if r["arm"] == "A2" and
+                     r["scenario"] == family and r["policy"] == "active"]
+            finite = sum(r["raw"]["finite_ticks"] for r in cases)
+            lines.append(f"| {family} | {cases[0]['retro_train_rows']} | "
+                         f"{finite}/{rows[family]['A2']['ticks']} |")
+        checks = data["checks"]
+        lines += ["", f"Rekey checks passed for {checks['rekey_primary']} primary and "
+                  f"{checks['rekey_rolling']} rolling episode/arm pairs.", ""]
+        for family, test in checks["twin_id_checks"].items():
+            lines.append(f"- {family} twin AUC {test['auc']:.3f} on {test['pairs']} matched pairs")
+        lines += [
                   "", "## Delay mechanism", "",
                   "The common streams count singleton issues during the first 20 ticks.",
                   "Endogenous service counts all certified threshold decisions.", "",
@@ -475,10 +566,13 @@ def _markdown(data,mode):
 
 def _load_config(path):
     cfg = json.loads(path.read_text())
+    if not isinstance(cfg, dict) or cfg.get("payload_sha256") != _payload_sha256(cfg):
+        raise ValueError("frozen payload SHA-256 mismatch")
     if (cfg["version"] != VERSION or cfg["bundles"] != list(DEV_BUNDLES)
             or cfg["fit_pairs"] != list(map(list,FIT_PAIRS))
             or cfg["bootstrap_seed"] != BOOTSTRAP_SEED or cfg["bootstrap_draws"] != BOOTSTRAP_DRAWS
-            or cfg["real_scales"] != real.SCALES or cfg["tariff"] != .02
+            or cfg["real_scales"] != real.SCALES or cfg["flask_lag"] != real.NOAA_FLASK_LAG
+            or cfg["tariff"] != .02
             or cfg["alpha"] != .10 or cfg["beta"] != 2.):
         raise ValueError("unexpected freeze")
     return cfg
@@ -486,14 +580,16 @@ def _load_config(path):
 
 def _screen(mode, config_path, out, workers):
     dev = mode == "dev"
+    if not dev:
+        config = _load_config(config_path)
     bundles = DEV_BUNDLES if dev else EVAL_BUNDLES
-    checks = _checks()
+    checks = _checks(mode)
     logs = None if dev else out/"raw"
     if logs:
         logs.mkdir(exist_ok=False)
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        config = _calibrate(pool) if dev else _load_config(config_path)
         if dev:
+            config = _calibrate(pool)
             _save(out/"frozen_dev_config.json",config)
             print("Development calibration",config["thresholds"],flush=True)
         jobs = pool.map(_bundle,[(b,config,logs) for b in bundles])
@@ -503,6 +599,8 @@ def _screen(mode, config_path, out, workers):
             with gzip.open(logs/"real.jsonl.gz","wt",encoding="utf-8") as stream:
                 rows = _real_suite(mode,config,stream)
         print("Scored real replays",len(rows),flush=True)
+        checks["rekey_primary"] = sum(r["policy"] == "active" for r in rows)
+        checks["rekey_rolling"] = sum(r["policy"] == "rolling" for r in rows)
         for i, group in enumerate(jobs,1):
             rows.extend(group)
             print(f"Completed {i}/{len(bundles)} bundles",flush=True)

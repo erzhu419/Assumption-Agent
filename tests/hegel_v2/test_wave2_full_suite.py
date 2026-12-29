@@ -65,7 +65,7 @@ def test_deleted_distinguishing_standard_and_transition_change_rejected_atomical
         proposal = {128: deletion, 256: bad_transition}.get(t)
         bank.step(t, .8, proposal=proposal)
     assert bank.failed_proofs == 2 and bank.sleep_commits == 0
-    assert bank.u is initial and bank.versions.tolist() == [256, 256]
+    assert np.shares_memory(bank.u, initial) and bank.versions.tolist() == [256, 256]
     assert bank.probe_kernel(0, "boundary_1")[0] == bank.probe_kernel(1, "boundary_1")[0]
     assert bank.probe_kernel(0, "std_0") == (0., .08, .02, 0)
     assert bank.probe_kernel(1, "std_0") == (-.6, .08, .02, 1)
@@ -77,8 +77,9 @@ def test_code_equality_does_not_pool_statistics_tags_filters_or_debt():
     records = [LogicalRecord(1., .1)]*8
     records[1] = LogicalRecord(2., .2)
     bank = Dispatch(records, rules=rules)
-    bank.P[2] += .1
-    bank.debt[3] = (.6, .7, 1.2)
+    # Seed distinct internal states before the first certification.
+    bank._bank.P[2] += .1
+    bank._bank.debt[3] = (.6, .7, 1.2)
     for t in range(1, 129):
         assert np.all(bank.step(t, .3) == response(.3, xi=.1))
     assert bank.kernel_ids.tolist() == [0]*7+[1]
@@ -121,7 +122,7 @@ def test_r6_dispatch_replays_identical_trace_and_only_rebuilds_at_sleep(scenario
         for key, array in zip(fields, before):
             current = getattr(bank, key)
             assert current.flags.c_contiguous
-            assert (current is array) == (t % 128 != 0)
+            assert np.shares_memory(current, array) == (t % 128 != 0)
             assert np.array_equal(current, getattr(objects, key))
     stats = bank.stats()
     assert stats["hot_dynamic_states"] == states
@@ -133,6 +134,22 @@ def test_r6_dispatch_replays_identical_trace_and_only_rebuilds_at_sleep(scenario
     assert stats["memory_bytes_incl_archive"] >= sum(getattr(bank, k).nbytes for k in fields)
     assert stats["sleep_commits"] == 2 and stats["failed_proofs"] == 0
     assert stats["cold_hits"] == stats["cold_reactivations"] == 0
+
+
+@pytest.mark.parametrize("object_mode", [False, True])
+def test_certified_dispatch_exposes_only_readonly_arrays(object_mode):
+    records = [LogicalRecord(1., x) for x in (.1, -.2, .1, -.2)]
+    bank = Dispatch(records, object_mode=object_mode)
+    resident = Dispatch(records, consolidate=False)
+    for t in range(1, 258):
+        if t == 129:
+            assert bank._bank._clean_epoch
+            for name in ("u", "P", "q", "debt", "versions", "active_idx", "kernel_ids"):
+                view = getattr(bank, name)
+                assert not view.flags.writeable
+                with pytest.raises(ValueError):
+                    view.flat[0] = 99
+        assert np.array_equal(bank.step(t, .83, (.5, .4)), resident.step(t, .83, (.5, .4)))
 
 
 def test_clean_epoch_reuses_only_an_unchanged_certified_partition(monkeypatch):
@@ -182,7 +199,7 @@ def test_cold_probe_reactivation_replays_missed_time_audits_and_unequal_debt():
     records = [LogicalRecord(2., .6)]*2
     bank, resident = Dispatch(records), Dispatch(records, consolidate=False)
     for d in (bank, resident):
-        d.debt[:] = [(1.1, .2, .4), (.4, 1.5, .6)]
+        d._bank.debt[:] = [(1.1, .2, .4), (.4, 1.5, .6)]
     for t in range(1, 385):
         if t == 270:
             assert bank.stats()["archived_states"] == 1
@@ -201,7 +218,7 @@ def test_dirty_sleep_batches_cold_replay_without_losing_audit_order_or_debt():
     rows = [LogicalRecord(1. + i, .13*i) for i in range(5)]
     bank, resident = Dispatch(rows), Dispatch(rows, consolidate=False)
     for policy in (bank, resident):
-        policy.debt[:, 0] = np.arange(5)/10
+        policy._bank.debt[:, 0] = np.arange(5)/10
     for t in range(1, 258):
         ids = (0, 1) if t <= 128 else (0,) if t <= 256 else None
         pair = (.1*(t % 9), .03*t) if t % 4 else None
@@ -247,7 +264,7 @@ def test_scope_screen_uses_only_training_prefix_and_preserves_callable_parent():
 
 def test_live_recut_changes_a_later_public_dependency_and_keeps_parent():
     e = Environment(0, "R3_split")
-    p = A8(0, "main", split_grid=True)
+    p = A8(probe_phase=e.probe_phase, split_grid=True)
     e.run(p)
     commit = p.scope.commits[0]
     assert commit["tick"] == 256 and commit["knot"] == e.truth(257).kappa
@@ -268,8 +285,8 @@ def test_live_recut_changes_a_later_public_dependency_and_keeps_parent():
 @pytest.mark.parametrize("arm", ARMS)
 def test_all_arms_end_to_end_no_future_no_ledger_breach(arm):
     e = Environment(1, "R4", lag=-3, fault="gain_low")
-    p = make_controller(arm)
-    p.reset(1, "main", probe_phase=e.probe_phase)
+    p = make_controller(arm, probe_phase=e.probe_phase)
+    p.reset(probe_phase=e.probe_phase)
     def step(view, buy):
         assert type(view) is PublicStepView
         assert not any(hasattr(view, k) for k in ("target", "onset", "truth", "fault"))
@@ -318,6 +335,113 @@ def test_all_arms_end_to_end_no_future_no_ledger_breach(arm):
         assert p.engine.state.cov.shape == (p.engine.model.nv,2,2)
 
 
+def test_dev_runner_passes_only_public_controller_arguments(monkeypatch):
+    from inspect import signature
+    from hegel_v2 import controllers, runner
+
+    # Record each boundary. A public-looking keyword carrying a private
+    # value must also fail, so compare the complete payload of each call.
+    observed = {"__init__": [], "reset": []}
+    assert "bundle_id" not in signature(make_controller).parameters
+
+    def recorder(method):
+        def record(self, *args, **kwargs):
+            assert not args
+            assert "bundle_id" not in kwargs
+            observed[method.__name__].append((self.arm, {"scenario": "main"} | kwargs))
+            return method(self, **kwargs)
+        return record
+
+    for name in observed:
+        method = getattr(controllers.Controller, name)
+        assert "bundle_id" not in signature(method).parameters
+        monkeypatch.setattr(controllers.Controller, name, recorder(method))
+
+    def factory(arm, *args, **kwargs):
+        assert not args
+        assert "bundle_id" not in kwargs
+        observed["factory"].append((arm, {"scenario": "main", "probe_phase": 1} | kwargs))
+        return make_controller(arm, **kwargs)
+
+    def verify(expected):
+        for calls in observed.values():
+            assert calls == expected
+            calls.clear()
+
+    b = DEV_BUNDLES[-1]  # Deliberately outside the public phase range.
+    phase = Environment(b, "R0").probe_phase
+    runner.score_frozen_v1_fixture()
+    verify([("A1", dict(scenario="main", probe_phase=Environment(i, "R5").probe_phase,
+                        scheduled=False, dev_pool=())) for i in DEV_BUNDLES])
+    observed["factory"] = []
+    monkeypatch.setattr(runner, "make_controller", factory)
+    runner._fit_grid(b)
+    verify([("A1", dict(scenario="recomb_4x4", probe_phase=phase, dev_pool=(),
+                        fixed_trace=_fixed(phase)))] * len(runner.FIT_PAIRS))
+    cutoffs = dict.fromkeys(("A3", "A4", "A5", "A8"), .38)
+    runner._null_maxima((b, cutoffs))
+    verify([(arm, dict(scenario="main", probe_phase=phase, alarm_threshold=cutoff))
+            for arm, cutoff in cutoffs.items() for _ in (2, 20)])
+
+    prefixes = real.train_retro_prefixes()
+    cfg = dict(thresholds=dict.fromkeys(ARMS, .38), dev_pool=[0.] * 16,
+               grid=[[0., 1.2, -1.2, .8], [.4, 1.], [0., .5], [0., -1.]],
+               Q_train=real.train_quantiles(), retro_adj=dict(prefixes=prefixes))
+
+    # Exercise every development cell and timing stratum up to the first
+    # issue. No need to simulate entire lifetimes for a reset regression.
+    class ReadyToIssue(Exception):
+        pass
+
+    def stop(self, policy):
+        raise ReadyToIssue
+
+    monkeypatch.setattr(Environment, "run", stop)
+    episode_runner = runner._episode
+    designs = {"R4_silent", "delay_alt10", "delay_alt10_placebo", "recomb_4x4"}
+
+    def check_episode(arm, bundle, scenario, config, *, policy, **opts):
+        with pytest.raises(ReadyToIssue):
+            episode_runner(arm, bundle, scenario, config, policy=policy, **opts)
+        verify([(arm, dict(scenario=scenario if scenario in designs else "main",
+                           probe_phase=phase, reference_noise=.08, records=(), split_grid=policy == "grid",
+                           dev_pool=cfg["dev_pool"], alarm_threshold=.38,
+                           fixed_trace=_fixed(phase) if policy == "fixed" else None,
+                           fitted_grid=cfg["grid"] if scenario == "recomb_4x4" else None))])
+        return {}, {}, None
+
+    monkeypatch.setattr(runner, "_episode", check_episode)
+    assert len(runner._bundle((b, cfg, None))) == len(list(runner._cells(False))) * len(ARMS)
+    check_episode("A1", b, "R4", cfg, policy="fixed")
+    for scenario in ("R6", "R6_equiv16", "R6_dist64"):
+        records = Environment(b, scenario).logical_records
+        for arm in ("A1", "A3", "A6", "A8"):
+            with pytest.raises(ReadyToIssue):
+                runner._timed_arm(arm, b, scenario, cfg)
+            verify([(arm, dict(scenario="R6", probe_phase=phase, reference_noise=.08, records=records,
+                               split_grid=False, fixed_trace=None, fitted_grid=None,
+                               dev_pool=cfg["dev_pool"], alarm_threshold=.38))])
+
+    loaders = (real.noaa_episodes, real.airfoil_episodes, real.yacht_episodes, real.fd003_episodes)
+    episodes = [next(e for e in loader("dev") if e.injected) for loader in loaders]
+    episodes.append(next(e for e in real.fd003_episodes("dev", (120,)) if e.task == "change"))
+    for episode in episodes:
+        if episode.family in ("NOAA", "Airfoil"):
+            runner._passive_features(episode)
+            verify([("A1", dict(scenario=episode.family, probe_phase=1, scale=episode.scale,
+                                scheduled=False))])
+        runner._real_run(episode, cfg, check=True)
+        expected = []
+        for arm in ARMS:
+            public = dict(scenario=episode.family, probe_phase=1, scale=episode.scale,
+                          alarm_threshold=.38,
+                          train_quantile=real.training_quantile(cfg["Q_train"], episode))
+            if arm == "A2":
+                public.update(train_quantile=None, retro_prefix=real.training_value(prefixes, episode))
+            expected.extend([(arm, public)] * 2)  # Original and independently rekeyed.
+        verify(expected)
+
+
 def test_retro_adj_matches_explicit_leave_one_out_at_training_and_query():
     rng = np.random.default_rng(105)
     x = rng.normal(size=(25,4))
@@ -335,8 +459,8 @@ def test_retro_adj_matches_explicit_leave_one_out_at_training_and_query():
     rank = ceil(.9*(len(y)+1))-1
     assert band == pytest.approx((-sorted(abs(press)-new)[rank], sorted(abs(press)+new)[rank]))
     assert retro_adj(x[:8],y[:8],q)[1] == (-inf,inf)
-    p = A2(safety=False)
     e = Environment(0,"R0",delay=20)
+    p = A2(probe_phase=e.probe_phase, safety=False)
     for _ in range(21):
         e.commit(p.step(e.start_tick(),e.buy))
     assert len(p.prefix)==1 and p.alpha == pytest.approx(.101)
@@ -367,7 +491,7 @@ def test_signed_margin_and_frozen_selection_on_common_transcript():
 def test_quiet_boundary_probe_preserves_standards_and_reactive_budget(arm):
     for spare in (4, 5):
         e = Environment(10, "R0")
-        p = make_controller(arm, 10, "main")
+        p = make_controller(arm, probe_phase=e.probe_phase)
         for _ in range(129):
             e.commit(p(e.start_tick(), e.buy))
         schedule = p.engine._schedule.copy()
@@ -385,8 +509,8 @@ def test_matched_schedule_masks_and_a4_separate_writes():
     schedule = _fixed(e.probe_phase)
     result = []
     for arm in ("A4","A6","A8"):
-        p = make_controller(arm,2,"main",fixed_trace=schedule)
         e = Environment(2,"R2",fault="polarity")
+        p = make_controller(arm, probe_phase=e.probe_phase, fixed_trace=schedule)
         e.run(p)
         assert e.probes_spent == 64
         assert {f.view.tick:tuple(probe.probe_id for probe in f.probes)
@@ -395,7 +519,7 @@ def test_matched_schedule_masks_and_a4_separate_writes():
         result.append([replace(f.report,cpu_time_s=0.,wall_time_s=0.) for f in e.log])
     assert result[1] == result[2]
     masked = Environment(2,"R2",masked_probe_replay=schedule)
-    masked.run(A8(2))
+    masked.run(A8(probe_phase=masked.probe_phase))
     assert masked.probes_spent == 64
     assert all(probe.value is None for f in masked.log for probe in f.probes)
 
@@ -403,7 +527,7 @@ def test_matched_schedule_masks_and_a4_separate_writes():
 def test_retained_law_measured_without_sensor_and_reset_ledger_persists():
     for arm in ("A5","A8"):
         e = Environment(0,"R5")
-        p = make_controller(arm,0)
+        p = make_controller(arm, probe_phase=e.probe_phase)
         snapshots = {}
         for tick in range(1,257):
             e.commit(p(e.start_tick(),e.buy))
@@ -423,7 +547,7 @@ def test_delay_exact_support_and_common_base_replay(jitter):
     name = "delay_alt10_placebo" if jitter else "delay_alt10"
     for arm in ("A7","A8"):
         e = Environment(1,name,sensor_offset=.12)
-        p = make_controller(arm,1,name)
+        p = make_controller(arm, scenario=name, probe_phase=e.probe_phase)
         assert isinstance(p.ledger,IndependentSupportLedger) == (arm=="A7")
         e.run(p)
         result = metrics.score_episode(e.log,[e.truth(t).z_clean for t in range(1,201)],
@@ -452,6 +576,40 @@ def test_noaa_raw_train_dev_join_and_sealed_archive_manifest():
     assert base.points[k].prediction == offset.points[k].prediction
     assert offset.points[k].observation-base.points[k].observation == pytest.approx(-6.4)
     assert offset.points[k+1].offers[0][2]-base.points[k+1].offers[0][2] == pytest.approx(-6.4)
+
+
+def test_noaa_shifted_calendar_and_missing_tail_do_not_expose_split_or_budget(monkeypatch):
+    def archive(year, count, level):
+        # Both synthetic calendars skip March and differ in the unseen tail.
+        return {(year + m//12, 1 + m%12): (level + m%12, level + m%12 - .1)
+                for m in range(count + 1) if m != 2}
+
+    pairs = {"train": {"MLO": archive(1998, 67, 365.), "BRW": archive(1998, 67, 385.)},
+             "dev": {"MLO": archive(2011, 41, 365.)}}
+    monkeypatch.setattr(real, "noaa_pairs", pairs.__getitem__)
+    schedules = []
+    for split, count in (("train", 67), ("dev", 41)):
+        episode = next(real.noaa_episodes(split))
+        # Hold the focal station out of training. Only its peer has level 385.
+        if split == "train":
+            assert episode.points[0].prediction == pytest.approx(385.)
+        controller = A1(scenario="NOAA", scale=episode.scale)
+        visible = []
+
+        def issue(view, buy):
+            visible.append((view.clock, view.remaining_ticks, view.remaining_probe_cap,
+                            view.request_id, view.legal_probes, view.coordinates))
+            assert view.remaining_ticks + view.clock == real.NOAA_NOMINAL_MONTHS
+            assert view.remaining_probe_cap + episode.probes_spent == ceil(view.tick / 6)
+            assert view.prev_y_obs == (None if view.tick == 1 else episode.targets[view.tick-2])
+            return controller(view, buy)
+
+        episode.run(issue)
+        assert [row[0] for row in visible[:4]] == [0, 1, 3, 4]
+        assert episode.horizon == len(episode.log) == count
+        assert episode.probes_spent == episode.probe_cap == ceil(count/6)
+        schedules.append(visible)
+    assert schedules[0][:41] == schedules[1]
 
 
 def test_airfoil_withheld_matched_spectra_and_yacht_raw_ratio():
@@ -516,6 +674,103 @@ def test_balanced_twin_linear_discriminator_and_planted_leak():
     labels = [0]*20+[1]*20
     assert real.twin_id_classifier_auc(x+x,labels)==.5
     assert real.twin_id_classifier_auc(x+[(a+4,t,k) for a,t,k in x],labels)==1.
+
+
+def test_runner_discriminates_actual_replay_keys_and_matches_public_schedules(monkeypatch):
+    from hegel_v2 import runner
+
+    assert runner._twin_checks() == {
+        "R0/R4": dict(auc=.5, pairs=128 * len(DEV_BUNDLES)),
+        "NOAA": dict(auc=.5, pairs=616),
+        "Airfoil": dict(auc=.5, pairs=22),
+    }
+    run = real.RealEpisode.run
+
+    def leaking_run(self, policy, **kwargs):
+        def leak(view, buy):
+            if self.family == "Airfoil" and self.variant.startswith("shape_ambiguity/"):
+                view = replace(view, request_id="ff" * 32)
+            return policy(view, buy)
+        return run(self, leak, **kwargs)
+
+    monkeypatch.setattr(real.RealEpisode, "run", leaking_run)
+    with pytest.raises(ValueError, match="Airfoil twin"):
+        runner._twin_checks()
+
+
+def test_runner_rekeys_injected_and_rolling_clusters_and_scores_local_twin_bands(monkeypatch):
+    from hegel_v2 import runner
+
+    cfg = dict(thresholds=dict.fromkeys(ARMS, .30), Q_train=real.train_quantiles(),
+               retro_adj=dict(prefixes=real.train_retro_prefixes()))
+    noaa = [e for e in real.noaa_episodes() if e.variant.startswith(("null/", "offset/"))]
+    primary = noaa + [next(loader()) for loader in
+                      (real.airfoil_episodes, real.yacht_episodes, real.fd003_episodes)]
+    rolling = [next(e for e in real.fd003_episodes("dev", (mark,)) if e.injected)
+               for mark in real.FD003_LANDMARKS[1:]]
+    monkeypatch.setattr(real, "real_episodes", lambda split: iter(primary))
+    monkeypatch.setattr(real, "fd003_episodes", lambda split, marks: iter(rolling))
+    rekey = real.rekey_invariance_check
+    checked, bands = set(), {}
+
+    def record(episode, factory, **kwargs):
+        checked.add((episode.cluster, episode.variant, episode.landmark, factory().arm))
+        return rekey(episode, factory, **kwargs)
+
+    def capture(log, targets, result, stream, **extra):
+        if result["scenario"] != "NOAA":
+            return
+        key = result["cluster"], result["variant"], result["arm"]
+        bands[key] = [(e.report.band_low, e.report.band_high, e.report.actions)
+                      for e in log[:result["onset"]-1]]
+
+    monkeypatch.setattr(real, "rekey_invariance_check", record)
+    monkeypatch.setattr(runner, "_raw", capture)
+    rows = runner._real_suite("dev", cfg, stream=object())
+    assert checked == {(e.cluster, e.variant, e.landmark, a) for e in primary + rolling for a in ARMS}
+    for row in rows:
+        if row["scenario"] in ("NOAA", "Airfoil"):
+            assert row["primary_ledger"] == "local" and row["cohort_start"] == 1
+            assert all(row[k] == v for k, v in row["local_wrapped"].items())
+    assert len(bands["BRW", "null/+0", "A8"]) >= 2
+    for (site, _, arm), prefix in bands.items():
+        assert prefix == bands[site, "null/+0", arm]
+
+
+def test_config_digest_covers_canonical_calibration_and_rejects_tampering():
+    import json
+    from io import StringIO
+    from hegel_v2 import runner
+
+    fields = ("thresholds", "dev_pool", "grid", "Q_train", "real_scales",
+              "flask_lag", "retro_adj", "alpha", "beta", "tariff")
+    config = dict(version=runner.VERSION, bundles=list(DEV_BUNDLES),
+                  fit_pairs=list(map(list, runner.FIT_PAIRS)), bootstrap_seed=BOOTSTRAP_SEED,
+                  bootstrap_draws=runner.BOOTSTRAP_DRAWS, thresholds=dict.fromkeys(ARMS, .30),
+                  dev_pool=[.1, .2], grid=[[0., 1.]], Q_train={"Airfoil": 2.},
+                  real_scales=real.SCALES, flask_lag=real.NOAA_FLASK_LAG,
+                  retro_adj={"prefixes": {"Airfoil": [[[1., 0.], .25]]}},
+                  alpha=.1, beta=2., tariff=.02)
+    canonical = json.dumps({k: config[k] for k in fields}, sort_keys=True, separators=(",", ":"))
+    config["payload_sha256"] = sha256(canonical.encode()).hexdigest()
+    assert runner._payload_sha256(config) == config["payload_sha256"]
+
+    class Freeze(StringIO):
+        def read_text(self):
+            return self.getvalue()
+
+    assert runner._load_config(Freeze(json.dumps(config, indent=4))) == config
+    for key in (*fields, "payload_sha256"):
+        changed = dict(config)
+        del changed[key]
+        with pytest.raises(ValueError):
+            runner._load_config(Freeze(json.dumps(changed)))
+        changed[key] = "tampered"
+        with pytest.raises(ValueError, match="SHA-256"):
+            runner._load_config(Freeze(json.dumps(changed)))
+    config["retro_adj"]["prefixes"]["Airfoil"][0][1] += .01
+    with pytest.raises(ValueError, match="SHA-256"):
+        runner._load_config(Freeze(json.dumps(config)))
 
 
 def test_event_infinite_score_and_manual_losses():
@@ -601,6 +856,7 @@ def test_dev_raw_export_has_replay_fields_and_no_parallel_clock_metrics():
     assert e["policy"]=="fixed"
     raw = io.StringIO()
     cfg["Q_train"] = real.train_quantiles()
+    cfg["retro_adj"] = {"prefixes": real.train_retro_prefixes()}
     _real_run(next(real.fd003_episodes()),cfg,raw)
     rows = list(map(json.loads,raw.getvalue().splitlines()))
     assert len(rows)==8 and {r["request"]["clock"] for r in rows}=={80}
@@ -611,7 +867,7 @@ def test_silent_checks_proactive_and_cap_zero_prefix_identical():
     views = []
     for null in (False,True):
         e = Environment(1,"R4_silent",null=null,probe_cap=0)
-        p = A8(1,"R4_silent")
+        p = A8(scenario="R4_silent", probe_phase=e.probe_phase)
         trace = []
         for _ in range(min(e.onset+19,40)):
             r = p(e.start_tick(),e.buy)
@@ -620,7 +876,7 @@ def test_silent_checks_proactive_and_cap_zero_prefix_identical():
         views.append(trace)
     assert views[0]==views[1]
     e = Environment(1,"R4_silent",null=True,probe_cap=80)
-    p = A8(1,"R4_silent")
+    p = A8(scenario="R4_silent", probe_phase=e.probe_phase)
     for _ in range(75):
         e.commit(p(e.start_tick(),e.buy))
     readings = [f.view.tick for f in e.log if f.probes]
@@ -629,7 +885,7 @@ def test_silent_checks_proactive_and_cap_zero_prefix_identical():
 
 def test_fork_defers_both_writes_and_h_only_repair_preserves_v():
     e = Environment(1,"R0")
-    p = A8(1)
+    p = A8(probe_phase=e.probe_phase)
     for _ in range(4):
         e.commit(p(e.start_tick(),e.buy))
     model = p.engine
@@ -661,8 +917,9 @@ def test_natural_hot_margins_and_cold_catchup_match_resident_bank():
 
 
 def test_direct_route_requires_nine_audits_and_strict_certified_gain():
-    engine = A8(dev_pool=[4.]*9).engine
-    view = replace(Environment(0,"R0").start_tick(),tick=11,x_t=1.,demand_bin=1)
+    e = Environment(0, "R0")
+    engine = A8(probe_phase=e.probe_phase, dev_pool=[4.]*9).engine
+    view = replace(e.start_tick(),tick=11,x_t=1.,demand_bin=1)
     atoms = engine._targets(1.)
     candidate = engine.candidates["sibling"]
     for tick in range(1,10):
@@ -676,7 +933,8 @@ def test_direct_route_requires_nine_audits_and_strict_certified_gain():
 @pytest.mark.parametrize("arm", ["A6","A8"])
 def test_factored_rollback_anchors_sensor_and_replays_paid_evidence(arm):
     e = Environment(3,"R5")
-    p = make_controller(arm,3,fixed_trace={1:("std_0","boundary_1"),2:("std_1",)})
+    p = make_controller(arm, probe_phase=e.probe_phase,
+                        fixed_trace={1:("std_0","boundary_1"),2:("std_1",)})
     for _ in range(2):
         e.commit(p(e.start_tick(),e.buy))
     old = p.ledger.history
@@ -729,7 +987,7 @@ def test_delay_singleton_is_informative_and_common_stream_separates():
     for b in DEV_BUNDLES:
         for arm in ("A7","A8"):
             e = Environment(b,"delay_alt10",sensor_offset=.12)
-            p = make_controller(arm,b,e.scenario,probe_phase=e.probe_phase)
+            p = make_controller(arm, scenario=e.scenario, probe_phase=e.probe_phase)
             for _ in range(20):
                 report = p(e.start_tick(),e.buy)
                 e.commit(report)
@@ -754,6 +1012,21 @@ def test_calibration_never_opens_dev_targets_and_keeps_twins_disjoint(monkeypatc
     q = real.train_quantiles()
     assert set(q) == set(real.SCALES)
     assert q["FD003"]["level"] != q["FD003"]["change"]
+    prefixes = real.train_retro_prefixes()
+    assert set(prefixes) == set(real.SCALES)
+    assert prefixes["FD003"]["level"] != prefixes["FD003"]["change"]
+    for loader in (real.noaa_episodes, real.airfoil_episodes, real.yacht_episodes, real.fd003_episodes):
+        expected = defaultdict(list)
+        for episode in loader("train"):
+            assert not episode.injected
+            episode.run(A2(scenario=episode.family, scale=episode.scale))
+            bias = 0.
+            for event, z in zip(episode.log, episode.targets, strict=True):
+                if event.probes:
+                    bias = event.probes[0].value
+                expected[episode.task].append(((1., bias / episode.scale), z - (event.view.x_t - bias)))
+        for task, rows in expected.items():
+            assert real.training_value(prefixes, replace(episode, task=task)) == tuple(rows)
     for loader in (real.airfoil_episodes,real.yacht_episodes,real.fd003_episodes):
         scores = defaultdict(list)
         for task,score in real._training_scores(loader):
@@ -762,6 +1035,32 @@ def test_calibration_never_opens_dev_targets_and_keeps_twins_disjoint(monkeypatc
         for task,values in scores.items():
             rank = ceil(.9*(len(values)+1))
             assert real.training_quantile(q,replace(e,task=task)) == sorted(values)[rank-1]
+
+
+def test_retro_adj_held_out_engine_target_cannot_influence_its_own_fits(monkeypatch):
+    train, selected, data = real._fd003_data("train", 100)
+    unit = selected[0]
+    before = next(real.fd003_episodes("train"))
+    altered = dict(data)
+    altered[unit] = data[unit].copy()
+    altered[unit][99, real.S12] += 10.
+    monkeypatch.setattr(real, "_fd003_data", lambda split, cycle: (train, selected, altered))
+    after = next(real.fd003_episodes("train"))
+    assert after.targets[0] == pytest.approx(before.targets[0] + 10.)
+    assert after.points == before.points and after.thresholds == before.thresholds
+
+
+def test_retro_adj_frozen_warm_start_gives_finite_short_dev_intervals():
+    prefixes = real.train_retro_prefixes()
+    for loader in (real.airfoil_episodes, real.yacht_episodes, real.fd003_episodes):
+        for episode in loader("dev"):
+            frozen = real.training_value(prefixes, episode)
+            p = A2(scenario=episode.family, scale=episode.scale, retro_prefix=frozen)
+            episode.run(p)
+            assert np.isfinite(p.raw_intervals).all()
+            assert len(p.raw_intervals) == episode.horizon
+            assert tuple(p.prefix[:len(frozen)]) == frozen
+            assert len(p.prefix) == len(frozen) + max(0, episode.horizon-2)
 
 
 def test_noaa_cohort_receives_exact_calendar_audits_before_issue_and_flushes_tail():

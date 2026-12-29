@@ -396,13 +396,16 @@ class Environment:
         self._previous_y = float(self._rng(self._tick, "ordinary").normal(self._mean(self._x), SIGMA_OBS))
         return self._previous_y
 
-    def run(self, policy: Callable[[PublicStepView, Callable[[str], ProbeResult]], DecisionReport]) -> EventLog:
-        """The policy gets a read operation without a bound evaluator receiver."""
+    def reader(self) -> Callable[[str], ProbeResult]:
+        """Expose the same unbound paid-read operation for full and partial runs."""
         def read(probe_id: str) -> ProbeResult:
             return self.buy(probe_id)
+        return read
 
+    def run(self, policy: Callable[[PublicStepView, Callable[[str], ProbeResult]], DecisionReport]) -> EventLog:
         if self._view is not None:
             raise RuntimeError("Commit the open tick first")
+        read = self.reader()
         while self._tick < self.horizon:
             self.commit(policy(self.start_tick(), read))
         return self.log

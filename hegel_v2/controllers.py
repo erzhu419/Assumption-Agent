@@ -19,7 +19,7 @@ import numpy as np
 from . import imm_a3 as imm
 from .contracts import (ALPHA, DEV_BUNDLES, HOLD_COST, SIGMA_OBS, TAU_Z,
                         DecisionReport, certified_actions)
-from .env import Environment, LogicalRecord, content_rng, response
+from .env import Environment, LogicalRecord, response
 from .ledger import (FeasibleHistoryLedger, OneSidedGroupLedger, PrequentialBandProposer,
                      WHOLE_SPACE)
 from .consolidation import Dispatch, ScopeRecut, signed_fifo_kernel_step
@@ -107,9 +107,10 @@ def _static_transcript():
     issued = []
     for bundle in DEV_BUNDLES:
         env = Environment(bundle, "R5")
-        policy = A1(bundle,"main",dev_pool=(),scheduled=False)
+        policy = A1(probe_phase=env.probe_phase, dev_pool=(), scheduled=False)
+        read = env.reader()
         for _ in range(80):
-            env.commit(policy(env.start_tick(),env.buy))
+            env.commit(policy(env.start_tick(), read))
         pairs = [(env.log[a.tick-1].view.x_t,a.z_clean) for event in env.log
                  for a in event.audits if a.demand_bin == 0]
         x,y = np.asarray(pairs).T
@@ -215,18 +216,21 @@ class Controller:
     """Only public tasks are distinguished at reset. No onset or fault input."""
     arm = ""
 
-    def __init__(self, bundle_id=0, scenario="main", **settings):
-        self.reset(bundle_id, scenario, **settings)
+    def __init__(self, *, scenario="main", probe_phase=1, **settings):
+        self.reset(scenario=scenario, probe_phase=probe_phase, **settings)
 
-    def reset(self, bundle_id, scenario, *, probe_phase=None, reference_noise=SIGMA_OBS,
+    def reset(self, *, scenario="main", probe_phase=1, reference_noise=SIGMA_OBS,
               alarm_threshold=imm.R0_ODDS_THRESHOLD, records=(), scale=None, scheduled=True,
               safety=True, split_grid=False, dev_pool=None, object_mode=False,
-              fixed_trace=None, fitted_grid=None, train_quantile=None):
-        phase = probe_phase if probe_phase is not None else int(
-            content_rng(bundle_id, "schedule", 0, "phase").integers(1, 9))
+              fixed_trace=None, fitted_grid=None, train_quantile=None, retro_prefix=()):
+        if probe_phase not in range(1, 9):
+            raise ValueError("invalid public probe phase")
         self.real = scenario in REAL
+        if retro_prefix and not (self.real and self.arm == "A2"):
+            raise ValueError("training prefix is only for real RetroAdj replays")
+        self.retro_prefix = tuple((tuple(features), residual) for features, residual in retro_prefix)
         self.scale = scale if scale is not None else TAU_Z
-        self.phase, self.scheduled = phase, scheduled
+        self.phase, self.scheduled = probe_phase, scheduled
         self.fixed_trace = fixed_trace
         self.fitted_grid = fitted_grid
         self.silent = scenario == "R4_silent"
@@ -300,18 +304,14 @@ class Controller:
         return DecisionReport(view.tick, float(point), *band, *base, role, actions, full,
                               band != base, alarm, mask, view.tick, self.ledger.model_escape, 0., 0.)
 
-    def _standard(self, view, buy):
-        if self.forced:
-            return self.forced
-        if not view.legal_probes or not self.scheduled:
-            return ()
-        if self.real:
-            return (buy(view.legal_probes[0]),)
-        if view.tick == 1:
-            self.stride = max(8, ceil(view.remaining_ticks / view.remaining_probe_cap))
-        if (view.tick-self.phase) % self.stride == 0:
-            return (buy(f"std_{((view.tick-self.phase)//self.stride)%2}"),)
-        return ()
+    def _update_bias(self, view, buy):
+        """Only the real baselines use standards. step handles fixed traces."""
+        probes = self.forced
+        if self.scheduled and view.legal_probes:
+            probes = (buy(view.legal_probes[0]),)
+        for probe in probes:
+            if probe.value is not None and probe.probe_id != "boundary_1":
+                self.bias = probe.value
 
 
 class A1(Controller):
@@ -320,36 +320,45 @@ class A1(Controller):
     def _reset(self):
         self.pending = {}
         self.window = deque(maxlen=64)
-        self.sensitivity, self.transcript = [], []
+        self.transcript = []
         self.cache = _SignedCache()
         self.bias = 0.
         self._xx = self._xr = 0.
         self.slopes = np.array([r.xi for r in self.records])
 
+    @property
+    def sensitivity(self):
+        """Compute the alternative blend only when requested for reporting."""
+        return [_blend(local, vote, .75) for local, vote, _ in self.transcript]
+
     def _anchored(self, x):
+        nominal = response(x)
         if not self.window:
-            return response(x), response(x), False
+            return nominal, nominal, False
         # Fit clean residuals, continue the local line from its support edge.
         # A short-horizon hinge expert votes only when compatible on overlap.
         a, z = np.asarray(self.window).T
         residual = z - (.4*a+.2*a*a)
         left, right = float(a.min()), float(a.max())
         edge = min(right, max(left, x))
-        weights = 1 / (.01+(a-edge)**2)
         dx = a-edge
+        weights = 1 / (.01+dx**2)
+        weighted_dx = weights*dx
         s, d = weights.sum(), weights @ dx
-        e = (weights*dx) @ dx + 1.e-4
-        r, t = weights @ residual, (weights*dx) @ residual
+        e = weighted_dx @ dx + 1.e-4
+        r, t = weights @ residual, weighted_dx @ residual
         det = s*e-d*d
         linear = ((r*e-d*t) + (x-edge)*(s*t-d*r))/det
+        local = float(nominal+linear)
+        if len(a) < 4 or not left <= x <= right:
+            return local, local, False
         hinge = np.maximum(0., a-.5)
         slope = (hinge @ residual)/(hinge @ hinge+1.e-4)
         peers = slope*hinge
         delta = residual-peers
-        compatible = (left <= x <= right and len(a) >= 4 and
-                      delta.std() < z.std() and delta.std() <= max(self.scale, .5*z.std()))
-        local = float(response(x)+linear)
-        vote = float(response(x)+slope*max(0., x-.5)+delta.mean()) if compatible else local
+        delta_sd, z_sd = delta.std(), z.std()
+        compatible = delta_sd < z_sd and delta_sd <= max(self.scale, .5*z_sd)
+        vote = float(nominal+slope*max(0., x-.5)+delta.mean()) if compatible else local
         return local, vote, bool(compatible)
 
     def _step(self, view, buy):
@@ -363,23 +372,19 @@ class A1(Controller):
                 self._xx += x*x
                 self._xr += x*(audit.z_clean-response(x))
                 self.xi_A = self._xr/self._xx if self._xx else 0.
-        for probe in self._standard(view, buy):
-            if probe.value is not None and probe.probe_id != "boundary_1":
-                self.bias = probe.value if self.real else probe.value - float(probe.level_or_mode)
         x = view.x_t
         self.pending[view.tick] = x
         if self.real:
+            self._update_bias(view, buy)
             local = x-self.bias
             compatible = len(self.window) > 1
             vote = (x+float(np.median([z-u for u,z in self.window]))) if compatible else local
         else:
             local, vote, compatible = self._anchored(x)
-            if self.records:
-                estimates = response(x)+x*self.slopes
-                if self._xx and compatible:
-                    vote = float(estimates[np.argmin(abs(self.slopes-self.xi_A))])
+            if self.records and self._xx and compatible:
+                slope = self.slopes[np.argmin(abs(self.slopes-self.xi_A))]
+                vote = float(response(x)+x*slope)
         point = _blend(local, vote, .25)
-        self.sensitivity.append(_blend(local, vote, .75))
         self.transcript.append((local, vote, compatible))
         s = self.scale if self.real else .05
         base = self.proposer.propose(point, s, "fallback", view.demand_bin)
@@ -389,10 +394,13 @@ class A1(Controller):
 
 class A2(Controller):
     arm = "A2"
-    adaptations = ("revealed-prefix delayed audits", "projected ACI", "optional one-sided ledger")
+    adaptations = ("real replay train-only warm start", "revealed-prefix delayed audits",
+                   "projected ACI", "optional one-sided ledger")
 
     def _reset(self):
-        self.pending, self.prefix = {}, []
+        # Copy the frozen design and native residuals into this episode's
+        # adaptive prefix. Only newly revealed labels drive ACI updates.
+        self.pending, self.prefix = {}, list(self.retro_prefix)
         self.alpha = ALPHA
         self.raw_intervals, self.wrapped_intervals = [], []
         self._xx = self._xr = 0.
@@ -410,9 +418,8 @@ class A2(Controller):
                 self._xx += x*x
                 self._xr += x*(audit.z_clean-response(x))
                 self.xi_A = self._xr/self._xx if self._xx else 0.
-        for probe in self._standard(view, buy):
-            if self.real and probe.value is not None:
-                self.bias = probe.value
+        if self.real:
+            self._update_bias(view, buy)
         x = view.x_t
         anchor = x-self.bias if self.real else response(x)
         features = (1., self.bias/self.scale) if self.real else (
@@ -457,7 +464,7 @@ class A3(Controller):
     arm = "A3"
 
     def _reset(self):
-        self.engine = _Flat(probe_phase=self.phase, reference_noise=self.reference_noise,
+        self.engine = _Flat(probe_phase=self.phase, reference_noise=self.reference_noise, real=self.real,
                             split_grid=self.split_grid, ledger=self.ledger, dev_pool=self.pool,
                             scheduled=self.scheduled, alarm_threshold=self.threshold)
         self._init_native()
@@ -501,7 +508,8 @@ class A3(Controller):
             self.ledger.audit(a.tick, a.z_clean)
             self.proposer.audit(a.tick, a.z_clean)
             audits.append(replace(a, z_clean=latent(a.tick, a.z_clean)))
-        y = None if t == 1 else latent(t-1, view.prev_y_obs)
+        # A prediction (corrected or otherwise) is not an independent sensor.
+        y = None if view.prev_y_obs is None else latent(t-1, view.prev_y_obs)
         inner = replace(view, new_audits=tuple(audits), x_t=1., legal_probes=(),
                         prev_y_obs=y, thresholds=tuple(latent(t,c) for c in view.thresholds))
         self.engine.forced = probes
@@ -625,13 +633,16 @@ class _Factored(_Flat):
             return super()._mandatory(view)
         return WHOLE_SPACE if self._direct_guard else (inf,-inf)
 
+    def _record_pair(self, frame, residual):
+        self._pairs.append((frame.tick, frame.x, frame.audit))
+
     def _ingest(self, view):
         if not self.frames:
             if view.tick != 1 or view.new_audits or view.prev_y_obs is not None:
                 raise ValueError("invalid public prefix")
             return None
         last = self.frames[-1]
-        if last.tick != view.tick-1 or view.prev_y_obs is None:
+        if last.tick != view.tick-1 or (view.prev_y_obs is None and not self.real):
             raise ValueError("missing previous observation")
         last.y = view.prev_y_obs
         earliest, pair = last.tick, None
@@ -649,16 +660,9 @@ class _Factored(_Flat):
                 continue
             frame.audit = a.z_clean
             earliest = min(earliest, a.tick)
-            x = frame.x
-            pair = x, a.z_clean
-            if not self.real and not self.delay:
-                self._pairs.append((a.tick, x, a.z_clean))
-                if a.tick <= 128 and x > 0:
-                    residual = a.z_clean-response(x)
-                    if abs(residual) <= .3*x+1.e-12:
-                        self._xx += x*x
-                        self._xr += x*residual
-                        self.xi_A = self._xr/self._xx
+            pair = frame.x, a.z_clean
+            if not self.delay:
+                self._learn_a(frame)
 
         # Replace the provisional ordinary reading. Each paid read is
         # re-applied once with its original design before that tick's Y.
@@ -668,7 +672,7 @@ class _Factored(_Flat):
                 frame.atoms[0] = response(frame.x, xi=self.xi_A)
         m = self.model
         self.state, before, self._predicted = m.replay_factored(
-            frames[0].prior, frames, sd=.3 if self.real else .01,
+            frames[0].prior, frames, sd=self.clean_sd,
             reference_noise=self.reference_noise, forecast_next=True, engine=self)
 
         # Bayes factor for the newly released ordinary innovation, conditional
@@ -785,7 +789,7 @@ class _Factored(_Flat):
             for f in block:
                 reads = [(float(a.probe_id=="std_1"), a.value) for a in f.probes
                          if a.probe_id!="boundary_1" and a.value is not None]
-                if f.audit is not None:
+                if f.audit is not None and f.y is not None:
                     reads.append((f.audit, f.y))
                 delta.append(sum((y-checkpoint[0]-checkpoint[1]*z)**2 -
                                  (y-b-g*z)**2 for z,y in reads))
@@ -990,5 +994,5 @@ class A7(A8):
 CONTROLLERS = {c.arm: c for c in (A1,A2,A3,A4,A5,A6,A7,A8)}
 
 
-def make_controller(arm, bundle_id=0, scenario="main", **kwargs):
-    return CONTROLLERS[arm](bundle_id, scenario, **kwargs)
+def make_controller(arm, *, scenario="main", probe_phase=1, **kwargs):
+    return CONTROLLERS[arm](scenario=scenario, probe_phase=probe_phase, **kwargs)

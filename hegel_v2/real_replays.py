@@ -31,6 +31,7 @@ LONG = DATA / "external_real_science_long"
 NOAA_ARCHIVE_COUNTS = {"MLO": 305, "BRW": 311, "SMO": 302, "SPO": 307}
 NOAA_RANGES = {"train": (1998, 2010), "dev": (2011, 2015), "eval": (2016, 2023)}
 NOAA_FLASK_LAG = 1  # replay convention in calendar months
+NOAA_NOMINAL_MONTHS = 156  # common public schedule, independent of split and station
 SCALES = {"NOAA": 3.2, "Airfoil": 4., "Yacht": .08, "FD003": .65}
 OFFSETS = (-2, -1, 1, 2)
 YACHT_GAINS = (1/1.25, 1/1.1, 1.1, 1.25)
@@ -81,16 +82,16 @@ class _Point:
     clock: int
     coordinates: tuple[float, ...]
     prediction: float
-    observation: float
+    observation: float | None = None  # independent sensor reading, if any
     # One available scalar summary per instrument, acquired at most once.
     offers: tuple[tuple[str, str, float], ...] = ()
 
 
 class ReplayCohort:
-    """One arm's ordered stream for a single family, variant and landmark.
+    """One arm's causal readout, independent of intervention metadata.
 
-    The guard shares the controller's feedback clock within each cluster.
-    Its issue numbers continue across clusters after pending audits flush.
+    Reset for every matched episode. In a sequential short-task sweep,
+    continue across distinct clusters only after pending audits flush.
     """
 
     def __init__(self):
@@ -139,6 +140,11 @@ class RealEpisode:
             raise ValueError("missing request or scoring target")
         if not 1 <= self.onset <= self.horizon or not np.isfinite(self.targets).all():
             raise ValueError("invalid replay")
+        if self.family == "NOAA" and self.points[0].clock:
+            # One relative calendar drives audit release, request IDs and
+            # the public schedule. Preserve gaps between measured months.
+            first = self.points[0].clock
+            self.points = tuple(replace(p, clock=p.clock-first) for p in self.points)
 
     @property
     def horizon(self):
@@ -151,6 +157,14 @@ class RealEpisode:
     @property
     def probe_cap(self):
         return ceil(self.horizon / 6)
+
+    def _allowance(self, tick):
+        # Release a credit at the start of each six-request block. This
+        # reaches the exact NOAA cap without looking at future eligibility,
+        # even indirectly via the last tick on which a menu is available.
+        if self.family == "NOAA":
+            return ceil(tick / 6)
+        return self.probe_cap
 
     def run(self, policy, *, salt="public", cohort=None):
         """Issue both bands before scoring. The local log remains available.
@@ -171,11 +185,13 @@ class RealEpisode:
             if cohort is not None:
                 for a in due:
                     cohort.audit(a.z_clean)
-            cap = self.probe_cap - self.probes_spent
+            remaining = (NOAA_NOMINAL_MONTHS - point.clock if self.family == "NOAA"
+                         else self.horizon + 1 - tick)
+            cap = self._allowance(tick) - self.probes_spent
             menu = {name: (label, value) for name, label, value in point.offers} if cap else {}
             request = _digest(salt, self.family, self.cluster, self.task, point.clock)
             view_args = (tick, point.prediction, int(point.prediction > self.thresholds[1]),
-                         self.horizon + 1 - tick, cap, 0, due, previous, tuple(menu),
+                         remaining, cap, 0, due, previous, tuple(menu),
                          PROBE_COST, self.thresholds)
             reads = []
 
@@ -203,24 +219,31 @@ class RealEpisode:
         return self.log
 
 
-def rekey_invariance_check(episode: RealEpisode, policy_factory) -> bool:
-    """Run two fresh instances and compare all public outputs except timing."""
-    def replay(salt):
-        log = replace(episode).run(policy_factory(), salt=salt)
+def rekey_invariance_check(episode: RealEpisode, policy_factory, *, original=None) -> bool:
+    """Compare the actual public keys against fresh keys, excluding timing."""
+    def outputs(log):
         return tuple((replace(e.report, cpu_time_s=0., wall_time_s=0.), e.probes) for e in log)
-    return replay("original") == replay("fresh")
+    if original is None:
+        original = replace(episode).run(policy_factory())
+    return outputs(original) == outputs(replace(episode).run(policy_factory(), salt="fresh"))
 
 
 def twin_id_classifier_auc(features, labels) -> float:
-    """Evaluator-only linear discrimination test on (x, clock, opaque ID).
+    """Linear discrimination on (x, clock, optional opaque ID, *public coordinates).
 
     Use in-sample ridge as a leakage detector, including every byte of the
-    identifier. Exact paired twins must tie even under this optimistic test.
+    replay identifier. Synthetic views have no opaque identifier.
     """
-    x = np.array([[a, t, *bytes.fromhex(key)] for a, t, key in features], dtype=float)
+    rows = []
+    for a, t, key, *coordinates in features:
+        identifier = () if key is None else bytes.fromhex(key)
+        if key is not None and len(identifier) != 32:
+            raise ValueError("expected SHA-256 replay identifier")
+        rows.append([a, t, *identifier, *coordinates])
+    x = np.array(rows, dtype=float)
     y = np.asarray(labels, dtype=int)
-    if x.shape != (len(y), 34) or set(y) != {0, 1} or 2 * y.sum() != len(y):
-        raise ValueError("expected balanced twins and SHA-256 identifiers")
+    if len(x) != len(y) or set(y) != {0, 1} or 2 * y.sum() != len(y):
+        raise ValueError("expected balanced twins")
     x -= x.mean(axis=0)
     x /= np.maximum(1e-12, x.std(axis=0))
     # Score duplicate rows once. BLAS block boundaries can otherwise put
@@ -309,14 +332,27 @@ def noaa_episodes(split="dev"):
     Flask evidence is available at lag one only, with no back-filling.
     """
     train = noaa_pairs("train")
-    for site, archive in noaa_pairs(split).items():
-        baseline, discrepancy, thresholds = _noaa_fit(train[site])
+    for site, archive in (train if split == "train" else noaa_pairs(split)).items():
+        fit = train[site]
+        if split == "train":
+            # For RetroAdj calibration, hold out this station from both the
+            # seasonal trend and flask discrepancy fits. Its own lagged
+            # in-situ reading is still available online as a level anchor.
+            peers = defaultdict(list)
+            for other, records in train.items():
+                if other != site:
+                    for date, channels in records.items():
+                        peers[date].append(channels)
+            fit = {date: np.mean(channels, axis=0) for date, channels in peers.items()}
+        baseline, discrepancy, thresholds = _noaa_fit(fit)
         months = {_month(k): v for k, v in archive.items()}
         start = sorted(months)[len(months)//3] + int(_rng(site).integers(-3, 4))
         onset = next(i for i, m in enumerate(months, 1) if m >= start)
         variants = [("null", 0), *((name, k) for name in ("offset", "ramp") for k in OFFSETS),
                     ("common", 1), ("sham", 1), ("outage", 1), ("site_event", 1)]
         for name, k in variants:
+            if split == "train" and k:
+                continue
             points, targets = [], []
             history = {}
             for m, (clean, flask) in months.items():
@@ -423,8 +459,7 @@ def airfoil_episodes(split="dev"):
                     measured = data[high if mode == "shape_ambiguity" else low, anchor] + shift
                     residual = measured - data[low, anchor] + ref_noise
                     offers = (("std_0", "low-angle reference", residual), *offers)
-                points.append(_Point(i + 1, (*key, frequency), float(prediction),
-                                     float(prediction), offers))
+                points.append(_Point(i + 1, (*key, frequency), float(prediction), offers=offers))
             targets = tuple(data[angle, f] for f in withheld)
             yield RealEpisode("Airfoil", _digest(key), f"{mode}/{k:+d}", targets, tuple(points),
                               thresholds, 1, bool(k) or mode == "shape_ambiguity")
@@ -483,7 +518,7 @@ def yacht_episodes(split="dev"):
                         raw = hull[anchors[i]]
                         delta = yacht_readout(raw, gain) - log1p(raw)
                         offers = (("std_0", "low Froude reference", delta),)
-                    points.append(_Point(i+1, (10.*fn,), prediction, prediction, offers))
+                    points.append(_Point(i+1, (10.*fn,), prediction, offers=offers))
                 targets = tuple(log1p(hull[f]) for f in queries)
                 yield RealEpisode("Yacht", _digest(key), f"{control}/{gain:.8g}", targets,
                                   tuple(points), thresholds, 1, gain != 1.)
@@ -612,7 +647,7 @@ def fd003_episodes(split="dev", landmarks=(80,)):
                     value = float(prediction[j])
                     offers = tuple((f"std_{i}", f"s{sensor} corroboration",
                                     value - float(anchors[i][j])) for i, sensor in enumerate((4, 11)))
-                    point = _Point(t, features, value, value, offers)
+                    point = _Point(t, features, value, offers=offers)
                     yield RealEpisode("FD003", _digest("engine", u), f"{task}/{mode}/{k:+d}",
                                       (labels[u][j],), (point,), thresholds[j], 1, bool(k), task, t)
 
@@ -685,6 +720,38 @@ def train_quantiles():
     }
 
 
+def train_retro_prefixes():
+    """Clean, leave-one-cluster-out calibration for real RetroAdj.
+
+    Each training loader excludes the scored cluster from its fitted model.
+    Replay A2's first-offer schedule, carrying the latest paid correction
+    between requests. Only the design and signed native residual are frozen.
+    FD003 uses separate cycle-80 prefixes for level and change.
+    """
+    rows = defaultdict(list)
+    for loader in (noaa_episodes, airfoil_episodes, yacht_episodes, fd003_episodes):
+        for episode in loader("train"):
+            if episode.injected:
+                raise ValueError("injected replay in RetroAdj calibration")
+            bias, spent = 0., 0
+            for tick, (point, z) in enumerate(zip(episode.points, episode.targets, strict=True), 1):
+                if point.offers and spent < episode._allowance(tick):
+                    bias = point.offers[0][2]
+                    spent += 1
+                features = (1., bias / episode.scale)
+                rows[episode.family, episode.task].append((features, z - (point.prediction - bias)))
+    return {
+        "NOAA": tuple(rows["NOAA", "level"]),
+        "Airfoil": tuple(rows["Airfoil", "level"]),
+        "Yacht": tuple(rows["Yacht", "level"]),
+        "FD003": {task: tuple(rows["FD003", task]) for task in ("level", "change")},
+    }
+
+
+def training_value(mapping, episode):
+    value = mapping[episode.family]
+    return value[episode.task] if episode.family == "FD003" else value
+
+
 def training_quantile(quantiles, episode):
-    q = quantiles[episode.family]
-    return q[episode.task] if episode.family == "FD003" else q
+    return training_value(quantiles, episode)

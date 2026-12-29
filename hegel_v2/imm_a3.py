@@ -299,7 +299,7 @@ void measure(int h, int v, double y, const double *law, double anchor,
     }
 }
 
-/* Each tape row contains Y, audit (NaN if missing), two [level,value]
+/* Each tape row contains Y and audit (NaN for either missing), two [level,value]
    pairs (-1 designates the boundary), H atoms and boundary atoms. */
 void replay(int h, int v, double hazard, int k, const double *reset,
             const double *P0, const double *drift, const double *w,
@@ -327,7 +327,8 @@ void replay(int h, int v, double hazard, int k, const double *reset,
             condition(n,out,ll);
         }
         if (t==k-1) memcpy(out+stride,out,(stride-n)*sizeof(double));
-        measure(h,v,tape[0],clean ? NULL : tape+6,tape[1],obs,out);
+        if (!isnan(tape[0]))
+            measure(h,v,tape[0],clean ? NULL : tape+6,tape[1],obs,out);
         marginal(n,out,e);
         for (int i=0; i<n; i++) e[i]=prior[i]>0 ? e[i]/prior[i] : 0.;
         w=out; mu=w+7*n; P=mu+2*v;
@@ -785,7 +786,8 @@ class JointIMM:
                 state = self.condition(state, ll.repeat(self.nv))
                 z = frame.audit
             before = state
-            state = self.read_factored(state, frame.y, z)
+            if frame.y is not None:
+                state = self.read_factored(state, frame.y, z)
             p = self.marginal(predicted)
             frame.likelihood = np.divide(self.marginal(state), p, out=np.zeros_like(p), where=p > 0)
         if forecast_next:
@@ -1012,8 +1014,9 @@ def clean_dev_pool():
     for bundle in DEV_BUNDLES:
         env = Environment(bundle, "R0")
         policy = A3(probe_phase=env.probe_phase, dev_pool=())
+        read = env.reader()
         for _ in range(20):
-            env.commit(policy(env.start_tick(), env.buy))
+            env.commit(policy(env.start_tick(), read))
             if policy.last_score is not None:
                 scores.append(policy.last_score)
     return tuple(scores)
@@ -1028,11 +1031,12 @@ class A3:
     No episode identity, evaluator state or private time is required.
     """
 
-    def __init__(self, *, probe_phase=1, reference_noise=SIGMA_OBS, split_grid=False,
+    def __init__(self, *, probe_phase=1, reference_noise=SIGMA_OBS, split_grid=False, real=False,
                  ledger=None, dev_pool=None, alarm_threshold=R0_ODDS_THRESHOLD, scheduled=True):
         if probe_phase not in range(1, 9) or reference_noise <= 0 or alarm_threshold < 0:
             raise ValueError("invalid probe phase, noise scale or alarm threshold")
         self.phase = probe_phase
+        self.real = real
         self.reference_noise = reference_noise
         self.scheduled = scheduled
         self.ledger = OneSidedGroupLedger() if ledger is None else ledger
@@ -1087,7 +1091,15 @@ class A3:
             return self.model.read_factored(state, probe.value, z, variance)
         return self.model.read(state, probe.value, *self._probe_design(probe.probe_id))
 
+    @property
+    def clean_sd(self):
+        """Common audit discrepancy in latent units for flat and factored filters."""
+        return .30 if self.real else .01
+
     def _learn_a(self, frame):
+        # The moving origin on real replays has no physical A slope.
+        if self.real:
+            return
         # Estimate the persistent slope from audited clean pairs only. No
         # writes from a B visit or retraining at a return to A.
         x = frame.x
@@ -1096,8 +1108,11 @@ class A3:
             self._xx += x*x
             self._xr += x*residual
             self.xi_A = self._xr / self._xx
+        self._record_pair(frame, residual)
+
+    def _record_pair(self, frame, residual):
         if self._pairs is not None:
-            self._pairs.append((x, residual))
+            self._pairs.append((frame.x, residual))
             if len(self._pairs) == 64:
                 knot = _validated_split(self._pairs)
                 if knot is not None:
@@ -1110,7 +1125,7 @@ class A3:
             if view.tick != 1 or view.new_audits or view.prev_y_obs is not None:
                 raise ValueError("expected a new episode")
             return
-        if self.frames[-1].tick + 1 != view.tick or view.prev_y_obs is None:
+        if self.frames[-1].tick + 1 != view.tick or (view.prev_y_obs is None and not self.real):
             raise ValueError("expected the next public tick")
         self.frames[-1].y = view.prev_y_obs
         start = view.tick - 1
@@ -1139,9 +1154,9 @@ class A3:
             if frame.audit is not None:
                 # Clean audit anchors the observation model even under law
                 # mismatch. The soft discrepancy scale affects inference only.
-                state = self.model.condition(state, -.5*((z - frame.audit)/.01)**2)
+                state = self.model.condition(state, -.5*((z - frame.audit)/self.clean_sd)**2)
                 z.fill(frame.audit)
-            self.state = self.model.read(state, frame.y, z)
+            self.state = state if frame.y is None else self.model.read(state, frame.y, z)
             frame.posterior = self.state
             frame.emission = self._emission(predicted)
 
@@ -1444,8 +1459,9 @@ def calibrate_r0() -> NullCalibration:
         env = Environment(bundle, "R0")
         policy = A3(probe_phase=env.probe_phase)
         odds = []
+        read = env.reader()
         for _ in range(env.horizon):
-            env.commit(policy(env.start_tick(), env.buy))
+            env.commit(policy(env.start_tick(), read))
             odds.append(policy.odds)
         maxima.append(max(odds[env.onset-1:env.onset-1+WINDOW]))
         all_odds.extend(odds)

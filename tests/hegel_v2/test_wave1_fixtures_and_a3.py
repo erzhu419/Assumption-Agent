@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
+from hegel_v2 import controllers
 from hegel_v2.contracts import (
     DEV_BUNDLES, EVAL_BUNDLES, PROBE_IDS, AuditRecord, DecisionReport,
     ProbeResult, PublicStepView, TruthRecord, certified_actions,
@@ -124,6 +125,42 @@ def test_probe_addressing_and_masked_fixed_replay():
     assert a.probes_spent == masked.probes_spent == 4
     with pytest.raises(ValueError):
         Environment(3, "R3", probe_cap=3, masked_probe_replay=trace)
+
+
+@pytest.mark.parametrize("arm", ("A1", "A2"))
+def test_synthetic_baselines_drop_unused_standards_but_preserve_fixed_trace(arm):
+    active, fixed = Environment(0, "R2"), Environment(0, "R2")
+    trace = {tick: (f"std_{i % 2}",)
+             for i, tick in enumerate(range(active.probe_phase, active.horizon + 1, 8))}
+    for env, schedule in ((active, None), (fixed, trace)):
+        env.run(controllers.make_controller(arm, probe_phase=env.probe_phase,
+                                            fixed_trace=schedule))
+    assert active.probes_spent == 0
+    assert fixed.probes_spent == len(trace) == 48
+    assert {f.view.tick: tuple(p.probe_id for p in f.probes) for f in fixed.log if f.probes} == trace
+    assert sum(f.loss.paid for f in fixed.log) / fixed.horizon == pytest.approx(.0025)
+    for a, b in zip(active.log, fixed.log, strict=True):
+        assert a.loss.paid == 0
+        assert replace(a.report, cpu_time_s=0., wall_time_s=0.) == replace(
+            b.report, cpu_time_s=0., wall_time_s=0.)
+
+
+def test_a1_sensitivity_blend_runs_only_when_requested(monkeypatch):
+    fractions = []
+    blend = controllers._blend
+
+    def record(local, vote, fraction):
+        fractions.append(fraction)
+        return blend(local, vote, fraction)
+
+    monkeypatch.setattr(controllers, "_blend", record)
+    env = Environment(0, "R2")
+    policy = controllers.A1(probe_phase=env.probe_phase)
+    for _ in range(12):
+        env.commit(policy(env.start_tick(), env.buy))
+    assert fractions == [.25] * 12
+    assert policy.sensitivity == [blend(a, b, .75) for a, b, _ in policy.transcript]
+    assert fractions == [.25] * 12 + [.75] * 12
 
 
 def test_ramp_walk_excursion_and_split():
@@ -683,3 +720,55 @@ def test_cap_zero_cannot_distinguish_blind_twin_before_first_audit():
     # report misses at least one world, regardless of all-stream coverage.
     for a, b in zip(changed.log[start:start+20], null.log[start:start+20], strict=True):
         assert a.loss.miss or b.loss.miss or a.report.band_high-a.report.band_low >= .6
+
+
+def test_only_noaa_supplies_an_independent_lagged_observation():
+    from hegel_v2 import real_replays as real
+
+    for loader in (real.airfoil_episodes, real.yacht_episodes, real.fd003_episodes):
+        assert all(p.observation is None for e in loader("dev") for p in e.points)
+    episode = next(real.noaa_episodes("dev"))
+    log = episode.run(lambda view, buy: _report(view))
+    assert log[0].view.prev_y_obs is None
+    assert all(event.view.prev_y_obs == point.observation == target
+               for event, point, target in zip(log[1:], episode.points[:-1],
+                                               episode.targets[:-1], strict=True))
+
+
+@pytest.mark.parametrize("numpy_only", [False, True])
+def test_real_filters_condition_once_on_paid_read_and_share_clean_likelihood(monkeypatch, numpy_only):
+    from hegel_v2 import imm_a3, real_replays as real
+    from hegel_v2.controllers import make_controller
+
+    if numpy_only:
+        monkeypatch.setattr(imm_a3, "_native", None)
+    scale = real.SCALES["Airfoil"]
+    points = tuple(real._Point(t, (), 10., None, (("std_0", "tone", scale),) if t == 1 else ())
+                   for t in (1, 2, 3))
+    episode = real.RealEpisode("Airfoil", "fixture", "test", (8., 9., 10.), points,
+                               (7., 8., 9.), 1, True)
+    # One normalized standard of .30, then an audit at .75. Echoing the
+    # original forecast would fabricate two additional readings of .90.
+    model = JointIMM()
+    paid = model.read(model.predict(model.initial()), .30, np.zeros(model.n))
+    expected = model.condition(paid, (-.5*((model.targets(1., 0.) - .75)/.30)**2).repeat(model.nv))
+    for arm in ("A3", "A4", "A5", "A6", "A7", "A8"):
+        policy = make_controller(arm, scenario=episode.family, scale=scale, probe_phase=1)
+        log = episode.run(policy)
+        engine = policy.engine
+        first, second, third = engine.frames
+        assert episode.probes_spent == 1
+        assert [p.value for f in engine.frames for p in f.probes] == pytest.approx([.30])
+        assert all(e.view.prev_y_obs is None for e in log)
+        assert first.y is second.y is None
+        assert first.audit == pytest.approx(.75)
+        assert engine.xi_A == engine._xx == 0.
+        assert second.prior.weights == pytest.approx(expected.weights, abs=2e-13)
+        assert second.prior.mean[:model.nv] == pytest.approx(expected.mean[:model.nv], abs=2e-13)
+        assert second.prior.cov[:model.nv] == pytest.approx(expected.cov[:model.nv], abs=2e-13)
+        # No further evidence was available for request two.
+        forecast = model.predict if arm == "A3" else model.predict_factored
+        predicted = forecast(second.prior)
+        assert third.prior.weights == pytest.approx(predicted.weights, abs=2e-13)
+        assert third.prior.mean == pytest.approx(predicted.mean, abs=2e-13)
+        assert third.prior.cov == pytest.approx(predicted.cov, abs=2e-13)
