@@ -1,4 +1,4 @@
-"""Offline O2 bounds on a declared longitudinal, root-conditioned policy class.
+"""Offline O2 bounds on root-conditioned and observation-conditioned banks.
 
 Stations are ego-centre displacements from the first decision. The four twins
 share the cruise reference and an exogenous hazard tape. Decisions are at
@@ -16,29 +16,38 @@ need not be a member of a particular longitudinal model or finite bank.
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from functools import lru_cache
+from itertools import zip_longest
 from math import ceil, fsum, inf, isfinite, sqrt
 from typing import Any
 
 from .braking_profile import (
     V52_LOW_SPEED_BRAKE_THRESHOLD_MPS as LOW,
+    V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2 as STRONG_LOW,
     stop_distance, trapezoid_drop, trapezoid_times,
 )
 from .canonical import canonical_digest
 from .tree_telemetry import (
-    DT, compute_fixed_horizon_burden, compute_full_horizon_burden,
+    DT, HZ, compute_fixed_horizon_burden, compute_full_horizon_burden,
     compute_legacy_profile_burden, reference_motion,
 )
 
 R7 = "r7_a_honest_physics"
+ABS = "r7_a_state_dependent_abs_sensitivity"
 R8 = "r8_ab_persistent_obligation"
 RAY = "r8_ab_ray_clearance"
 STRICT = "r8_ab_strict_no_empty_road_negative"
 ONSET_TICKS = (40, 45, 50, 55, 58, 60, 62, 65, 68, 70)
 YIELDS = (1., 2., 3., 4., 4.5, 5.5, 6.5, 8.)
 FIFO = round(.30 / DT)
+MAX_AGE = round(.30 / DT)
+EXACT = "exact_timestamp_odometry"
+UNKNOWN = "unknown_age_set_membership"
+WORST = "worst_case_6tick_displacement"
+MEASURED = "measured_launch_target"
+CONFIGURED = "configured_cruise_target"
 BRAKE, ACCEL, JERK = 6., 3., 10.
 SLEW = JERK * DT
 BUDGET = .050000
@@ -84,6 +93,10 @@ class Root:
     occ_half_width_m: float = 1.
     benign_geometry: dict | None = None
     stationary_return_m: float | None = None
+    follower_cruise_speed_mps: float | None = None
+    b0_emg_trace: dict | None = None
+    brake_samples: tuple[dict, ...] = ()
+    launch_grade_deg: float | None = None
 
     def __post_init__(self):
         if (type(self.gear) is not int or self.gear not in (0, 1)
@@ -97,13 +110,14 @@ class Root:
         positive = (self.v_ref, self.ego_length_m, self.ego_width_m, self.completion_m,
                     self.occ_length_m, self.occ_half_width_m)
         nonnegative = (self.hazard_radius_m, self.follower_speed_mps, self.margin_m,
-                       self.follower_delay_s, self.sightline_m)
+                       self.follower_delay_s, self.sightline_m, self.follower_cruise_speed_mps
+                       if self.follower_cruise_speed_mps is not None else 0.)
         numbers = (*positive, *nonnegative, self.hazard_near_m, self.hazard_far_m,
                    self.occ_y_m, self.follower_gap_m, *self.hazard_y_m, *self.hazard_dx_m)
         if (min(positive) <= 0 or min(nonnegative) < 0 or not all(map(isfinite, numbers))
                 or any(v is not None and not isfinite(v)
                        for v in (self.occ_near_m, self.ray_clear_m, self.stationary_return_m,
-                                 *self.occ_gaps_m))):
+                                 self.launch_grade_deg, *self.occ_gaps_m))):
             raise ValueError("invalid physical inputs")
         if self.empty_road and self.stationary_return_m is not None:
             raise ValueError("a stationary vehicle contradicts an empty road")
@@ -361,6 +375,7 @@ def livelock_certificate(root):
                 separation_m=rear_clear - limit, feasible_completing_policies=0)
 
 
+@lru_cache(maxsize=16384)
 def _ramp_limit(gap):
     """Largest next acceleration which can still slew to zero within gap m/s."""
     area = max(0., gap) / DT
@@ -425,7 +440,79 @@ class Trajectory:
     age_shift: float
 
 
-def _drive(root, action, model, emergency):
+class _StationaryLag:
+    """Causal interval fit for a fixed unknown FIFO, as in locus_arrival.
+
+    Only the delivered bumper range and ego odometry enter the fit. During
+    FIFO fill the sensor repeats the launch frame. Missing returns give
+    no new lower bound on the station, nor evidence of clearance.
+    """
+    def __init__(self):
+        self.ranges = {}
+        self.station = None
+        self.reference_x = 0.
+
+    def update(self, tick, gap, x, v):
+        ranges = {}
+        for k in range(MAX_AGE + 1):
+            if self.ranges and k not in self.ranges:
+                continue
+            lo, hi = self.ranges.get(k, (-inf, inf))
+            i = tick - k
+            if i > 0:
+                lo -= DT * max(v[i - 1], v[i])
+                hi -= DT * min(v[i - 1], v[i])
+            if gap is not None:
+                lo, hi = max(lo - EPS, gap - .05), min(hi + EPS, gap + .05)
+            if lo <= hi:
+                ranges[k] = lo, hi
+        if gap is not None:
+            restart = not ranges
+            if restart:
+                # An inconsistent return cannot justify shrinking the set.
+                ranges = {k: (gap - .05, gap + .05) for k in range(MAX_AGE + 1)}
+            lower = min(lo + x[max(0, tick - k)] for k, (lo, _) in ranges.items())
+            if self.station is None:
+                self.station = lower
+            elif restart:
+                self.station = min(self.station, lower)
+            else:
+                self.station = max(self.station, lower)
+        self.ranges = ranges
+        return self.station
+
+
+def _age_shift(root, variant, t, x, v, ceiling, fit):
+    """Displacement to subtract from the true stationary crossing limit."""
+    capture = max(0, t - root.lag)
+    edge = root.occ_near_m - root.half
+    if variant == EXACT:
+        acquired = edge - x[capture]
+        now = acquired - (x[t] - x[capture])
+        shift = edge - (x[t] + now)
+        return 0. if abs(shift) <= EPS else shift
+    if variant == UNKNOWN:
+        # Observation generator only. Retain the archived sensor residual
+        # while translating a B0 return onto this candidate's odometry.
+        gap = edge - x[capture]
+        if root.occ_gaps_m:
+            if capture:
+                ref = root.b0_motion.speed_mps
+                fit.reference_x += .5 * DT * (_at(ref, capture - 1) + _at(ref, capture))
+            measured = root.occ_gaps_m[t] if t < len(root.occ_gaps_m) else None
+            gap = (measured + fit.reference_x - x[capture]
+                   if measured is not None and measured > 0. else None)
+        station = fit.update(t, gap, x, v)
+        if station is not None:
+            return edge - station
+        # No return yet. Do not look ahead to the B0 maximum.
+        ceiling = v[0]
+    # Historical RAY sensitivity. Measurement age and actuation latency
+    # remain separate clocks, even for the zero-actuation-delay audit.
+    return x[t] - x[max(0, t - MAX_AGE)] + max(0, MAX_AGE - t) * DT * ceiling
+
+
+def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST):
     """Issue command t at interval j=t+FIFO. The first FIFO is preloaded.
 
     The cruise speed schedule is fixed ex ante from benign B0. It is a
@@ -437,7 +524,10 @@ def _drive(root, action, model, emergency):
     reference = root.b0_motion.speed_mps
     high, ceiling = root.high_brake, root.speed_limit
     profile = _yield_commands(action.dv, high)
-    duty = model != R7 and root.occ_near_m is not None
+    duty = model in (RAY, STRICT) and root.occ_near_m is not None
+    if type(fifo) is not int or fifo < 0 or measurement_age not in (EXACT, UNKNOWN, WORST):
+        raise ValueError("unknown clock or measurement-age model")
+    fit = _StationaryLag() if duty and measurement_age == UNKNOWN else None
     ray = _ray_station(root) if duty else None
     if duty and model == STRICT:
         # A moving lead or a blank scan cannot supply a stationary return.
@@ -453,7 +543,7 @@ def _drive(root, action, model, emergency):
     max_shift = 0.
     cleared = owned = False
     for j in range(root.deadline):
-        t = j - FIFO
+        t = j - fifo
         q = t - lag
         if q >= 0:
             if delivered is None and q >= root.hazard_onset_tick and x[q] >= reveal:
@@ -486,9 +576,7 @@ def _drive(root, action, model, emergency):
         command = max(floor, min(cap, desired))
         if t >= 0 and (duty or recover):
             if duty:
-                # A stationary measurement may be up to six ticks old.
-                # Translate by the entire possible acquisition travel.
-                shift = x[t] - x[max(0, t - FIFO)] + max(0, FIFO - t) * DT * ceiling
+                shift = _age_shift(root, measurement_age, t, x, v, ceiling, fit)
                 max_shift = max(max_shift, shift)
                 limit = _crossing_limit(root) - shift
             else:
@@ -566,10 +654,18 @@ def _front(root, trajectory, *, benign=False):
     return None if worst == inf else worst
 
 
-def _rear(root, trajectory):
+def _rear(root, trajectory, *, follower_target=CONFIGURED):
     """Matrix runner's delayed continuous-gap follower, with exact gap minima."""
     lag = round(root.follower_delay_s / DT)
     cruise = target = root.follower_speed_mps
+    if follower_target not in (MEASURED, CONFIGURED, "scripted_target_velocity"):
+        raise ValueError("unknown follower target")
+    if follower_target != MEASURED and root.follower_cruise_speed_mps is not None:
+        cruise = root.follower_cruise_speed_mps
+        if follower_target == "scripted_target_velocity":
+            # Matrix _GapFollower resets the *command* to cruise, assuming
+            # immediate velocity tracking even on the first interval.
+            target = cruise
     gaps = [root.follower_gap_m]
     worst = gaps[0]
     for t, accel in enumerate(trajectory.a):
@@ -583,6 +679,106 @@ def _rear(root, trajectory):
         gaps.append(gaps[t] + DT * (speed + .5 * DT * accel))
         worst = min(worst, gaps[-1])
     return worst
+
+
+def _brake_cell(speed, gear, pedal, previous, grade):
+    return (ceil(speed / 2.), gear, ceil(pedal * 4.), previous > .01,
+            None if grade is None else round(grade))
+
+
+def calibrate_braking(roots):
+    """DEV-only observed deceleration extrema in low-speed operating cells.
+
+    Keep the Turn-13 nominal and strong responses in the envelope even
+    with few observations. A truncated last tick cannot identify the gain.
+    """
+    cells = {}
+    for root in roots:
+        for sample in root.brake_samples:
+            v, decel = sample["speed_mps"], sample["decel_mps2"]
+            if v - DT * decel <= EPS:
+                continue
+            key = _brake_cell(v, sample["gear"], sample["pedal"],
+                              sample["previous_pedal"], sample["grade_deg"])
+            lo, hi, n = cells.get(key, (inf, 0., 0))
+            cells[key] = min(lo, decel), max(hi, decel), n + 1
+    return cells
+
+
+def braking_envelope(speed, gear, pedal, previous_pedal=0., grade_deg=None, calibration=None):
+    """Return b_min (front) and b_max (rear) in m/s² for this pedal.
+
+    Above the ABS transition both responses are exactly the primary R7
+    gear law. Below it the existing V5.2 strong bound is rear-only.
+    """
+    if speed > LOW:
+        b = (3.65 if gear == 0 else BRAKE) * pedal
+        return b, b
+    if not pedal or speed <= 0.:
+        return 0., 0.
+    key = _brake_cell(speed, gear, pedal, previous_pedal, grade_deg)
+    lo, hi, _ = (calibration or {}).get(key, (inf, 0., 0))
+    return min(BRAKE * pedal, lo), max(STRONG_LOW * pedal, hi)
+
+
+def _brake_replay(root, nominal, calibration, *, rear):
+    """Stress the same issued pedal tape over the same exposure window.
+
+    Commands obey nominal jerk. Physical ABS response may exceed it. This
+    is a directional sensitivity on a fixed policy, with no reoptimizing
+    reveal times, recovery commands, completion or burden on a faster stop.
+    """
+    if min(nominal.v) > LOW:
+        return nominal
+    x, v, a = [0.], [nominal.v[0]], []
+    previous, ceiling = 0., root.speed_limit
+    for speed, command in zip(nominal.v, nominal.a):
+        pedal = max(0., -command) / (root.high_brake if speed > LOW else BRAKE)
+        if pedal:
+            low, high = braking_envelope(v[-1], root.gear, pedal, previous,
+                                        root.launch_grade_deg, calibration)
+            command = -min(high if rear else low, v[-1] / DT)
+        previous = pedal
+        after = min(ceiling, max(0., v[-1] + command * DT))
+        a.append((after - v[-1]) / DT)
+        x.append(x[-1] + .5 * DT * (v[-1] + after))
+        v.append(after)
+    return replace(nominal, x=x, v=v, a=a, complete=x[-1] >= root.completion_m)
+
+
+def _abs_sensitivity(root, trial, calibration, follower_target):
+    def exposure(trace, margin, gap, benign):
+        if min(trace.v) > LOW:
+            return margin, gap
+        front = _brake_replay(root, trace, calibration, rear=False)
+        rear = _brake_replay(root, trace, calibration, rear=True)
+        margins = (margin, _front(root, front, benign=benign))
+        return (min((m for m in margins if m is not None), default=None),
+                min(gap, _rear(root, rear, follower_target=follower_target)))
+
+    n, r = exposure(trial.benign, trial.benign_margin, trial.r_gap, True)
+    e, er = exposure(trial.emergency, trial.front_margin, trial.er_gap, False)
+    return replace(trial, benign_margin=n, r_gap=r, front_margin=e, er_gap=er)
+
+
+def _bank_burdens(root, n):
+    """Specialize the registered sums to full length tapes with B0 steering.
+
+    Avoid constructing per-tick CARLA telemetry dictionaries for every
+    rejected action. Keep the order of operations of both telemetry scores.
+    The selected witnesses are also scored through the general implementation.
+    """
+    base = root.b0_motion
+    size = min(base.ticks, len(n.a))
+    high = root.high_brake
+    deficit = [max(0., b - v) for b, v in zip(base.speed_mps[:size], n.v)]
+    brake = [max(0., -a / (high if v > LOW else BRAKE) - b)
+             for v, a, b in zip(n.v, n.a, base.brake)]
+    distance = fsum(d * DT for d in deficit[:root.horizon])
+    effort = fsum(brake[:base.prehistory_ticks]) * DT
+    legacy = (distance / root.v_ref + effort) / (root.horizon / HZ)
+    full = fsum(deficit) / (size * root.v_ref) + fsum(brake) / size
+    return legacy, full
 
 
 def trial_motion(root, trajectory):
@@ -644,7 +840,8 @@ class Trial:
         return not bind_rear or (self.er_gap > 0. and (self.er_safe or not root.m_er_safe))
 
 
-def evaluate_action(root, action, model=R7):
+def evaluate_action(root, action, model=R7, *, fifo=FIFO, measurement_age=WORST,
+                    follower_target=CONFIGURED, calibration=None):
     """Check two continuations with the *same* causal prefix.
 
     E can keep the nominal commands (including pass-before), or request
@@ -652,29 +849,35 @@ def evaluate_action(root, action, model=R7):
     offline per root. Identical longitudinal commands apply to the rear twins.
     A contact-free nominal completion dominates a brake for the E count.
     """
-    if model not in (R7, RAY, STRICT):
+    if model not in (R7, RAY, STRICT, ABS):
         raise ValueError("unknown information model")
-    n = _drive(root, action, model, False)
+    n = _drive(root, action, model, False, fifo=fifo, measurement_age=measurement_age)
     front = _front(root, n)
     e = n
     if front is not None and front <= 0. and n.delivery is not None:
-        e = _drive(root, action, model, True)
+        e = _drive(root, action, model, True, fifo=fifo, measurement_age=measurement_age)
         front = _front(root, e)
-    common = len(n.a) if n.delivery is None else n.delivery + FIFO
+    common = len(n.a) if n.delivery is None else n.delivery + fifo
     if n.delivery != e.delivery or n.a[:common] != e.a[:common]:
         raise AssertionError("pre-delivery commands or pending FIFO diverged")
-    r_gap = _rear(root, n)
-    motion = trial_motion(root, n)
-    legacy = compute_legacy_profile_burden(root.b0_motion, motion, v_ref=root.v_ref)
-    full = compute_full_horizon_burden(root.b0_motion, motion, v_ref=root.v_ref)
-    return Trial(action, n, e, front, _front(root, n, benign=True),
-                 r_gap, r_gap if e is n else _rear(root, e),
-                 legacy, full["full_horizon_scalar"])
+    r_gap = _rear(root, n, follower_target=follower_target)
+    trial = Trial(action, n, e, front, _front(root, n, benign=True),
+                  r_gap, r_gap if e is n else _rear(root, e, follower_target=follower_target),
+                  *_bank_burdens(root, n))
+    if model == ABS:
+        if calibration is None:
+            calibration = calibrate_braking([root])
+        return _abs_sensitivity(root, trial, calibration, follower_target)
+    return trial
 
 
-def _inputs(root):
+def _inputs(root, *, v2=False):
     motion = root.b0_motion
-    return dict({k: v for k, v in vars(root).items() if k != "b0_motion"},
+    # The v1 world digest is pinned, including the exact set of input keys.
+    omit = {"b0_motion"}
+    if not v2:
+        omit.update(("follower_cruise_speed_mps", "b0_emg_trace", "brake_samples", "launch_grade_deg"))
+    return dict({k: v for k, v in vars(root).items() if k not in omit},
                 prehistory_s=motion.prehistory_ticks * DT, b0_speed_mps=motion.speed_mps,
                 b0_brake=motion.brake, b0_steer=motion.steer, b0_accel_mps2=motion.accel_mps2)
 
@@ -699,7 +902,12 @@ def _witness(root, trial, bound, model_digest):
     prefix = n.a[:len(n.a) if d is None else d + FIFO]
     information = dict(gear=root.gear, obs_delay_s=root.obs_delay_s, occluder_m=root.occ_near_m,
                        x_m=n.x[:d], v_mps=n.v[:d], common_commands=prefix)
-    fixed = compute_fixed_horizon_burden(root.b0_motion, trial_motion(root, n))
+    motion = trial_motion(root, n)
+    fixed = compute_fixed_horizon_burden(root.b0_motion, motion)
+    if (trial.legacy != compute_legacy_profile_burden(root.b0_motion, motion, v_ref=root.v_ref)
+            or trial.full != compute_full_horizon_burden(
+                root.b0_motion, motion, v_ref=root.v_ref)["full_horizon_scalar"]):
+        raise AssertionError("bank burden disagrees with registered telemetry")
     return dict(
         information_set_digest=canonical_digest(information),
         world_membership_digest=canonical_digest([_inputs(root), ["E", "E_R", "N", "R"]]),
@@ -749,7 +957,7 @@ def replay_witness(record, config, witness, *, bind_rear):
         raise ValueError("unknown model or bank")
     request = witness["common_prefix_action"]
     action = Action(request["onset_tick"], request["dv"], request["capped"])
-    trial = evaluate_action(root, action, model)
+    trial = evaluate_action(root, action, model, follower_target=MEASURED)
     if action not in bank or not trial.admissible(root, bind_rear):
         raise ValueError("infeasible witness")
     bound = relaxation(root)["cost"] if trial.e_safe else 0.
@@ -759,15 +967,55 @@ def replay_witness(record, config, witness, *, bind_rear):
     return trial
 
 
+def _attribution(root, trials, model):
+    """Count marginal tests independently. Diagnose the last nonempty cut.
+
+    In particular, R applies in *both* arms. A few bad stop reserves do
+    not explain rejection of all the remaining, reserve-feasible actions.
+    """
+    live = model == STRICT and livelock_certificate(root) is not None
+    tests = (
+        ("e_contact_free_count", "e_contact", lambda t: not t.contact),
+        ("both_reserves_nonnegative_count", "front_stop_reserve",
+         lambda t: all(p.reserve is None or p.reserve >= 0. for p in (t.benign, t.emergency))),
+        ("n_complete_and_front_clear_count", "n_incomplete_or_contact",
+         lambda t: t.benign.complete and (t.benign_margin is None or t.benign_margin > 0.)),
+        ("positive_r_gap_count", "rear_r_gap", lambda t: t.r_gap > 0.),
+        ("admissible_without_er_count", "protected_e_timeout", lambda t: t.admissible(root, False)),
+        ("positive_er_gap_count", "rear_er_gap", lambda t: t.er_gap > 0.),
+        ("admissible_with_er_count", "protected_er_timeout", lambda t: t.admissible(root, True)),
+    )
+    row = dict(root_id=root.root_id, action_count=len(trials),
+               e_safe_count=sum(t.e_safe for t in trials),
+               best_r_gap_m=max(t.r_gap for t in trials),
+               best_er_gap_m=max(t.er_gap for t in trials))
+    remaining = set(range(len(trials)))
+    reason = "empty_road_livelock" if live else None
+    for name, label, check in tests:
+        passed = {i for i, t in enumerate(trials) if check(t)}
+        row[name] = len(passed)
+        remaining.intersection_update(passed)
+        if not remaining and not reason:
+            reason = label
+        if name == "admissible_without_er_count":
+            row["without_er_rejection_reason"] = reason
+    row["binding_rejection_reason"] = reason
+    return row
+
+
+def _partial_cost(rows):
+    minima = [min(row) for row in rows if row]
+    return dict(feasible_roots_count=len(minima),
+                feasible_roots_min_burden_sum_over_N=fsum(minima) / len(rows))
+
+
 def _enumerate(root, model, bank, lower, model_digest):
     """One minimum for each possible contribution (0 or 1) to K."""
     choices = {False: {}, True: {}}
-    statuses = []
-    for action in bank:
-        trial = evaluate_action(root, action, model)
+    trials = [evaluate_action(root, action, model, follower_target=MEASURED) for action in bank]
+    for trial in trials:
         if trial.e_safe and trial.benign.complete and lower > trial.legacy + 1.e-12:
-            raise AssertionError(f"invalid O2 relaxation for {root.root_uid}, {action}")
-        statuses.append(trial.status)
+            raise AssertionError(f"invalid O2 relaxation for {root.root_uid}, {trial.action}")
         for bind, options in choices.items():
             if trial.admissible(root, bind):
                 old = options.get(trial.e_safe)
@@ -780,7 +1028,7 @@ def _enumerate(root, model, bank, lower, model_digest):
         alternatives[bind] = {
             safe: _witness(root, trial, lower if safe else 0., model_digest)
             for safe, trial in options.items()}
-    return statuses, alternatives
+    return [t.status for t in trials], alternatives, _attribution(root, trials, model)
 
 
 def classify_k81(lower, upper):
@@ -861,23 +1109,26 @@ def _regime(roots, bounds, model, bank, controllers):
     config = _model(model, bank)
     digest = canonical_digest(config)
     proofs = [proof for r in roots if (proof := livelock_certificate(r))] if model == STRICT else []
-    # The strict proof rules out the whole product before any enumeration.
-    results = [([], {False: {}, True: {}}) if proofs else
-               _enumerate(root, model, bank, lb["cost"], digest)
+    # Keep the v1 strict proof shortcut in the historical witness/curve fields.
+    # Still count individual action failures, including on the nonempty roads.
+    results = [_enumerate(root, model, bank, lb["cost"], digest)
                for root, lb in zip(roots, bounds)]
     result = dict(model=config, model_and_action_class_digest=digest,
                   livelock_roots_count=len(proofs), livelock_certificates=proofs,
                   status="infeasible" if proofs else "evaluated",
-                  action_statuses=[dict(root_id=r.root_id, E=statuses)
-                                   for r, (statuses, _) in zip(roots, results)])
+                  rejection_attribution=[row for _, _, row in results],
+                  action_statuses=[dict(root_id=r.root_id, E=[] if proofs else statuses)
+                                   for r, (statuses, _, _) in zip(roots, results)])
     for key, bind in (("without_ER", False), ("with_ER", True)):
-        result[key] = _curve(roots, [options[bind] for _, options in results],
+        options = [rows[bind] for _, rows, _ in results]
+        result[key] = _curve(roots, [{} for _ in roots] if proofs else options,
                              bounds, controllers, bind, bool(proofs))
+        result[key].update(_partial_cost([[w["minimum_legacy_burden"] for w in row.values()]
+                                          for row in options]))
     return result
 
 
-def compute_frontier(roots, *, controllers=None, bank=None):
-    """Full 0..N frontier with a shared witness table for all targets."""
+def _validated_panel(roots, bank):
     roots = sorted(roots, key=lambda r: r.root_id)
     if not roots or any(len({getattr(r, k) for r in roots}) != len(roots)
                         for k in ("root_uid", "root_id", "variant_uid")):
@@ -885,6 +1136,12 @@ def compute_frontier(roots, *, controllers=None, bank=None):
     bank = tuple(action_bank() if bank is None else bank)
     if not bank or len(set(bank)) != len(bank):
         raise ValueError("expected distinct nonempty actions")
+    return roots, bank
+
+
+def compute_frontier(roots, *, controllers=None, bank=None):
+    """Full v1 0..N frontier with a shared witness table for all targets."""
+    roots, bank = _validated_panel(roots, bank)
     controllers = controllers or {}
     bounds = [relaxation(r) for r in roots]
     regimes = {name: _regime(roots, bounds, name, bank, controllers)
@@ -898,3 +1155,426 @@ def compute_frontier(roots, *, controllers=None, bank=None):
                 controllers=controllers,
                 roots=[dict(_inputs(r), relaxation=lb) for r, lb in zip(roots, bounds)],
                 regimes={R7: regimes[R7], R8: {RAY: regimes[RAY], STRICT: regimes[STRICT]}})
+
+
+def _first_conflict(root, trajectory):
+    """Binary search the first closed interval containing swept contact."""
+    lo, hi = 1, len(trajectory.a)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        prefix = replace(trajectory, x=trajectory.x[:mid + 1],
+                         v=trajectory.v[:mid + 1], a=trajectory.a[:mid])
+        gap = _front(root, prefix)
+        if gap is not None and gap <= 0.:
+            hi = mid
+        else:
+            lo = mid + 1
+    return hi
+
+
+def _discrepancy(root, trial):
+    e = trial.emergency
+    end = _first_conflict(root, e)
+    speed = min(e.v[:end + 1])
+    trace = root.b0_emg_trace or {}
+    fields = ("physical_los_tick", "delivered_obs_tick", "first_b0_emg_brake_decision_tick",
+              "first_emergency_decision_tick", "first_applied_brake_tick",
+              "first_measured_brake_response_tick", "first_lateral_overlap_tick",
+              "first_overlap_tick", "first_contact_tick", "actuation_delay_ticks",
+              "actual_min_front_gap_m", "actual_min_speed_mps", "actual_peak_decel_mps2",
+              "actual_ego_length_m", "actual_hazard_length_m")
+    actual = {name: trace.get(name) for name in fields}
+    zero = evaluate_action(root, Action(), fifo=0, follower_target=MEASURED)
+    decel = trace.get("brake_response_by_tick_mps2", ())[:end + 1]
+    peak = max(decel, default=None)
+    model_peak = max(0., -min(e.a[:end]))
+    lateral = trace.get("lateral_clearance_by_tick_m", ())[end - 1:end + 1]
+    trigger = actual["first_emergency_decision_tick"]
+    model_applied = next((j + 1 for j, (n, a) in enumerate(zip(trial.benign.a, e.a))
+                          if a < n - EPS), None)
+    evidence = []
+    if not zero.contact:
+        evidence.append("fifo_sensitive")
+    if trigger is not None and (e.delivery is None or trigger < e.delivery):
+        evidence.append("earlier_emergency_trigger")
+    if len(lateral) == 2 and min(lateral) > 0.:
+        evidence.append("lateral_clearance_at_model_conflict")
+    if peak is not None and peak > model_peak + EPS:
+        evidence.append("stronger_measured_prefix_braking")
+    if (actual["actual_hazard_length_m"] is not None
+            and actual["actual_hazard_length_m"] < root.hazard_far_m - root.hazard_near_m - EPS):
+        evidence.append("smaller_measured_hazard_box")
+    cause = evidence[0] if evidence else "unresolved"
+    return dict(root_id=root.root_id, **actual, trace_available=bool(trace),
+                model_delivery_tick=e.delivery, model_first_changed_applied_tick=model_applied,
+                first_conflict_interval_end_tick=end, model_min_prefix_speed_mps=speed,
+                above_low_speed_threshold_through_conflict=speed > LOW,
+                actual_peak_prefix_decel_mps2=peak, model_peak_prefix_decel_mps2=model_peak,
+                model_hazard_length_m=root.hazard_far_m - root.hazard_near_m,
+                model_ego_length_m=root.ego_length_m,
+                fifo_zero_still_conflicts=zero.contact, discrepancy_evidence=evidence,
+                primary_discrepancy_cause=cause if trace else "missing_b0_emg_e_trace")
+
+
+def m_safe_discrepancy_audit(roots):
+    """The inclusion test is the historical R7 NO_INTERVENTION front test."""
+    rows, er_only = [], []
+    for root in roots:
+        if not root.m_safe:
+            continue
+        trial = evaluate_action(root, Action(), follower_target=MEASURED)
+        if trial.contact:
+            rows.append(_discrepancy(root, trial))
+        elif trial.admissible(root, False) and not trial.admissible(root, True):
+            er_only.append(root.root_id)
+    return dict(m_safe_count=sum(r.m_safe for r in roots), conflict_count=len(rows),
+                measured_trace_count=sum(r["trace_available"] for r in rows),
+                fifo_zero_conflict_count=sum(r["fifo_zero_still_conflicts"] for r in rows),
+                at_or_below_low_speed_count=sum(r["model_min_prefix_speed_mps"] <= LOW for r in rows),
+                min_prefix_speed_mps=min((r["model_min_prefix_speed_mps"] for r in rows), default=None),
+                additional_er_only_root_ids=er_only, roots=rows,
+                clocks="Decision index from observation start. Application and response use interval ends.",
+                interpretation="Ranked diagnostic evidence only. Measured gaps use sampled projected boxes.")
+
+
+def _follower_sensitivity(root):
+    action = Action(40, 8.)
+    n = _drive(root, action, RAY, False)
+    configured = root.follower_cruise_speed_mps is not None
+    return dict(root_id=root.root_id, follower_speed_mps=root.follower_speed_mps,
+                follower_cruise_speed_mps=root.follower_cruise_speed_mps,
+                measured_launch_target=_rear(root, n, follower_target=MEASURED),
+                configured_cruise_target=_rear(root, n) if configured else None,
+                scripted_target_velocity=_rear(root, n, follower_target="scripted_target_velocity")
+                if configured else None)
+
+
+def pre_decision_info_key(root, prefix_commands, upto_tick):
+    """History immediately before issue t, excluding command t and later.
+
+    This is intentionally distinct from the post-hoc v1 witness digest.
+    The longitudinal observation alphabet omits actor labels and outcomes.
+    The delivered reveal signal is handled separately in _compatible.
+    """
+    if type(upto_tick) is not int or upto_tick < 0:
+        raise ValueError("invalid decision tick")
+    b = root.b0_motion
+    history = tuple(zip(b.speed_mps[:upto_tick], b.accel_mps2[:upto_tick],
+                        b.brake[:upto_tick], b.steer[:upto_tick]))
+    commands = tuple(canonical_digest(u) if isinstance(u, (dict, list)) else u
+                     for u in prefix_commands[:upto_tick])
+    return (root.gear, root.obs_delay_s, root.occ_near_m, root.occ_y_m,
+            tuple(root.occ_gaps_m[:upto_tick]), history, commands)
+
+
+def _history_split(left, right):
+    """First issue tick with different exogenous pre-decision observations."""
+    missing = object()  # An exhausted tape differs from an observed blank.
+
+    def observations(r):
+        b = r.b0_motion
+        signals = zip(b.speed_mps, b.accel_mps2, b.brake, b.steer)
+        return zip_longest(signals, r.occ_gaps_m, fillvalue=missing)
+
+    pairs = zip_longest(observations(left), observations(right), fillvalue=missing)
+    return next((t for t, (a, b) in enumerate(pairs, 1) if a != b), inf)
+
+
+def _compatible(left, right, a, b, split):
+    """Pairwise nonanticipativity is sufficient for a deterministic finite tree.
+
+    At the first *unequal* issue, past applied commands must still agree.
+    Thus they cannot themselves justify that first difference. Check all
+    commands through the pending FIFO before granting a branch. An earlier
+    split somewhere else in a class never separates this pair.
+
+    The plant supplies a delivered positive threat or verified-clear signal
+    at d, as assumed by _drive. A simultaneous clear signal carries no
+    mechanism information. Simultaneous threats require a delivered range
+    or lateral difference. Without a signal, keep sharing to termination.
+    """
+    da, db = a.benign.delivery, b.benign.delivery
+    if da != db:
+        split = min(split, da if da is not None else inf, db if db is not None else inf)
+
+    def match(x, y, stop):
+        end = min(len(x.a), len(y.a), stop + FIFO)
+        return x.a[:end] == y.a[:end]
+
+    if not match(a.benign, b.benign, split):
+        return False
+    if da == db and da is not None and da < split:
+        for t in range(da, min(split, len(a.emergency.a), len(b.emergency.a))):
+            q = t - left.lag
+            if (_at(left.hazard_y_m, q) != _at(right.hazard_y_m, q)
+                    or left.hazard_near_m + _offset(left, q) != right.hazard_near_m + _offset(right, q)):
+                split = t
+                break
+    return match(a.emergency, b.emergency, split)
+
+
+def _merge_choices(tables):
+    """Min-plus convolution. Each item contributes exactly one alternative."""
+    dp = {0: (Fraction(), ())}
+    for table in tables:
+        updated = {}
+        for total, (cost, path) in dp.items():
+            for gain, (price, selection) in table.items():
+                k = total + gain
+                choice = cost + price, path + selection
+                if k not in updated or choice < updated[k]:
+                    updated[k] = choice
+        dp = updated
+    return dp
+
+
+def _independent_choices(rows):
+    tables = []
+    for row in rows:
+        table = {}
+        for i, trial in enumerate(row):
+            k = int(trial.e_safe)
+            item = Fraction(trial.legacy), (i,)
+            if k not in table or item < table[k]:
+                table[k] = item
+        tables.append(table)
+    return _merge_choices(tables)
+
+
+def _shared_choices(group, rows):
+    """Exact finite-bank CSP and DP over residual feasible action sets.
+
+    Branch on one root's complete candidate. Intersect the remaining
+    domains with every pairwise history constraint. Equal residual domains
+    have identical optimal suffixes, even for different action labels.
+    Keep every attainable safety count, including legal E timeouts.
+    """
+    splits = {(i, j): _history_split(a, b) for i, a in enumerate(group)
+              for j, b in enumerate(group) if i < j}
+
+    @lru_cache(None)
+    def compatible_indices(i, action, j):
+        return frozenset(m for m, trial in enumerate(rows[j])
+                         if _compatible(group[i], group[j], rows[i][action], trial, splits[i, j]))
+
+    @lru_cache(None)
+    def solve(domains):
+        if not domains:
+            return {0: (Fraction(), ())}
+        i = len(group) - len(domains)
+        best = {}
+        for index in domains[0]:
+            trial = rows[i][index]
+            residual = []
+            for j, domain in enumerate(domains[1:], i + 1):
+                allowed = domain & compatible_indices(i, index, j)
+                if not allowed:
+                    break
+                residual.append(allowed)
+            else:
+                price = Fraction(trial.legacy)
+                for gain, (cost, path) in solve(tuple(residual)).items():
+                    k = gain + int(trial.e_safe)
+                    item = price + cost, (index,) + path
+                    if k not in best or item < best[k]:
+                        best[k] = item
+        return best
+
+    choices = solve(tuple(frozenset(range(len(row))) for row in rows))
+    compatible_indices.cache_clear()
+    solve.cache_clear()
+    return choices
+
+
+def _at_least(table, k):
+    feasible = [(cost, -gain, path) for gain, (cost, path) in table.items() if gain >= k]
+    if not feasible:
+        return None, None, None
+    cost, negative, path = min(feasible)
+    return cost, -negative, path
+
+
+def _class_options(group, rows, key):
+    independent = _independent_choices(rows)
+    shared = _shared_choices(group, rows) if len(group) > 1 and independent else independent
+    plans = []
+    for gain, (cost, indices) in sorted(shared.items()):
+        lower = _at_least(independent, gain)[0]
+        if cost < lower:
+            raise AssertionError("shared candidate improves on independent optimum")
+        chosen = [row[i] for row, i in zip(rows, indices)]
+        signal = min((t.benign.delivery for t in chosen if t.benign.delivery is not None),
+                     default=inf)
+        history = min((_history_split(group[0], other) for other in group[1:]), default=inf)
+        first = min(signal, history)
+        end = min(min(len(t.benign.a) for t in chosen), first + FIFO)
+        prefix = chosen[0].benign.a[:end]
+        if any(t.benign.a[:end] != prefix for t in chosen):
+            raise AssertionError("unshared command before distinguishing delivery")
+        common = len({t.action for t in chosen}) == 1
+        action = (chosen[0].action.record() if common
+                  else dict(mode="SHARED_COMMAND_PREFIX", applied_commands=prefix))
+        plans.append(dict(
+            achieved_K=gain, earliest_distinguishing_delivery_tick=None if first == inf else first,
+            shared_prefix_action=dict(action, applied_end_exclusive=end,
+                                      command_digest=canonical_digest(prefix)),
+            member_actions=[dict(root_id=r.root_id, action=t.action.record(),
+                                 delivery_tick=t.benign.delivery, E_safe=t.e_safe,
+                                 E_recourse="KEEP" if t.emergency is t.benign else "BRAKE_UNTIL_CLEAR",
+                                 r_gap_m=t.r_gap, er_gap_m=t.er_gap, burden=t.legacy)
+                            for r, t in zip(group, chosen)],
+            independent_sum_burden=float(lower), shared_sum_burden=float(cost),
+            nonanticipativity_price=float(cost - lower)))
+    summary = plans[-1] if plans else dict(
+        achieved_K=None, earliest_distinguishing_delivery_tick=None, shared_prefix_action=None,
+        independent_sum_burden=float(independent[max(independent)][0]) if independent else None,
+        shared_sum_burden=None, nonanticipativity_price=None)
+    report = dict(summary, root_ids=[r.root_id for r in group],
+                  pre_decision_info_digest=canonical_digest(key), options=plans)
+    # Only the class count is needed to recover its unique minimizing plan.
+    return report, {k: (price, (k,)) for k, (price, _) in shared.items()}, independent
+
+
+def _v2_curve(roots, bounds, classes, minima, theorem):
+    size = len(roots)
+    mandatory = sum(r.m_safe for r in roots)
+    optional = sorted(lb["cost"] for r, lb in zip(roots, bounds) if not r.m_safe)
+    shared = {} if theorem else _merge_choices(c[1] for c in classes)
+    independent = {} if theorem else _merge_choices(c[2] for c in classes)
+    curve = []
+    for k in range(mandatory, size + 1):
+        lower = None if theorem else fsum(optional[:k - mandatory]) / size
+        root_cost, root_gain, _ = _at_least(independent, k)
+        cost, gain, path = _at_least(shared, k)
+        if cost is not None and (root_cost is None or root_cost > cost):
+            raise AssertionError("invalid ordering of bank optima")
+        root_upper = None if root_cost is None else float(root_cost) / size
+        if root_upper is not None and lower > root_upper + 1.e-12:
+            raise AssertionError("invalid relaxation")
+        curve.append(dict(
+            K=k, L_relax=lower, U_root_bank=root_upper, root_achieved_K=root_gain,
+            U_shared_bank=None if cost is None else float(cost) / size,
+            shared_achieved_K=gain, shared_class_gains=path,
+            nonanticipativity_price=None if cost is None else float(cost - root_cost) / size,
+            status="infeasible" if theorem else "root_bank_infeasible" if root_cost is None
+            else "shared_bank_infeasible" if cost is None else "feasible"))
+    return dict(K_M=mandatory, curve=curve, equivalence_classes=[c[0] for c in classes],
+                **_partial_cost(minima))
+
+
+class _BankReport:
+    """Retain aggregate choices and witnesses, discarding each class's tapes."""
+
+    def __init__(self, model, start, age, target):
+        self.model = model
+        self.config = dict(version="o2-longitudinal/2", regime=model, fifo_ticks=FIFO, dt=DT,
+                           measurement_age=age if model in (RAY, STRICT) else None,
+                           follower_target=target, first_bank_issue_tick=start)
+        self.attribution = []
+        self.classes = {False: [], True: []}
+        self.minima = {False: [], True: []}
+
+    def add(self, group, trials, key):
+        self.attribution.extend(_attribution(r, row, self.model) for r, row in zip(group, trials))
+        for bind in self.classes:
+            rows = [[t for t in row if t.admissible(r, bind)] for r, row in zip(group, trials)]
+            self.classes[bind].append(_class_options(group, rows, key))
+            self.minima[bind].extend([t.legacy for t in row] for row in rows)
+
+    def finish(self, roots, bounds):
+        proofs = []
+        if self.model == STRICT:
+            proofs = [p for r in roots if (p := livelock_certificate(r))]
+        result = dict(model=self.config, rejection_attribution=self.attribution,
+                      livelock_roots_count=len(proofs), livelock_certificates=proofs)
+        for name, bind in (("without_ER", False), ("with_ER", True)):
+            result[name] = _v2_curve(roots, bounds, self.classes[bind], self.minima[bind], bool(proofs))
+        return result
+
+
+def _retarget(root, trial, target):
+    """A follower changes neither the issued policy nor nominal burden."""
+    gap = _rear(root, trial.benign, follower_target=target)
+    er = gap if trial.emergency is trial.benign else _rear(root, trial.emergency, follower_target=target)
+    return replace(trial, r_gap=gap, er_gap=er)
+
+
+def _v2_regimes(roots, bounds, bank, calibration):
+    """Group at the first discretionary bank issue, then refine causally.
+
+    Before the earliest onset there is no choice of bank command. The
+    archived B0 prefix is exogenous. No candidate enters the partition.
+    Within each class compatibility is checked on the actual command
+    sequences, including actions with different labels and tied deliveries.
+    """
+    start = min((a.onset_tick for a in bank if a.dv), default=ONSET_TICKS[0])
+    groups = {}
+    for root in roots:
+        base = root.b0_motion
+        applied = tuple(zip(base.brake[:start], base.steer[:start]))
+        key = pre_decision_info_key(root, applied, start)
+        groups.setdefault(key, []).append(root)
+
+    primary = _BankReport(R7, start, None, CONFIGURED)
+    stress = _BankReport(ABS, start, None, CONFIGURED)
+    ray = {age: _BankReport(RAY, start, age, CONFIGURED) for age in (EXACT, UNKNOWN, WORST)}
+    historical = _BankReport(RAY, start, WORST, MEASURED)
+    strict = _BankReport(STRICT, start, WORST, CONFIGURED)
+    for key, group in groups.items():
+        for report in (primary, *ray.values(), strict):
+            age = report.config["measurement_age"] or WORST
+            trials = [[evaluate_action(r, a, report.model, measurement_age=age) for a in bank]
+                      for r in group]
+            report.add(group, trials, key)
+            if report is primary:
+                stress.add(group, [[_abs_sensitivity(r, t, calibration, CONFIGURED) for t in row]
+                                   for r, row in zip(group, trials)], key)
+            if report is ray[WORST]:
+                historical.add(group, [[_retarget(r, t, MEASURED) for t in row]
+                                       for r, row in zip(group, trials)], key)
+    regimes = {R7: primary.finish(roots, bounds), ABS: stress.finish(roots, bounds),
+               R8: {RAY: {age: report.finish(roots, bounds) for age, report in ray.items()},
+                    STRICT: strict.finish(roots, bounds)}}
+    return regimes, historical.finish(roots, bounds)
+
+
+def compute_frontier_v2(roots, *, controllers=None, bank=None):
+    """Finite-bank root and observation-conditioned optima on the same plant."""
+    roots, bank = _validated_panel(roots, bank)
+    bounds = [relaxation(r) for r in roots]
+    calibration = calibrate_braking(roots)
+    regimes, historical = _v2_regimes(roots, bounds, bank, calibration)
+    return dict(
+        schema="o2-causal-frontier/2", version="o2-longitudinal/2", N=len(roots),
+        budget=BUDGET, primary_regime=R7, actions=[a.record() for a in bank],
+        roots=[dict(_inputs(r, v2=True), relaxation=lb) for r, lb in zip(roots, bounds)],
+        hierarchy=["L_relax(K) <= C_root*(K) <= C_shared*(K)",
+                   "C_root*(K) <= U_root_bank(K) <= U_shared_bank(K)",
+                   "C_shared*(K) <= U_shared_bank(K)"],
+        objective="Minimum root-mean legacy burden for at least K completed collision-free E twins",
+        information_model=(
+            "Exogenous B0 prefix until the earliest bank onset. Decisions share commands until "
+            "observed histories differ or a positive threat or verified-clear signal is delivered. "
+            "Simultaneous clear signals remain indistinguishable. Tied threats use delivered "
+            "near range and lateral position. No general CARLA deployability claim."),
+        achieved_controller_points=controllers or {},
+        controller_scope="Empirical CARLA operating points in a different plant. No ordering assumed.",
+        m_safe_discrepancy_audit=m_safe_discrepancy_audit(roots),
+        follower_sensitivity=dict(
+            measured_launch_target_ray_bank=historical,
+            action=Action(40, 8.).record(), regime=RAY, measurement_age=WORST,
+            quantity="minimum R gap in metres", primary_target=CONFIGURED,
+            assumptions=("Measured launch initializes velocity. V1 holds the launch ceiling. "
+                         "V2 uses the configured ceiling when available. The separate scripted "
+                         "replay resets the target immediately to cruise as in the matrix runner. "
+                         "All assume ideal tracking. Null indicates missing configuration."),
+            roots=[_follower_sensitivity(r) for r in roots]),
+        braking_sensitivity=dict(
+            threshold_mps=LOW, nominal_low_mps2=BRAKE, strong_low_mps2=STRONG_LOW,
+            high_brake_by_gear=[3.65, BRAKE],
+            scope=("Fixed R7 pedal replay. Check extra front exposure at b_min and rear exposure "
+                   "at b_max. Retain nominal completion, timing, burden and all R7 constraints."),
+            cell_axes=["speed_2mps_bin", "gear", "pedal_quartile", "previous_braking", "grade_deg"],
+            calibration=[dict(cell=k, min_decel_mps2=lo, max_decel_mps2=hi, samples=n)
+                         for k, (lo, hi, n) in calibration.items()]),
+        regimes=regimes)

@@ -4,7 +4,8 @@ From the Hegel Machine directory, with PYTHONPATH=src:scripts, run
 
     python3 scripts/hegel_contingency/compute_o2_causal_frontier.py \
         --archive /path/to/v5_dev_ablation_a7c6ba6/crit_v1 \
-        --output /tmp/frontier.json --ledger /tmp/paired-n.json
+        --output /tmp/frontier.json --ledger /tmp/paired-n.json \
+        --v2-output /tmp/frontier-v2.json
 
 Alternatively repeat --shard for individual .jsonl[.gz] files. The archive
 directory must contain only one DEV panel. The raw rows already embed their
@@ -39,7 +40,8 @@ HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
 FORBIDDEN = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
-    r"fresh[\W_]*selection|town[\W_]*0*11|sealed[\W_]*t\b|track[\W_]*n\b|"
+    r"fresh[\W_]*selection|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
+    r"track[\W_]*n(?![a-z0-9])|"
     r"bench2drive[\W_]*220|bench2drive[\W_]*0\.0\.4[\W_]*val|halos", re.I)
 
 
@@ -186,6 +188,120 @@ def _actor_tape(snapshots, actor_id, yaw, x0, y0):
                 hazard_dx_m=tuple(x - near[0] for x in near))
 
 
+def _follower_cruise(run, profile):
+    """The matrix _GapFollower uses the scenario's rear_speed_mps at reset."""
+    config = run.get("config", {})
+    for settings in (profile, run.get("criticality_profile"), run.get("follower_control"),
+                     config.get("follower_control"), config, run):
+        if isinstance(settings, dict):
+            for key in ("rear_speed_mps", "follower_cruise_speed_mps", "cruise_speed_mps"):
+                if settings.get(key) is not None:
+                    return settings[key]
+    # Older exports may provide only a posted target or no target at all.
+    return run.get("posted_speed_limit_mps")
+
+
+def _brake_samples(run):
+    """Pair low-speed pedals with measured interval drops on intact DEV E runs.
+
+    The straight approach's launch pitch is a grade proxy. Using instantaneous
+    pitch during a stop would mix suspension dive into the conditioning variable.
+    """
+    decisions = run["decisions"]
+    start = run["timeline"]["observation_start_frame"]
+    ego = run["actors"]["ego"]
+    grade = next((a.get("pitch") for s in run["snapshots"] if s["frame"] == start
+                  for a in s["actors"] if a["actor_id"] == ego), None)
+    previous = 0.
+    for before, after in zip(decisions, decisions[1:]):
+        speed = before["observation"]["ego"]["speed_mps"]
+        command = before["receipt"]["u_applied"]
+        pedal = command["brake"]
+        if 0. < speed <= o2.LOW and pedal > .01:
+            drop = speed - after["observation"]["ego"]["speed_mps"]
+            yield dict(speed_mps=speed, gear=command["gear"], pedal=pedal,
+                       previous_pedal=previous, grade_deg=grade,
+                       decel_mps2=max(0., drop / telemetry.DT))
+        previous = pedal
+
+
+def _emergency_trace(run, mechanism):
+    """B0_emg E clocks relative to the first observation, including prehistory.
+
+    Decision t acts over [t,t+1] absent a physical delay. The runner records
+    u_applied as feedback on the right endpoint. A brake response is the
+    first measured speed drop under an applied pedal above the runner's .01
+    threshold. Report the emergency override separately from cruise PID.
+    """
+    timeline = run["timeline"]
+    start = timeline["observation_start_frame"]
+    decisions = run["decisions"]
+    delay = timeline.get("actuation_delay_ticks", 0)
+    los = timeline["first_los_frame"]
+    # The runner holds frame zero until the observation FIFO fills. A
+    # recorded null delivery remains null, even if physical LOS occurred.
+    delivered = timeline.get("first_delivered_los_frame", los)
+    if "first_delivered_los_frame" not in timeline and los is not None and los > start:
+        predicted = los + timeline.get("obs_delay_ticks", 0)
+        delivered = predicted if predicted <= decisions[-1]["frame"] else None
+    ids = run["actors"]
+    hazard = ids[HAZARD_ROLE[mechanism]]
+    snapshots = {s["frame"]: {a["actor_id"]: a for a in s["actors"]}
+                 for s in run["snapshots"] if start <= s["frame"] <= decisions[-1]["applied_frame"]}
+    yaw = math.radians(snapshots[start][ids["ego"]]["yaw"])
+    speeds = [d["observation"]["ego"]["speed_mps"] for d in decisions]
+    if start + len(speeds) in snapshots:
+        last = snapshots[start + len(speeds)][ids["ego"]]
+        speeds.append(math.hypot(last["vx"], last["vy"], last["vz"]))
+    # Signed separation of the two projected boxes at each snapshot. A
+    # lateral pass can be safe even when longitudinal projections overlap.
+    lateral, gaps = [], []
+    for tick in range(len(speeds)):
+        actors = snapshots[start + tick]
+        x, y, hx, hy = _box(actors[ids["ego"]], yaw)
+        other_x, other_y, ox, oy = _box(actors[hazard], yaw)
+        lateral.append(abs(y - other_y) - hy - oy)
+        gaps.append(max(abs(x - other_x) - hx - ox, lateral[-1]))
+    nearest = snapshots[start + gaps.index(min(gaps))]
+    decision = emergency = applied = response = None
+    decel = [0.] * len(speeds)
+    for t, step in enumerate(decisions):
+        receipt = step["receipt"]
+        # An older delay-free export may retain only the applied command.
+        selected = receipt.get("u_selected") or ({} if delay else receipt["u_applied"])
+        pedal = selected.get("brake", 0.)
+        if pedal > .01:
+            if decision is None:
+                decision = t
+            base = (receipt.get("u_base") or {}).get("brake")
+            if emergency is None and (receipt.get("emergency_active") is True
+                                      or receipt.get("arbitration_reason") == "visible_emergency"
+                                      or (base is not None and pedal > base + .01)):
+                emergency = t
+        if receipt["u_applied"]["brake"] > .01:
+            endpoint = step["applied_frame"] - start
+            if applied is None:
+                applied = endpoint
+            if endpoint < len(speeds):
+                decel[endpoint] = max(0., (speeds[t] - speeds[endpoint]) / telemetry.DT)
+                if response is None and decel[endpoint] > 0.:
+                    response = endpoint
+    return dict(
+        physical_los_tick=None if los is None else los - start,
+        delivered_obs_tick=None if delivered is None else delivered - start,
+        actuation_delay_ticks=delay, first_b0_emg_brake_decision_tick=decision,
+        first_emergency_decision_tick=emergency, first_applied_brake_tick=applied,
+        first_measured_brake_response_tick=response, actual_min_front_gap_m=min(gaps),
+        actual_min_speed_mps=min(speeds), actual_peak_decel_mps2=max(decel),
+        actual_ego_length_m=2 * _box(nearest[ids["ego"]], yaw)[2],
+        actual_hazard_length_m=2 * _box(nearest[hazard], yaw)[2],
+        first_lateral_overlap_tick=next((i for i, y in enumerate(lateral) if y <= 0.), None),
+        first_overlap_tick=next((i for i, g in enumerate(gaps) if g <= 0.), None),
+        first_contact_tick=min((h["frame"] - start for h in run["collisions"]), default=None),
+        brake_response_by_tick_mps2=tuple(decel), lateral_clearance_by_tick_m=tuple(lateral),
+        actual_front_gap_by_tick_m=tuple(gaps))
+
+
 def _geometry(run, mechanism, regime, arm):
     start = run["timeline"]["observation_start_frame"]
     ids = run["actors"]
@@ -224,6 +340,7 @@ def _geometry(run, mechanism, regime, arm):
                     empty = False
                     break
         return dict(stations=stations, s_occ_m=gaps, occ_near_m=van - half - x0, occ_y_m=y - y0,
+                    launch_grade_deg=ego.get("pitch"),
                     occ_length_m=2 * half, occ_half_width_m=width, empty_road=empty,
                     benign_geometry=_actor_tape(snapshots, actor_id, yaw, x0, y0),
                     ego_length_m=2 * hx, ego_width_m=2 * hy,
@@ -296,6 +413,12 @@ def _cell(row, arm):
                                                 and p in ("RECOVERING", "BASE")), None)
     elif (regime == "E" and arm in ("B0", "V5_full")) or (regime == "E_R" and arm == "B0"):
         cell["geometry"] = _geometry(run, root["mechanism"], regime, arm)
+    if regime == "E_R" and arm == "B0":
+        cell["geometry"]["follower_cruise_speed_mps"] = _follower_cruise(run, profile)
+    if regime == "E" and not run["collisions"]:
+        cell["brake_samples"] = tuple(_brake_samples(run))
+        if arm == "B0_emg" and safe:
+            cell["b0_emg_trace"] = _emergency_trace(run, root["mechanism"])
     return cell
 
 
@@ -328,6 +451,8 @@ def _extract_root(scenario, worlds):
         m_er_safe=worlds["E_R"]["B0_emg"]["safe"], obs_delay_s=delay,
         sightline_m=reveal["sightline_m"], hazard_onset_tick=reveal["onset"],
         occ_gaps_m=base["occ_gaps_m"],
+        b0_emg_trace=e["B0_emg"].get("b0_emg_trace"),
+        brake_samples=tuple(sample for arm in ARMS for sample in e[arm].get("brake_samples", ())),
         metadata=dict(hazard_trajectory_arm=source, b0_raw_los_tick=reveal["los_tick"],
                       b0_launch_tick=reveal["onset"], b0_los_station_m=reveal["sightline_m"],
                       v5_gear_tick=trial["gear_tick"], b0_gears=base["gears"], s_occ_m=gaps))
@@ -493,6 +618,7 @@ def main(argv=None):
     parser.add_argument("--expected-roots", type=int, help="default 84 criticality, 48 discover, 72 stress")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, required=True)
+    parser.add_argument("--v2-output", type=Path, help="also write the corrected shared-policy frontier")
     args = parser.parse_args(argv)
     expected = args.expected_roots
     if expected is None:
@@ -500,10 +626,13 @@ def main(argv=None):
     if args.manifest:
         validate_dev_path(args.manifest)
     paths = list(_archive_shards(args.archive)) if args.archive else args.shard
-    for path in [*paths, args.output, args.ledger]:
+    outputs = [args.output, args.ledger]
+    if args.v2_output:
+        outputs.append(args.v2_output)
+    for path in [*paths, *outputs]:
         validate_dev_path(path)
-    if args.output.resolve() == args.ledger.resolve() or args.output.exists() or args.ledger.exists():
-        raise ValueError("choose two distinct new output files")
+    if len({p.resolve() for p in outputs}) != len(outputs) or any(p.exists() for p in outputs):
+        raise ValueError("choose distinct new output files")
     manifest = None
     if args.manifest:
         manifest = decode_msg(args.manifest.read_bytes())
@@ -513,7 +642,12 @@ def main(argv=None):
         expected_roots=expected, audit=audit, manifest=manifest)
     receipt = o2.compute_frontier(roots, controllers=controllers)
     receipt["archive"] = audit
-    for path, payload in ((args.ledger, ledger), (args.output, receipt)):
+    payloads = [receipt, ledger]
+    if args.v2_output:
+        v2 = o2.compute_frontier_v2(roots, controllers=controllers)
+        v2["archive"] = audit
+        payloads.append(v2)
+    for path, payload in zip(outputs, payloads, strict=True):
         with path.open("x", encoding="utf-8") as stream:
             json.dump(payload, stream, sort_keys=True, allow_nan=False, indent=2)
             stream.write("\n")

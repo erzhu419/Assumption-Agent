@@ -1,4 +1,4 @@
-"""Offline DEV-only O2 frontier contracts. All episode data is synthetic."""
+"""Offline O2 contracts using synthetic episodes and the pinned DEV receipt."""
 from dataclasses import replace
 import gzip
 import itertools
@@ -218,9 +218,15 @@ def test_cli_raw_dev_archive(tmp_path):
     assert root.follower_speed_mps == 13.
     assert root.follower_delay_s == 1.3
     assert not root.m_safe and not root.b0_safe
+    corrected = tmp_path / "v2.json"
     assert cli.main(["--shard", str(path), "--expected-roots", "1", "--output", str(receipt),
-                     "--ledger", str(ledger)]) == 0
+                     "--ledger", str(ledger), "--v2-output", str(corrected)]) == 0
     result = json.loads(receipt.read_text())
+    v2 = json.loads(corrected.read_text())
+    assert v2["version"] == "o2-longitudinal/2"
+    assert v2["archive"] == result["archive"]
+    assert v2["achieved_controller_points"] == result["controllers"]
+    assert set(v2["regimes"][o2.R8][o2.RAY]) == {o2.EXACT, o2.UNKNOWN, o2.WORST}
     audit = result["archive"]
     assert audit["roots"] == 1
     assert [f["attempt_uid"] for f in audit["retained_failures"]] == ["retry-1"]
@@ -501,6 +507,169 @@ def test_relaxed_support_bound_and_missing_observation_branch():
     assert undelivered["cost"] == pytest.approx((13. * 156 * .05 - 97.6) / (13. * 7.85))
 
 
+@pytest.fixture(scope="module")
+def dev_receipt():
+    path = PROJECT / "docs/hegel_contingency/turn14_receipts/t14_o2_causal_frontier_dev_crit_receipt.json"
+    data = json.loads(cli.validate_dev_path(path).read_bytes())
+    assert data["archive"]["partition"] == "dev_criticality"
+    return data, {r["root_id"]: o2.root_from_receipt(r) for r in data["roots"]}
+
+
+def test_historical_510_points_and_witnesses_and_s2_attribution(dev_receipt):
+    original, roots = dev_receipt
+    result = o2.compute_frontier(roots.values(), controllers=original["controllers"])
+    ray = result["regimes"][o2.R8][o2.RAY]
+    failures = [r for r in ray["rejection_attribution"] if not r["admissible_without_er_count"]]
+    assert [r["root_id"] for r in failures] == [20, 21, 23, 92, 93, 95]
+    assert sum(r["both_reserves_nonnegative_count"] for r in failures) == 882
+    for row in failures:
+        assert row["e_safe_count"] == row["n_complete_and_front_clear_count"] == 161
+        assert row["positive_r_gap_count"] == row["admissible_with_er_count"] == 0
+        assert row["best_r_gap_m"] < 0. and row["both_reserves_nonnegative_count"] > 0
+        assert row["binding_rejection_reason"] == "rear_r_gap"
+    assert ray["with_ER"]["feasible_roots_count"] == 78
+    assert ray["with_ER"]["feasible_roots_min_burden_sum_over_N"] == pytest.approx(.281114851)
+    for row in failures:
+        for extra in (o2.Action(28, 8.), o2.Action(40, 11.)):
+            assert extra not in o2.action_bank()
+            assert o2.evaluate_action(roots[row["root_id"]], extra, o2.RAY).admissible(
+                roots[row["root_id"]], True)
+    points = 0
+    for regime in (result["regimes"][o2.R7], *result["regimes"][o2.R8].values()):
+        assert len(regime.pop("rejection_attribution")) == 84
+        for name in ("with_ER", "without_ER"):
+            regime[name].pop("feasible_roots_count")
+            regime[name].pop("feasible_roots_min_burden_sum_over_N")
+            points += len(regime[name]["curve"])
+    assert points == 510
+    assert json.loads(json.dumps(result, allow_nan=False)) == {k: original[k] for k in result}
+
+
+def test_rejection_attribution_distinguishes_front_contact_reserve_and_livelock():
+    root = replace(_root(), occ_near_m=15., ray_clear_m=2., follower_gap_m=200., hazard_y_m=(4.,))
+    panel = o2.compute_frontier([root, _root(1)], bank=[o2.Action()])["regimes"]
+    assert panel[o2.R7]["rejection_attribution"][1]["binding_rejection_reason"] == "e_contact"
+    ray = panel[o2.R8][o2.RAY]["rejection_attribution"][0]
+    assert ray["both_reserves_nonnegative_count"] == 0 and ray["positive_r_gap_count"] == 1
+    assert ray["binding_rejection_reason"] == "front_stop_reserve"
+    strict = panel[o2.R8][o2.STRICT]["rejection_attribution"][0]
+    assert strict["binding_rejection_reason"] == "empty_road_livelock"
+
+
+def test_m_safe_conflict_prefixes_and_independent_actuation_clock(dev_receipt):
+    _, roots = dev_receipt
+    audit = o2.m_safe_discrepancy_audit(roots.values())
+    assert audit["m_safe_count"] == 51 and audit["conflict_count"] == 20
+    assert len(audit["additional_er_only_root_ids"]) == 10
+    assert audit["fifo_zero_conflict_count"] == 18
+    assert audit["at_or_below_low_speed_count"] == 0
+    assert audit["min_prefix_speed_mps"] == pytest.approx(6.916097)
+    assert audit["measured_trace_count"] == 0
+    row = next(r for r in audit["roots"] if r["root_id"] == 20)
+    assert row["first_conflict_interval_end_tick"] == 113
+    assert row["actual_min_front_gap_m"] is None
+    assert row["model_min_prefix_speed_mps"] == pytest.approx(15.67202044)
+
+
+@pytest.mark.parametrize("marker", ["sealed_T_dev", "Track_N_dev", "regime_T", "Town%2531%2531"])
+def test_v2_firewall_before_input_open(tmp_path, marker):
+    with pytest.raises(ValueError, match="FIREWALL"):
+        cli.main(["--shard", str(tmp_path / "missing.jsonl"),
+                  "--output", str(tmp_path / "v1.json"), "--ledger", str(tmp_path / "ledger.json"),
+                  "--v2-output", str(tmp_path / (marker + ".json"))])
+
+
+def test_pre_decision_key_uses_only_delivered_history(dev_receipt):
+    records, roots = dev_receipt
+    key = o2.pre_decision_info_key
+    prefix = [0.] * 45
+    a, b = roots[20], roots[21]
+    assert a.m_safe != b.m_safe and a.mechanism != b.mechanism
+    assert key(a, prefix + [-3.], 45) == key(b, prefix + [2.], 45)
+    assert key(a, prefix, 45) != key(a, [1.] + prefix, 45)
+    short = replace(a, occ_gaps_m=(None,) * 45)
+    long = replace(a, occ_gaps_m=(None,) * 46)
+    assert key(short, prefix, 45) == key(long, prefix, 45)
+    assert key(short, prefix, 46) != key(long, prefix, 46)
+    assert o2._history_split(short, long) == 46
+    changed = dict(next(r for r in records["roots"] if r["root_id"] == 20))
+    for field in ("b0_brake", "b0_steer", "b0_speed_mps", "b0_accel_mps2", "occ_gaps_m"):
+        future = list(changed[field])
+        future[45] += .01
+        other = o2.root_from_receipt(dict(changed, **{field: future}))
+        assert key(a, prefix, 45) == key(other, prefix, 45)
+        assert key(a, prefix, 46) != key(other, prefix, 46)
+    with pytest.raises(ValueError):
+        key(a, [], -1)
+
+
+def test_shared_dev_trio_and_hierarchy(dev_receipt):
+    records, roots = dev_receipt
+    group = [roots[i] for i in (23, 20, 21)]
+    result = o2.compute_frontier_v2(group, controllers=records["controllers"])
+    assert result["achieved_controller_points"] == records["controllers"]
+    assert result["primary_regime"] == o2.R7 and o2.ABS in result["regimes"]
+    for bind, cost, shared, tick in (("without_ER", .559439176, .825504845, 109),
+                                     ("with_ER", .756605622, .997237811, 114)):
+        arm = result["regimes"][o2.R7][bind]
+        plan, = arm["equivalence_classes"]
+        assert plan["root_ids"] == [20, 21, 23]
+        assert plan["earliest_distinguishing_delivery_tick"] == tick
+        assert plan["shared_prefix_action"]["applied_end_exclusive"] == tick + o2.FIFO
+        assert plan["independent_sum_burden"] == pytest.approx(cost)
+        assert plan["shared_sum_burden"] == pytest.approx(shared)
+        assert plan["nonanticipativity_price"] == pytest.approx(shared - cost)
+        for p in arm["curve"]:
+            assert p["L_relax"] <= p["U_root_bank"] <= p["U_shared_bank"]
+            assert p["U_shared_bank"] == pytest.approx(shared / 3.)
+            assert p["shared_achieved_K"] == 3
+            assert "U_controller" not in p
+
+
+def test_shared_dp_matches_exhaustive_legal_timeouts_across_classes():
+    roots = [_root(i, gear=0, completion=145., end=end) for i, end in enumerate((153, 164, 179))]
+    roots[2] = replace(roots[2], occ_y_m=4.)  # observed discriminator
+    bank = [o2.Action(40, 8.), o2.Action(55, 8., True), o2.Action(62, 1., True)]
+    panel = o2.compute_frontier_v2(roots, bank=bank)["regimes"][o2.R7]["without_ER"]
+    assert [c["root_ids"] for c in panel["equivalence_classes"]] == [[0, 1], [2]]
+    trials = [[o2.evaluate_action(r, a) for a in bank] for r in roots]
+    feasible = []
+    for items in itertools.product(*trials):
+        if not all(t.admissible(r, False) for r, t in zip(roots, items)):
+            continue
+        a, b = items[:2]
+        # Same benign signals, and identical threats until capture 154.
+        # Different bank onsets already diverge before any possible reveal.
+        if a.benign.a != b.benign.a or a.emergency.a[:154 + o2.FIFO] != b.emergency.a[:154 + o2.FIFO]:
+            continue
+        feasible.append((sum(t.e_safe for t in items), math.fsum(t.legacy for t in items) / 3))
+    for p in panel["curve"]:
+        assert p["U_shared_bank"] == min(cost for k, cost in feasible if k >= p["K"])
+    assert panel["curve"][0]["shared_achieved_K"] == 0
+    assert panel["curve"][-1]["nonanticipativity_price"] > 0.
+
+
+def test_shared_prefix_allows_distinct_actions_only_after_pairwise_delivery():
+    # The first root splits at issue 50. The other two must keep sharing.
+    roots = [replace(_root(i), sightline_m=0., hazard_onset_tick=d) for i, d in enumerate((50, 70, 80))]
+    labels = [o2.Action(40, 1.), o2.Action(40, 2.), o2.Action(40, 3.)]
+    base = o2.evaluate_action(roots[0], o2.Action())
+
+    def row(i, first_change):
+        commands = list(base.benign.a)
+        commands[first_change + o2.FIFO] += .25 * (i + 1)
+        trace = replace(base.benign, a=commands, delivery=roots[i].hazard_onset_tick)
+        return [replace(base, action=labels[i], benign=trace, emergency=trace, front_margin=1.)]
+
+    good = [row(0, 50), row(1, 70), row(2, 80)]
+    assert 3 in o2._shared_choices(roots, good)
+    report = o2._class_options(roots, good, o2.pre_decision_info_key(roots[0], [], 0))[0]
+    assert report["shared_prefix_action"]["mode"] == "SHARED_COMMAND_PREFIX"
+    assert len(report["shared_prefix_action"]["applied_commands"]) == 50 + o2.FIFO
+    assert not o2._shared_choices(roots, [row(0, 49), *good[1:]])
+    assert not o2._shared_choices(roots, [good[0], row(1, 69), good[2]])
+
+
 def test_all_input_paths_checked_before_opening_any_shard(tmp_path):
     with pytest.raises(ValueError, match="FIREWALL"):
         list(cli.read_dev_episodes([tmp_path / "missing.jsonl", tmp_path / "Town%2531%2531.jsonl"]))
@@ -512,3 +681,122 @@ def test_all_input_paths_checked_before_opening_any_shard(tmp_path):
     episode["seal"] = dict(code_commit=cli.TURN12, sources={"cert_cohort_adapter.py": "0" * 64})
     with pytest.raises(ValueError, match="FIREWALL"):
         cli.analyze_episodes([episode], expected_roots=1)
+
+
+def test_b0_emg_archive_separates_delivery_decision_actuation_and_response():
+    rows = list(_episodes(2))
+    for row in rows:
+        if row["root_id"] == 1:
+            row["root"]["criticality_profile"].update(obs_delay_s=.15, rear_speed_mps=14.)
+            # The fixture shares source traces across arms, so replace the timeline per row.
+            row["run"]["timeline"] = dict(row["run"]["timeline"], obs_delay_ticks=3, obs_delay_s=.15)
+    episode = next(r for r in rows if r["root_id"] == 1 and r["regime"] == "E" and r["arm"] == "B0_emg")
+    run = episode["run"] = dict(_episode_run("E", 0.), collisions=[])
+    run["timeline"].update(first_delivered_los_frame=128, obs_delay_ticks=3, obs_delay_s=.15,
+                           actuation_delay_ticks=2)
+    x = 0.
+    for t, snapshot in enumerate(run["snapshots"]):
+        # One extra tick passes between the first feedback and a measured speed drop.
+        speed = max(3., 13. - .5 * max(0, t - 101))
+        snapshot["actors"][0].update(x=x, vx=speed)
+        x += speed * telemetry.DT
+        if t < len(run["decisions"]):
+            step = run["decisions"][t]
+            step["observation"]["ego"]["speed_mps"] = speed
+            applied = step["receipt"]["u_applied"]
+            step["receipt"].update(u_base=dict(applied),
+                                   u_selected=dict(applied, brake=float(98 <= t < 119)))
+            applied["brake"] = float(100 <= t < 121)
+    roots, _, _ = cli.analyze_episodes(rows, expected_roots=2)
+    assert roots[1].follower_speed_mps == 13. and roots[1].follower_cruise_speed_mps == 14.
+    assert len(roots[1].brake_samples) == 6
+    audit = o2.compute_frontier_v2(roots, bank=[o2.Action()])["m_safe_discrepancy_audit"]
+    assert audit["conflict_count"] == audit["measured_trace_count"] == 1
+    record, = audit["roots"]
+    assert record["root_id"] == 1 and record["physical_los_tick"] == 95
+    assert record["delivered_obs_tick"] == record["first_b0_emg_brake_decision_tick"] == 98
+    assert record["first_applied_brake_tick"] == 101 and record["first_measured_brake_response_tick"] == 102
+    assert record["actual_min_speed_mps"] == 3. and record["actual_min_front_gap_m"] > 0.
+    assert record["first_contact_tick"] is record["first_overlap_tick"] is None
+    assert record["actual_peak_prefix_decel_mps2"] == 10. > record["model_peak_prefix_decel_mps2"]
+    assert record["first_conflict_interval_end_tick"] == 123 and record["model_min_prefix_speed_mps"] > 6.
+    assert record["fifo_zero_still_conflicts"] is True
+    assert record["primary_discrepancy_cause"] == "stronger_measured_prefix_braking"
+
+
+def test_r92_measured_launch_cruise_ceiling_and_scripted_target(dev_receipt):
+    _, roots = dev_receipt
+    root = replace(roots[92], follower_cruise_speed_mps=17.)
+    result = o2.compute_frontier_v2([root], bank=[o2.Action(40, 8.)])
+    row, = result["follower_sensitivity"]["roots"]
+    assert row["follower_speed_mps"] == pytest.approx(16.643206, abs=1.e-6)
+    assert row["follower_cruise_speed_mps"] == 17.
+    assert row["measured_launch_target"] == pytest.approx(-.002305, abs=5.e-7)
+    assert row["configured_cruise_target"] == pytest.approx(-.000129, abs=5.e-7)
+    # The Turn-14 sign flip resets the command on interval zero as the runner does.
+    assert row["scripted_target_velocity"] == pytest.approx(.008361, abs=5.e-7)
+    assert o2.evaluate_action(root, o2.Action(40, 8.), o2.RAY).r_gap == row["configured_cruise_target"]
+    with pytest.raises(ValueError):
+        replace(root, follower_cruise_speed_mps=-1.)
+
+
+def test_stationary_lag_eliminates_only_inconsistent_histories():
+    fit = o2._StationaryLag()
+    x, v = [], []
+    for t in range(7):
+        x.append(.65 * t)
+        v.append(13.)
+        # Frame zero repeats for three ticks, then one measurement goes missing.
+        gap = None if t == 5 else 70. - x[max(0, t - 3)]
+        assert fit.update(t, gap, x, v) == pytest.approx(69.95)
+        assert set(fit.ranges) == (set(range(t, 7)) if t <= 3 else {3})
+    # A late first return at constant velocity cannot distinguish lag from station.
+    late = o2._StationaryLag()
+    assert late.update(6, 70., x, v) == pytest.approx(69.95)
+    assert set(late.ranges) == set(range(7))
+
+
+def test_measurement_age_variants_and_missing_return():
+    root = _root(lag=.15)
+    edge = root.occ_near_m - root.half
+    gaps = tuple(edge - .65 * max(0, t - root.lag) for t in range(root.horizon))
+    root = replace(root, occ_gaps_m=gaps)
+
+    def shift(variant, r=root):
+        return o2.evaluate_action(r, o2.Action(), o2.RAY, measurement_age=variant).benign.age_shift
+
+    assert shift(o2.EXACT) == 0.
+    assert shift(o2.UNKNOWN) == pytest.approx(.05)
+    assert shift(o2.WORST) == pytest.approx(3.9)
+    assert shift(o2.UNKNOWN, replace(root, occ_gaps_m=(None,) * root.horizon)) == pytest.approx(3.9)
+    ray = o2.compute_frontier_v2([root], bank=[o2.Action()])["regimes"][o2.R8][o2.RAY]
+    assert set(ray) == {"exact_timestamp_odometry", "unknown_age_set_membership",
+                        "worst_case_6tick_displacement"}
+
+
+def test_abs_calibration_conditions_on_speed_gear_pedal_history_and_grade():
+    run = _episode_run("E", 0.)
+    run["snapshots"][0]["actors"][0]["pitch"] = -1.2
+    for t, speed in enumerate((13., 5.5, 5.4, 4.0)):
+        step = run["decisions"][t]
+        step["receipt"]["u_applied"]["brake"] = float(t < 3)
+        step["observation"]["ego"]["speed_mps"] = speed
+    samples = tuple(cli._brake_samples(run))
+    assert [s["decel_mps2"] for s in samples] == pytest.approx([2., 28.])
+    cells = o2.calibrate_braking([replace(_root(), brake_samples=samples)])
+    assert o2.braking_envelope(5., 1, 1., 1., -1.2, cells) == pytest.approx((2., 28.))
+    for gear, history, grade in ((0, 1., -1.2), (1, 0., -1.2), (1, 1., 1.2)):
+        assert o2.braking_envelope(5., gear, 1., history, grade, cells) == (6., o2.STRONG_LOW)
+    assert o2.braking_envelope(5., 1, .5, 1., -1.2, cells) == (3., o2.STRONG_LOW * .5)
+    assert o2.braking_envelope(6.1, 0, 1.) == (3.65, 3.65)
+    assert o2.braking_envelope(6.1, 1, 1.) == (6., 6.)
+
+
+def test_abs_sensitivity_strong_braking_stresses_rear_on_same_pedals():
+    root, action = _root(), o2.Action(40, 8.)
+    primary = o2.evaluate_action(root, action, o2.R7)
+    sensitivity = o2.evaluate_action(root, action, o2.ABS)
+    assert sensitivity.benign.a == primary.benign.a
+    assert sensitivity.front_margin == primary.front_margin > 0.
+    assert sensitivity.r_gap < 0. < primary.r_gap
+    assert primary.admissible(root, True) and not sensitivity.admissible(root, False)
