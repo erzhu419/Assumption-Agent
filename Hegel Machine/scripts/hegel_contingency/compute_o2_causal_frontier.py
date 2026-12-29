@@ -48,7 +48,7 @@ HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
 FORBIDDEN = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
-    r"(?:^|[\W_])(?:selection(?:[\W_]*v\d+)?|certification)(?=$|[\W_])|"
+    r"(?:^|[\W_])(?:selection|certification(?=$|[\W_]))|"
     r"fresh[\W_]*selection|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
     r"track[\W_]*n(?![a-z0-9])|"
     r"bench2drive[\W_]*220|bench2drive[\W_]*0\.0\.4[\W_]*val|halos", re.I)
@@ -208,12 +208,14 @@ def _follower_cruise(run, profile):
     return None
 
 
-def _brake_samples(run):
+def _brake_samples(run, *, arm, root_uid):
     """Pair low-speed pedals with measured interval drops on intact DEV E runs.
 
     The straight approach's launch pitch is a grade proxy. Using instantaneous
     pitch during a stop would mix suspension dive into the conditioning variable.
     """
+    if arm not in ARMS or not root_uid:
+        raise ValueError("brake calibration requires an archived arm and root identity")
     decisions = run["decisions"]
     start = run["timeline"]["observation_start_frame"]
     ego = run["actors"]["ego"]
@@ -226,7 +228,8 @@ def _brake_samples(run):
         pedal = command["brake"]
         if 0. < speed <= o2.LOW and pedal > .01:
             drop = speed - after["observation"]["ego"]["speed_mps"]
-            yield dict(speed_mps=speed, gear=command["gear"], pedal=pedal,
+            yield dict(arm=arm, root_uid=root_uid, interval_end_tick=before["applied_frame"] - start,
+                       speed_mps=speed, gear=command["gear"], pedal=pedal,
                        previous_pedal=previous, grade_deg=grade,
                        decel_mps2=max(0., drop / telemetry.DT))
         previous = pedal
@@ -239,6 +242,10 @@ def _emergency_trace(run, mechanism):
     u_applied as feedback on the right endpoint. A brake response is the
     first measured speed drop under an applied pedal above the runner's .01
     threshold. Report the emergency override separately from cruise PID.
+
+    Speeds and pitch are state samples. Brake, gear and signed acceleration
+    at index t describe [t,t+1]. Brake response and calibration sample clocks
+    use the interval end t+1. Only complete intervals have measured drops.
     """
     timeline = run["timeline"]
     start = timeline["observation_start_frame"]
@@ -256,21 +263,26 @@ def _emergency_trace(run, mechanism):
     snapshots = {s["frame"]: {a["actor_id"]: a for a in s["actors"]}
                  for s in run["snapshots"] if start <= s["frame"] <= decisions[-1]["applied_frame"]}
     yaw = math.radians(snapshots[start][ids["ego"]]["yaw"])
-    speeds = [d["observation"]["ego"]["speed_mps"] for d in decisions]
+    speeds = [float(d["observation"]["ego"]["speed_mps"]) for d in decisions]
     if start + len(speeds) in snapshots:
         last = snapshots[start + len(speeds)][ids["ego"]]
         speeds.append(math.hypot(last["vx"], last["vy"], last["vz"]))
     # Signed separation of the two projected boxes at each snapshot. A
     # lateral pass can be safe even when longitudinal projections overlap.
-    lateral, gaps = [], []
+    lateral, gaps, grades = [], [], []
     for tick in range(len(speeds)):
         actors = snapshots[start + tick]
+        grades.append(actors[ids["ego"]].get("pitch"))
         x, y, hx, hy = _box(actors[ids["ego"]], yaw)
         other_x, other_y, ox, oy = _box(actors[hazard], yaw)
         lateral.append(abs(y - other_y) - hy - oy)
         gaps.append(max(abs(x - other_x) - hx - ox, lateral[-1]))
     nearest = snapshots[start + gaps.index(min(gaps))]
     decision = emergency = applied = response = None
+    brakes = tuple(d["receipt"]["u_applied"]["brake"] for d in decisions)
+    gears = tuple(d["receipt"]["u_applied"]["gear"] for d in decisions)
+    accel = tuple((v1 - v0) / telemetry.DT for v0, v1 in zip(speeds, speeds[1:]))
+    brake_ends = []
     decel = [0.] * len(speeds)
     for t, step in enumerate(decisions):
         receipt = step["receipt"]
@@ -285,12 +297,13 @@ def _emergency_trace(run, mechanism):
                                       or receipt.get("arbitration_reason") == "visible_emergency"
                                       or (base is not None and pedal > base + .01)):
                 emergency = t
-        if receipt["u_applied"]["brake"] > .01:
+        if brakes[t] > .01:
             endpoint = step["applied_frame"] - start
             if applied is None:
                 applied = endpoint
             if endpoint < len(speeds):
-                decel[endpoint] = max(0., (speeds[t] - speeds[endpoint]) / telemetry.DT)
+                brake_ends.append(endpoint)
+                decel[endpoint] = max(0., -accel[t])
                 if response is None and decel[endpoint] > 0.:
                     response = endpoint
     return dict(
@@ -300,6 +313,12 @@ def _emergency_trace(run, mechanism):
         first_emergency_decision_tick=emergency, first_applied_brake_tick=applied,
         first_measured_brake_response_tick=response, actual_min_front_gap_m=min(gaps),
         actual_min_speed_mps=min(speeds), actual_peak_decel_mps2=max(decel),
+        actual_speed_by_tick_mps=tuple(speeds), actual_grade_by_tick=tuple(grades),
+        actual_applied_brake_by_tick=brakes, actual_applied_gear_by_tick=gears,
+        actual_longitudinal_accel_by_tick=accel,
+        actual_brake_interval_end_ticks=tuple(brake_ends),
+        actual_brake_interval_start_speed=tuple(speeds[t - 1] for t in brake_ends),
+        actual_brake_interval_end_speed=tuple(speeds[t] for t in brake_ends),
         actual_ego_length_m=2 * _box(nearest[ids["ego"]], yaw)[2],
         actual_hazard_length_m=2 * _box(nearest[hazard], yaw)[2],
         first_lateral_overlap_tick=next((i for i, y in enumerate(lateral) if y <= 0.), None),
@@ -366,6 +385,16 @@ def _geometry(run, mechanism, regime, arm):
     return geometry
 
 
+def _root_identity(scenario):
+    # The original matrix predates root_uid. Bind every sample and paired
+    # world to the same scenario independently of attempt and frame IDs.
+    identity = dict(root_id=scenario["root_id"], family_uid=scenario["family_uid"],
+                    variant_uid=scenario["variant_uid"], mechanism=scenario["mechanism"],
+                    criticality_stratum=scenario.get("criticality_stratum", "discover"))
+    identity["root_uid"] = scenario.get("root_uid") or "root-" + canonical_digest(identity)
+    return identity
+
+
 def _cell(row, arm):
     """Compact a verified episode immediately, so CARLA rays are never pooled."""
     run, metrics = row["run"], row["metrics"]
@@ -423,7 +452,8 @@ def _cell(row, arm):
     if regime == "E_R" and arm == "B0":
         cell["geometry"]["follower_cruise_speed_mps"] = _follower_cruise(run, profile)
     if regime == "E" and not run["collisions"]:
-        cell["brake_samples"] = tuple(_brake_samples(run))
+        cell["brake_samples"] = tuple(_brake_samples(
+            run, arm=arm, root_uid=_root_identity(root)["root_uid"]))
         if arm == "B0_emg" and safe:
             cell["b0_emg_trace"] = _emergency_trace(run, root["mechanism"])
     return cell
@@ -444,12 +474,7 @@ def _extract_root(scenario, worlds):
     if "hazard" not in e[source]["geometry"] or reveal["onset"] != e["V5_full"]["geometry"]["onset"]:
         raise ValueError("missing clean twin trajectory with common exogenous launch")
     delay = scenario.get("criticality_profile", {}).get("obs_delay_s", 0.)
-    identity = dict(root_id=scenario["root_id"], family_uid=scenario["family_uid"],
-                    variant_uid=scenario["variant_uid"], mechanism=scenario["mechanism"],
-                    criticality_stratum=scenario.get("criticality_stratum", "discover"))
-    # The original matrix predates root_uid. Bind the scenario once across
-    # all four worlds and every policy, independently of attempt/frame IDs.
-    identity["root_uid"] = scenario.get("root_uid") or "root-" + canonical_digest(identity)
+    identity = _root_identity(scenario)
     trial["root"] = identity
     # Keep V5's pre-ownership gear for historical replay. Only the B0
     # gear prefix in metadata is observable to the shared policy.
@@ -653,8 +678,8 @@ def main(argv=None):
     receipt["archive"] = audit
     payloads = [receipt, ledger]
     if args.v2_output:
-        v2 = o2.compute_frontier_v2(roots, controllers=controllers)
-        v2["archive"] = audit
+        v2 = o2.compute_frontier_v2(roots, controllers=controllers, archive=audit)
+        v2["consistency_verification"] = o2.verify_o2_v2_receipt_consistency(v2)
         payloads.append(v2)
     for path, payload in zip(outputs, payloads, strict=True):
         with path.open("x", encoding="utf-8") as stream:

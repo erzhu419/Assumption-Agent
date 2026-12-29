@@ -1,10 +1,12 @@
 """Offline O2 contracts using synthetic episodes and the pinned DEV receipt."""
 from dataclasses import replace
 import gzip
+from hashlib import sha256
 import itertools
 import json
 import math
 from pathlib import Path
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -34,7 +36,7 @@ def test_dev_firewall_rejects_direct_and_resolved_names(tmp_path, marker):
 
 @pytest.mark.parametrize("marker", [
     "selection", "selection_v3", "selection_v4", "certification", "replication_sealed",
-    "unopened_confirmation", "SELECTION-v12", "selection%255fv4",
+    "unopened_confirmation", "SELECTION-v12", "selection%255fv4", "selectionHoldout",
 ])
 def test_sealed_partition_never_opened(tmp_path, marker):
     with patch("builtins.open") as plain, patch.object(gzip, "open") as compressed:
@@ -250,6 +252,8 @@ def test_cli_raw_dev_archive(tmp_path):
         failed = dict(next(_episodes(1)), status="FAIL", attempt_uid="retry-1")
         stream.write(json.dumps(failed) + "\n")
         for row in _episodes(1):
+            row["seal"] = dict(code_commit=cli.TURN12, sources=cli.TURN12_SOURCE_HASHES,
+                               settings=row["run"].get("config", {}))
             stream.write(json.dumps(row) + "\n")
     roots, _, _ = cli.analyze_episodes(cli.read_dev_episodes([path]), expected_roots=1)
     root, = roots
@@ -266,6 +270,8 @@ def test_cli_raw_dev_archive(tmp_path):
     v2 = json.loads(corrected.read_text())
     assert v2["version"] == "o2-longitudinal/2"
     assert v2["archive"] == result["archive"]
+    assert v2["provenance"]["source_archive_executable_commit"] == cli.TURN12
+    assert v2["consistency_verification"] == o2.verify_o2_v2_receipt_consistency(v2)
     assert v2["achieved_controller_points"] == result["controllers"]
     assert set(v2["regimes"][o2.R8][o2.RAY]) == {o2.EXACT, o2.UNKNOWN, o2.WORST}
     audit = result["archive"]
@@ -279,6 +285,14 @@ def test_cli_raw_dev_archive(tmp_path):
     witness["post_reveal_recourse"]["release_tick"] += 1
     with pytest.raises(ValueError, match="replay mismatch"):
         o2.replay_witness(result["roots"][0], regime["model"], witness, bind_rear=False)
+
+    # A verifier rejection must precede even the v1 and ledger writes.
+    outputs = [tmp_path / name for name in ("other.json", "ledger2.json", "bad.json")]
+    with patch.object(o2, "verify_o2_v2_receipt_consistency", side_effect=ValueError("stale")):
+        with pytest.raises(ValueError, match="stale"):
+            cli.main(["--shard", str(path), "--expected-roots", "1", "--output", str(outputs[0]),
+                      "--ledger", str(outputs[1]), "--v2-output", str(outputs[2])])
+    assert not any(path.exists() for path in outputs)
 
 
 def _root(rid=0, *, gear=1, lag=0., entry=116, end=153, m_safe=False, completion=101.):
@@ -556,6 +570,168 @@ def dev_receipt():
     return data, {r["root_id"]: o2.root_from_receipt(r) for r in data["roots"]}
 
 
+@pytest.fixture(scope="module")
+def dev_v2():
+    path = PROJECT / "docs/hegel_contingency/turn15_receipts/t15_o2_v2_shared_frontier_dev_crit_receipt.json"
+    original = json.loads(cli.validate_dev_path(path).read_bytes())
+    assert original["archive"]["partition"] == "dev_criticality"
+    roots = [o2.root_from_receipt(r) for r in original["roots"]]
+    # Retain every published primary witness in the regression bank. Re-solve
+    # all branches on all 84 worlds without depending on stale class digests.
+    selected = [m["action"] for branch in ("without_ER", "with_ER")
+                for c in original["regimes"][o2.R7][branch]["equivalence_classes"]
+                for m in c["member_actions"]]
+    bank = [a for a in o2.action_bank() if a.record() in selected]
+    result = o2.compute_frontier_v2(roots, bank=bank, archive=original["archive"])
+    return original, json.loads(json.dumps(result, allow_nan=False))
+
+
+def test_v2_provenance_and_all_shared_witnesses(dev_v2):
+    original, fresh = dev_v2
+    provenance = fresh["provenance"]
+    assert provenance["source_archive_executable_commit"] == cli.TURN12
+    assert provenance["analysis_executable_commit"] == subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=PROJECT, text=True).strip()
+    assert provenance["analysis_module_sha256"] == {
+        Path(m.__file__).name: sha256(Path(m.__file__).read_bytes()).hexdigest() for m in (o2, cli)}
+    assert provenance["information_clock_version"] == "exogenous_obs_t_applied_feedback_t_minus_1/1"
+    assert provenance["input_world_digest"] == o2.canonical_digest(fresh["roots"])
+    assert provenance["action_bank_digest"] == o2.canonical_digest(fresh["actions"])
+    assert provenance["solver_configuration_digest"] == o2.canonical_digest(provenance["solver_configuration"])
+    assert "84" in fresh["k_flatness_note"] and "every root" in fresh["contact_veto_semantics"]
+    checks = o2.verify_o2_v2_receipt_consistency(fresh)
+    for branch in ("without_ER", "with_ER"):
+        assert checks[branch] == dict(checked_classes=43, checked_members=84,
+                                      distinct_shared_plans=1, compatible_pairs=3486)
+        expected = original["regimes"][o2.R7][branch]["curve"][-1]["U_shared_bank"]
+        curve = fresh["regimes"][o2.R7][branch]["curve"]
+        assert [p["K"] for p in curve] == list(range(51, 85))
+        assert all(p["U_shared_bank"] == expected and p["shared_achieved_K"] == 84 for p in curve)
+
+
+@pytest.mark.parametrize("branch", ["without_ER", "with_ER"])
+def test_v2_verifier_rejects_stale_pre_decision_digest(dev_v2, branch):
+    original, fresh = dev_v2
+    current = fresh["regimes"][o2.R7][branch]["equivalence_classes"][-1]
+    stale = original["regimes"][o2.R7][branch]["equivalence_classes"][-1]
+    assert current["root_ids"] == stale["root_ids"]
+    with patch.dict(current, pre_decision_info_digest=stale["pre_decision_info_digest"]):
+        with pytest.raises(ValueError, match="pre_decision_info_digest"):
+            o2.verify_o2_v2_receipt_consistency(fresh)
+
+
+def test_v2_verifier_checks_pairs_across_launch_classes(dev_v2):
+    _, fresh = dev_v2
+    compatible = o2._compatible
+
+    def reject_pair(left, right, a, b, split):
+        if {left.root_id, right.root_id} == {0, 95}:
+            return False
+        return compatible(left, right, a, b, split)
+
+    with patch.object(o2, "_compatible", reject_pair), pytest.raises(ValueError, match="incompatible"):
+        o2.verify_o2_v2_receipt_consistency(fresh)
+
+
+def test_v2_320_factorial_replays_do_not_infer_speeds_from_pooled_samples(dev_v2):
+    _, fresh = dev_v2
+    audit = fresh["m_safe_discrepancy_audit"]
+    summary = audit["factorial_attribution_summary"]
+    assert audit["conflict_count"] == audit["measured_trace_count"] == 20
+    assert audit["model_min_prefix_speed_mps"] == pytest.approx(6.916097)
+    assert audit["actual_min_prefix_speed_mps"] is None and audit["actual_prefix_speed_count"] == 0
+    assert fresh["braking_sensitivity"]["anonymous_legacy_samples_excluded"] == 1559
+    assert fresh["braking_sensitivity"]["calibration"] == []
+    assert summary["total_replays"] == 320 and not summary["missing_root_ids"]
+    assert summary["sufficient_single_factor_counts"] == dict(
+        brake_response=2, actor_dimensions=0, actuation_delay=1, lateral_trajectory=0)
+    assert summary["interaction_required_count"] == 18
+    assert summary["no_sufficient_combination_count"] == 2
+    assert summary["minimal_sufficient_set_counts"]["brake_response+actuation_delay"] == 11
+    assert summary["necessary_factor_counts"]["brake_response"] == 16
+    for row in audit["roots"]:
+        assert "primary_discrepancy_cause" not in row
+        result = row["factorial_attribution"]
+        bits = result["combinations_safe_mask"]
+        assert 0 <= bits < 1 << 16 and not bits & 1
+        safe = [{factor for i, factor in enumerate(summary["factor_order"]) if mask & (1 << i)}
+                for mask in range(16) if bits & (1 << mask)]
+        assert set(result["necessary_factors"]) == (set.intersection(*safe) if safe else set())
+        assert [set(s) for s in result["minimal_sufficient_sets"]] == [
+            s for s in safe if not any(other < s for other in safe)]
+        assert result["interaction_required"] == (not any(len(s) == 1 for s in safe))
+        if row["root_id"] in (0, 12, 29, 36, 41, 60):
+            assert 26.88 < row["actual_peak_prefix_decel_mps2"] < 27.08
+            assert row["actual_speed_before_peak_decel_mps"] is None
+
+
+def test_v2_r60_preserves_recourse_and_exposes_gear_flips(dev_v2):
+    _, fresh = dev_v2
+    sensitivity = fresh["causal_gear_uncertainty_sensitivity"]
+    for branch, flips in (("without_ER", [8, 12, 32, 40, 44, 56, 60, 64, 68, 80, 88, 92]),
+                          ("with_ER", [8, 9, 33, 41, 45, 57, 60, 65, 69, 80, 81, 89, 93])):
+        report = sensitivity[branch]
+        assert len(report["roots"]) == 84 and report["gear_0_safety_flip_root_ids"] == flips
+        assert all(r["b0_feedback_tick"] == r["decision_tick"] - 1 for r in report["roots"])
+        assert any(r["b0_decision_tick_plant"] != r["adverse_gear_envelope"]["transition_max"]
+                   for r in report["roots"])
+    rows = {r["root_id"]: r for r in sensitivity["with_ER"]["roots"]}
+    row = rows[60]
+    assert row["action"] == o2.Action(40, 2.).record() and row["E_recourse"] == "BRAKE_UNTIL_CLEAR"
+    assert row["nominal_gear"] == 1 and row["nominal_historical_plant"]["E_safe"]
+    assert row["b0_feedback_tick"] == 39 and row["b0_decision_tick_gear"] == 0
+    weak = row["adverse_gear_envelope"]["gear_0"]
+    assert weak == row["b0_decision_tick_plant"] and not weak["E_safe"]
+    assert weak["front_margin_m"] == pytest.approx(-.47912384)
+    assert not row["gear_robust_admissible"]
+    strong = rows[48]["adverse_gear_envelope"]["gear_1"]
+    assert strong["E_safe"] and strong["er_gap_m"] < 0. and not strong["admissible"]
+
+
+def test_full_bank_gear_robust_witnesses(dev_v2):
+    original, _ = dev_v2
+    roots = {r["root_id"]: o2.root_from_receipt(r) for r in original["roots"]
+             if r["root_id"] in (60, 61, 63)}
+    result = o2.compute_frontier_v2(roots.values(), archive=original["archive"])
+    assert len(result["actions"]) == 161
+    assert result["provenance"]["action_bank_digest"] == o2.canonical_digest(original["actions"])
+    # A single family supplies no independent training data. Both fixed
+    # gear endpoints still bind, and the two optima have different plans.
+    stress = result["causal_gear_uncertainty_sensitivity"]
+    assert not stress["transition_envelopes"][0]["maximum"]
+    for branch, independent, shared in (("without_ER", .066150595692, .091499000355),
+                                        ("with_ER", .093545216719, .133796321805)):
+        report = stress[branch]
+        assert report["U_root_bank_gear_robust"] == pytest.approx(independent)
+        assert report["U_shared_bank_gear_robust"] == pytest.approx(shared)
+        plans = {0: [], 1: []}
+        prices = []
+        for witness in report["shared_witnesses"]:
+            root = roots[witness["root_id"]]
+            action = o2._action_from_record(witness["action"])
+            for gear, plan in plans.items():
+                plant = replace(root, gear=gear)
+                choices = list(o2._continuations(plant, action))
+                trial = choices[int(witness["E_recourse"] != "KEEP")]
+                assert trial.e_safe and trial.admissible(plant, branch == "with_ER")
+                for other, previous in plan:
+                    assert o2._compatible(plant, other, trial, previous, o2._history_split(plant, other))
+                plan.append((plant, trial))
+            prices.append(max(plan[-1][1].legacy for plan in plans.values()))
+        assert len(prices) == 3 and math.fsum(prices) / 3 == pytest.approx(shared)
+
+
+def test_gear_transition_training_and_pre_decision_feedback():
+    held_out = replace(_root(), metadata=dict(b0_gears=[0] * 40 + [1] * 117))
+    sibling = replace(held_out, root_id=1)
+    train = replace(_root(4), metadata=dict(b0_gears=[1, 0, 0, 0]))
+    lo, hi = o2._gear_training([held_out, sibling, train], held_out.family_uid)
+    assert lo == hi == {(1, 7): 0}
+    assert o2._decision_gear(held_out, o2.Action(40, 2.), 40) == (40, 0)
+    assert o2._decision_gear(held_out, o2.Action(41, 2.), 40) == (41, 1)
+    assert o2._decision_gear(held_out, o2.Action(0, 2.), 0) == (0, None)
+
+
 def test_historical_510_points_and_witnesses_and_s2_attribution(dev_receipt):
     original, roots = dev_receipt
     result = o2.compute_frontier(roots.values(), controllers=original["controllers"])
@@ -605,8 +781,10 @@ def test_m_safe_conflict_prefixes_and_independent_actuation_clock(dev_receipt):
     assert audit["m_safe_count"] == 51 and audit["conflict_count"] == 20
     assert len(audit["additional_er_only_root_ids"]) == 10
     assert audit["fifo_zero_conflict_count"] == 18
-    assert audit["at_or_below_low_speed_count"] == 0
-    assert audit["min_prefix_speed_mps"] == pytest.approx(6.916097)
+    assert audit["model_at_or_below_low_speed_count"] == 0
+    assert audit["model_min_prefix_speed_mps"] == pytest.approx(6.916097)
+    assert audit["actual_min_prefix_speed_mps"] is audit["actual_at_or_below_low_speed_count"] is None
+    assert audit["factorial_attribution_summary"]["total_replays"] == 0
     assert audit["measured_trace_count"] == 0
     row = next(r for r in audit["roots"] if r["root_id"] == 20)
     assert row["first_conflict_interval_end_tick"] == 113
@@ -889,6 +1067,20 @@ def test_b0_emg_archive_separates_delivery_decision_actuation_and_response():
     roots, _, _ = cli.analyze_episodes(rows, expected_roots=2)
     assert roots[1].follower_speed_mps == 13. and roots[1].follower_cruise_speed_mps == 14.
     assert len(roots[1].brake_samples) == 6
+    trace = roots[1].b0_emg_trace
+    assert trace["actual_speed_by_tick_mps"][101:103] == (13., 12.5)
+    assert trace["actual_applied_brake_by_tick"][99:101] == (0., 1.)
+    assert trace["actual_applied_gear_by_tick"] == (1,) * 161
+    assert trace["actual_grade_by_tick"] == (None,) * 162
+    assert trace["actual_longitudinal_accel_by_tick"][100:102] == (0., -10.)
+    assert trace["actual_brake_interval_end_ticks"] == tuple(range(101, 122))
+    assert trace["actual_brake_interval_start_speed"] == trace["actual_speed_by_tick_mps"][100:121]
+    assert trace["actual_brake_interval_end_speed"] == trace["actual_speed_by_tick_mps"][101:122]
+    for sample in roots[1].brake_samples:
+        assert sample["arm"] == "B0_emg" and sample["root_uid"] == roots[1].root_uid
+        endpoint = sample["interval_end_tick"]
+        assert sample["speed_mps"] == trace["actual_speed_by_tick_mps"][endpoint - 1]
+        assert sample["decel_mps2"] == trace["brake_response_by_tick_mps2"][endpoint]
     audit = o2.compute_frontier_v2(roots, bank=[o2.Action()])["m_safe_discrepancy_audit"]
     assert audit["conflict_count"] == audit["measured_trace_count"] == 1
     record, = audit["roots"]
@@ -900,7 +1092,38 @@ def test_b0_emg_archive_separates_delivery_decision_actuation_and_response():
     assert record["actual_peak_prefix_decel_mps2"] == 10. > record["model_peak_prefix_decel_mps2"]
     assert record["first_conflict_interval_end_tick"] == 123 and record["model_min_prefix_speed_mps"] > 6.
     assert record["fifo_zero_still_conflicts"] is True
-    assert record["primary_discrepancy_cause"] == "stronger_measured_prefix_braking"
+    assert record["ranked_diagnostic_evidence"] == ["stronger_measured_prefix_braking"]
+    assert "primary_discrepancy_cause" not in record
+    assert record["actual_min_prefix_speed_mps"] == audit["actual_min_prefix_speed_mps"] == 3.
+    assert record["actual_peak_prefix_decel_tick"] == audit["actual_peak_prefix_decel_tick"] == 102
+    assert record["actual_speed_before_peak_decel_mps"] == audit["actual_speed_before_peak_decel_mps"] == 13.
+    assert audit["actual_at_or_below_low_speed_count"] == 1
+    assert audit["model_at_or_below_low_speed_count"] == 0
+    assert audit["factorial_attribution_summary"]["total_replays"] == 16
+    result = record["factorial_attribution"]
+    assert result["combinations_safe_mask"] == 0xaa00
+    assert result["necessary_factors"] == ["brake_response", "lateral_trajectory"]
+    assert result["minimal_sufficient_sets"] == [result["necessary_factors"]]
+    assert result["interaction_required"] and not result["sufficient_single_factors"]
+
+
+def test_actual_prefix_peak_includes_conflict_endpoint_and_excludes_later_spike():
+    run = dict(_episode_run("E", 0.), collisions=[])
+    for t, step in enumerate(run["decisions"]):
+        # The modeled conflict ends at 117. The larger drop to 1.5 m/s
+        # immediately afterwards must not enter either prefix statistic.
+        speed = 13. - .5 * max(0, t - 99) if t <= 116 else 3.15 if t == 117 else 1.5
+        step["observation"]["ego"]["speed_mps"] = speed
+        step["receipt"]["u_applied"]["brake"] = float(99 <= t <= 117)
+    trace = cli._emergency_trace(run, "occ_ped_dart")
+    root = replace(_root(m_safe=True), b0_emg_trace=trace)
+    row, = o2.m_safe_discrepancy_audit([root])["roots"]
+    assert row["first_conflict_interval_end_tick"] == row["actual_peak_prefix_decel_tick"] == 117
+    assert row["actual_min_prefix_speed_mps"] == 3.15 > row["actual_min_speed_mps"]
+    assert row["actual_speed_before_peak_decel_mps"] == 4.5
+    assert row["actual_peak_prefix_decel_mps2"] == pytest.approx(27.)
+    assert row["actual_peak_decel_mps2"] > row["actual_peak_prefix_decel_mps2"]
+    assert row["actual_at_or_below_low_speed"] and not row["model_at_or_below_low_speed"]
 
 
 def test_ego_posted_limit_is_never_a_follower_cruise_target():
@@ -1023,9 +1246,14 @@ def test_abs_calibration_conditions_on_speed_gear_pedal_history_and_grade():
         step = run["decisions"][t]
         step["receipt"]["u_applied"]["brake"] = float(t < 3)
         step["observation"]["ego"]["speed_mps"] = speed
-    samples = tuple(cli._brake_samples(run))
+    samples = tuple(cli._brake_samples(run, arm="V5_full", root_uid="root-0"))
+    assert [s["interval_end_tick"] for s in samples] == [2, 3]
+    assert all(s["arm"] == "V5_full" and s["root_uid"] == "root-0" for s in samples)
+    assert cli._emergency_trace(dict(run, collisions=[]), "occ_ped_dart")["actual_grade_by_tick"][0] == -1.2
     assert [s["decel_mps2"] for s in samples] == pytest.approx([2., 28.])
     cells = o2.calibrate_braking([replace(_root(), brake_samples=samples)])
+    with pytest.raises(ValueError, match="unbound"):
+        o2.calibrate_braking([replace(_root(1), brake_samples=samples)])
     assert o2.braking_envelope(5., 1, 1., 1., -1.2, cells) == pytest.approx((2., 28.))
     for gear, history, grade in ((0, 1., -1.2), (1, 0., -1.2), (1, 1., 1.2)):
         assert o2.braking_envelope(5., gear, 1., history, grade, cells) == (6., o2.STRONG_LOW)
