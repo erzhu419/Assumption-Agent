@@ -1114,7 +1114,51 @@ def _lateral_windows(scene, p, o):
     return i, first, last
 
 
-def _front_windows(scene, p, *, connected=False, overlaps=None):
+class _FrontWindows(NamedTuple):
+    """Visible, hidden, then solid rows. Only hidden rows have a pass restriction."""
+
+    rows: np.ndarray
+    first: np.ndarray
+    last: np.ndarray
+    faces: np.ndarray
+    n_hazard: int
+    n_visible: int
+    hidden_sweeps: tuple[CorridorObstacle, ...]
+
+
+def _arrival_windows(scene, p, sweeps):
+    """Solve both faces of all monotone lateral crossings in a single batch.
+
+    In the V3 grid the crossing speeds dominate every shift rate. Bound the
+    root error by the residual divided by the minimum relative speed. Slower
+    or stationary sweeps use the general solver for all connected components.
+    """
+    e = scene.ego
+    vy = np.array([o.v_y for o in sweeps])[:, None]
+    min_rate = abs(vy) - 1.875 * abs(p.lat) / p.duration
+    if min_rate.min() <= 0.:
+        return None
+    onset = np.array([o.t_onset for o in sweeps])[:, None]
+    end = np.array([o.t_clear for o in sweeps])[:, None]
+    pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
+    faces = np.array([(o.y_lo - pad, o.y_hi + pad) for o in sweeps]).T[:, :, None]
+    roots = onset + (e.y0 - faces) / vy
+    for _ in range(6):
+        u = np.clip((roots - p.start) / p.duration, 0., 1.)
+        residual = e.y0 + p.lat * _quintic(u) - faces - vy * (roots - onset)
+        rate = p.lat * 30. * u**2 * (1. - u)**2 / p.duration - vy
+        roots = roots - residual / rate
+    u = np.clip((roots - p.start) / p.duration, 0., 1.)
+    error = (abs(e.y0 + p.lat * _quintic(u) - faces - vy * (roots - onset)) + 1.e-13) / min_rate
+    first = np.maximum(onset, (roots - error).min(axis=0))
+    last = np.minimum(end, (roots + error).max(axis=0))
+    h, i = np.nonzero(first <= last)
+    dx = .5 * e.length + e.pos_margin_s
+    distance = np.array([(o.s_lo - dx, o.s_hi + dx) for o in sweeps]).T
+    return i, first[h, i], last[h, i], distance[:, h]
+
+
+def _front_windows(scene, p, *, connected=False, overlaps=None, hidden_sweeps=()):
     """Closed overlap intervals and padded longitudinal faces for each solid."""
     def overlap(obstacle):
         if overlaps is None:
@@ -1125,7 +1169,7 @@ def _front_windows(scene, p, *, connected=False, overlaps=None):
             if obstacle not in overlaps:
                 overlaps[obstacle] = _lateral_windows(scene, p, obstacle)
             i, first, last = overlaps[obstacle]
-        if not connected or not len(i):
+        if not (connected or hidden_sweeps) or not len(i):
             return i, first, last
         # The root solver partitions at changes of lateral monotonicity.
         # Join touching pieces of the same obstacle before measuring the
@@ -1136,20 +1180,39 @@ def _front_windows(scene, p, *, connected=False, overlaps=None):
         return i[starts], first[starts], np.maximum.reduceat(last, starts)
 
     pad = .5*scene.ego.length + scene.ego.pos_margin_s
-    o = scene.obstacle
-    i, first, last = overlap(o)
-    faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
-    if not scene.solids:
-        return i, first, last, faces, len(i)
+    windows = []
+    n_visible = 0
+    if not hidden_sweeps or scene.occluder is None:
+        o = scene.obstacle
+        i, first, last = overlap(o)
+        faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
+        n_visible = len(i) if scene.occluder is None else 0
+        if not scene.solids and not hidden_sweeps:
+            return _FrontWindows(i, first, last, faces, len(i), n_visible, ())
+        windows.append((i, first, last, faces.repeat(len(i), axis=1)))
+    if hidden_sweeps:
+        arrivals = overlaps.get(hidden_sweeps) if overlaps is not None else None
+        if arrivals is None:
+            arrivals = _arrival_windows(scene, p, hidden_sweeps)
+            if overlaps is not None:
+                overlaps[hidden_sweeps] = arrivals
+        if arrivals is not None:
+            windows.append(arrivals)
+        else:
+            for box in hidden_sweeps:
+                j, entry, departure = overlap(box)
+                faces = np.array([[box.s_lo - pad], [box.s_hi + pad]])
+                windows.append((j, entry, departure, faces.repeat(len(j), axis=1)))
     # Keep the solid windows after the hazard windows to reuse their exact
     # swept intervals in the benign twin, where only the hazard is absent.
-    windows = [(i, first, last, faces.repeat(len(i), axis=1))]
+    n_hazard = sum(len(w[0]) for w in windows)
     for box in scene.solids:
         solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
         j, entry, departure = overlap(solid)
         other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
         windows.append((j, entry, departure, other.repeat(len(j), axis=1)))
-    return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), len(i))
+    return _FrontWindows(*(np.concatenate(parts, axis=-1) for parts in zip(*windows)),
+                         n_hazard, n_visible, hidden_sweeps)
 
 
 def _stop_windows(scene, p, r, nominal):
@@ -1164,11 +1227,14 @@ def _stop_windows(scene, p, r, nominal):
     # The stop certificate contains every corner within the lane. Reserve
     # that band from r for interrupted shifts, retaining the exact nominal
     # prefix and keeping this extra occupancy out of the benign twin.
-    i, first, last, faces, n_hazard = nominal
-    windows = [(i, first, last, np.broadcast_to(faces, (2, len(i))))]
+    i, first, last, faces, n_hazard, n_visible, hidden_sweeps = nominal
+    arrays = (i, first, last, np.broadcast_to(faces, (2, len(i))))
+    hazards = [tuple(a[..., :n_hazard] for a in arrays)]
+    solids = [tuple(a[..., n_hazard:] for a in arrays)]
     pad = .5*e.length + e.pos_margin_s
-    for box in (scene.obstacle, *scene.solids):
-        hazard = box is scene.obstacle
+    primary = () if hidden_sweeps and scene.occluder is not None else (scene.obstacle,)
+    for k, box in enumerate((*primary, *hidden_sweeps, *scene.solids)):
+        hazard = k < len(primary) + len(hidden_sweeps)
         begin, end = (box.t_onset, box.t_clear) if hazard else (0., inf)
         if hazard and box.v_y:
             a = begin + (e.y_min - box.y_hi) / box.v_y
@@ -1183,16 +1249,22 @@ def _stop_windows(scene, p, r, nominal):
         bounds = np.array([[box.s_lo - pad], [box.s_hi + pad]])
         window = (j, entry[j], np.full(len(j), end), bounds.repeat(len(j), axis=1))
         if hazard:
-            windows.insert(0, window)
+            if k < len(primary):
+                hazards.insert(0, window)
+                if scene.occluder is None:
+                    n_visible += len(j)
+            else:
+                hazards.append(window)
             n_hazard += len(j)
         else:
-            windows.append(window)
-    return (*(np.concatenate(parts, axis=-1) for parts in zip(*windows)), n_hazard)
+            solids.append(window)
+    return _FrontWindows(*(np.concatenate(parts, axis=-1) for parts in zip(*hazards, *solids)),
+                         n_hazard, n_visible, hidden_sweeps)
 
 
 def _benign_hits(scene, p, windows, positions):
     """Sweep the unbraked continuation through every stationary solid."""
-    i, first, last, faces, start = windows
+    i, first, last, faces, start, _, _ = windows
     hit = np.zeros(len(p.dv), bool)
     if start == len(i):
         return hit
@@ -1241,7 +1313,7 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     """
     e = scene.ego
     windows = _stop_windows(scene, p, r, windows)
-    i, first, last, distance, n_hazard = windows
+    i, first, last, distance, n_hazard, n_visible, _ = windows
     margin = np.full(len(r), inf)
     intervals = [((0., inf),)] * len(r)
     if not len(i):
@@ -1275,11 +1347,23 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     if forbid_hidden_pass_before:
         # No speed above the yield threshold can certify a hidden crossing.
         # The band builder maps +inf to the last representable speed.
-        cut[1, :n_hazard] = inf
+        cut[1, n_visible:n_hazard] = inf
     clearance = _window_clearance(scene, windows, s[1], s[0], rolling=False,
                                   forbid_hidden_pass_before=forbid_hidden_pass_before)
     # A crossing can produce several forbidden bands for one policy.
     np.minimum.at(margin, i, clearance)
+    if windows.hidden_sweeps and forbid_hidden_pass_before and not n_visible and n_hazard == len(i):
+        # Every forbidden band is a half-line in a yield-only scene. Their
+        # union starts at the smallest exit threshold. Keep the general
+        # interval union whenever a visible, solid or pass-before row exists.
+        limit = np.full(len(r), inf)
+        np.minimum.at(limit, i, cut[0])
+        blocked = limit <= e.v0
+        margin[blocked] = np.minimum(0., margin[blocked])
+        for idx, high in enumerate(limit.tolist()):
+            if high < inf:
+                intervals[idx] = ((0., nextafter(high, -inf)),) if high > 0. else ()
+        return margin, intervals
     bands = {}
     for idx, lo, hi in zip(i.tolist(), cut[0].tolist(), cut[1].tolist()):
         if hi >= max(0., lo) and lo < inf:
@@ -1618,44 +1702,45 @@ def _handback(scene, windows, r):
     passed the far face at entry. The longitudinal sweep checks this even
     for obstacles whose onset is later than the planned maneuver.
     """
-    i, first, last, _, _ = windows
     end = np.maximum(scene.T, r)
-    np.maximum.at(end, i, np.where(np.isfinite(last), last, first))
+    np.maximum.at(end, windows.rows, np.where(np.isfinite(windows.last), windows.last, windows.first))
     return _usable_tick(end) + _FOLLOWER_DT
 
 
 def _window_clearance(scene, windows, entry, departure, *, rolling, forbid_hidden_pass_before=False):
     """Require longitudinal coverage for every closed lateral conflict."""
-    _, _, last, faces, n_hazard = windows
+    _, _, last, faces, n_hazard, n_visible, hidden_sweeps = windows
     if rolling:
         # Only rolling trajectories travel indefinitely during persistent overlap.
         departure = np.where(np.isfinite(last), departure, inf)
+    # Each individual overlap can be cleared on either side. The caller
+    # takes the minimum over components and hypotheses for each profile.
+    clearance = np.maximum(faces[0] - departure, entry - faces[1])
     if forbid_hidden_pass_before:
         # The hypothetical crossing time cannot justify passing first.
-        # Stationary solids still admit either side of the interval.
-        clearance = faces[0] - departure
-        solids = slice(n_hazard, None)
-        clearance[solids] = np.maximum(clearance[solids], entry[solids] - faces[1, solids])
-    else:
-        clearance = np.maximum(faces[0] - departure, entry - faces[1])
+        # Visible tracks and stationary solids still admit either side.
+        hidden = slice(n_visible, n_hazard)
+        clearance[hidden] = faces[0, hidden] - departure[hidden]
     if scene.obstacle.v_x > 0.:
         # s_hi covers only the first T seconds. A later encounter with
         # that actor cannot be certified from this truncated envelope.
         # Stationary solids follow the actor's windows and remain valid.
-        clearance[np.flatnonzero(last[:n_hazard] > scene.T)] = -inf
+        count = n_visible if hidden_sweeps else n_hazard
+        clearance[np.flatnonzero(last[:count] > scene.T)] = -inf
     return clearance
 
 
 def _nominal_stop_front(scene, p, r, windows, eligible, *, forbid_hidden_pass_before):
     """Score verified preparations at full braking without changing their certificate."""
-    i, first, last, faces, n_hazard = _stop_windows(scene, p, r, windows)
+    i, first, last, faces, n_hazard, n_visible, hidden_sweeps = _stop_windows(scene, p, r, windows)
     margin = np.full(len(r), inf)
     keep = eligible[i]
     if not keep.any():
         return margin
     faces = np.broadcast_to(faces, (2, len(i)))[:, keep]
     i, first, last = i[keep], first[keep], last[keep]
-    windows = i, first, last, faces, np.count_nonzero(keep[:n_hazard])
+    windows = _FrontWindows(i, first, last, faces, np.count_nonzero(keep[:n_hazard]),
+                            np.count_nonzero(keep[:n_visible]), hidden_sweeps)
     t = np.array([first, last])
     e = scene.ego
     x, v = _profile_prefix(scene, p, np.minimum(t, r[i]), i)
@@ -1669,7 +1754,7 @@ def _nominal_stop_front(scene, p, r, windows, eligible, *, forbid_hidden_pass_be
 
 def _rolling_front(scene, p, windows):
     """Sweep the quintic and its positive terminal speed across every box."""
-    i, first, last, _, _ = windows
+    i, first, last = windows.rows, windows.first, windows.last
     margin = np.full(len(p.dv), inf)
     if len(i):
         t = np.array([first, np.where(np.isfinite(last), last, scene.T)])
@@ -1911,7 +1996,7 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     nominal = windows
     if not rolling:
         windows = _stop_windows(scene, p, r, nominal)
-    i, first, last, _, solid_start = windows
+    i, first, last, _, solid_start, _, hidden_sweeps = windows
     events = [r, stops, p.start, p.start+p.duration, [0., scene.T, o.t_onset],
               first, last[np.isfinite(last)]]
     events.extend(_ramp_events(p, e.j_max))
@@ -1960,10 +2045,10 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     road = (_actual_lane_and_recovery_ok(scene, requested or p, r=r, rolling=rolling)
             if e.lane_verifier_version == "actual_v1" else _on_road(e, y.min(axis=1), y.max(axis=1)))
 
-    def sampled_clearance(box, relative_y, active):
+    def sampled_clearance(box, relative_y, active, *, hidden=False):
         overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
                    & (relative_y <= box.y_hi+pad+_ROUND_OFF_M))
-        if forbid_hidden_pass_before and box is o:
+        if forbid_hidden_pass_before and hidden:
             return np.where(overlap, box.s_lo-dx-s_long, inf).min(axis=1)
         # An intermediate brake may be inside the box even if the two
         # extremes are clear on opposite sides of it.
@@ -1974,8 +2059,13 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
             np.maximum(clearance, .5*(box.s_lo-box.s_hi)-dx, out=clearance)
         return np.where(overlap, clearance, inf).min(axis=1)
 
-    front = sampled_clearance(o, y - o.v_y*(times-o.t_onset),
-                              (times >= o.t_onset) & (times <= o.t_clear))
+    front = np.full(len(r), inf)
+    primary = () if hidden_sweeps and scene.occluder is not None else (o,)
+    for k, box in enumerate((*primary, *hidden_sweeps)):
+        sampled = sampled_clearance(box, y - box.v_y*(times-box.t_onset),
+                                    (times >= box.t_onset) & (times <= box.t_clear),
+                                    hidden=scene.occluder is not None or k >= len(primary))
+        front = np.minimum(front, sampled)
     for box in scene.solids:
         front = np.minimum(front, sampled_clearance(box, y, True))
     # Sweep the integrated longitudinal trajectory across each closed
@@ -2030,7 +2120,8 @@ def _binding_rear(scene, track_gaps):
 
 
 def _follower_horizons(scene, contracts, delays=DELAYS, *, conditional_recovery=False,
-                       front_stop_decel=None, allow_hidden_rolling=True, use_executable_profile=False):
+                       front_stop_decel=None, allow_hidden_rolling=True, use_executable_profile=False,
+                       hidden_sweeps=()):
     """Find the joint replay clocks before evaluating a bank in two parts.
 
     Settlement starts at the final sample of the longest trajectory in the
@@ -2051,10 +2142,10 @@ def _follower_horizons(scene, contracts, delays=DELAYS, *, conditional_recovery=
     _, v = _profile_prefix(scene, p, r)
     stop = (r + np.maximum(0., v)/e.max_decel).max()
     rolling = 0.
-    if conditional_recovery:
+    if conditional_recovery and not (hidden_sweeps and (not allow_hidden_rolling or e.a0 > 0.)):
         canceled = (reveal + e.rho <= p.delay + 1.e-12) & (np.arange(len(r)) != 0)
         p = replace(p, lat=np.where(canceled, 0., p.lat))
-        handback = _handback(scene, _front_windows(scene, p, connected=True), r)
+        handback = _handback(scene, _front_windows(scene, p, connected=True, hidden_sweeps=hidden_sweeps), r)
         replayable = handback <= scene.T + _FOLLOWER_TAIL_TICKS * _FOLLOWER_DT
         rolling = handback[replayable].max(initial=0.)
     return stop, rolling
@@ -2062,7 +2153,7 @@ def _follower_horizons(scene, contracts, delays=DELAYS, *, conditional_recovery=
 
 def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling, conditional,
                      front_stop_decel: float | None = None, forbid_hidden_pass_before=False,
-                     _precomputed_reveal=None, _precomputed_road=None,
+                     _precomputed_reveal=None, _precomputed_road=None, hidden_sweeps=(),
                      use_executable_profile: bool = False, follower_horizon=0., _bank=None, _overlaps=None):
     if dt is not None and scene.additional_rears:
         # Each forward integration has its own follower-dependent event grid.
@@ -2072,7 +2163,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
                                   budget, dt, max_steps, rolling=rolling, conditional=conditional,
                                   front_stop_decel=front_stop_decel,
                                   use_executable_profile=use_executable_profile, follower_horizon=follower_horizon,
-                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before, hidden_sweeps=hidden_sweeps)
                  for rear in tracks)
 
         def combine(rows):
@@ -2125,7 +2216,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
     road, dynamics = _dynamics(scene, p, r=r, rolling=rolling, requested=requested, road=_precomputed_road)
     base_distance = e.v0 * scene.T + .5*e.a0*scene.T**2
     loss = p.dv * (scene.T - p.start - .5*p.longitudinal_duration)
-    windows = _front_windows(scene, p, connected=rolling, overlaps=_overlaps)
+    windows = _front_windows(scene, p, connected=rolling, overlaps=_overlaps, hidden_sweeps=hidden_sweeps)
     br = _front_brake(e, front_stop_decel)
     if dt is None:
         tracks = (scene,)
@@ -2226,23 +2317,26 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
 
 def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False,
               front_stop_decel: float | None = None, allow_hidden_rolling: bool = True,
-              use_executable_profile: bool = False, follower_horizons=None):
+              use_executable_profile: bool = False, follower_horizons=None, hidden_sweeps=()):
     if type(use_executable_profile) is not bool:
         raise ValueError("use_executable_profile must be a bool")
     forbid_hidden_pass_before = not allow_hidden_rolling and scene.occluder is not None and scene.rear is None
+    if hidden_sweeps:
+        # A positive anchor can never earn a pass through an occluded zone.
+        forbid_hidden_pass_before = not allow_hidden_rolling or scene.ego.a0 > 0.
     token = _c99_eligible.set(use_executable_profile or (allow_hidden_rolling and front_stop_decel is None))
     try:
         return _evaluate_branches(scene, contracts, delays, budget, dt, max_steps,
                                   conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
                                   use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
-                                  forbid_hidden_pass_before=forbid_hidden_pass_before)
+                                  forbid_hidden_pass_before=forbid_hidden_pass_before, hidden_sweeps=tuple(hidden_sweeps))
     finally:
         _c99_eligible.reset(token)
 
 
 def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, conditional_recovery,
                        front_stop_decel, forbid_hidden_pass_before, use_executable_profile: bool = False,
-                       follower_horizons=None):
+                       follower_horizons=None, hidden_sweeps=()):
     """Resolve every follower for each continuation before selecting a branch.
 
     A positive-speed alternative is specific to one contract. Prefer a
@@ -2254,7 +2348,7 @@ def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, condi
     allow_rolling = conditional_recovery and not forbid_hidden_pass_before
     reveal = road = p = None
     stop_clock, rolling_clock = follower_horizons or (0., 0.)
-    overlaps = {} if use_executable_profile and allow_rolling and dt is None else None
+    overlaps = {} if (use_executable_profile or hidden_sweeps) and allow_rolling and dt is None else None
     if allow_rolling and dt is None:
         # Visibility uses the original requests, before either branch cancels them.
         e = scene.ego
@@ -2272,13 +2366,15 @@ def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, condi
     stop = _evaluate_branch(*args, rolling=False, conditional=conditional_recovery,
                             front_stop_decel=front_stop_decel, forbid_hidden_pass_before=forbid_hidden_pass_before,
                             _precomputed_reveal=reveal, _precomputed_road=road, _bank=p, _overlaps=overlaps,
-                            use_executable_profile=use_executable_profile, follower_horizon=stop_clock)
+                            use_executable_profile=use_executable_profile, follower_horizon=stop_clock,
+                            hidden_sweeps=hidden_sweeps)
     if not allow_rolling:
         return stop
     rolling = _evaluate_branch(*args, rolling=True, conditional=True,
                                _precomputed_reveal=reveal, _precomputed_road=road, _bank=p, _overlaps=overlaps,
                                front_stop_decel=front_stop_decel if use_executable_profile else None,
-                               use_executable_profile=use_executable_profile, follower_horizon=rolling_clock)
+                               use_executable_profile=use_executable_profile, follower_horizon=rolling_clock,
+                               hidden_sweeps=hidden_sweeps)
 
     def select(a, b):
         if a.status == Feasibility.FEASIBLE:
@@ -2321,11 +2417,13 @@ def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAY
                               conditional_recovery: bool = False,
                               front_stop_decel: float | None = None,
                               allow_hidden_rolling: bool = True,
-                              use_executable_profile: bool = False, follower_horizons=None) -> tuple[PolicyEvaluation, ...]:
+                              use_executable_profile: bool = False, follower_horizons=None,
+                              hidden_sweeps=()) -> tuple[PolicyEvaluation, ...]:
     """Verify the full grid, or a deterministic prefix of the candidate budget."""
     return _evaluate(scene, contracts, delays, budget, conditional_recovery=conditional_recovery,
                      front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
-                     use_executable_profile=use_executable_profile, follower_horizons=follower_horizons)
+                     use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
+                     hidden_sweeps=hidden_sweeps)
 
 
 # The batch API verifies the same delay-major grid as the backward library.
@@ -2338,14 +2436,15 @@ def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS
                              conditional_recovery: bool = False,
                              front_stop_decel: float | None = None,
                              allow_hidden_rolling: bool = True,
-                             use_executable_profile: bool = False, follower_horizons=None) -> tuple[PolicyEvaluation, ...]:
+                             use_executable_profile: bool = False, follower_horizons=None,
+                             hidden_sweeps=()) -> tuple[PolicyEvaluation, ...]:
     """Bforward on the identical policy IDs. Exhausted rollouts are unresolved."""
     if not isfinite(dt) or dt <= 0 or type(max_steps) is not int or max_steps < 1:
         raise ValueError("invalid rollout step or step budget")
     return _evaluate(scene, contracts, delays, budget, dt, max_steps,
                      conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
                      allow_hidden_rolling=allow_hidden_rolling, use_executable_profile=use_executable_profile,
-                     follower_horizons=follower_horizons)
+                     follower_horizons=follower_horizons, hidden_sweeps=hidden_sweeps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2371,11 +2470,11 @@ def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DEL
                                 conditional_recovery: bool = False,
                                 front_stop_decel: float | None = None,
                                 allow_hidden_rolling: bool = True,
-                                use_executable_profile: bool = False) -> ParityReport:
+                                use_executable_profile: bool = False, hidden_sweeps=()) -> ParityReport:
     contracts, delays = tuple(contracts), tuple(delays)
     options = dict(budget=budget, conditional_recovery=conditional_recovery,
                    front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
-                   use_executable_profile=use_executable_profile)
+                   use_executable_profile=use_executable_profile, hidden_sweeps=hidden_sweeps)
     backward = evaluate_backward_library(scene, contracts, delays, **options)
     forward = evaluate_forward_library(scene, contracts, delays, dt=dt, max_steps=max_steps, **options)
     false_safe, false_unsafe, unresolved = [], [], []
@@ -2470,7 +2569,8 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
                                conditional_recovery: bool = False,
                                front_stop_decel: float | None = None,
                                allow_hidden_rolling: bool = True,
-                               use_executable_profile: bool = False, follower_horizons=None) -> NestedPolicyLibrary:
+                               use_executable_profile: bool = False, follower_horizons=None,
+                               hidden_sweeps=()) -> NestedPolicyLibrary:
     """Score each causal policy once, then union suffixes on the fixed grid.
 
     B0 never diverges and belongs to every pool. If unsafe or missing, the
@@ -2481,7 +2581,8 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
     contracts, delays = tuple(contracts), tuple(delays)
     options = dict(budget=budget, conditional_recovery=conditional_recovery,
                    front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
-                   use_executable_profile=use_executable_profile, follower_horizons=follower_horizons)
+                   use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
+                   hidden_sweeps=hidden_sweeps)
     if forward:
         rows = evaluate_forward_library(scene, contracts, delays, dt=dt, max_steps=max_steps, **options)
     else:

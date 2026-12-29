@@ -99,6 +99,21 @@ from hegel_contingency.ipc_protocol import (
 # The evaluator cannot import the Python 3.10 trigger implementation.
 WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
 ANCHOR_VERSIONS = ("legacy", "entry_v0", "causal_opportunity_v1", "causal_stopping_v1")
+_V52_OPT_INS = ("enable_v52_arrival_window", "enable_v52_early_handback")
+
+
+def _v52_opt_ins(arm, settings):
+    """Validate direct seals and recorded resets as strictly as CLI and batch inputs."""
+    enabled = {}
+    for key in _V52_OPT_INS:
+        value = settings.get(key, False)
+        if type(value) is not bool:
+            raise ValueError(key + " must be a boolean")
+        if value:
+            if arm != "HEGEL_TREE":
+                raise ValueError(key + " requires HEGEL_TREE")
+            enabled[key] = True
+    return enabled
 
 
 class _ExplicitOption(argparse.Action):
@@ -140,6 +155,7 @@ def _worker_native_backend_seal(worker_python=None):
 
 def policy_seal(arm, config, *, worker_python=None):
     """Record the actual decision stack at collection time, including local changes."""
+    _v52_opt_ins(arm, config)
     settings = dict(config, arm=arm)
     prior = settings.pop("prior_model_path", None)
     if prior:
@@ -262,7 +278,7 @@ def _tree_decision_digest(receipt):
         raise ValueError("missing tree decision evidence")
     fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
                                 "physically_feasible", "revision_count", "revision_applied",
-                                "protective_handoff_mode") if k in receipt)
+                                "protective_handoff_mode", *_V52_OPT_INS) if k in receipt)
     # Keep legacy offers byte-identical while binding alternative wait rules.
     if receipt.get("wait_mode", "full_wait") != "full_wait":
         fields += ("wait_mode",)
@@ -328,7 +344,7 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
                 raise ValueError("feedback tree disagrees with worker reset")
             if final.get("decision_state_digest") != _tree_decision_digest(final):
                 raise ValueError("tree routing fields disagree with decision_state_digest")
-            current = tuple(final[key] for key in _TREE_AUTHORITY_FIELDS)
+            current = tuple(final[key] for key in _TREE_AUTHORITY_FIELDS) + tuple(_v52_opt_ins(arm, final))
             if authority is not None and current != authority:
                 raise ValueError("tree authority changed within trace")
             authority = current
@@ -438,6 +454,9 @@ def _recorded_seal(arm, run, manifest):
                 or run["native_backend"] != declared):
             raise ValueError("worker native_backend disagrees with policy manifest")
     config = dict(run["config"])
+    opt_ins = _v52_opt_ins(arm, config)
+    if opt_ins != _v52_opt_ins(arm, manifest["settings"]) or opt_ins != _v52_opt_ins(arm, run):
+        raise ValueError("worker V5.2 switches disagree with policy manifest")
     support = config.pop("leaf_support_path", None)
     if support:
         assert_no_forbidden_eval_path(support)
@@ -489,7 +508,7 @@ def _recorded_seal(arm, run, manifest):
         if run.get("enable_v52_shared_profile", shared) is not shared:
             raise ValueError("worker braking profile disagrees with policy manifest")
         authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS},
-                                  enable_v52_shared_profile=shared)
+                                  enable_v52_shared_profile=shared, **opt_ins)
         probe = config.get("discover_prior_probe", False)
         if ((authority.authority_mode == "DISCOVER_PRIOR_PROBE") is not probe
                 or (authority.compiled_bytecode_digest is not None) != bool(tree)
@@ -829,6 +848,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                     d["receipt"].get("support_digest") != run.get("support_digest")
                     or d["receipt"].get("discover_prior_probe") != run["config"].get("discover_prior_probe", False)
                     or any(d["receipt"].get(k) != run[k] for k in _TREE_AUTHORITY_FIELDS)
+                    or any(d["receipt"].get(k, False) is not run.get(k, False) for k in _V52_OPT_INS)
                     or d["receipt"].get("continuation_policy") is not None for d in decisions):
                 raise ValueError("tree receipt disagrees with sealed policy")
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts, legal=metrics.get("legal"),
@@ -1334,6 +1354,7 @@ V5_SWITCH_ARMS = {
     "enable_v5_locus_latch": ("HEGEL_TREE",),
     "enable_v5_unified_initiation": ("HEGEL_TREE",),
     "enable_v52_shared_profile": ("HEGEL_TREE",),
+    **dict.fromkeys(_V52_OPT_INS, ("HEGEL_TREE",)),
 }
 DEFAULT_REGIMES = "E,N,R,E_R,T"
 SEALED_PARTITIONS = frozenset({"selection", "selection_v3", "replication_sealed", "unopened_confirmation",
@@ -2037,6 +2058,10 @@ def _reset_policy(worker, run, mode, config, *, args=None):
     if config["arm"] == "HEGEL_TREE":
         run["tree_sha256"] = ack.get("tree_sha256")
         run["tree_file_sha256"] = ack["tree_file_sha256"]
+        opt_ins = _v52_opt_ins(config["arm"], ack)
+        if opt_ins != _v52_opt_ins(config["arm"], config):
+            raise ValueError("worker V5.2 switches disagree with reset")
+        run.update(opt_ins)
     for key in ("parent_digest", "support_digest", "feature_catalog_digest") + _TREE_AUTHORITY_FIELDS:
         if key in ack:
             run[key] = ack[key]
@@ -3067,7 +3092,8 @@ def _bank_diagnostics(request):
     config = request["config"]
     executor = None
     physical_flags = ("enable_owned_revision", "enable_protective_handoff", "enable_v5_locus_latch",
-                      "enable_v5_hidden_physics", "enable_v5_unified_initiation", "enable_v52_shared_profile")
+                      "enable_v5_hidden_physics", "enable_v5_unified_initiation", "enable_v52_shared_profile",
+                      *_V52_OPT_INS)
     if (config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
             or any(config.get(k) for k in physical_flags)):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical
@@ -3087,6 +3113,9 @@ def _bank_diagnostics(request):
         last_ns = previous_obs.decision_ns if previous_obs else None
         obs = TrackSObservation.from_step(step, last_ns=last_ns if executor and previous_obs else -1)
         prior = _record_rear_sample(history, obs, last_ns)
+        if executor and executor.enable_v52_arrival_window:
+            # Non-anchor packets can establish the locus or advance its onset clock.
+            executor._update_arrival_locus(obs)
         if executor and executor.enable_v5_hidden_physics and previous_obs is not None:
             # Include feedback from every intervening tick, never the current one.
             executor.previous = previous_obs
@@ -3385,6 +3414,7 @@ def _verify_ref_seal(arm, reference, seal, worker_python=None):
                  reference.get("tree_sha256"), reference.get("tree_file_sha256"),
                  reference.get("support_digest"),
                  tuple(reference.get(k) for k in _TREE_AUTHORITY_FIELDS),
+                 tuple(_v52_opt_ins(arm, reference)),
                  make_packet_digest(reference.get("config", {})), make_packet_digest(seal))
     if cache_key in _VERIFIED_REF_SEALS:
         return
@@ -4680,6 +4710,10 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="verify deeper yield contracts before activation on authorized HEGEL_TREE leaves")
     parser.add_argument("--enable-v52-shared-profile", action="store_true",
                         help="use shared braking profiles, degraded owned revisions and protective handoff on HEGEL_TREE")
+    parser.add_argument("--enable-v52-arrival-window", action="store_true",
+                        help="verify persistent multi-speed hidden crossing windows on HEGEL_TREE")
+    parser.add_argument("--enable-v52-early-handback", action="store_true",
+                        help="preview safe early recovery from owned braking on HEGEL_TREE")
     parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")

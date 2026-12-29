@@ -6,6 +6,7 @@ import struct
 from bisect import bisect_left
 from dataclasses import dataclass, replace
 from functools import cached_property
+from itertools import islice
 
 import numpy as np
 
@@ -774,17 +775,31 @@ class _Motion:
                           - self.brake * np.maximum(t - self.switch, 0.))
 
 
-def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extras_only=False):
-    """Yield the primary first (unless omitted), then visible tracks and solids."""
+def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extras_only=False,
+                   hidden_sweeps=()):
+    """Keep the virtual crossings before every live track and parked solid."""
     bounds = front_box_bounds(scene.ego, p, lateral=lateral)
-    boxes = extra_front_obstacles if extras_only else (scene.obstacle, *extra_front_obstacles, *scene.solids)
-    for box in boxes:
+    if extras_only:
+        boxes = extra_front_obstacles
+    else:
+        primary = () if hidden_sweeps and scene.occluder is not None else (scene.obstacle,)
+        boxes = (*hidden_sweeps, *primary, *extra_front_obstacles, *scene.solids)
+    for index, box in enumerate(boxes):
         hazard = isinstance(box, lattice.CorridorObstacle)
+        hidden = not extras_only and index < len(hidden_sweeps)
         o = box if hazard else lattice.CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
-        yield o, hazard, o.s_lo - bounds[1], o.s_hi - bounds[0], _windows(lateral or p, o, bounds, prep.y0)
+        if hidden and o.v_y and not (p.lat0 or p.lat1):
+            # A straight suffix has a closed-form lateral entry and exit.
+            a, b = sorted((o.t_onset + (p.y_anchor + bounds[2] - o.y_hi - lattice._ROUND_OFF_M) / o.v_y,
+                           o.t_onset + (p.y_anchor + bounds[3] - o.y_lo + lattice._ROUND_OFF_M) / o.v_y))
+            a, b = max(a, o.t_onset), min(b, o.t_clear)
+            windows = ((a, b),) if a <= b else ()
+        else:
+            windows = _windows(lateral or p, o, bounds, prep.y0)
+        yield o, hazard, o.s_lo - bounds[1], o.s_hi - bounds[0], windows, hidden
 
 
-def _front(scene, motion, response, sweeps):
+def _front(scene, motion, response, sweeps, *, allow_hidden_rolling=True):
     """Sweep the hazard and benign twins separately. Only STOP can cancel the shift."""
     p, e = motion.profile, scene.ego
     # Passing must clear the far face even under full braking. Yielding
@@ -795,7 +810,7 @@ def _front(scene, motion, response, sweeps):
     interrupted = (e.lane_verifier_version == "actual_v1" and
                    any(lat and motion.switch < start + duration for lat, start, duration in
                        ((p.lat0, p.start0, p.duration0), (p.lat1, p.start1, p.duration1))))
-    for o, hazard, near, far, windows in sweeps:
+    for o, hazard, near, far, windows, hidden in sweeps:
         if not hazard:
             for a, b in windows:
                 end_x = p.x(b) if math.isfinite(b) else (math.inf if p.v(p.T) > 0. else p.x(p.T))
@@ -814,7 +829,9 @@ def _front(scene, motion, response, sweeps):
         for a, b in windows:
             last_conflict = max(last_conflict, b if math.isfinite(b) else a)
             end_x = motion.x(b)
-            clearance = max(near - end_x, passing.x(a) - far)
+            clearance = near - end_x
+            if not hidden or (allow_hidden_rolling and p.a_anchor <= 0.):
+                clearance = max(clearance, passing.x(a) - far)
             if hazard and o.v_x > 0. and b > p.T and end_x >= near:
                 clearance = -math.inf
             front = min(front, clearance)
@@ -1120,7 +1137,8 @@ def _rear_checks(scene, prep, elapsed, branches):
 
 
 def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False,
-                  front_stop_decel: float | None = None, use_executable_profile: bool = False):
+                  front_stop_decel: float | None = None, use_executable_profile: bool = False,
+                  hidden_sweeps=(), allow_hidden_rolling=True):
     p = combined_profile(scene, prep, elapsed_s, use_executable_profile=use_executable_profile,
                          front_stop_decel=front_stop_decel)
     reveal = _reveal(scene, p, conditional_recovery)
@@ -1136,22 +1154,25 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
         switch = _hidden_switch(scene, prep, elapsed_s, response)
     br_front = scene.ego.max_decel if rolling else lattice._front_brake(scene.ego, front_stop_decel)
     motion = _Motion(p, switch, br_front)
-    sweeps = _front_windows(scene, prep, p, extra_front_obstacles, extras_only=extras_only)
+    sweeps = _front_windows(scene, prep, p, extra_front_obstacles, extras_only=extras_only,
+                            hidden_sweeps=hidden_sweeps)
     if switch < response:
-        # Only scene.obstacle is virtual. The occluding box itself and
-        # every other visible box must retain the full causal response.
-        front, hit, end = _front(scene, motion, response, (next(sweeps),))
+        # Only the virtual crossings inherit the admitted STOP. Parked
+        # boxes and visible tracks retain the full causal response.
+        front, hit, end = _front(scene, motion, response, islice(sweeps, len(hidden_sweeps) or 1),
+                                 allow_hidden_rolling=allow_hidden_rolling)
         visible, solid_hit, _ = _front(scene, replace(motion, switch=response), response, sweeps)
         return motion, reveal, (min(front, visible), hit or solid_hit, end)
-    return motion, reveal, _front(scene, motion, response, sweeps)
+    return motion, reveal, _front(scene, motion, response, sweeps, allow_hidden_rolling=allow_hidden_rolling)
 
 
 def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=(),
                           extras_only=False, front_stop_decel: float | None = None,
-                          use_executable_profile: bool = False):
+                          use_executable_profile: bool = False, hidden_sweeps=(), allow_hidden_rolling=True):
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
                            extras_only=extras_only, front_stop_decel=front_stop_decel,
-                           use_executable_profile=use_executable_profile)
+                           use_executable_profile=use_executable_profile, hidden_sweeps=hidden_sweeps,
+                           allow_hidden_rolling=allow_hidden_rolling)
     if result is None:
         return None
     _, _, (margin, benign_hit, _) = result
@@ -1160,10 +1181,11 @@ def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False,
 
 def revised_rear_gap(scene, prep, elapsed_s, *, conditional_recovery=False, with_margin=False,
                      extra_front_obstacles=(), front_stop_decel: float | None = None,
-                     use_executable_profile: bool = False):
+                     use_executable_profile: bool = False, hidden_sweeps=(), allow_hidden_rolling=True):
     """Return the worst gap and optional margin across applicable stop clocks."""
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
-                           front_stop_decel=front_stop_decel, use_executable_profile=use_executable_profile)
+                           front_stop_decel=front_stop_decel, use_executable_profile=use_executable_profile,
+                           hidden_sweeps=hidden_sweeps, allow_hidden_rolling=allow_hidden_rolling)
     gap = margin = -math.inf
     if result is not None:
         motion, reveal, (_, _, end) = result
@@ -1276,7 +1298,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                  conditional_recovery=False, side_clear_fn=None,
                                  owned_continuation_mode=None, extra_front_obstacles=(),
                                  allow_yield_bank: bool = False, front_stop_decel: float | None = None,
-                                 allow_v5_yield_escalation: bool = False, use_executable_profile: bool = False):
+                                 allow_v5_yield_escalation: bool = False, use_executable_profile: bool = False,
+                                 hidden_sweeps=(), allow_hidden_rolling=True, max_hidden_wait_s=math.inf):
     """Verify KEEP and standard requests before considering a braking/yield fallback."""
     if type(allow_yield_bank) is not bool:
         raise ValueError("allow_yield_bank must be boolean")
@@ -1337,16 +1360,18 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             rows.append(RevisionEvaluation(target, delay, unresolved, "visibility_budget", continuation_mode=mode))
             return
         modes = [mode]
-        if not keep and conditional_recovery and not stop_deadline and p.v(p.T) > 0.:
+        if (not keep and conditional_recovery and not stop_deadline and p.v(p.T) > 0.
+                and (not hidden_sweeps or (allow_hidden_rolling and p.a_anchor <= 0.))):
             modes.append("YIELD_RELEASE")
         index = len(rows)
         rows.append(None)
-        sweeps = tuple(_front_windows(scene, prep, p, extra_front_obstacles, lateral=lateral))
+        sweeps = tuple(_front_windows(scene, prep, p, extra_front_obstacles, lateral=lateral,
+                                      hidden_sweeps=hidden_sweeps))
         response = _causal_switch(scene, reveal)
         for mode in modes:
             switch = response if mode == "STOP" else math.inf
             motion = _Motion(p, switch, br_front if mode == "STOP" else e.max_decel)
-            front, hit, end = _front(scene, motion, response, sweeps)
+            front, hit, end = _front(scene, motion, response, sweeps, allow_hidden_rolling=allow_hidden_rolling)
             row = RevisionEvaluation(target, delay, unresolved, "recovery_budget", reveal_time=reveal,
                                      switch_s=switch, continuation_mode=mode, handback_s=elapsed_s+end,
                                      front_margin=front)
@@ -1377,7 +1402,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                 duration = target.duration_fraction * (owned.T - start)
                 if duration <= 0.:
                     continue
-            if delay and preempt <= delay + 1.e-12:
+            if delay and (preempt <= delay + 1.e-12 or (hidden_sweeps and delay > max_hidden_wait_s)):
                 rows.append(RevisionEvaluation(target, delay, unresolved, "preempted", preempted=True))
                 continue
             overlay = RevisionOverlay(prep.start_ns + round((elapsed_s + start) * 1.e9), duration,
