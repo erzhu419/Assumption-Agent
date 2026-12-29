@@ -23,6 +23,7 @@ _CENSUS = (_ROOT / "docs/hegel_contingency/turn14_receipts"
            / "t14_selection_v4_offline_geometry_census_receipt.json")
 _CENSUS_SHA256 = "f421f6b01b2cbf6592f79d17c027b507f1a26f689cd59cc374d907631205339b"
 _PROBE_SCHEMA = "selection-v4-carla-map-probe/2"
+_CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/2"
 _TOWNS = {"Town11": 7, "Town12": 2, "Town13": 6}
 _MAPS = {*_TOWNS, "Town10HD", "Town15", *("Town%02d" % i for i in range(1, 8))}
 
@@ -239,7 +240,10 @@ def _run(args):
                    expected_census_sha256=args.expected_census_sha256)
     if args.command == "verify-crossval":
         probe = _read_sealed(args.carla_probe_json, _PROBE_SCHEMA)
-        return design.cross_validate_selection_v4_corridors(manifest, lambda _: probe, **options)
+        receipt = design.cross_validate_selection_v4_corridors(manifest, lambda _: probe, **options)
+        if receipt.get("schema") != _CROSSVAL_SCHEMA:
+            raise ValueError("expected %s receipt" % _CROSSVAL_SCHEMA)
+        return receipt
     fixtures = args.town11_noncert
     if len(fixtures) not in (1, 2):
         raise ValueError("supply a Town11 directory, JSON bundle or fixture pair")

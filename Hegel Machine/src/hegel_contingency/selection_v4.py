@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 
 from . import dev_manifest_v2 as dev2
 from . import selection_v3 as v3
+from .canonical import canonical_digest
 from .dev_criticality_v1 import (
     GEOMETRY_PREHISTORY_S, PREHISTORY_S, STRATA, build_crossed_scenarios_criticality_v1,
 )
@@ -31,7 +32,7 @@ from .selection_v3 import S2_EXTENSION_POINTS, validate_launch_geometry_v3
 SCHEMA_V4 = "selection-v4/1"
 CENSUS_SCHEMA = "selection-v4-offline-geometry-census/1"
 PROBE_SCHEMA = "selection-v4-carla-map-probe/2"
-CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/1"
+CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/2"
 STAGE_1B_FAMILIES = {"Town11": 7, "Town12": 2, "Town13": 6}
 _STAGE_1B_MAPS = {*(f"Town{i:02d}" for i in range(1, 8)), "Town10HD", "Town15", *STAGE_1B_FAMILIES}
 STAGES = {"stage_1a_24": 24, "stage_1b_15": 15}
@@ -1363,3 +1364,91 @@ def cross_validate_selection_v4_corridors(manifest, map_probe_fn, *, official_xm
         return decode_msg(encode_msg(receipt))
     except (AttributeError, KeyError, TypeError, IndexError, OverflowError) as exc:
         raise ValueError("invalid Stage 1B cross-validation data") from exc
+
+
+def geometry_inventory_v4(manifest):
+    """Project the verified selection design into the observations required per corridor."""
+    corridors = manifest["corridors"]
+    towns = Counter(row["town"] for row in corridors)
+    excluded = Counter(row["town"] for group in manifest["exclusion_geometry"].values() for row in group)
+    allowed = manifest["firewall_policy"]["allowed_unlisted_towns"]
+    inventory = {}
+    for row in corridors:
+        town, firewall = row["town"], row["firewall"]
+        # Selection-v3's firewall replays official_routes_checked against the XML
+        # when supplied. Preserve that independent count for manifest-free gates.
+        official = firewall.get("official_routes_checked", firewall.get("official_route_count"))
+        lights = len(manifest["traffic_light_landmarks"][town])
+        if (type(official) is not int or official < 0 or not official and town not in allowed
+                or firewall.get("official_route_count", official) != official or not lights):
+            raise ValueError("invalid geometry inventory for " + town)
+        inventory[row["corridor_uid"]] = dict(
+            town=town, family_uid=row["family_uid"], stratum=row["criticality_stratum"],
+            peers_checked=towns[town] - 1, excluded_checked=excluded[town],
+            traffic_lights_checked=lights, official_routes_checked=official)
+    return inventory
+
+
+def _check_geometry_corridor_v4(row, minimums, maximums):
+    """Replay the passing conditions of _corridor_report."""
+    metrics, margins = row.get("metrics"), row.get("margins")
+    if (not isinstance(metrics, dict) or not isinstance(margins, dict)
+            or row.get("failures") != [] or row.get("passed") is not True
+            or row.get("shared_road_ids") != dict(excluded=[], official=[], peers=[])
+            or row.get("official_shared_vertex_road_ids") != []
+            or row.get("official_shared_infill_road_ids") != []
+            or row.get("official_min_projection_distance_m_by_road") != {}):
+        raise ValueError("incomplete or failed geometry corridor")
+    counts = dict(waypoints=41, matched_successors=40, extension_points=15,
+                  adjacent_waypoints=5, matched_adjacent_successors=4)
+    checks = ("excluded_checked", "official_routes_checked", "peers_checked", "traffic_lights_checked")
+    if (any(type(metrics.get(k)) is not int or metrics[k] != n for k, n in counts.items())
+            or any(type(row.get(k)) is not int or row[k] < 0 for k in checks)
+            or not row["traffic_lights_checked"] or not row["peers_checked"]):
+        raise ValueError("incomplete geometry observations")
+    # Only these clearances may be absent, in towns with no corresponding routes.
+    optional = {"excluded_clearance_m": "excluded_checked", "official_clearance_m": "official_routes_checked"}
+    for limits, sign in ((minimums, 1), (maximums, -1)):
+        for key, limit in limits.items():
+            if key not in metrics or key not in margins:
+                raise ValueError("missing geometry metric or margin")
+            value, margin = metrics[key], margins[key]
+            if key in optional and row[optional[key]] == 0:
+                if value is not None or margin is not None:
+                    raise ValueError("geometry clearance without corresponding routes")
+                continue
+            if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                    or type(margin) not in (int, float) or not math.isfinite(margin) or margin < 0
+                    or margin != sign * (value - limit)):
+                raise ValueError("invalid geometry metric or margin: " + key)
+
+
+def verify_canonical_geometry_receipt_v4(receipt):
+    """Verify canonical seals and producer thresholds, retaining failed reports for diagnostics."""
+    if not isinstance(receipt, dict) or receipt.get("schema") != CROSSVAL_SCHEMA:
+        raise ValueError("invalid Stage 1B geometry replay schema")
+    if receipt.get("sha256") != canonical_digest({k: v for k, v in receipt.items() if k != "sha256"}):
+        raise ValueError("invalid geometry replay seal")
+    rows, minimums, maximums = receipt.get("corridors"), receipt.get("minimums"), receipt.get("maximums")
+    z = "max_adjacent_z_error_m"
+    if (receipt.get("stage_mode") != "stage_1b_15" or type(receipt.get("simulator_rollouts_executed")) is not int
+            or receipt["simulator_rollouts_executed"] != 0 or not isinstance(rows, list) or len(rows) != 15
+            or minimums != _MINIMUMS or not isinstance(maximums, dict)
+            or type(maximums.get(z)) not in (int, float) or not 0 <= maximums[z] <= .75
+            or maximums != dict(_MAXIMUMS, max_adjacent_z_error_m=maximums[z])):
+        raise ValueError("invalid Stage 1B geometry replay or thresholds")
+    for row in rows:
+        if (not isinstance(row, dict)
+                or not all(isinstance(row.get(k), str) and row[k] for k in ("corridor_uid", "family_uid"))
+                or row.get("sha256") != canonical_digest({k: v for k, v in row.items() if k != "sha256"})):
+            raise ValueError("invalid geometry corridor seal or identity")
+        if row.get("passed") is False:
+            if not isinstance(row.get("failures"), list) or not row["failures"]:
+                raise ValueError("missing geometry corridor failure evidence")
+        else:
+            try:
+                _check_geometry_corridor_v4(row, minimums, maximums)
+            except OverflowError as exc:
+                raise ValueError("out-of-range geometry metric") from exc
+    if receipt.get("all_15_passed") is not all(row["passed"] for row in rows):
+        raise ValueError("inconsistent geometry replay outcome")

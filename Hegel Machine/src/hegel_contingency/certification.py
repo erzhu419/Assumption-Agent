@@ -1024,43 +1024,34 @@ _CERT_EDGES_V4 = {
 
 def verify_geometry_replay_v4(registration, *, selection_manifest=None):
     """Check the complete Stage 1B cross-validation receipt at every v4/2 gate."""
-    from .ipc_protocol import make_packet_digest
-    from .selection_v4 import CROSSVAL_SCHEMA
+    from .selection_v4 import geometry_inventory_v4, verify_canonical_geometry_receipt_v4
 
     receipt = registration.get("external_geometry_replay_receipt") if isinstance(registration, Mapping) else None
     if not isinstance(receipt, dict):
         raise ValueError("missing v4/2 external geometry replay receipt")
-    rows = receipt.get("corridors")
-    body = {k: v for k, v in receipt.items() if k != "sha256"}
+    verify_canonical_geometry_receipt_v4(receipt)
+    rows = receipt["corridors"]
     proof_fields = ("excluded_manifest_digests", "total_unique_excluded_corridor_uids", "borrowed_cert_reserves")
     map_fields = ("opendrive_sha256_by_town", "official_xml_sha256")
-    if (registration.get("stage") != "1B" or receipt.get("schema") != CROSSVAL_SCHEMA
-            or receipt.get("stage_mode") != "stage_1b_15"
-            or type(receipt.get("simulator_rollouts_executed")) is not int
-            or receipt["simulator_rollouts_executed"] != 0 or receipt.get("all_15_passed") is not True
-            or not isinstance(rows, list) or len(rows) != 15
-            or any(k not in receipt for k in (*proof_fields, *map_fields, "minimums", "maximums"))
+    if (registration.get("stage") != "1B" or receipt["all_15_passed"] is not True
+            or any(k not in receipt for k in (*proof_fields, *map_fields))
             or receipt.get("manifest_sha256") != registration.get("manifest_sha256")
-            or receipt.get("sha256") != canonical_digest(body)
             or receipt["sha256"] != registration.get("external_geometry_replay_digest")):
         raise ValueError("failed, unsealed or mismatched Stage 1B geometry replay")
     for key in ("manifest_sha256", "census_sha256", "carla_map_probe_sha256"):
         _digest(receipt.get(key))
-    # The producer seals individual reports with the selection-v4 wire encoding.
-    for row in rows:
-        if (not isinstance(row, dict) or row.get("passed") is not True or row.get("failures") != []
-                or not all(isinstance(row.get(k), str) and row[k] for k in ("corridor_uid", "family_uid"))
-                or row.get("sha256") != make_packet_digest({k: v for k, v in row.items() if k != "sha256"})):
-            raise ValueError("failed or unsealed geometry corridor")
     families = registration.get("root_families", {}).get("selection_v4")
-    if (not isinstance(families, Mapping) or len({r["corridor_uid"] for r in rows}) != 15
+    inventory_fields = ("town", "family_uid", "stratum", "peers_checked", "excluded_checked",
+                        "traffic_lights_checked", "official_routes_checked")
+    observed = {r["corridor_uid"]: {k: r.get(k) for k in inventory_fields} for r in rows}
+    if (not isinstance(families, Mapping) or len(observed) != 15
             or {r["family_uid"] for r in rows} != set(families.values())):
         raise ValueError("geometry corridors do not cover the registered families")
+    if canonical_digest(observed) != registration.get("geometry_inventory_digest"):
+        raise ValueError("geometry corridor counts or identities disagree with the registered inventory")
     if selection_manifest is not None:
-        expected = {r["corridor_uid"]: (r["town"], r["family_uid"], r["criticality_stratum"])
-                    for r in selection_manifest["corridors"]}
-        observed = {r["corridor_uid"]: (r.get("town"), r["family_uid"], r.get("stratum")) for r in rows}
-        if (observed != expected or any(receipt[k] != selection_manifest[k] for k in ("stage_mode", *map_fields))
+        if (observed != geometry_inventory_v4(selection_manifest)
+                or any(receipt[k] != selection_manifest[k] for k in ("stage_mode", *map_fields))
                 or receipt["manifest_sha256"] != selection_manifest["sha256"]
                 or any(receipt[k] != selection_manifest["exclusion_proof"][k] for k in proof_fields)):
             raise ValueError("geometry replay disagrees with the Selection-v4 manifest")
@@ -1090,8 +1081,10 @@ def certify_incremental_overlay_policy_v4(
     )
 
     prospective = protocol_version == OVERLAY_PROTOCOL_V4_2_VERSION
-    if prospective:
+    # The legacy default must never silently ignore a supplied registration.
+    if prospective or registration is not None:
         verify_geometry_replay_v4(registration)
+    if prospective:
         if (expected_assignment_map is None or delta_by_regime != dict.fromkeys(REGIMES, .05)
                 or max_exposure_harm not in (None, .25)):
             raise ValueError("v4/2 requires the complete pinned assignment and joint-95 limits")

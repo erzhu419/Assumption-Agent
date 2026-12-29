@@ -1302,7 +1302,9 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
     "attempt_reconciliation": "bidirectional retry metadata and counts, all supplied telemetry, including resumed attempts",
     "decision_sidecar": "reconcile every directly reconstructible decision field on every retained attempt",
     "follower_cohort": "one registered model across all arms, regimes, attempts, DEV panels and downstream stages",
-    "geometry": "canonical selection-v4-carla-map-crossval/1 receipt for this stage_1b_15 manifest, zero rollouts, 15/15",
+    "geometry": "canonical selection-v4-carla-map-crossval/2 receipt for this stage_1b_15 manifest, zero rollouts, 15/15",
+    "geometry_inventory": "bind each corridor's peers, exclusions, traffic lights and official route counts "
+                          "to the selection manifest, zero official routes only in allowed unlisted towns",
     "geometry_evidence": "canonical receipt and corridor seals, producer thresholds and nonnegative margins, "
                          "adjacent Z error <= 0.75 m, no failures or shared roads including official vertices and infill",
     "backend": {"backend_id": "c99_lattice_v1", "fallback_policy": "strict_fail_closed"},

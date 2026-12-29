@@ -15,7 +15,9 @@ from hegel_contingency.receipts import DirectEdgeEvidenceV4, EpisodeCouplingOutc
 from hegel_contingency.seal import PARTS, PolicySeal
 import test_selection_v3_geometry as geometry
 from test_selection_v3_geometry import reseal
-from test_selection_v4_geometry import _crossval, build as build_manifest, sources, stage1b, town_map
+from test_selection_v4_geometry import (
+    _crossval, _stage1b_600m_road, build as build_manifest, sources, stage1b, town_map,
+)
 import test_turn8_overlay_wiring as historical
 
 matrix = historical.matrix
@@ -25,15 +27,14 @@ PUBLIC_KEY = ed.ed25519_public_key_from_seed(KEY).hex()
 COHORT = "continuous_gap_delayed"
 
 
-@pytest.fixture
-def certification_panel():
-    seal = PolicySeal("S", "d" * 40, tuple((p, "a" * 64) for p in PARTS))
+def _certification_evidence(seal, assignments=None):
     edges = {name: {} for name in ("native_to_candidate", "emergency_to_candidate",
                                     "native_to_b5", "native_to_emergency")}
     rows = {}
-    for i in range(10):
+    for i in range(10 if assignments is None else len(assignments) // len(cert.REGIMES)):
         for regime in cert.REGIMES:
-            episode = f"{i}/{regime}"
+            episode = f"{i}/{regime}" if assignments is None else f"{i}/{regime}/exogenous"
+            identity = None if assignments is None else assignments[episode]
             failure = regime == "E"
             tick = 4 if failure else None
 
@@ -52,8 +53,15 @@ def certification_panel():
 
             rows[episode] = cert.DualReferenceEpisodeOutcome(
                 pair("native_to_candidate"), pair("emergency_to_candidate"), pair("native_to_b5"),
-                failure, frozenset(), frozenset(), frozenset(), str(i), seal.digest(),
-                emergency_native_pair=pair("native_to_emergency"))
+                failure, frozenset(), frozenset(), frozenset(), str(i) if identity is None else identity[0],
+                seal.digest(), emergency_native_pair=pair("native_to_emergency"), assignment_identity=identity)
+    return rows, edges
+
+
+@pytest.fixture
+def certification_panel():
+    seal = PolicySeal("S", "d" * 40, tuple((p, "a" * 64) for p in PARTS))
+    rows, edges = _certification_evidence(seal)
 
     def certify():
         return cert.certify_incremental_overlay_policy_v4(
@@ -61,6 +69,25 @@ def certification_panel():
             delta_by_regime=dict.fromkeys(cert.REGIMES, 1.))
 
     return certify, rows, edges
+
+
+@pytest.fixture(scope="module")
+def direct_certify_v42(qualified):
+    from hegel_contingency.cert_cohort_adapter import build_cert_expected_assignment_map
+
+    run, plan, _ = qualified[1][V]
+    seal = matrix._recorded_seal(run["arm"], run, plan)
+    assignments = build_cert_expected_assignment_map(geometry.source_documents()["cert_cohort_n120_v1"])
+    rows, edges = _certification_evidence(seal, assignments)
+    assert len(rows) == 2400
+
+    def certify(registration, *, protocol_version=promotion.OVERLAY_PROTOCOL_V4_2_VERSION):
+        return cert.certify_incremental_overlay_policy_v4(
+            seal, rows.values(), direct_edges=edges, expected_assignment_map=assignments,
+            delta_by_regime=dict.fromkeys(cert.REGIMES, .05),
+            protocol_version=protocol_version, registration=registration)
+
+    return certify
 
 
 def _retry_history_v42():
@@ -303,6 +330,7 @@ def test_protocol_parity_and_gear_channels():
     assert promotion.OVERLAY_PROTOCOL_V4_SPEC["version"] == "overlay-protocol-v4/1"
     assert promotion.OVERLAY_PROTOCOL_V4_DIGEST == "8da8fc898eb26e4f7f40a6b1eeb87e9ce1124a0f6d389fb284977c8180d3e478"
     assert promotion.OVERLAY_PROTOCOL_V4_2_VERSION == "overlay-protocol-v4/2"
+    assert "selection-v4-carla-map-crossval/2" in promotion.OVERLAY_PROTOCOL_V4_2_SPEC["geometry"]
     assert promotion.OVERLAY_PROTOCOL_V4_2_DIGEST == canonical_digest(promotion.OVERLAY_PROTOCOL_V4_2_SPEC)
     assert promotion.OVERLAY_PROTOCOL_V4_DIGEST == canonical_digest(promotion.OVERLAY_PROTOCOL_V4_SPEC)
     u = dict(throttle=0., brake=0., steer=0.)
@@ -1248,6 +1276,97 @@ def test_v42_registration_rejects_failed_missing_and_unbound_geometry(stage1b, q
         v4.preflight_overlay_v4("selection_v4", registration=dict(reg, external_geometry_replay_digest="a"*64))
 
 
+def _canonical_seal(record):
+    record["sha256"] = canonical_digest({k: v for k, v in record.items() if k != "sha256"})
+    return record
+
+
+def _reject_geometry_at_all_gates(stage, options, reg, receipt, certify, reason):
+    pins = dict(official_xmls=stage.official, xodr_by_town=stage.maps,
+                expected_excluded_digests=stage.manifest["exclusion_proof"]["excluded_manifest_digests"])
+    options = dict(options, stage="1B", external_geometry_replay_receipt=receipt)
+    changed = dict(reg, external_geometry_replay_receipt=receipt, external_geometry_replay_digest=receipt["sha256"])
+    with pytest.raises(ValueError, match=reason):
+        v4.build_overlay_registration_v4(stage.manifest, **options, **pins)
+    with pytest.raises(ValueError, match=reason):
+        v4.verify_overlay_registration_v4(changed, stage.manifest, **pins)
+    with pytest.raises(ValueError, match=reason):
+        v4.preflight_overlay_v4("selection_v4", registration=changed, manifest=stage.manifest, **pins)
+    with pytest.raises(ValueError, match=reason):
+        certify(changed)
+    # Even the legacy default must check a registration when one is supplied.
+    with pytest.raises(ValueError, match=reason):
+        certify(changed, protocol_version=promotion.OVERLAY_PROTOCOL_V4_VERSION)
+
+
+def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, monkeypatch, qualified,
+                                                   direct_certify_v42):
+    # Reproduce the exact 8a55f18a1 packet without depending on local Git history.
+    candidate, alternative = -50000. + 2.30, -50000. + 2.70
+    stage, probe = _stage1b_600m_road(stage1b, sources, tmp_path, candidate_y=candidate, alternative_y=alternative)
+    for route in probe["official_road_ids"]["Town12"]:
+        for observation in route:
+            observation["road_id"] = 999
+            observation["xyz"][1] = alternative
+            observation["dist_m"] += alternative - candidate
+    assert reseal(probe)["sha256"] == "d2976d1512b78bcb9ddcbcf19f0854371c09027142a3fe31f8c59bd7c479f3be"
+
+    def legacy_distance(road, point, projected):
+        # The old producer only retained candidates inside the expanded footprint.
+        radius = max(road.max_half_width + .5, projected)
+        return min((d for d, width in road._nearby(point, radius) if d <= width + .5), default=None)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(v4.selection_v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1")
+        legacy.setattr(v4.selection_v4._DrivingRoad, "footprint_distance", legacy_distance)
+        packet = _crossval(stage, probe)
+    assert packet["all_15_passed"] is True
+    assert packet["sha256"] == "192a2ca903bb1534733b700354f9151fc85661861818840b72d3664eddcef4a0"
+    with pytest.raises(ValueError, match="geometry replay schema"):
+        v4.canonical_geometry_receipt_v4(packet)
+
+    # Reconstruct the old canonical import with the same manifest and DEV evidence.
+    for row in packet["corridors"]:
+        _canonical_seal(row)
+    receipt = _canonical_seal(packet)
+    assert receipt["sha256"] == "7d4b5577e10b7d64cc6a4a028cba18828dc085c01a74019a00981a311825127d"
+    reg = v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
+    projection = v4.project_selection_manifest_v4(stage.manifest, stage="1B")
+    reg.update(v4._geometry_bindings(stage.manifest, projection))
+    _reject_geometry_at_all_gates(stage, qualified[0], reg, receipt, direct_certify_v42, "geometry replay schema")
+
+
+def test_v42_direct_certification_accepts_public_registration_only_with_canonical_geometry(
+        stage1b, qualified, direct_certify_v42):
+    reg = v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
+    verdict = direct_certify_v42(reg)
+    assert verdict.approved and verdict.policy_digest == reg["candidate_policy_seal"]
+    assert verdict.protocol_digest == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
+    # The former private adapter used wire corridor hashes inside a canonical receipt.
+    mixed = deepcopy(reg["external_geometry_replay_receipt"])
+    for row in mixed["corridors"]:
+        reseal(row)
+    for schema in (mixed["schema"], "selection-v4-carla-map-crossval/1"):
+        receipt = _canonical_seal(dict(mixed, schema=schema))
+        with pytest.raises(ValueError, match="geometry"):
+            direct_certify_v42(dict(reg, external_geometry_replay_receipt=receipt,
+                                    external_geometry_replay_digest=receipt["sha256"]))
+
+
+def test_v42_rejects_round3_missing_town12_official_clearance(stage1b, qualified, direct_certify_v42):
+    reg = v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
+    receipt = deepcopy(reg["external_geometry_replay_receipt"])
+    assert [r["firewall"]["official_routes_checked"] for r in stage1b.manifest["corridors"]
+            if r["town"] == "Town12"] == [224, 224]
+    for row in receipt["corridors"]:
+        if row["town"] == "Town12":
+            row["official_routes_checked"] = 0
+            row["metrics"]["official_clearance_m"] = row["margins"]["official_clearance_m"] = None
+            _canonical_seal(row)
+    _reject_geometry_at_all_gates(stage1b, qualified[0], reg, _canonical_seal(receipt),
+                                  direct_certify_v42, "geometry corridor counts")
+
+
 def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(stage1b, qualified):
     options = dict(qualified[0], stage="1B")
     valid = options.pop("external_geometry_replay_receipt")
@@ -1268,8 +1387,8 @@ def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(st
 
     assert valid["sha256"] == digest(valid)
     assert all(row["sha256"] == digest(row) for row in valid["corridors"])
-    # af0ec71e1 used the same schema and 15 passing flags. Isolate the missing
-    # elevation and attribution evidence, even with valid seals at both levels.
+    # Relabelling and resealing af0ec71e1 reports cannot replace the missing
+    # elevation and attribution evidence.
     for missing in ("elevation", "official_shared_vertex_road_ids", "official_shared_infill_road_ids"):
         obsolete = deepcopy(valid)
         if missing == "elevation":
@@ -1286,6 +1405,13 @@ def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(st
             reseal(report)
         with pytest.raises(ValueError, match="geometry"):
             v4.canonical_geometry_receipt_v4(reseal(obsolete))
+
+    for field in ("excluded_checked", "peers_checked", "traffic_lights_checked", "official_routes_checked"):
+        changed = deepcopy(valid)
+        report = next(r for r in changed["corridors"] if r["town"] == "Town12")
+        report[field] += 1
+        _canonical_seal(report)
+        reject(changed)
 
     for field, value in (("metrics", 500.), ("margins", -.01), ("metrics", False),
                          ("official_shared_vertex_road_ids", [269]), ("official_shared_infill_road_ids", [269]),

@@ -565,7 +565,8 @@ def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
     assert _verify_cli(stage1b, path) == 0
     receipt = decode_msg(path.read_bytes())
     assert path.read_text() == encode_msg(receipt)
-    assert receipt["schema"] == "selection-v4-carla-map-crossval/1" and receipt["all_15_passed"] is True
+    assert receipt["schema"] == v4.CROSSVAL_SCHEMA == "selection-v4-carla-map-crossval/2"
+    assert receipt["all_15_passed"] is True
     assert decode_msg(capsys.readouterr().out)["external_geometry_replay_digest"] == receipt["sha256"]
     assert receipt["manifest_sha256"] == manifest["sha256"]
     assert receipt["carla_map_probe_sha256"] == probe["sha256"]
@@ -590,6 +591,14 @@ def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
     assert reports[7]["metrics"]["official_clearance_m"] == 54944.  # Include the -6 m edge.
     with pytest.raises(SystemExit):
         _verify_cli(stage1b, path)  # Receipts are immutable.
+
+
+def test_stage1b_cli_rejects_obsolete_crossval_producer(stage1b, tmp_path, capsys):
+    output = tmp_path / "receipt.json"
+    with patch.object(v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1"), pytest.raises(SystemExit):
+        _verify_cli(stage1b, output)
+    assert "expected selection-v4-carla-map-crossval/2 receipt" in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_stage1b_cli_fails_last_lane_and_records_failure(stage1b, tmp_path, capsys):
