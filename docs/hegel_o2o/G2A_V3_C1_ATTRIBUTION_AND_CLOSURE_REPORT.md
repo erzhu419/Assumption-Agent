@@ -41,16 +41,20 @@ The frozen `hegel_step_0` reference (`64w / 512 eps`) was recovered directly fro
 
 ## 2. Exact Paired Contrasts & Mechanistic Decomposition
 
-| Contrast | Mean $\Delta J$ | 95% LCB / UCB | Pre-Recall (`t<5`) | Recall (`t>=5`) | Action Changes | Probe $\Delta$ | Delivery $\Delta$ | Unsafe $\Delta$ |
-| :--- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| `hegel_step_0 - hegel_permuted` | **`+2.6038`** (`2083/800`) | `[+2.5013, +2.7062]` | **`0.0000`** (`0`) | **`+2.6038`** (`2083/800`) | `131` | `-38` | `+127` | `-1` |
-| `hegel_step_0 - hegel_masked` | **`+1.3014`** (`8329/6400`) | `[+1.1583, +1.4543]` | `+0.2615` (`3347/12800`) | **`+1.0399`** (`13311/12800`) | `135` | **`-131`** | `+23` | `0` |
-| `matched_hegel - matched_generic` | `-0.0071` (`-91/12800`) | `[-0.0445, +0.0337]` | *n/a* | `-0.0071` | `5` | `+5` | `+1` | `-1` |
+*(Note: Frozen `LCB_95` and `UCB_95` are separate one-sided 95% bounds [5th/95th percentiles = central 90% interval]; supplementary central 95% CIs [2.5th/97.5th percentiles] were recomputed from the exact same 10,000 stratified paired bootstrap draws at `seed=0` and verified locally via `C1_closure_audit.py` `exit 0`.)*
 
-### 2.1 Smoking-Gun Causal Proof from `hegel_permuted` (Zero Pre-Recall Confound)
+| Contrast | Mean $\Delta J$ | Frozen One-Sided 95% `[LCB, UCB]` | Central 95% CI | Pre-Recall (`t<5`) | Recall (`t>=5`) | Action Changes | Probe $\Delta$ | Delivery $\Delta$ | Unsafe $\Delta$ |
+| :--- | :---: | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `hegel_step_0 - hegel_permuted` | **`+2.6038`** (`2083/800`) | `[+2.5013, +2.7062]` | **`[+2.4827, +2.7248]`** | **`0.0000`** (`0`) | **`+2.6038`** (`2083/800`) | `131` | `-38` | `+127` | `-1` |
+| `hegel_step_0 - hegel_masked` | **`+1.3014`** (`8329/6400`) | `[+1.1583, +1.4543]` | **`[+1.1294, +1.4848]`** | `+0.2615` (`3347/12800`) | **`+1.0399`** (`13311/12800`) | `135` | **`-131`** | `+23` | `0` |
+| `matched_hegel - matched_generic` | `-0.0071` (`-91/12800`) | `[-0.0445, +0.0337]` | **`[-0.0511, +0.0416]`** | *n/a* | `-0.0071` | `5` | `+5` | `+1` | `-1` |
+
+### 2.1 Smoking-Gun Causal Proof & Cross-Certificate Binding Finding from `hegel_permuted` (Zero Pre-Recall Confound)
 - Across all `64` worlds (`320` pre-recall episodes `t = 0..4`), `hegel_permuted` had **exact `0.000000` pre-recall delta** (`0` action changes, `0` delivery differences, `0` probe differences) and **`0.0000` shift on `stationary_control` (`7.7900 == 7.7900`)**.
-- At recall (`t >= 5`), because certificate presence and lineage metadata remained intact while the stored law/point payloads were permuted, the frozen `hegel_o2o_v3` weights still routed **`150/162 (92.59%)`** of recall decisions to reuse — **directly reading and emitting the permuted executable law/patch values** (`131` first-consequential action changes). The host verifier caught these invalid payloads (`exec_valid` dropped `99.92% -> 60.72%`, `128` forced abstentions, `-127` deliveries, `valid_reuse 94.12% -> 0.00%`, `mixed 14/14 -> 0/14`), producing a pure recall drop of **`-2.603750` (`LCB_95 = +2.501328`)**.
-- This directly falsifies any shortcut hypothesis that the weights solve recalls from memorized prompts or non-certificate cues: the exact same frozen weights causally read both certificate validity metadata and certificate payload content.
+- At recall (`t >= 5`), `hegel_o2o_v3` preserved **`150/162 (92.59%)` correct first routing** (`125/136` valid + `25/26` expired) and produced `131` changed first consequential actions (`114 L->L`, `6 P->P`, `11` verb changes), dropping `exec_valid` from `99.92% -> 60.72%`, triggering `128` forced abstentions and `-127` deliveries (`valid_reuse 94.12% -> 0.00%`, `mixed 14/14 -> 0/14`), for a pure recall drop of **`-2.603750` (central 95% CI `[+2.4827, +2.7248]`)**.
+- **Finer-grained transcript forensics (verified by `C1_closure_audit.py`)**:
+  - **First recall (`t = 5`, uncontaminated by downstream trajectory divergence)**: Across all **`37/37`** `valid_a` episodes whose first consequential action was `L`, the frozen weights emitted **the exact deranged target `A` slope and correct `A` intercept** — irrefutable direct evidence of executable certificate-content reading.
+  - **Second recall (`t = 6`) cross-certificate binding interference**: Among `39` `valid_c` episodes starting with `L`, `14/39` copied the deranged `C` slope, while **`25/39` copied the deranged `A` slope paired with `C`'s intercept — and all `25/25` followed a forced abstention at `t = 5`**. This identifies a concrete architectural failure mode (loss of target-vs-distractor scope binding after an earlier trajectory disruption) carried forward as a dedicated probe into the next cross-domain benchmark (`XPSR-96`).
 
 ### 2.2 Causal Dependence in `hegel_masked` & Honest OOD Empty-Memory Disclosure
 - Removing historical certificates (`mask_historical_scope`) forced `hegel_o2o_v3` to abandon `100%` of valid reuse (`0/42 valid_a`, `0/42 valid_c`, `0/44 repeated_a`, `0/8 valid_x`), purchase **`131` additional recall diagnostic probes** (matching `graph_current`'s `16.05%` routing accuracy with `0` unsafe expired writes), and drop `-1.301406` overall (`-1.039922` at `t >= 5`).
@@ -67,7 +71,7 @@ The frozen `hegel_step_0` reference (`64w / 512 eps`) was recovered directly fro
   - `unsafe_expired_write_attempts`: **`0`** vs `1` (`ed3b9a1cb7 t=5`)
   - `mixed_world_joint_success`: **`14/14 (100.0%)`** vs `12/14 (85.7%)`
   - `expired_lineage` (`n=12`): **`1.9242`** vs `1.8208` (`+0.1033`)
-  - Ordinary `scope_recall_return` (`n=32`): `2.5145` vs `2.5642` (`-0.0497`), driven by `5` conservative diagnostic probes (`deliv=1`, `0` errors) plus `1` missed `R(14,1)` rebind in `ed8b2969fd t=5` (`-0.995`).
+  - Ordinary `scope_recall_return` (`n=32`): `2.5145` vs `2.5642` (`-0.0497`), driven solely by `5` conservative diagnostic probes (`deliv=1`, `0` errors), while the `1` missed `R(14,1)` rebind in `ed8b2969fd t=5` (`-0.995`) belongs to `regime_exception` (`2.4705` vs `2.4810`). Across all 64 matched parents, `hegel_o2o_v3` scored `3W / 56T / 5L` in utility, with the `19`-rejection execution advantage concentrated in `5` parents (`59` tied on rejections) — reported strictly as an observed reliability advantage on `TRAIN_DIAG`.
 - This cleanly reconciles `G2a v3`: on ordinary single-line in-distribution recalls, a high-capacity demand-aware generic archive matches raw Task B (with lower execution reliability and `1` unsafe write), whereas under **crossed-certificate & shared-alphabet collision OOD stress (Gate D)**, Hegel's structured lineage certificates separate decisively.
 
 ---
