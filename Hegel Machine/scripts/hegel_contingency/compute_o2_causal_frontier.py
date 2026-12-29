@@ -85,8 +85,11 @@ def _check_document(doc, partition, *, episode=False):
             if item.get("regime") == "T":
                 raise ValueError("FIREWALL_VIOLATION: regime T is not DEV")
             for key, value in item.items():
-                if (item is sources and key == "cert_cohort_adapter.py"
-                        and value == "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b"):
+                if (item is sources and (
+                        (key == "cert_cohort_adapter.py"
+                         and value == "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b")
+                        or (key == "track_n_vad.py"
+                            and value == "9a6301c982618e39809fb1525e23fa1f2de147006a468d9249ab3264296d1f0c"))):
                     continue
                 _check_text(key)
                 if key.endswith("_path") and isinstance(value, str):
