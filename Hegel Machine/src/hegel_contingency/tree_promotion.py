@@ -1282,6 +1282,33 @@ OVERLAY_PROTOCOL_V4_SPEC = {
 OVERLAY_PROTOCOL_V4_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_SPEC)
 
 
+OVERLAY_PROTOCOL_V4_2_VERSION = "overlay-protocol-v4/2"
+OVERLAY_PROTOCOL_V4_2_SPEC = {
+    **OVERLAY_PROTOCOL_V4_SPEC,
+    "version": OVERLAY_PROTOCOL_V4_2_VERSION,
+    "predecessor_digest": OVERLAY_PROTOCOL_V4_DIGEST,
+    "registration": "overlay-registration-v4/2",
+    "adjudicator_version": "overlay-adjudicator-v4/2",
+    "automatic_stage3": False,
+    "chronology": "first divergent offer < attributable FIFO/clipped application <= reference contact",
+    "unexplained_actuation": "UNRESOLVED, no rescue, retention or exposure credit",
+    "benign": "absolute N/R safe, legal, completed, no timeout and zero C_completion",
+    "noncompletion": {"all_arms": "STOP_INVALID_PANEL", "candidate": "STOP_NO_WINNER"},
+    "attempts": "unique retained UIDs, one PASS per cell, explicit zero-contact FAIL and DISCARDED retries",
+    "backend": {"backend_id": "c99_lattice_v1", "fallback_policy": "strict_fail_closed"},
+    "dev_roots_min_safe_E": {"dev_criticality": (84, 81), "discover": (48, 48), "dev_stress": (72, 67)},
+    "dev": "signed five-arm replay, no criticality E collision, incremental or extra native harm or lost T1",
+    "ordered_stages": ("selection_v4", "replication_sealed", "unopened_confirmation", "certification"),
+    "downstream_roster": ("B0", "B0_emg", "B5", "V5.2"),
+    "downstream_families": {"replication_sealed": 12, "unopened_confirmation": 12, "certification": 120},
+    "regimes": {"selection_v4": DISCOVER_REGIMES, "replication_sealed": DISCOVER_REGIMES,
+                "unopened_confirmation": REGIMES, "certification": REGIMES},
+    "downstream": "positive net verified E and binding Option B at each stage",
+    "certification_min_net_E": 120,
+}
+OVERLAY_PROTOCOL_V4_2_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_2_SPEC)
+
+
 def evaluate_inherited_harm_containment_v4(
     *, h_upper_candidate: frozenset, h_lower_reference: frozenset,
     incremental_harm_verified: bool, secondary_uncertainty_can_flip: bool,

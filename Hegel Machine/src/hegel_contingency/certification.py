@@ -1030,6 +1030,7 @@ def certify_incremental_overlay_policy_v4(
     expected_assignment_map: Mapping[str, tuple | Mapping] | None = None,
     harm_confidence: float = .995, efficacy_confidence: float = .975,
     exposure_confidence: float = .95, max_exposure_harm: float | None = None,
+    protocol_version: str = "overlay-protocol-v4/1",
 ) -> IncrementalOverlayCertificationVerdictV4:
     """Apply Option B to four direct evidence maps keyed by comparator then episode.
 
@@ -1038,10 +1039,18 @@ def certify_incremental_overlay_policy_v4(
     rescue on either arm, and its suffix cannot establish inherited harm.
     """
     from .tree_promotion import (
-        OVERLAY_PROTOCOL_V4_DIGEST, compute_overlay_retention_report,
+        OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION, OVERLAY_PROTOCOL_V4_2_VERSION,
+        OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_2_SPEC, compute_overlay_retention_report,
         evaluate_inherited_harm_containment_v4,
     )
 
+    prospective = protocol_version == OVERLAY_PROTOCOL_V4_2_VERSION
+    if prospective:
+        if (expected_assignment_map is None or delta_by_regime != dict.fromkeys(REGIMES, .05)
+                or max_exposure_harm not in (None, .25)):
+            raise ValueError("v4/2 requires the complete pinned assignment and joint-95 limits")
+    elif protocol_version != OVERLAY_PROTOCOL_V4_VERSION:
+        raise ValueError("unknown v4 certification protocol")
     if type(seal) is not PolicySeal:
         raise TypeError("confirmation requires a complete policy seal")
     if dict(harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
@@ -1181,10 +1190,17 @@ def certify_incremental_overlay_policy_v4(
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
         exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
         coupling_guaranteed_by_design=False)
+    if prospective:
+        e = stats.regime_reports["E"]
+        if len(e.newly_protected) - len(e.newly_lost) < OVERLAY_PROTOCOL_V4_2_SPEC["certification_min_net_E"]:
+            vetoes.add("certification_min_net_E")
+        if not retention.pooled_denominator or not retention.incremental_B_pass:
+            vetoes.add("option_b")
     failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
     return IncrementalOverlayCertificationVerdictV4(
         not failed, digest, failed, stats.regime_reports, stats.exposure_bound, stats.b5_retention,
-        OVERLAY_PROTOCOL_V4_DIGEST, canonical_digest(assignments) if assignments is not None else None,
+        OVERLAY_PROTOCOL_V4_2_DIGEST if prospective else OVERLAY_PROTOCOL_V4_DIGEST,
+        canonical_digest(assignments) if assignments is not None else None,
         canonical_digest(evidence), retention, frozenset(incremental), frozenset(native), frozenset(inherited),
         containment["extra_atoms"], tuple(sorted(common)), tuple(sorted(unresolved)))
 

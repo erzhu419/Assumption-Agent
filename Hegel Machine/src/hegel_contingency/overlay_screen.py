@@ -479,6 +479,148 @@ def _direct_pairs(panels, expected, arms):
     return pairs
 
 
+class InvalidAttemptHistoryV4(ValueError):
+    """Preserve the complete audit even when no cell can earn credit."""
+
+    def __init__(self, reason, inventory):
+        super().__init__(reason)
+        self.attempt_inventory = inventory
+        self.attempt_inventory_digest = canonical_digest(inventory)
+
+
+def validate_attempt_inventory_v4(inventory, expected_cells):
+    """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
+    fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
+              "scene_contacts", "row_digest", "discarded_retry_attempts"}
+    expected = set(expected_cells)
+    accepted, retained, declared = {}, {}, {}
+    if not isinstance(inventory, list) or not expected:
+        raise ValueError("missing v4 attempt inventory or assignment")
+    for item in inventory:
+        if not isinstance(item, Mapping) or set(item) != fields:
+            raise ValueError("invalid v4 attempt record")
+        uid, status = item["attempt_uid"], item["status"]
+        cell = item["root_id"], item["regime"], item["arm"]
+        if (type(uid) is not str or not uid or uid != uid.strip() or not uid.isprintable()
+                or status not in ("PASS", "FAIL", "DISCARDED") or type(cell[0]) is not int
+                or type(cell[1]) is not str or type(cell[2]) is not str or cell not in expected):
+            raise ValueError("unregistered cell or invalid v4 attempt identity")
+        if uid in retained:
+            raise ValueError("duplicate_attempt_uid")
+        _digest(item["row_digest"])
+        retained[uid] = cell, status
+        for key in ("collisions", "scene_contacts"):
+            count = item[key]
+            if type(count) is not int or count < 0:
+                raise ValueError("unknown_discarded_attempt_status" if status != "PASS"
+                                 else "missing PASS contact log")
+            if status != "PASS" and count:
+                raise ValueError("contact_bearing_discarded_attempt")
+        if status == "PASS":
+            if cell in accepted:
+                raise ValueError("duplicate_PASS")
+            accepted[cell] = item
+        retries = item["discarded_retry_attempts"]
+        if not isinstance(retries, list) or status == "DISCARDED" and retries:
+            raise ValueError("invalid discarded_retry_attempts")
+        for retry in retries:
+            if type(retry) is not str or retry in declared or retry == uid:
+                raise ValueError("invalid or duplicate discarded_retry_attempt")
+            declared[retry] = cell
+    if list(retained) != sorted(retained):
+        raise ValueError("noncanonical attempt inventory order")
+    if accepted.keys() != expected:
+        raise ValueError("missing_PASS")
+    # A FAIL may be a separately recorded interrupted run before --resume.
+    # A discarded startup, however, must be represented in both directions.
+    for uid, cell in declared.items():
+        if retained.get(uid) not in ((cell, "DISCARDED"), (cell, "FAIL")):
+            raise ValueError("missing_or_mismatched_retained_retry_attempt")
+    if any(status == "DISCARDED" and uid not in declared for uid, (_, status) in retained.items()):
+        raise ValueError("unlisted_discarded_attempt")
+    return accepted
+
+
+def _attempt_count_v4(row, run, key):
+    """Matrix runs contain event lists, standalone retry receipts contain counts."""
+    count = None
+    for source in (row, run):
+        if key in source:
+            value = source[key]
+            n = len(value) if isinstance(value, list) else value
+            if type(n) is not int or n < 0 or count is not None and n != count:
+                return None
+            count = n
+    return count
+
+
+def reconcile_attempt_history_v4(raw_rows, expected_cells, *, transform_pass=None, validate_attempt=None):
+    """Join declared retries to independently retained rows across the entire panel.
+
+    Matrix rows are paired with their registered name because the parent and
+    candidate share a worker arm. A transform can compact PASS trajectories
+    during ingestion. No transformed result is authorized until all rows agree.
+    """
+    matrix = _scripts().matrix
+    accepted, inventory, histories = {}, [], {}
+    declared, retained = {}, {}
+    error = None
+    for raw in raw_rows:
+        name, row = (raw["arm"], raw) if isinstance(raw, Mapping) else raw
+        run = row.get("run") or {}
+        uid, status = row.get("attempt_uid"), row.get("status")
+        cell = row["root_id"], row["regime"], name
+        item = dict(root_id=cell[0], regime=cell[1], arm=name, attempt_uid=uid, status=status,
+                    collisions=_attempt_count_v4(row, run, "collisions"),
+                    scene_contacts=_attempt_count_v4(row, run, "scene_contacts"),
+                    discarded_retry_attempts=[], row_digest=make_packet_digest(row))
+        inventory.append(item)
+        try:
+            worker = name if name in COMPARATORS else TREE
+            if (run.get("attempt_uid", uid) != uid or row.get("timing", "exogenous") != "exogenous"
+                    or row["arm"] not in (name, worker)):
+                raise ValueError("v4 attempt cell or UID mismatch")
+            if validate_attempt is not None:
+                validate_attempt(name, row)
+            matrix._reject_exhausted_retries(row)
+            if status != "PASS":
+                retained[uid] = {key: source[key] for source in (row, run)
+                                 for key in ("attempt", "timestamp_utc", "reason", "ticks", "t0_observation_diff")
+                                 if key in source}
+            for source in (row, run):
+                retries = source.get("discarded_retry_attempts", ())
+                if not isinstance(retries, (list, tuple)):
+                    raise ValueError("invalid discarded_retry_attempts")
+                for retry in retries:
+                    item["discarded_retry_attempts"].append(retry["attempt_uid"])
+                    declared[retry["attempt_uid"]] = retry
+                    if retry["collisions"] or retry["scene_contacts"]:
+                        raise ValueError("contact_bearing_discarded_attempt")
+                count = source.get("physx_t0_retries", len(retries))
+                if type(count) is not int or count != len(retries):
+                    raise ValueError("inconsistent PhysX retry count")
+            if item["discarded_retry_attempts"]:
+                # Keep the worker's clock, reason and PhysX count checks. Retry
+                # references aren't independent observations of those UIDs.
+                if matrix._validate_retry_history(dict(row, arm=name), histories):
+                    raise ValueError("unattributable legacy retry")
+            if status == "PASS" and cell not in accepted:
+                accepted[cell] = row if transform_pass is None else transform_pass(name, row)
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError) as exc:
+            error = error or str(exc)
+    inventory.sort(key=lambda item: str(item["attempt_uid"]))
+    try:
+        validate_attempt_inventory_v4(inventory, expected_cells)
+        if error is not None:
+            raise ValueError(error)
+        for uid, retry in declared.items():
+            if any(retry.get(k) != v for k, v in retained[uid].items()):
+                raise ValueError("mismatched_discarded_retry_metadata")
+    except ValueError as exc:
+        raise InvalidAttemptHistoryV4(str(exc), inventory) from exc
+    return accepted, inventory, canonical_digest(inventory)
+
+
 def count_evidence_classes_v4(edges):
     """Count direct evidence, including zeroes for classes absent in a panel."""
     from .receipts import DirectEdgeEvidenceV4
@@ -506,7 +648,8 @@ def _scenario_identity_v4(row):
               "follower_cohort", "follower_control", "follower_response_delay_s", "prehistory_s",
               "origin_m", "start_m", "reference_m", "verified_transparent_triggers",
               "initial_condition_digest", "initial_state_digest", "scenario_digest", "exogenous_world_digest",
-              "actuation_delay_ticks", "obs_delay_ticks", "rear_response_delay_s")
+              "actuation_delay_ticks", "actuation_delay_s", "actuation_limits",
+              "obs_delay_ticks", "rear_response_delay_s")
     timeline = run["timeline"]
     launch = timeline.get("launch_frame")
     return canonical_digest(dict(
@@ -569,10 +712,57 @@ def reconstruct_direct_edge_v4(ref_row, cand_row):
     return _reconstruct_validated_edge_v4(ref_row, cand_row, _clocked_row_v4(ref_row), _clocked_row_v4(cand_row))
 
 
+def _actuation_source_v4(row, physical) -> tuple[int, dict] | None:
+    """Replay the runner's fixed FIFO through the first changed application.
+
+    A recorded actuation_limits map caps normalized control magnitudes after
+    dequeue. Absent a cap, only CARLA float rounding and automatic gear are
+    ignored. The FIFO initially holds the launch control, never a policy offer.
+    """
+    from .tree_telemetry import DT, control_diverged
+
+    run = row["run"]
+    timeline, decisions = run["timeline"], run["decisions"]
+    sources = (timeline, run, row, run.get("criticality_profile") or {})
+    if not all(isinstance(s, Mapping) for s in sources):
+        return None
+    lag = next((s["actuation_delay_ticks"] for s in sources if "actuation_delay_ticks" in s), 0)
+    if type(lag) is not int or not 0 <= lag <= physical:
+        return None
+    limits = next((s["actuation_limits"] for s in sources if "actuation_limits" in s), {})
+    if (not isinstance(limits, Mapping) or limits.keys() - {"brake", "throttle", "steer"}
+            or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in limits.values())):
+        return None
+    for source in sources:
+        ticks = source.get("actuation_delay_ticks", lag)
+        seconds = source.get("actuation_delay_s", lag * DT)
+        if (source.get("actuation_limits", limits) != limits or type(ticks) is not int or ticks != lag
+                or type(seconds) not in (int, float) or not abs(seconds - lag * DT) <= 1e-9):
+            return None
+    for tick in range(physical + 1):
+        step = decisions[tick]
+        actual = step["receipt"]["u_applied"]
+        if tick < lag:
+            if control_diverged(actual, decisions[0]["receipt"]["u_applied"]):
+                return None
+            continue
+        selected = decisions[tick - lag]["receipt"]["u_selected"]
+        expected = dict(selected)
+        for key, cap in limits.items():
+            expected[key] = min(cap, max(-cap, selected[key]))
+        if (control_diverged(expected, actual)
+                or expected.get("manual_gear_shift", False) != actual.get("manual_gear_shift", False)):
+            return None
+        for record in (step, step["receipt"]):
+            if record.get("u_queued", selected) != selected or record.get("u_clipped", expected) != expected:
+                return None
+    return physical - lag, expected
+
+
 def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidence):
     """Reuse one validated contact log per arm across direct comparisons."""
-    from .receipts import EpisodeCouplingOutcome, build_direct_edge_evidence_v4
-    from .tree_telemetry import classify_trace_divergence_v4
+    from .receipts import _GEAR_ONLY, _UNEXPLAINED, EpisodeCouplingOutcome, build_direct_edge_evidence_v4
+    from .tree_telemetry import classify_trace_divergence_v4, control_diverged
 
     ref, ref_events, ref_missing = ref_evidence
     cand, cand_events, cand_missing = cand_evidence
@@ -599,17 +789,26 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
 
     # A change in the selected command can precede actual actuation by several
     # ticks. The coupled observation and contact prefix must cover that lag.
+    source = None
+    if physical is not None and policy is not None and policy <= physical:
+        ref_source = _actuation_source_v4(ref_row, physical)
+        cand_source = _actuation_source_v4(cand_row, physical)
+        if (ref_source and cand_source and policy <= ref_source[0] == cand_source[0]
+                and control_diverged(ref_source[1], cand_source[1])):
+            source = ref_source[0]
     failures = []
     if observed is not None and (physical is None or observed <= physical):
         failures.append((observed, "observation_mismatch"))
-    if gear is not None and (physical is None or gear < physical):
-        failures.append((gear, "transmission_state_mismatch"))
     if contact is not None and (applied is None or contact < applied):
         failures.append((contact, "pre_divergence_contact_mismatch"))
     if not matched:
         reason = "scenario_identity_mismatch"
     elif missing is not None:
         reason = "missing_applied_gear"
+    elif gear is not None and (physical is None or gear < physical):
+        reason = _GEAR_ONLY
+    elif physical is not None and source is None:
+        reason = _UNEXPLAINED
     elif failures:
         reason = min(failures)[1]
     elif common is not None and physical is not None and (physical >= common or first >= common - 1):
@@ -622,8 +821,7 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
         reason = "no_divergence"
 
     if reason == "applied_divergence":
-        decision = min(t for t in (physical, policy) if t is not None)
-        receipt = EpisodeCouplingOutcome(True, True, decision, None, reason, applied)
+        receipt = EpisodeCouplingOutcome(True, True, policy, None, reason, applied)
         boundary = applied
     elif reason == "no_divergence":
         receipt = EpisodeCouplingOutcome(True, False, None, None, reason)
@@ -632,7 +830,8 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
         receipt = EpisodeCouplingOutcome(False, False, None, first if matched else 0, reason)
         boundary = common if common is not None else len(left) + 1
     return build_direct_edge_evidence_v4(
-        strict_receipt=receipt, ref_contact=ref, cand_contact=cand,
+        strict_receipt=receipt, actuation_source_tick=source,
+        ref_contact=ref, cand_contact=cand,
         ref_safe=ref_row["safe"], cand_safe=cand_row["safe"], scenario_identity_match=matched,
         observations_match=missing is None and (observed is None or observed >= boundary),
         earlier_scene_contact_mismatch=contact is not None and contact < boundary,
