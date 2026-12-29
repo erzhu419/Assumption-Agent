@@ -14,10 +14,13 @@ from fractions import Fraction as F
 
 from ..schema_lift import BinOp, Const, IfElse, SchemaAST
 from .domain_views import (
-    ast_to_wire, make_program, program_parameter,
+    ast_to_wire, make_program, observe, program_parameter,
     public_probe, public_query, wire_to_ast,
 )
-from .types import COSTS, H, LAMBDA_C
+from .types import (
+    COSTS, H, LAMBDA_C, MAX_ADM_PER_EPISODE, MAX_ADM_PER_WORLD,
+    MAX_ATTEMPTS_PER_EPISODE, MAX_OBS_PER_EPISODE, MAX_OBS_PER_WORLD,
+)
 
 _TARIFF = {verb: str(raw) for verb, raw in COSTS.items()}
 _SCHEMA = {
@@ -27,6 +30,7 @@ _SCHEMA = {
 }
 _CODE = {"D1": "scale", "D2": "rank_", "D3": "beta"}
 _EVENT_KEYS = ("verb", "arg", "accepted", "observation")
+_FLAT_EVENT = re.compile(r"^([OA])([0-7])([TQ])([012LW]):([^@]+)@((?:\d+[A-Z]){4})$")
 
 
 def memory_text(prompt: str) -> str:
@@ -101,34 +105,28 @@ def _decode_certificate(view, text):
 def _event(view, event):
     versions = "".join(f"{i}{pin}" for i, pin in event["versions"].items())
     if event["kind"] == "OBS":
-        action, payload = event["q"], _reading(view["domain"], event["observation"])
+        prefix, action, payload = "O", event["q"], _reading(view["domain"], event["observation"])
     elif event["kind"] == "ADM":
-        action, payload = event["verb"], _program(view, event["ast"])
+        prefix, action, payload = "A", event["verb"], _program(view, event["ast"])
     else:
         raise ValueError("Unknown event")
-    return f"{event['kind']}[{event['t']},{event['scope']},{action},{payload}@{versions}]"
+    return f"{prefix}{event['t']}{event['scope']}{action}:{payload}@{versions}"
 
 
 def _decode_event(view, text):
-    if not text.endswith("]"):
-        raise ValueError("Unclosed event")
-    kind, fields = text[:-1].split("[")
-    record, ver_str = fields.split("@")
-    stamp, scope, action, payload = record.split(",")
-    pairs = re.findall(r"(\d+)([A-Z])", ver_str)
-    versions = dict(pairs)
-    if ("".join(f"{i}{v}" for i, v in pairs) != ver_str or len(pairs) != 4
-            or len(versions) != len(pairs) or set(versions) != set(view["ids"])):
+    match = _FLAT_EVENT.fullmatch(text)
+    if not match:
+        raise ValueError("Invalid flat event")
+    prefix, stamp, scope, action, payload, snapshot = match.groups()
+    versions = dict(re.findall(r"(\d+)([A-Z])", snapshot))
+    if len(versions) != 4 or set(versions) != set(view["ids"]):
         raise ValueError("Invalid dependency snapshot")
-    t = int(stamp)
-    if scope not in ("T", "Q") or t not in range(H) or stamp != str(t):
-        raise ValueError("Invalid event header")
-    event = dict(kind=kind, t=t, scope=scope, versions=versions)
-    if kind == "OBS" and action in ("0", "1", "2"):
+    event = dict(t=int(stamp), scope=scope, versions=versions)
+    if prefix == "O" and action in "012":
         q = int(action)
-        event.update(q=q, observation=_observation(view, q, payload))
-    elif kind == "ADM" and action in ("L", "W"):
-        event.update(verb=action, ast=_decode_program(view, payload))
+        event.update(kind="OBS", q=q, observation=_observation(view, q, payload))
+    elif prefix == "A" and action in "LW":
+        event.update(kind="ADM", verb=action, ast=_decode_program(view, payload))
     else:
         raise ValueError("Invalid event action")
     return event
@@ -182,7 +180,7 @@ def _public(env):
         query=public_query(domain, spec.units, env.t),
         probes={str(q): public_probe(domain, spec.units, q) for q in queries},
         actions="I k|O k q|L k ast|W k ast|R k j|S|A",
-        tariff={**_TARIFF, "O": str(env.cost_o)}, weight=str(LAMBDA_C), events=env.events,
+        tariff={**_TARIFF, "O": str(env.cost_o)}, weight=str(LAMBDA_C), events=env.public_events,
     )
 
 
@@ -221,6 +219,75 @@ def render(env, arm: str) -> str:
     return _PROJECTIONS[arm].render(env)
 
 
+def reachable_token_bounds(world, count):
+    """Upper bounds over all protocol histories in a fixed, unmodified world.
+
+    The pinned Qwen pre-tokenizer and proxy split at record boundaries. Count
+    each record with its leading space. Independently maximize each episode
+    slot, then take the largest slots allowed by each world quota. This also
+    covers histories ending mid-episode and permits mutually exclusive choices.
+    """
+    from .neutral_env import NeutralRevisionEnv
+
+    env = NeutralRevisionEnv(world)
+    spec = world.spec
+    obs_slots, adm_slots, cert_slots = [], [], []
+    pins = {"T": set(), "Q": set()}
+    body_bytes = 0
+    # All public non-observation events have a single-letter verb, a digit
+    # or null argument, a boolean and a null result. Include a comma per event.
+    other_bytes = len('["W",null,false,null],')
+    obs_bytes = other_bytes
+    while env.t < H:
+        view = _public(env)
+        # Binding changes replace one digit. Confounding only removes probes.
+        body = encode_prompt(view, "current").removeprefix("M S")
+        body_bytes = max(body_bytes, len(body.encode("ascii")))
+        k = env.scope
+        if k != "-":
+            data = dict(t=env.t, scope=k)
+            versions = dict(zip(spec.display_ids, env.live, strict=True))
+            ast = make_program(world.domain, spec.parameter(k), spec.units)
+            admission = dict(data, versions=versions, kind="ADM", ast=ast)
+            writes = {verb: count(" " + _event(view, dict(admission, verb=verb)))
+                      for verb in ("L", "W")}
+            # The first admission of a scope can only be L. A later episode
+            # may still start with L if all earlier opportunities were skipped.
+            first = writes["L"] if not pins[k] else max(writes.values())
+            adm_slots.append(first)
+            adm_slots.extend([max(writes.values())] * (MAX_ADM_PER_EPISODE - 1))
+            pins[k].add(tuple(env.live[spec.slot_index(k, j)] for j in (0, 1)))
+            obs_max = cert_max = 0
+            for q in (0, 1, 2):
+                reading = observe(world.domain, spec.parameter(k), spec.units, q)
+                wire = json.dumps(["O", q, True, reading], separators=(",", ":"))
+                obs_bytes = max(obs_bytes, len(wire.encode("ascii")) + 1)
+                evidence = dict(data, q=q, observation=reading)
+                event = dict(evidence, versions=versions, kind="OBS")
+                obs_max = max(obs_max, count(" " + _event(view, event)))
+                if q:
+                    # Reuse can retain a historical pair of pins and reading.
+                    for pair in pins[k]:
+                        record = dict(evidence, ast=ast, pins=pair)
+                        cert_max = max(cert_max, count(" " + _certificate(view, record)))
+            obs_slots.extend([obs_max] * MAX_OBS_PER_EPISODE)
+            cert_slots.extend([cert_max] * MAX_ADM_PER_EPISODE)
+        env.step(["A"])
+
+    header = count("M S")
+    memory = dict(
+        current=header,
+        generic=(header + sum(sorted(obs_slots, reverse=True)[:MAX_OBS_PER_WORLD])
+                 + sum(sorted(adm_slots, reverse=True)[:MAX_ADM_PER_WORLD])),
+        hegel=header + sum(sorted(cert_slots, reverse=True)[:MAX_ADM_PER_WORLD]),
+    )
+    # At most one extra rejection is public. Both counters use at most one
+    # token per ASCII byte in the common suffix, including its initial newline.
+    body_bytes += (MAX_OBS_PER_EPISODE * obs_bytes
+                   + (MAX_ATTEMPTS_PER_EPISODE + 1 - MAX_OBS_PER_EPISODE) * other_bytes)
+    return dict(memory=memory, prompt={arm: n + body_bytes for arm, n in memory.items()})
+
+
 def _recover_for_audit(flat):
     """Reconstruct lineage only in the audit, never in the actor's decoder."""
     paid, evidence = {}, {}
@@ -249,7 +316,7 @@ def _parity(env):
             and not events["certificates"] and not lineage["fact_events"]
             and events["fact_events"] == env.fact_log
             and encode_prompt(events, "generic") == flat
-            and len(env.fact_log) == raw.count("OBS[") + raw.count("ADM[")
+            and len(env.fact_log) == len(raw.split()) - 2
             and list(_recover_for_audit(events)) == lineage["certificates"]
             == [_fact(r) for r in env.certificates])
 

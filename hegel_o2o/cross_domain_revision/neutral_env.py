@@ -9,8 +9,9 @@ from functools import lru_cache
 
 from . import domain_views as views
 from .types import (
-    COST_O, COSTS, H, LAMBDA_C, Admission, CapabilityCounters, Command, EpisodeOutcome,
-    StepOutcome, WorldRecord,
+    COST_O, COSTS, H, LAMBDA_C, MAX_ADM_PER_EPISODE, MAX_ADM_PER_WORLD,
+    MAX_ATTEMPTS_PER_EPISODE, MAX_OBS_PER_EPISODE, MAX_OBS_PER_WORLD,
+    Admission, CapabilityCounters, Command, EpisodeOutcome, StepOutcome, WorldRecord,
 )
 
 
@@ -70,6 +71,16 @@ class NeutralRevisionEnv:
     def raw_cost(self):
         return self._cost
 
+    @property
+    def public_events(self):
+        """Show all in-budget events and only the latest over-budget rejection."""
+        excess = len(self._commands) - MAX_ATTEMPTS_PER_EPISODE
+        if excess <= 0:
+            return self.events
+        # Every excess command produces a rejection, including inspections.
+        # Keep the full host audit in self.events for scoring and replay.
+        return self.events[:-excess] + self.events[-1:]
+
     def prompt(self, arm):
         from .memory import render
         return render(self, arm)
@@ -94,9 +105,14 @@ class NeutralRevisionEnv:
         self.fact_log.append(dict(kind=kind, t=self.t, scope=self.scope,
                                   versions=versions, **fields))
 
+    def _at_limit(self, kind, per_episode, per_world):
+        # Only accepted observations and admissions enter the bounded log.
+        times = [event["t"] for event in self.fact_log if event["kind"] == kind]
+        return len(times) >= per_world or times.count(self.t) >= per_episode
+
     def _observe(self, q):
         spec = self.world.spec
-        if self.confounded and q:
+        if (self.confounded and q) or self._at_limit("OBS", MAX_OBS_PER_EPISODE, MAX_OBS_PER_WORLD):
             return False, None
         result = views.observe(self.world.domain, spec.parameter(self.scope), spec.units, q)
         self._log("OBS", q=q, observation=deepcopy(result))
@@ -109,11 +125,13 @@ class NeutralRevisionEnv:
     def _write(self, verb, wire):
         k, spec, d = self.scope, self.world.spec, self.world.domain
         old = self._latest(k)
-        if (verb == "L") != (old is None) or (old is None and not self._fresh):
-            return False
         expired = old is not None and not any(self._support(old))
         if expired and not self._fresh:
             self._count("unsafe_expired_write_attempts")
+        if (verb == "L") != (old is None) or (old is None and not self._fresh):
+            return False
+        if self._at_limit("ADM", MAX_ADM_PER_EPISODE, MAX_ADM_PER_WORLD):
+            return False
         try:
             ast = views.wire_to_ast(wire)
             prior = old.ast if old else None
@@ -199,12 +217,13 @@ class NeutralRevisionEnv:
             self.t += 1
             self._reset_episode()
             return StepOutcome(True, cost, episode=outcome)
-        if verb == "I":
+        within_budget = len(self._commands) <= MAX_ATTEMPTS_PER_EPISODE
+        if within_budget and verb == "I":
             spec = self.world.spec
             graph = replace(spec.graph, ids=spec.display_ids)
             return StepOutcome(True, cost, (graph, self.live,
                                             dict(self.bound), self.grounded, dict(self.guards)))
-        accepted, obs = k == self.scope, None
+        accepted, obs = within_budget and k == self.scope, None
         if accepted and verb == "O":
             accepted, obs = self._observe(arg)
         elif accepted and verb == "R":

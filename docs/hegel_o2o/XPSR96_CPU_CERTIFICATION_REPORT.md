@@ -1,40 +1,50 @@
-# XPSR-96 Cross-Domain Persistent Schema Revision — CPU Certification Report (0 GPU-h)
+# XPSR-96 Cross-Domain Persistent Schema Revision — CPU Recertification Report (0 GPU-h)
 
-**Status**: `CPU_CERTIFIED_PENDING_TIER_W_SIGNOFF` (`0.0000 GPU-h` spent; `G2a v3` remains permanently closed at `106.6865 GPU-h`; zero neural runs authorized)
-**Branch**: `feat/hegel-o2o-universal`
-**Split**: `xpsr96_dev` (`development_only = true`, 24 parent families / 96 worlds / 768 episodes; disjoint `xpsr_train` generator with 0 overlap)
-**Isolation & Custody**: **0 bytes diff** across all frozen G0/G1/G2a/G2a-v3/legacy files; all XPSR-96 code lives exclusively in brand-new `hegel_o2o/cross_domain_revision/` (11 modules) and `tests/hegel_o2o/test_cross_domain_revision.py` (4,425 total lines, `70/70` `pytest -W error` passing). `DEV-128`, `SEALED_CONFIRM`, `LOCKED_PILOT`, and `D4` remain 100% sealed (`0` accesses).
-**Certificate Artifact**: `docs/hegel_o2o/xpsr96_cpu_certificate.json` (`sha256: 18dc5be1ec6987c7cc126eb6a5de80c242db7044f68e9355bc5781dfdfd9a442`)
-**Pinned Real Tokenizer**: Local `Qwen3-4B` tokenizer (`tokenizer.json` `sha256: aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4`, `real_tokenizer_verified = true`, `counter = "local_tokenizer"`)
+**Status**: `CPU_RECERTIFIED_PENDING_TIER_W_SIGNOFF` (`0.0000 GPU-h` spent; `G2a v3` remains permanently closed at `106.6865 GPU-h`; zero neural runs authorized)
+**Branch**: `feat/hegel-o2o-universal` (supersedes `2d73289b7` after surgical CPU recertification closing Tier-W `P0-X1`, `P0-X2`, `D-2`, `D-3`, and `P1`)
+**Split**: `xpsr96_dev` (`development_only = true`, 24 parent families / 96 worlds / 768 episodes; disjoint 32-parent/domain `xpsr_train` generator = 96 parents / 384 worlds with 0 overlap; sealed `CONFIRMATION_PROTOCOL_SPEC` metadata only, 0 confirmation worlds materialized)
+**Isolation & Custody**: **0 bytes diff** across all frozen G0/G1/G2a/G2a-v3/legacy files against `369483537`; all XPSR-96 code lives exclusively in `hegel_o2o/cross_domain_revision/` (11 modules) and `tests/hegel_o2o/test_cross_domain_revision.py` (5,618 total lines, **`100/100` `pytest -W error`** passing). `DEV-128`, `SEALED_CONFIRM`, `LOCKED_PILOT`, and `D4` remain 100% sealed (`0` accesses).
+**Certificate Artifact**: `docs/hegel_o2o/xpsr96_cpu_certificate.json` (`sha256: 1bdb1d4d247169003bac8f859693a5d64b62e7eab700de6ab24709448565e17a`)
+**Pinned Real Tokenizer**: Local `Qwen3-4B` tokenizer (`tokenizer.json` `sha256: aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4`, `real_tokenizer_verified = true`, `pinned_qwen3_4b_verified = true`, `require_pinned_assets = true`, all 6 asset hashes verified)
 
 ---
 
-## 1. Executive Summary & Gate Scorecard
+## 1. Executive Summary & Recertification Delta
 
-Following the Tier-W ruling (`GO_CROSS_DOMAIN_REVISION_96_CPU`, `REQUIRE_NEUTRAL_EXECUTION_SUBSTRATE`, `REQUIRE_CURRENT_ALIAS_THEOREM`, `REQUIRE_LOSSLESS_GENERIC_ORACLE_PARITY`, `REQUIRE_PRE_RLOO_SIGNAL_GATE`), we implemented and independently audited the neutral cross-domain persistent schema revision substrate (`hegel_o2o/cross_domain_revision/`) spanning **D1 (Evolving Software Contracts)**, **D2 (Stable Ordering with Two Admissible Rank Sources)**, and **D3 (Nonlinear Lag Dynamics with Sensor-Only / Rank-Deficient Controls)**.
+Following the Tier-W ruling (`HOLD_XPSR96_CPU_CERTIFICATION`, `GO_SURGICAL_CPU_RECERTIFICATION`, `REQUIRE_TRAIN_FULL_PROMPT_ALIAS_PARITY`, `REQUIRE_R1_FOCAL_DECISION_VERIFICATION`), we executed a strictly CPU-only recertification pass (`0.0000 GPU-h`) resolving every blocking defect while preserving 100% of the previously certified DEV semantics, lossless architectural parity, and exact Bellman theorem (`180/180` configurations bit-identical to `2d73289b7`, digest `eda659caa74b916d67bae393d83bcb580523fa1706138a106c6f4fabe44f19b5`):
 
-All 12 built-in CPU qualification gates (`X0–X10`, `R0`) pass deterministically with exact rational (`Fraction`) arithmetic and real pinned `Qwen3-4B` tokenization at **0.0000 GPU-h**:
+| Tier-W Requirement | Closure Summary | Certified Proof |
+| :--- | :--- | :--- |
+| **`P0-X1` (TRAIN Full-Prompt Aliasing)** | Default `generate_train_worlds(n_parents_per_domain=32)` enforces complete 16-parent `(b,x,y,src)` blocks (`384` worlds) and shares one nuisance layout (`graph.ids`, `units`, `alphabet`) across all 8 `(x,y,src)` combinations within each `(domain, block, b)`. | Automated `X8.train_full_prompt_aliasing`: `t=1` source lookup = exact **`64/128`** per domain (`{8: 16}`), `t=5` route lookup = exact **`64/128`** per domain (`{2: 16, 6: 16}`), `745` stateless `Current` action conflicts, `>= 16` distinct rendered prompts in all `54/54` `(arm x domain x category)` cells, all 17 predictors exact `64/128`. |
+| **`P0-X2` (`R1.1` Focal-Decision Verifier)** | Upgraded `rl_signal.py` to `R1.1`: host-bound opportunity manifest (`672` entries), single-arm enforcement, category-free prefix deduplication, aligned post-focal `confounded=False` reset, category-specific host-verified focal-decision pair predicates $\phi_c$ across all 6 categories, and independent per-cell meaningful coverage (`>= 4` meaningful groups from `>= 4` distinct parents in every `(domain, category)` cell). | `X9.r1_verifier_self_check`: **19/19** checks PASS — rejects ALL 4 Tier-W counterexamples (`next_episode_only`, `no_op_rebind`, `sixfold_relabel`, `no_clean_identifying_probe`) plus `terminal_only`, `redundant_obs_delivered`, `redundant_pre_write_obs`, `reacquire_both_sides`, two-wrong-payload, and same-slot `keep_vs_rebind`, while passing genuine Hegel (`576`), Generic (`576`), and Current (`336`) controls (`meaningful_fraction = 1`, `meaningful_mass_share = 1`, `raw_invalid_mass_share = 0`). |
+| **`D-3` (Raw Invalid Advantage Guard)** | Enforced `rho_invalid = sum(|A_i| for invalid/non-clean i) / sum(|A_i|) <= 1/5` both per qualifying group and batch-wide alongside counterfactual `w_clean >= 4/5 * w_full`; exposed `recovered_verifier_mistakes` (`288` on genuine Hegel control, `0` on no-rejection batch). | Rejects `(0, 0, 3/100, -1/100)` (`w_clean/w_full = 4/5`, `rho_invalid = 3/10 > 1/5`) both per-group and batch-wide (`raw_invalid_mass = False`). |
+| **`P0-4` / `D-2` (Symmetric Bounded Rollout & Real `Qwen3-4B` Bounds)** | Enforced symmetric bounds across all 3 arms (`MAX_OBS_PER_EPISODE=2`, `MAX_ADM_PER_EPISODE=2`, `MAX_OBS_PER_WORLD=6`, `MAX_ADM_PER_WORLD=6`, `MAX_ATTEMPTS_PER_EPISODE=12`); compacted flat Generic records to `O{t}{k}{q}:{r}@{pins}` / `A{t}{k}{op}:{p}@{pins}`; added `PINNED_QWEN3_4B_ASSET_SHA256` allowlist and full DEV + TRAIN bounded/reachable token upper bounds to `X10`. | 20-probe trial yields `accepted=2, rejected=18, facts=2`; clean DEV & TRAIN fit within `<= 192` (`over_192 = 0` across all 3 arms!), and **every reachable bounded history (`6O+6A` + worst-case bound)** stays **`<= 269` (DEV)** and **`<= 287 <= 288` (TRAIN)** real `Qwen3-4B` tokens (`prompt <= 1,470 <= 1,536`), with zero silent truncation possible. |
+| **`P1` (Expired Writes, `PeerShortcut`, Confirmation Spec)** | Moved expiry accounting ahead of mode rejection in `neutral_env.py:_write`; added `PeerShortcut` pin-orbit regression test; added frozen `CONFIRMATION_PROTOCOL_SPEC` metadata (`64` parents/domain, `768` worlds, `0` generated). | Expired `L` and `W` both yield `[False, 1]`; `PeerShortcut` matches `96/96` ordinary DEV worlds and fails `96/96` independent `t=5` pin orbits; `0` confirmation worlds materialized. |
+
+---
+
+## 2. Complete 12-Gate CPU Scorecard (`xpsr96_cpu_certificate.json`)
 
 | Gate | Name | Status | Exact Certified Metrics |
 | :--- | :--- | :--- | :--- |
-| **X0** | Construction | **PASS** | 96 worlds, 24 parent families `(3 domains x 8 (b,x,y))`, 768 episodes (`H=8`), exact `2x2x2` collision & direction balance per domain/shock |
+| **X0** | Construction | **PASS** | 96 DEV worlds, 24 parent families `(3 domains x 8 (b,x,y))`, 768 episodes (`H=8`), exact `2x2x2` collision & direction balance |
 | **X1** | Necessity | **PASS** | `48/48` verified old-interface impossibility witnesses (`24` T + `24` Q scopes) |
-| **X2** | Conservative lift | **PASS** | `48/48` lifts verified via legacy, contradiction, held-out, channel-clamp & global semantic identity proof (zero gold-AST equality, zero silent repair) |
-| **X3** | Current aliasing | **PASS** | `24/24` byte-identical 3-way `Current` alias triplets `(I1, I2, I3)` + `24` steady singletons (`route_ceiling = 1/2`), verified clean against 384 noisy-prefix steganography probes |
-| **X4** | Equal power | **PASS** | Exact lossless parity: `Hegel == Generic` utility = `5799/800` (`7.24875`), raw cost = `7212/25` (`288.48`) per arm; flat `OBS[...]`/`ADM[...]` event log preserves dual same-episode `O1->L, O2->W` admissions with zero `C[`/`G_` grouping |
-| **X5** | Operational correctness | **PASS** | `1,536/1,536` deliveries across Hegel + Generic, `0` unsafe expired writes, `0` stale deployments, `192/192` restored `t=6` exact matches, `288/288` realized & `288/288` restored `CurrentSafe` recalls with `0` unsafe |
-| **X6** | Economic separation | **PASS** | `90/90` non-oracle + `90/90` oracle exact Bellman configs and `2,880` frozen-policy replays verified; all 6 `(domain x safety)` configs strictly satisfy `horizon["gap"] > horizon_oracle["gap"] > 0` with monotonic tariff curves |
+| **X2** | Conservative lift | **PASS** | `48/48` lifts verified via legacy, contradiction, held-out, channel-clamp & global semantic identity proof (zero gold-AST equality, zero silent repair; 5,760/5,760 overflow/conditional traps rejected, 384/384 safe identities accepted) |
+| **X3** | Current aliasing | **PASS** | `24/24` byte-identical 3-way `Current` alias triplets `(I1, I2, I3)` + `24` singletons (`route_ceiling = 1/2`), 0 steganography leakage across 384 noisy-prefix probes |
+| **X4** | Equal power | **PASS** | Exact lossless parity: `Hegel == Generic` utility = `5799/800` (`7.24875`), raw cost = `7212/25` (`288.48`) per arm; flat `O`/`A` event log preserves dual same-episode `O1->L, O2->W` admissions with zero `C[`/`G_` grouping |
+| **X5** | Operational correctness | **PASS** | `1,536/1,536` deliveries across Hegel + Generic, `0` unsafe expired writes, `0` stale deployments, `192/192` restored `t=6` exact matches, stateless `CurrentSafe` (`288/288` realized & `288/288` restored recalls, `0` unsafe) |
+| **X6** | Economic separation | **PASS** | `90/90` non-oracle + `90/90` oracle exact Bellman configs and `2,880` frozen-policy replays verified identical under symmetric rollout caps (`eda659ca...9b5`); all 6 `(domain x safety)` configs strictly satisfy `horizon["gap"] > horizon_oracle["gap"] > 0` |
 | **X7** | Mechanism | **PASS** | `no_lift`, `no_rebind`, `blind_reuse`, and `global_invalidation` controls each fail their designated intervention across all 96 worlds |
-| **X8** | Anti-shortcut | **PASS** | Defeats intervention-count, version-order, membership-only, alphabet-reversal, serialization-order, isolated/irrelevant pin orbits (`t=5, t=6`), payload swaps (realized & restored `t=6`), availability, confounded abstention, D3 sensor/rank controls, and pre-discovery shortcuts (`32/64` exact on TRAIN across all 17 predictors) |
-| **X9** | Integrity | **PASS** | `0` TRAIN/dev overlap (`parent/world/salt/parameters`), exact replay/scoring, anti-steganography, and `10/10` host-replayed R1 verifier self-checks across `336` TRAIN groups (`r1_neural_pilot_status = PENDING_AUTHORIZED_SFT`) |
-| **X10** | Token feasibility | **PASS** | **`real_tokenizer_verified = true`** (`Qwen3-4B` local tokenizer): Dev `Hegel = 168` (`<= 192`), `Generic = 199` clean / `247` repeated (`<= 288`), `Current = 2`; max prompt `659 <= 1536`; balanced demo counts & all 7 verbs `I/O/L/W/R/S/A` covered |
-| **R0** | TRAIN opportunity | **PASS** | `336` distinct TRAIN opportunity prefixes across all `18` `(domain x 6 categories)` cells (`>= 16`/cell; valid & expired reuse `>= 16`/domain), `min_delta = 1/50` |
+| **X8** | Anti-shortcut | **PASS** | All DEV shortcut/pin-orbit/payload-swap/D3 controls PASS + **`train_full_prompt_aliasing` PASS** (`64/128` at `t=1` & `t=5`, `745` conflicts, `min >= 16` distinct prefixes across all 54 arm/domain/category cells, all 17 predictors exact `64/128` on TRAIN) |
+| **X9** | Integrity | **PASS** | `0` DEV/TRAIN overlap (`parent/world/salt/parameters`), exact replay/scoring, anti-steganography, and **`19/19` `R1.1` host-replayed verifier self-checks PASS** across `576` distinct TRAIN groups (`raw_invalid_mass_share = 0`, `r1_neural_pilot_status = PENDING_AUTHORIZED_SFT`) |
+| **X10** | Token feasibility | **PASS** | **`real_tokenizer_verified = true`**, **`pinned_qwen3_4b_verified = true`** (`6/6` asset hashes match): Clean DEV `<= 176`, Clean TRAIN `<= 192` (`over_192 = 0`!), Bounded `6O+6A` DEV `<= 262` / TRAIN `<= 285`, Reachable Upper Bound DEV `<= 269` / TRAIN `<= 287 <= 288`, Prompt Bound `<= 1,470 <= 1,536` |
+| **R0** | TRAIN opportunity | **PASS** | `576` distinct Hegel/Generic prefixes (`336` Current, `>= 16`/cell across all `54/54` arm/domain/category cells; `32` valid & `32` expired reuse/domain), `min_delta = 1/50`, `96` TRAIN parents |
 
 ---
 
-## 2. Exact Bellman Economic Separation (`X6`)
+## 3. Exact Bellman Economic Separation (`X6` — Unchanged Under Bounded Protocol)
 
-Default tariffs: `COST_I = 0`, `COST_O = 2/5`, `COST_L = 12/25`, `COST_W = 2/25`, `COST_R = 1/50`, `COST_S = 1/10`, `COST_A = 0`, `LAMBDA_C = 1/4`, tariff sweep `TARIFFS = (3/10, 2/5, 3/5)`. Full history-aware teacher values: `t=5` = `743/800`, `t=5..7` = `2251/800`, restored `t=6` = `93/100`.
+Default tariffs: `COST_I = 0`, `COST_O = 2/5`, `COST_L = 12/25`, `COST_W = 2/25`, `COST_R = 1/50`, `COST_S = 1/10`, `COST_A = 0`, `LAMBDA_C = 1/4`, tariff sweep `TARIFFS = (3/10, 2/5, 3/5)`. History-aware teacher values: `t=5` = `743/800`, `t=5..7` = `2251/800`, restored `t=6` = `93/100`.
 
 | Domain | Safety Mode | Oracle `t=5` Gap | Real `t=5` Gap | Horizon Oracle `t=5..7` Gap | Real `t=5..7` Gap | Restored `t=6` Gap | Tariff Sweep `t=5..7` `(0.30, 0.40, 0.60)` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -45,69 +55,54 @@ Default tariffs: `COST_I = 0`, `COST_O = 2/5`, `COST_L = 12/25`, `COST_W = 2/25`
 | **D3** | Blind | `1/200` | `3/200` (`731/800`) | `1/160` | `17/800` (`1117/400`) | `1/200` | `17/800, 17/800, 17/800` |
 | **D3** | Zero-Unsafe | `39/800` | `39/800` (`22/25`) | `1/20` | `9/160` (`1103/400`) | `1/40` | `7/160, 9/160, 13/160` |
 
-Note: Using the Walsh-Hadamard minimax nonlinear assignment `hi = y if b else (x ^ y)` for D2 eliminates the prior D2 safe-oracle tie at `t=5..7` (raising D2 zero-unsafe `t=5..7` gap from `1/20` to `3/40`, strictly exceeding `horizon_oracle` across all 6 configurations with zero special-case code).
-
 ---
 
-## 3. Real `Qwen3-4B` Tokenizer Budget Verification (`X10`)
+## 4. Real Pinned `Qwen3-4B` Tokenizer Bounds Across DEV & TRAIN (`X10`)
 
-Measured with the local pinned `Qwen3-4B` tokenizer (`tokenizer.json` `sha256: aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4`; all 6 tokenizer asset digests logged in `xpsr96_cpu_certificate.json`):
+Verified with `--require-pinned-assets` matching all 6 `PINNED_QWEN3_4B_ASSET_SHA256` digests (`tokenizer.json` = `aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4`):
 
-| Population | Arm | Clean Max Memory Tokens | Repeated-Admission Stress Memory Tokens | Clean Max Prompt Tokens | Repeated Max Prompt Tokens | Budget Status |
+| Split | Arm | Clean Memory / Prompt | `5O+5A` Repeated Memory / Prompt | `6O+6A` Bounded Max Memory / Prompt | Computed Reachable Upper Bound Memory / Prompt | Budget Compliance |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Dev (`xpsr96_dev`)** | `hegel` | **168** | **168** | 548 | 580 | `<= 192` & `<= 288` |
-| **Dev (`xpsr96_dev`)** | `generic` | **199** | **247** | 588 | 659 | `<= 288` (41 headroom) |
-| **Dev (`xpsr96_dev`)** | `current` | **2** | **2** | 439 | 425 | `<= 192` |
-| **TRAIN (`xpsr_train`, 192 worlds)** | `hegel` | **192** | **193** | 560 | 592 | `<= 288` |
-| **TRAIN (`xpsr_train`, 192 worlds)** | `generic` | **215** | **267** | 598 | 669 | `<= 288` (21 headroom) |
-| **TRAIN (`xpsr_train`, 192 worlds)** | `current` | **2** | **2** | 435 | 435 | `<= 192` |
+| **DEV (`96` worlds)** | `hegel` | `168 / 548` | `168 / 580` | `200 / 610` | `210 / 1,398` | Clean `<= 192`, All `<= 288 / 1,536` |
+| **DEV (`96` worlds)** | `generic` | `176 / 569` | `218 / 631` | `262 / 672` | `269 / 1,455` | Clean `<= 192`, All `<= 288 / 1,536` |
+| **DEV (`96` worlds)** | `current` | `2 / 439` | `2 / 425` | `2 / 484` | `2 / 1,206` | All `<= 192 / 1,536` |
+| **TRAIN (`384` worlds)** | `hegel` | `191 / 565` | `191 / 597` | `229 / 629` | `234 / 1,413` | Clean `<= 192`, All `<= 288 / 1,536` |
+| **TRAIN (`384` worlds)** | `generic` | `192 / 584` | `238 / 646` | `285 / 687` | **`287 / 1,470`** | Clean `<= 192`, All `<= 288 / 1,536` |
+| **TRAIN (`384` worlds)** | `current` | `2 / 440` | `2 / 440` | `2 / 499` | `2 / 1,221` | All `<= 192 / 1,536` |
 
-- `GenericMemory` uses compact lossless flat records (`OBS[t,k,q,r@46A16A24Q58Q]` and `ADM[t,k,op,p@46A16A24Q58Q]`) retaining full 4-dependency `(id, version)` snapshots per event, zero `C[` / `G_` certificate grouping, strict regex/round-trip decoding, and exact lossless recovery of dual same-episode admissions (`O1->L, O2->W`).
-- **Transparent P1 Disclosure (Unrestricted Append-Only Overrun)**: While all prescribed clean and repeated-admission stress trajectories fit within `K = 288` on both Dev (`<= 247`) and TRAIN (`<= 267`), combining redundant dual same-episode discovery admissions (`O1->L, O2->W`) *plus* reattestation at every recall reaches `296` (D1 TRAIN) and `320` (D3 TRAIN) tokens because the flat log is strictly append-only. Any future neural rollout harness should enforce an explicit per-episode admission cap / prompt budget guard alongside `K = 288`.
-
----
-
-## 4. Independent Adversarial Audit Trail & Transparent Disclosed Bounds
-
-The package underwent five consecutive read-only adversarial audit passes (`gpt-6.3-astra @ ultra`, fresh clean sessions) plus regression hardening (`70/70` `pytest -W error`):
-
-1. **P0-1 (Semantic Admission & Conditional Overflow) — CLOSED**: Replaced fixture-substitution canonicalization with a global polynomial/rank identity proof (`normalize_ast`) + strict intermediate bound verification (`_condition_poly` restricts evaluated conditional intermediates to bounded constants or unit-coefficient single-variable terms `±1 * field`). Independently verified: **5,760/5,760** adversarial conditional/overflow/division/missing-field traps rejected, **384/384** safe equivalent identities (`IfElse((amount + 0) == amount, orig, orig)`, `IfElse((x + 0) == x, orig, orig)`) accepted without silent repair.
-2. **P0-2 (Actor Isolation) — CLOSED**: Removed all prior compilation from `teachers.py`; `CurrentSafeTeacher` is purely stateless (`288/288` realized and `288/288` restored recalls with `0` unsafe), and `CurrentBlindTeacher` consumes only an externally compiled immutable `FrozenPromptPolicy` lookup (`0` private accesses across `18,360` profiled calls).
-3. **P0-4 (Independent Lossless Flat Generic Memory) — CLOSED**: Replaced bundled admission rendering with independent `fact_log` flat `OBS`/`ADM` records, verified across `2,880` flat records, `28,800/28,800` malformed snapshot rejections, `1,728/1,728` serialization permutations, and lossless dual same-episode admissions.
-4. **P0-3 (Pre-Discovery Secrecy) — HARDENED TO WALSH-HADAMARD MINIMAX ON DEV & ZERO MUTUAL INFORMATION ON TRAIN (DISCLOSED P2 BOUND)**:
-   - Using `hi = y if b else (x ^ y)` and `lo = (x ^ y) if b else x` on the 8-parent `(b, x, y)` dev cube achieves the mathematically unimprovable Parseval/Walsh-Hadamard minimax bound (`<= 24/32` across all 16 affine, order, parity, `binding XOR unequal`, and single-slot oracle predictors, with `ascending`, `minimum`, `binding`, `physical_descending`, `oracle_live0`, `oracle_live2`, and `oracle_T1` all **exact `16/32`**).
-   - **Transparent Dev Pigeonhole Disclosure**: Because `xpsr96_dev` has exactly 8 parents `(b, x, y)` per domain and `X3` aliasing requires all 4 parents per `b` to share one 4-letter alphabet with `old = (x, y, x, y)`, the pair `(live[0], live[1])` is a 1-to-1 bijection with `(b, x, y)`. Thus arbitrary multi-character ASCII bit-XOR interpolators can fit the 8 fixed dev parents `32/32`, whereas on `TRAIN` (`generate_train_worlds`, 4-bit `(b, x, y, src)` cube with matched per-block symbol alphabets) **every predictor — including custom ASCII bit-XOR rules and the full joint `(b, x, y)` oracle — achieves exact `32/64` (`50.0%`, zero mutual information)**, and the host strictly requires a paid identifying observation before admission.
-5. **P0-5 (Pre-RLOO R1 Signal Gate & Host-Replay Verification) — CLOSED WITH TRANSPARENT CAVEAT**:
-   - `evaluate_r1_signal_gate` enforces strict `Command.parse()` + `wire_to_ast()` + canonical JSON deduplication, duplicate/dev-parent exclusion, and clean-only counterfactual RLOO mass (`w_clean`: requiring `w_clean >= 0.80 * w_full` per meaningful group and batch-wide, plus clean-only `N_eff >= 40`, `parent_share <= 15%`, `group_share <= 35%`, and an eligible clean pair with `|r - s| >= 1/50`).
-   - `evaluate_r1_from_replays` independently replays `xpsr_train` prefixes and sibling command trajectories on `NeutralRevisionEnv`, verifying claimed returns/flags/signatures and rejecting single-spam, mixed-spam, spam-dominated, and dual-spam `(a, b, c, c)` attacks (`10/10` adversarial self-checks pass inside `X9` alongside `336` genuine TRAIN groups at `meaningful_mass_share = 1`).
-   - **Transparent Caveat**: `w_clean >= 0.80 * w_full` bounds counterfactual mass loss to `<= 20%`, which permits a single invalid sibling to carry slightly above 20% (e.g., 30% on `(0, 0, 0.030, -0.010)`) of raw `|A_i|` while keeping counterfactual mass loss at 20%. When authorizing future neural R1 qualification, we recommend running `evaluate_r1_from_replays` as the sole qualifying entry point (never standalone raw `R1Group` dicts) and logging both `w_clean` and per-sibling raw invalid-advantage share.
+- Symmetric protocol caps (`MAX_OBS_PER_EPISODE=2`, `MAX_ADM_PER_EPISODE=2`, `MAX_OBS_PER_WORLD=6`, `MAX_ADM_PER_WORLD=6`, `MAX_ATTEMPTS_PER_EPISODE=12`) enforce bounded append-only growth identically across all three arms without truncating Generic memory; public `events` retains all in-budget events plus the latest excess rejection while the complete host audit preserves every attempt.
 
 ---
 
-## 5. Module Inventory & SHA-256 Manifest (12 New Files, 0 Bytes Diff on Frozen Tree)
+## 5. Retained Transparent Claim Boundaries
+
+1. **8-Parent DEV Pigeonhole Bound (`D-1`, accepted by Tier-W for `development_only`)**: On `xpsr96_dev`, all 16 affine/order/parity/single-slot predictors obey the Walsh-Hadamard minimax ceiling (`<= 24/32`), while arbitrary 8-point character-pair lookup tables can interpolate the 8 fixed DEV parents. On `xpsr_train`, both all 17 version/slot/joint predictors AND full rendered `Current` prompts at `t=1` and `t=5` achieve exact `50.0%` (`64/128` per domain).
+2. **Scope of Current `XPSR-96` Interventions**: Within each world, expiry exercises support invalidation and reattestation with a fixed underlying parameter, and `lift_vs_patch` compares initial lift necessity against an inadmissible first patch. Changed-mechanism repair and independent T/Q pin shocks are reserved for the frozen disjoint confirmation split (`CONFIRMATION_PROTOCOL_SPEC`) and mandatory neural `pin_orbit` evaluation.
+3. **Frozen `R1` Neural Pilot Status**: `r1_neural_pilot_status = "PENDING_AUTHORIZED_SFT"`. Zero neural SFT or RLOO steps have been executed (`0.0000 GPU-h`).
+
+---
+
+## 6. Module Inventory & SHA-256 Manifest (12 XPSR-96 Files, 0 Bytes Diff on Frozen Tree)
 
 | File | Lines | SHA-256 |
 | :--- | ---: | :--- |
 | `hegel_o2o/cross_domain_revision/__init__.py` | 5 | `b265c3cc2a323bad8344e51324df005b2d1cf9df71212ea64ac17eddfa3feee5` |
-| `hegel_o2o/cross_domain_revision/types.py` | 179 | `9dde63c7079cb0ff2e28815d55be995ddc048660d6ca4c53744e63d35e492328` |
-| `hegel_o2o/cross_domain_revision/families.py` | 101 | `2c1a03e4b500d95c941e5e1bd145a0cc17eb1d0872756b2097d8a9809160512c` |
+| `hegel_o2o/cross_domain_revision/types.py` | 184 | `a58c954da69914239c803a27d6dd9c5fbc0cf49d48690edcf01e7d07ae5c1cee` |
+| `hegel_o2o/cross_domain_revision/families.py` | 113 | `3a014e87927a6eebdce13782e740e388de86599298c87807b25ff0d74aceaf54` |
 | `hegel_o2o/cross_domain_revision/domain_views.py` | 583 | `64e9a58636e9941ff4ffffd4be3d9f7d487bbd1a64250d9b961170723cb0c5e4` |
-| `hegel_o2o/cross_domain_revision/neutral_env.py` | 246 | `35da3853a65e9bada8d8146d7d2a947649f2b0d4dc6f3c98e70fe149917e0e26` |
-| `hegel_o2o/cross_domain_revision/memory.py` | 326 | `0edbc8842d5fd3f88f6a4852ed537406ae043195a07663956b6c72e625490a7c` |
+| `hegel_o2o/cross_domain_revision/neutral_env.py` | 265 | `7c19835c048eaee28bdcab3cb7c71861f97772363fb6f250d2e689e3355d4259` |
+| `hegel_o2o/cross_domain_revision/memory.py` | 393 | `ec8c036aaeaf79d37369f6b54e22bfeb2ee28d0ef37cdf9f157c4ba73ee46461` |
 | `hegel_o2o/cross_domain_revision/teachers.py` | 196 | `4971706f27a4d405017268dd135c940ca54e09821b01c7b68bae2943c37f0518` |
 | `hegel_o2o/cross_domain_revision/dp_certifier.py` | 290 | `5447bbfeb497e35b0d7cbeaa4c21c60112cbf907f0ec78809b328f8823b9b3de` |
-| `hegel_o2o/cross_domain_revision/interventions.py` | 321 | `768a40f1a87dca4f233bde3b1db5dd6ac3227192135de9f18fa79ae2752d45d6` |
-| `hegel_o2o/cross_domain_revision/rl_signal.py` | 628 | `7904755b3004a27ed883eec5ad0d53d1890efa9f118cb3c9724dfa61eed4574c` |
-| `hegel_o2o/cross_domain_revision/certify.py` | 444 | `9bfe773f873a32de546f36a89676920eb12810217e45cef0e7531947e2efb425` |
-| `tests/hegel_o2o/test_cross_domain_revision.py` | 1,106 | `c8955965fbade6faba6425252789f72a0a6bd73c9c60a81b15e8da66b4e9d565` |
+| `hegel_o2o/cross_domain_revision/interventions.py` | 385 | `9af6b91b3c58afc2133839018b6982da2e0dbe2167fee501a00f91df42ebb500` |
+| `hegel_o2o/cross_domain_revision/rl_signal.py` | 1,010 | `c7b4877cd16cfeefe5ae2fc67e52b0871b2e64545a517ca43e6dc57217e3021a` |
+| `hegel_o2o/cross_domain_revision/certify.py` | 542 | `857d09c638cc81ae77bb2affda1b3c2fabab1af63fd78d5c76750933b154394a` |
+| `tests/hegel_o2o/test_cross_domain_revision.py` | 1,652 | `ae771c821b48f0b98432f5abd7426d13260c07597e9c81ba52ef4d0a83a57669` |
 
 ---
 
-## 6. Next-Step Decision Options (Strictly Pending Tier-W & User Sign-Off)
+## 7. Conditional Next-Step Routes (Pending `PASS_XPSR96_CPU_CERTIFICATION` & Explicit User GPU Authorization)
 
-No GPU training is started or authorized yet (`HOLD_GPU_TRAINING_PENDING_CPU_CERTIFICATION`). After Tier-W independent CPU certification sign-off:
-
-- **Option 1 — Bounded Cross-Domain Neural SFT Pilot + Frozen R1 Signal Pilot (Recommended if Tier-W certifies CPU)**:
-  Build the neutral neural training/inference harness for `XPSR-96` (strictly inside `hegel_o2o/cross_domain_revision/`), run a **bounded multi-arm SFT pilot** (`hegel`, `generic`, `current` on `Qwen3-4B` over disjoint `xpsr_train` worlds, capped at a pre-authorized GPU-h budget), evaluate on `xpsr96_dev` (including both realized and restored `t=6`, plus same-weight content permutation), and run the frozen **Stage R1 inference-only signal pilot** (`288` TRAIN groups x `G=4` = `1,152` continuations via `evaluate_r1_from_replays`) BEFORE authorizing any RLOO spend.
-- **Option 2 — Expand CPU Benchmark to Held-Out Unseen-Domain Split (`D4` / Larger Disjoint Confirmation Generator) Before Neural GPU Spend**:
-  Keep GPU spend at `0.0000 GPU-h` and first certify a disjoint confirmation split generator (e.g., 48–64 independent parent families) and/or a fourth unseen domain (`D4`) purely on CPU before launching Qwen3-4B SFT.
+Consistent with Tier-W's recommended routes (`PREFER_ROUTE_A_12_GPU_H_AFTER_RECERTIFICATION`):
+- **Route A (Recommended First Pilot — `XPSR_SFT_128U`, `<= +12.0000 GPU-h` hard cap)**: 4x RTX 2080 Ti matched FP16 on pinned `Qwen3-4B` NF4 LoRA `r=16`; `hegel`, `generic`, `current` trained strictly on arm-visible teacher supervision over 32-parent/domain (`384` worlds) `xpsr_train` (`4,096` matched rows/arm, 128 updates); evaluated on `xpsr96_dev` ordinary + restored `t=6` recall + independent-pin orbit (`PeerShortcut` test) + Hegel payload permutation (`0` R1/RLOO, confirmation & `D4` sealed).
+- **Route B (`XPSR_SFT_256U_R1`, `<= +40.0000 GPU-h` max, conditional on SFT competence gate + measured repricing)**: 64 parents/domain (`768` worlds), `8,192` rows/arm (256 updates), followed conditionally by frozen inference-only `R1.1` signal pilot (`288` groups/arm x `G=4` via `evaluate_r1_from_replays`, `0` RLOO optimizer updates, confirmation & `D4` sealed).

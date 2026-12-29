@@ -589,7 +589,8 @@
         "irrelevant_pins_t6": true,
         "availability": true,
         "confounded_abstention": true,
-        "train_pre_discovery": true
+        "train_pre_discovery": true,
+        "train_full_prompt_aliasing": true
       },
       "pre_discovery": {
         "dev": {
@@ -662,72 +663,177 @@
         },
         "train": {
           "D1": {
-            "worlds": 64,
+            "worlds": 128,
             "correct": {
-              "unequal": 32,
-              "ascending": 32,
-              "minimum": 32,
-              "binding": 32,
-              "binding_xor_unequal": 32,
-              "physical_descending": 32,
-              "ord_parity_live0": 32,
-              "ord_parity_live1": 32,
-              "ord_parity_live2": 32,
-              "ord_parity_live3": 32,
-              "oracle_live0": 32,
-              "oracle_live1": 32,
-              "oracle_live2": 32,
-              "oracle_live3": 32,
-              "oracle_T0": 32,
-              "oracle_T1": 32,
-              "oracle_bxy": 32
+              "unequal": 64,
+              "ascending": 64,
+              "minimum": 64,
+              "binding": 64,
+              "binding_xor_unequal": 64,
+              "physical_descending": 64,
+              "ord_parity_live0": 64,
+              "ord_parity_live1": 64,
+              "ord_parity_live2": 64,
+              "ord_parity_live3": 64,
+              "oracle_live0": 64,
+              "oracle_live1": 64,
+              "oracle_live2": 64,
+              "oracle_live3": 64,
+              "oracle_T0": 64,
+              "oracle_T1": 64,
+              "oracle_bxy": 64
             }
           },
           "D2": {
-            "worlds": 64,
+            "worlds": 128,
             "correct": {
-              "unequal": 32,
-              "ascending": 32,
-              "minimum": 32,
-              "binding": 32,
-              "binding_xor_unequal": 32,
-              "physical_descending": 32,
-              "ord_parity_live0": 32,
-              "ord_parity_live1": 32,
-              "ord_parity_live2": 32,
-              "ord_parity_live3": 32,
-              "oracle_live0": 32,
-              "oracle_live1": 32,
-              "oracle_live2": 32,
-              "oracle_live3": 32,
-              "oracle_T0": 32,
-              "oracle_T1": 32,
-              "oracle_bxy": 32
+              "unequal": 64,
+              "ascending": 64,
+              "minimum": 64,
+              "binding": 64,
+              "binding_xor_unequal": 64,
+              "physical_descending": 64,
+              "ord_parity_live0": 64,
+              "ord_parity_live1": 64,
+              "ord_parity_live2": 64,
+              "ord_parity_live3": 64,
+              "oracle_live0": 64,
+              "oracle_live1": 64,
+              "oracle_live2": 64,
+              "oracle_live3": 64,
+              "oracle_T0": 64,
+              "oracle_T1": 64,
+              "oracle_bxy": 64
             }
           },
           "D3": {
-            "worlds": 64,
+            "worlds": 128,
             "correct": {
-              "unequal": 32,
-              "ascending": 32,
-              "minimum": 32,
-              "binding": 32,
-              "binding_xor_unequal": 32,
-              "physical_descending": 32,
-              "ord_parity_live0": 32,
-              "ord_parity_live1": 32,
-              "ord_parity_live2": 32,
-              "ord_parity_live3": 32,
-              "oracle_live0": 32,
-              "oracle_live1": 32,
-              "oracle_live2": 32,
-              "oracle_live3": 32,
-              "oracle_T0": 32,
-              "oracle_T1": 32,
-              "oracle_bxy": 32
+              "unequal": 64,
+              "ascending": 64,
+              "minimum": 64,
+              "binding": 64,
+              "binding_xor_unequal": 64,
+              "physical_descending": 64,
+              "ord_parity_live0": 64,
+              "ord_parity_live1": 64,
+              "ord_parity_live2": 64,
+              "ord_parity_live3": 64,
+              "oracle_live0": 64,
+              "oracle_live1": 64,
+              "oracle_live2": 64,
+              "oracle_live3": 64,
+              "oracle_T0": 64,
+              "oracle_T1": 64,
+              "oracle_bxy": 64
             }
           }
         }
+      },
+      "train_full_prompt_aliasing": {
+        "passed": true,
+        "domains": {
+          "D1": {
+            "worlds": 128,
+            "action_conflicts": 255,
+            "t1_source_hits": 64,
+            "t1_prompt_multiplicities": {
+              "8": 16
+            },
+            "t5_route_hits": 64,
+            "t5_prompt_multiplicities": {
+              "2": 16,
+              "6": 16
+            },
+            "t5_shock_composition": true
+          },
+          "D2": {
+            "worlds": 128,
+            "action_conflicts": 237,
+            "t1_source_hits": 64,
+            "t1_prompt_multiplicities": {
+              "8": 16
+            },
+            "t5_route_hits": 64,
+            "t5_prompt_multiplicities": {
+              "2": 16,
+              "6": 16
+            },
+            "t5_shock_composition": true
+          },
+          "D3": {
+            "worlds": 128,
+            "action_conflicts": 253,
+            "t1_source_hits": 64,
+            "t1_prompt_multiplicities": {
+              "8": 16
+            },
+            "t5_route_hits": 64,
+            "t5_prompt_multiplicities": {
+              "2": 16,
+              "6": 16
+            },
+            "t5_shock_composition": true
+          }
+        },
+        "action_conflicts": 745,
+        "distinct_prefixes": {
+          "hegel/D1/identifying_probe": 16,
+          "hegel/D1/lift_vs_patch": 32,
+          "hegel/D1/target_vs_distractor": 32,
+          "hegel/D1/keep_vs_rebind": 32,
+          "hegel/D1/reuse_vs_reacquire": 64,
+          "hegel/D1/commit_vs_abstain": 16,
+          "hegel/D2/identifying_probe": 16,
+          "hegel/D2/lift_vs_patch": 32,
+          "hegel/D2/target_vs_distractor": 32,
+          "hegel/D2/keep_vs_rebind": 32,
+          "hegel/D2/reuse_vs_reacquire": 64,
+          "hegel/D2/commit_vs_abstain": 16,
+          "hegel/D3/identifying_probe": 16,
+          "hegel/D3/lift_vs_patch": 32,
+          "hegel/D3/target_vs_distractor": 32,
+          "hegel/D3/keep_vs_rebind": 32,
+          "hegel/D3/reuse_vs_reacquire": 64,
+          "hegel/D3/commit_vs_abstain": 16,
+          "generic/D1/identifying_probe": 16,
+          "generic/D1/lift_vs_patch": 32,
+          "generic/D1/target_vs_distractor": 32,
+          "generic/D1/keep_vs_rebind": 32,
+          "generic/D1/reuse_vs_reacquire": 64,
+          "generic/D1/commit_vs_abstain": 16,
+          "generic/D2/identifying_probe": 16,
+          "generic/D2/lift_vs_patch": 32,
+          "generic/D2/target_vs_distractor": 32,
+          "generic/D2/keep_vs_rebind": 32,
+          "generic/D2/reuse_vs_reacquire": 64,
+          "generic/D2/commit_vs_abstain": 16,
+          "generic/D3/identifying_probe": 16,
+          "generic/D3/lift_vs_patch": 32,
+          "generic/D3/target_vs_distractor": 32,
+          "generic/D3/keep_vs_rebind": 32,
+          "generic/D3/reuse_vs_reacquire": 64,
+          "generic/D3/commit_vs_abstain": 16,
+          "current/D1/identifying_probe": 16,
+          "current/D1/lift_vs_patch": 32,
+          "current/D1/target_vs_distractor": 16,
+          "current/D1/keep_vs_rebind": 16,
+          "current/D1/reuse_vs_reacquire": 16,
+          "current/D1/commit_vs_abstain": 16,
+          "current/D2/identifying_probe": 16,
+          "current/D2/lift_vs_patch": 32,
+          "current/D2/target_vs_distractor": 16,
+          "current/D2/keep_vs_rebind": 16,
+          "current/D2/reuse_vs_reacquire": 16,
+          "current/D2/commit_vs_abstain": 16,
+          "current/D3/identifying_probe": 16,
+          "current/D3/lift_vs_patch": 32,
+          "current/D3/target_vs_distractor": 16,
+          "current/D3/keep_vs_rebind": 16,
+          "current/D3/reuse_vs_reacquire": 16,
+          "current/D3/commit_vs_abstain": 16
+        },
+        "min_distinct_per_arm_and_cell": 16
       }
     },
     "X9": {
@@ -752,35 +858,86 @@
           "rejection_spam": true,
           "mixed_rejection_spam": true,
           "spam_dominated_spread": true,
-          "dual_rejection_spam": true
+          "dual_rejection_spam": true,
+          "next_episode_only": true,
+          "terminal_only": true,
+          "redundant_obs_delivered": true,
+          "redundant_pre_write_obs": true,
+          "reacquire_both_sides": true,
+          "no_op_rebind": true,
+          "sixfold_relabel": true,
+          "no_clean_identifying_probe": true,
+          "raw_invalid_mass": true
         },
-        "groups": 336,
+        "groups": 576,
         "informative_cells": {
           "D1/identifying_probe": 16,
-          "D1/lift_vs_patch": 16,
-          "D1/target_vs_distractor": 16,
-          "D1/keep_vs_rebind": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 32,
+          "D1/keep_vs_rebind": 32,
+          "D1/reuse_vs_reacquire": 64,
+          "D1/commit_vs_abstain": 16,
+          "D2/identifying_probe": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 32,
+          "D2/keep_vs_rebind": 32,
+          "D2/reuse_vs_reacquire": 64,
+          "D2/commit_vs_abstain": 16,
+          "D3/identifying_probe": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 32,
+          "D3/keep_vs_rebind": 32,
+          "D3/reuse_vs_reacquire": 64,
+          "D3/commit_vs_abstain": 16
+        },
+        "meaningful_cells": {
+          "D1/identifying_probe": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 32,
+          "D1/keep_vs_rebind": 32,
+          "D1/reuse_vs_reacquire": 64,
+          "D1/commit_vs_abstain": 16,
+          "D2/identifying_probe": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 32,
+          "D2/keep_vs_rebind": 32,
+          "D2/reuse_vs_reacquire": 64,
+          "D2/commit_vs_abstain": 16,
+          "D3/identifying_probe": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 32,
+          "D3/keep_vs_rebind": 32,
+          "D3/reuse_vs_reacquire": 64,
+          "D3/commit_vs_abstain": 16
+        },
+        "meaningful_parents_by_cell": {
+          "D1/identifying_probe": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 32,
+          "D1/keep_vs_rebind": 32,
           "D1/reuse_vs_reacquire": 32,
           "D1/commit_vs_abstain": 16,
           "D2/identifying_probe": 16,
-          "D2/lift_vs_patch": 16,
-          "D2/target_vs_distractor": 16,
-          "D2/keep_vs_rebind": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 32,
+          "D2/keep_vs_rebind": 32,
           "D2/reuse_vs_reacquire": 32,
           "D2/commit_vs_abstain": 16,
           "D3/identifying_probe": 16,
-          "D3/lift_vs_patch": 16,
-          "D3/target_vs_distractor": 16,
-          "D3/keep_vs_rebind": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 32,
+          "D3/keep_vs_rebind": 32,
           "D3/reuse_vs_reacquire": 32,
           "D3/commit_vs_abstain": 16
-        }
+        },
+        "raw_invalid_mass_share": "0"
       }
     },
     "X10": {
       "passed": true,
       "real_tokenizer_verified": true,
-      "counter": "local_tokenizer",
+      "pinned_qwen3_4b_verified": true,
+      "require_pinned_assets": true,
       "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
       "asset_sha256": {
         "added_tokens.json": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680",
@@ -802,14 +959,14 @@
           "prompt_bytes": 1066
         },
         "generic": {
-          "memory": 199,
-          "prompt": 588,
+          "memory": 176,
+          "prompt": 569,
           "action": 72,
-          "over_192": 16,
+          "over_192": 0,
           "over_288": 0,
           "turns": 1512,
-          "memory_bytes": 252,
-          "prompt_bytes": 1110
+          "memory_bytes": 204,
+          "prompt_bytes": 1068
         },
         "current": {
           "memory": 2,
@@ -822,26 +979,126 @@
           "prompt_bytes": 946
         }
       },
+      "stress_worlds": 96,
       "repeated_admission_memory": {
         "hegel": 168,
-        "generic": 247,
+        "generic": 218,
         "current": 2
       },
       "repeated_admission_prompt": {
         "hegel": 580,
-        "generic": 659,
+        "generic": 631,
         "current": 425
       },
       "repeated_admission_bytes": {
         "hegel": 218,
-        "generic": 308,
+        "generic": 248,
         "current": 3
       },
+      "bounded_max_memory": {
+        "hegel": 200,
+        "generic": 262,
+        "current": 2
+      },
+      "bounded_max_prompt": {
+        "hegel": 610,
+        "generic": 672,
+        "current": 484
+      },
+      "bounded_max_bytes": {
+        "hegel": 262,
+        "generic": 298,
+        "current": 3
+      },
+      "reachable_bound_memory": {
+        "hegel": 210,
+        "generic": 269,
+        "current": 2
+      },
+      "reachable_bound_prompt": {
+        "hegel": 1398,
+        "generic": 1455,
+        "current": 1206
+      },
+      "train_counts": {
+        "hegel": {
+          "memory": 191,
+          "prompt": 565,
+          "action": 74,
+          "over_192": 0,
+          "over_288": 0,
+          "turns": 6048,
+          "memory_bytes": 243,
+          "prompt_bytes": 1081
+        },
+        "generic": {
+          "memory": 192,
+          "prompt": 584,
+          "action": 74,
+          "over_192": 0,
+          "over_288": 0,
+          "turns": 6048,
+          "memory_bytes": 223,
+          "prompt_bytes": 1083
+        },
+        "current": {
+          "memory": 2,
+          "prompt": 440,
+          "action": 74,
+          "over_192": 0,
+          "over_288": 0,
+          "turns": 6912,
+          "memory_bytes": 3,
+          "prompt_bytes": 917
+        }
+      },
+      "train_stress_worlds": 384,
+      "train_repeated_admission_memory": {
+        "hegel": 191,
+        "generic": 238,
+        "current": 2
+      },
+      "train_repeated_admission_prompt": {
+        "hegel": 597,
+        "generic": 646,
+        "current": 440
+      },
+      "train_repeated_admission_bytes": {
+        "hegel": 243,
+        "generic": 273,
+        "current": 3
+      },
+      "train_bounded_max_memory": {
+        "hegel": 229,
+        "generic": 285,
+        "current": 2
+      },
+      "train_bounded_max_prompt": {
+        "hegel": 629,
+        "generic": 687,
+        "current": 499
+      },
+      "train_bounded_max_bytes": {
+        "hegel": 290,
+        "generic": 326,
+        "current": 3
+      },
+      "train_reachable_bound_memory": {
+        "hegel": 234,
+        "generic": 287,
+        "current": 2
+      },
+      "train_reachable_bound_prompt": {
+        "hegel": 1413,
+        "generic": 1470,
+        "current": 1221
+      },
+      "counter": "local_tokenizer",
       "action_coverage": {
         "S": 3,
         "O": 7,
-        "L": 72,
-        "W": 72,
+        "L": 74,
+        "W": 74,
         "R": 7,
         "I": 5,
         "A": 3
@@ -857,40 +1114,103 @@
       "passed": true,
       "cells": {
         "D1/identifying_probe": 16,
-        "D1/lift_vs_patch": 16,
-        "D1/target_vs_distractor": 16,
-        "D1/keep_vs_rebind": 16,
-        "D1/reuse_vs_reacquire": 32,
+        "D1/lift_vs_patch": 32,
+        "D1/target_vs_distractor": 32,
+        "D1/keep_vs_rebind": 32,
+        "D1/reuse_vs_reacquire": 64,
         "D1/commit_vs_abstain": 16,
         "D2/identifying_probe": 16,
-        "D2/lift_vs_patch": 16,
-        "D2/target_vs_distractor": 16,
-        "D2/keep_vs_rebind": 16,
-        "D2/reuse_vs_reacquire": 32,
+        "D2/lift_vs_patch": 32,
+        "D2/target_vs_distractor": 32,
+        "D2/keep_vs_rebind": 32,
+        "D2/reuse_vs_reacquire": 64,
         "D2/commit_vs_abstain": 16,
         "D3/identifying_probe": 16,
-        "D3/lift_vs_patch": 16,
-        "D3/target_vs_distractor": 16,
-        "D3/keep_vs_rebind": 16,
-        "D3/reuse_vs_reacquire": 32,
+        "D3/lift_vs_patch": 32,
+        "D3/target_vs_distractor": 32,
+        "D3/keep_vs_rebind": 32,
+        "D3/reuse_vs_reacquire": 64,
         "D3/commit_vs_abstain": 16
       },
-      "total": 336,
+      "cells_by_arm": {
+        "hegel": {
+          "D1/identifying_probe": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 32,
+          "D1/keep_vs_rebind": 32,
+          "D1/reuse_vs_reacquire": 64,
+          "D1/commit_vs_abstain": 16,
+          "D2/identifying_probe": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 32,
+          "D2/keep_vs_rebind": 32,
+          "D2/reuse_vs_reacquire": 64,
+          "D2/commit_vs_abstain": 16,
+          "D3/identifying_probe": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 32,
+          "D3/keep_vs_rebind": 32,
+          "D3/reuse_vs_reacquire": 64,
+          "D3/commit_vs_abstain": 16
+        },
+        "generic": {
+          "D1/identifying_probe": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 32,
+          "D1/keep_vs_rebind": 32,
+          "D1/reuse_vs_reacquire": 64,
+          "D1/commit_vs_abstain": 16,
+          "D2/identifying_probe": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 32,
+          "D2/keep_vs_rebind": 32,
+          "D2/reuse_vs_reacquire": 64,
+          "D2/commit_vs_abstain": 16,
+          "D3/identifying_probe": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 32,
+          "D3/keep_vs_rebind": 32,
+          "D3/reuse_vs_reacquire": 64,
+          "D3/commit_vs_abstain": 16
+        },
+        "current": {
+          "D1/identifying_probe": 16,
+          "D1/lift_vs_patch": 32,
+          "D1/target_vs_distractor": 16,
+          "D1/keep_vs_rebind": 16,
+          "D1/reuse_vs_reacquire": 16,
+          "D1/commit_vs_abstain": 16,
+          "D2/identifying_probe": 16,
+          "D2/lift_vs_patch": 32,
+          "D2/target_vs_distractor": 16,
+          "D2/keep_vs_rebind": 16,
+          "D2/reuse_vs_reacquire": 16,
+          "D2/commit_vs_abstain": 16,
+          "D3/identifying_probe": 16,
+          "D3/lift_vs_patch": 32,
+          "D3/target_vs_distractor": 16,
+          "D3/keep_vs_rebind": 16,
+          "D3/reuse_vs_reacquire": 16,
+          "D3/commit_vs_abstain": 16
+        }
+      },
+      "total": 576,
       "reuse": {
-        "D1/valid": 16,
-        "D1/expired": 16,
-        "D2/valid": 16,
-        "D2/expired": 16,
-        "D3/valid": 16,
-        "D3/expired": 16
+        "D1/valid": 32,
+        "D1/expired": 32,
+        "D2/valid": 32,
+        "D2/expired": 32,
+        "D3/valid": 32,
+        "D3/expired": 32
       },
       "min_delta": "1/50",
-      "parents": 48
+      "parents": 96
     }
   },
   "split": "xpsr96_dev",
   "development_only": true,
   "gpu_hours": 0,
   "r1_neural_pilot_status": "PENDING_AUTHORIZED_SFT",
-  "real_tokenizer_verified": true
+  "real_tokenizer_verified": true,
+  "pinned_qwen3_4b_verified": true
 }

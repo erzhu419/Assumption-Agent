@@ -12,11 +12,12 @@ from .memory import decode_prompt
 from .neutral_env import (
     NeutralRevisionEnv, common_prefix, rollout, run_episode, run_t6_from_common_prefix,
 )
+from .rl_signal import CATEGORIES, _by_parent, _opportunities
 from .teachers import (
     BlindReusePolicy, GenericPublicTeacher, GlobalInvalidationPolicy, HegelPublicTeacher,
     NoLiftPolicy, NoRebindPolicy, PayloadSwapPolicy,
 )
-from .types import COST_O, COST_R, COST_S, DOMAINS, LAMBDA_C, SHOCKS
+from .types import ARMS, COST_O, COST_R, COST_S, DOMAINS, H, LAMBDA_C, SHOCKS
 
 _TEACHERS = (HegelPublicTeacher(), GenericPublicTeacher())
 _FIRST = {"steady": "W", "unrelated": "W", "failover": "R", "expired": "O"}
@@ -167,15 +168,15 @@ def _permuted(prompt):
     if records and records[0].startswith("C["):
         records.reverse()
     else:
-        records.sort(key=lambda r: int(r.split("[")[1].split(",")[0]), reverse=True)
+        records.sort(key=lambda r: int(r[1]), reverse=True)
     for item in records:
         if item.startswith("C["):
             start, rest = item.split("(")
             pins, end = rest.split(")")
             item = start + "(" + "|".join(reversed(pins.split("|"))) + ")" + end
         else:
-            start, pins = item[:-1].split("@")
-            item = start + "@" + "".join(reversed(re.findall(r"\d+[A-Z]", pins))) + "]"
+            start, pins = item.split("@")
+            item = start + "@" + "".join(reversed(re.findall(r"\d+[A-Z]", pins)))
         line.append(item)
     return " ".join(line) + "\n" + json.dumps(dict(reversed(public.items())), separators=(",", ":"))
 
@@ -266,6 +267,69 @@ def pre_discovery_scores(worlds):
             hits[f"oracle_{name}"] = sum(max(counts.values()) for counts in buckets.values())
         scores[d] = dict(worlds=len(rows), correct=dict(hits))
     return scores
+
+
+def _train_domain_aliasing(rows):
+    """Measure majority ceilings on the complete Current bytes before each decision."""
+    teacher = HegelPublicTeacher()
+    source, routes, shocks = (defaultdict(Counter) for _ in range(3))
+    table = {}
+    conflicts = 0
+    for w in rows:
+        env = NeutralRevisionEnv(w)
+        for t in range(H):
+            for step in range(32):
+                prompt = env.prompt("current").encode()
+                action = teacher.act(env.prompt("hegel"))
+                conflicts += table.setdefault(prompt, action) != action
+                if step == 0 and t == 1:
+                    p = w.spec.parameter("T")
+                    bit = {"D1": p >= 96, "D2": bool(p), "D3": p < 0}[w.domain]
+                    source[prompt][bit] += 1
+                if step == 0 and t == 5:
+                    routes[prompt][action[0]] += 1
+                    shocks[prompt][w.shock] += 1
+                if env.step(action).episode is not None:
+                    break
+            else:
+                raise ValueError("Unclosed TRAIN teacher episode")
+
+    def ceiling(buckets):
+        return sum(max(c.values()) for c in buckets.values())
+
+    def histogram(buckets):
+        return dict(Counter(sum(c.values()) for c in buckets.values()))
+
+    return dict(
+        worlds=len(rows), action_conflicts=conflicts,
+        t1_source_hits=ceiling(source), t1_prompt_multiplicities=histogram(source),
+        t5_route_hits=ceiling(routes), t5_prompt_multiplicities=histogram(routes),
+        t5_shock_composition=all(c in ({"steady": 2}, {s: 2 for s in SHOCKS[1:]})
+                                 for c in shocks.values()),
+    )
+
+
+def train_full_prompt_aliasing(worlds):
+    """Audit the default two-block TRAIN population and all rendered R0 forks."""
+    worlds = tuple(worlds)
+    domains = {d: _train_domain_aliasing([w for w in worlds if w.domain == d])
+               for d in DOMAINS}
+    prefixes = defaultdict(set)
+    for (d, _), family in _by_parent(worlds).items():
+        for category, env, *_ in _opportunities(family):
+            for arm in ARMS:
+                prefixes[arm, d, category].add(env.prompt(arm).encode())
+    counts = {f"{arm}/{d}/{c}": len(prefixes[arm, d, c])
+              for arm, d, c in product(ARMS, DOMAINS, CATEGORIES)}
+    conflicts = sum(row["action_conflicts"] for row in domains.values())
+    passed = (len(worlds) == 384 and all(w.split == "xpsr_train" for w in worlds)
+              and min(counts.values()) >= 16 and conflicts > 0 and all(
+                  row["worlds"] == 128 and row["t1_source_hits"] == row["t5_route_hits"] == 64
+                  and row["t1_prompt_multiplicities"] == {8: 16}
+                  and row["t5_prompt_multiplicities"] == {2: 16, 6: 16}
+                  and row["t5_shock_composition"] for row in domains.values()))
+    return dict(passed=passed, domains=domains, action_conflicts=conflicts,
+                distinct_prefixes=counts, min_distinct_per_arm_and_cell=min(counts.values()))
 
 
 def _pre_discovery(worlds):
