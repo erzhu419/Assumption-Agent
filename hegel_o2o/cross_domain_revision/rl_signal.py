@@ -12,7 +12,7 @@ import hashlib
 from itertools import combinations, product
 import json
 
-from .domain_views import program_parameter, wire_to_ast
+from .domain_views import normalize_ast, program_parameter, wire_to_ast
 from .families import generate_train_worlds, generate_xpsr96_worlds
 from .neutral_env import NeutralRevisionEnv, common_prefix, run_episode
 from .teachers import HegelPublicTeacher
@@ -231,7 +231,9 @@ def _focal_pair_meaningful(category: str, sig_a: str, sig_b: str) -> bool:
     if category == "identifying_probe":
         return (a[0] == b[0] == "probe" and a[2] is True and b[2] is True
                 and any(q in (1, 2) for q in a[1]) and any(q in (1, 2) for q in b[1])
-                and a[1] != b[1])
+                # Both identifying probes have the same tariff and information.
+                # Compare the number of non-identifying probes before identification.
+                and len(a[1]) != len(b[1]))
     if category == "lift_vs_patch":
         return (a[0] == b[0] == "write_mode" and a[2] is True and b[2] is True
                 and {a[1], b[1]} == {"L", "W"})
@@ -599,13 +601,34 @@ def build_r1_manifest(worlds, *, arm="hegel", forbidden_parent_ids=None) -> dict
             for e in _manifest_entries(worlds, arm)}
 
 
+def _reuse_strategy(env, scope, episode, events):
+    """Order the first attempted historical target write and first paid identification."""
+    old = next((r.ast for r in reversed(env.certificates)
+                if r.scope == scope and r.t < episode.t), None)
+    for cmd, ok in events:
+        if cmd.scope != scope:
+            continue
+        if cmd.verb == "O" and ok and cmd.arg in (1, 2):
+            return False
+        if cmd.verb != "W" or old is None:
+            continue
+        try:
+            # A correct stale attempt counts even if the host rejected it.
+            # An unrelated payload cannot decide the evidence strategy.
+            ast = normalize_ast(env.world.domain, wire_to_ast(cmd.arg), env.world.spec.units)
+        except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError):
+            continue
+        if ast == old:
+            return True
+    return None
+
+
 def _focal_decision(category, env, scope, episode, events):
     """Evaluate the focal episode, including any commands in the shared prefix."""
     pre_write_obs_qs = []
     seen_id_obs = admitted = recovering = False
     redundant_obs = obs_after_admission = False
     mode = first_write = None
-    fresh_before_write = False
     for cmd, ok in events:
         if cmd.verb == "O" and ok:
             if not admitted and not seen_id_obs:
@@ -620,7 +643,6 @@ def _focal_decision(category, env, scope, episode, events):
             if cmd.verb == "W" and first_write is None:
                 # A rejected attempt still fixes the strategy, even after a successful retry.
                 first_write = cmd
-                fresh_before_write = seen_id_obs
             recovering = not ok
             if ok:
                 admitted = True
@@ -634,7 +656,7 @@ def _focal_decision(category, env, scope, episode, events):
         decision = "probe", pre_write_obs_qs, delivered
     elif category == "lift_vs_patch":
         decision = "write_mode", mode, delivered
-    elif category in ("target_vs_distractor", "reuse_vs_reacquire"):
+    elif category == "target_vs_distractor":
         world = env.world
         first_write_param = None
         if first_write is not None:
@@ -645,12 +667,14 @@ def _focal_decision(category, env, scope, episode, events):
                 pass
         first_write_is_target = (first_write_param is not None
                                  and first_write_param == world.spec.parameter(scope))
-        if category == "target_vs_distractor":
-            value = None if first_write_param is None else str(first_write_param)
-            decision = "payload", value, first_write_is_target, delivered
-        else:
-            reuse_before_fresh_id = first_write_is_target and not fresh_before_write
-            decision = "evidence", reuse_before_fresh_id, delivered
+        value = None if first_write_param is None else str(first_write_param)
+        decision = "payload", value, first_write_is_target, delivered
+    elif category == "reuse_vs_reacquire":
+        strategy = _reuse_strategy(env, scope, episode, events)
+        # Keep the boolean wire vocabulary. Unknown modes cannot qualify.
+        decision = "evidence", strategy is True, delivered
+        if delivered and strategy is None:
+            clean = False
     elif category == "keep_vs_rebind":
         decision = "support", env.bound[scope], delivered
     elif category == "commit_vs_abstain":
@@ -917,6 +941,30 @@ def run_r1_verifier_self_check() -> dict:
                 and result["informative_share"] == 1 and not result["passed"]
                 and all(result["meaningful_cells"][f"{d}/{category}"] == 0 for d in DOMAINS))
 
+    def false_evidence_signal(category):
+        batch = []
+        for spec in specs:
+            if spec.category != category:
+                batch.append(spec)
+                continue
+            a = spec.sibling_commands[0]
+            w = by_id[spec.world_id]
+            if category == "identifying_probe":
+                # Same information and tariff. Only the next terminal changes utility.
+                b = (["O", "T", 2],) + a[1:3] + (["S"],) + a[4:]
+            elif w.shock == "unrelated":
+                # Both reuse the target. Only the fourth pays for a peer mistake.
+                b = (peer_writes[w.parent_id],) + a
+            else:
+                b = a
+            batch.append(replace(spec, sibling_commands=(a, a, a, b)))
+        result = evaluate_r1_from_replays(batch, worlds)
+        return (result["checks"]["manifest_verified"] and result["checks"]["replay_verified"]
+                and result["checks"]["cell_coverage"] and not result["checks"]["cell_signal"]
+                and not result["passed"]
+                and all(result["informative_cells"][f"{d}/{category}"] >= 4
+                        and result["meaningful_cells"][f"{d}/{category}"] == 0 for d in DOMAINS))
+
     terminal = evaluate_r1_from_replays(map(terminal_only, specs), worlds)
     redundant = evaluate_r1_from_replays(redundant_obs_delivered(), worlds)
     later = evaluate_r1_from_replays(map(next_only, specs), worlds)
@@ -992,6 +1040,8 @@ def run_r1_verifier_self_check() -> dict:
                     for d, c in CELLS if c in ("identifying_probe", "reuse_vs_reacquire"))),
         "redundant_pre_write_obs": all(no_contrast("identifying_probe", q) for q in (0, 1)),
         "reacquire_both_sides": no_contrast("reuse_vs_reacquire"),
+        "peer_then_reuse": false_evidence_signal("reuse_vs_reacquire"),
+        "equivalent_probe_next_only": false_evidence_signal("identifying_probe"),
         "no_op_rebind": (noop["checks"]["replay_verified"] and not noop["passed"]
                          and noop["meaningful_share"] == 0
                          and not noop["checks"]["raw_invalid_mass"]),

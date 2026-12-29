@@ -1364,6 +1364,32 @@ def test_r1_tier1_same_bound_slot():
     assert first == ["support", w.spec.b, True] and last == ["support", w.spec.b, False]
 
 
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_r11_peer_rejection_cannot_create_reacquisition(domain):
+    w = next(w for w in generate_train_worlds()
+             if w.domain == domain and w.shock == "unrelated")
+    direct = (write(w), ["S"])
+    peer = ["W", "T", write(w, "Q")[2]]
+    g = _rejected_focal_pair(w, "reuse_vs_reacquire", 5, direct, (peer,) + direct)
+    assert g.sibling_focal_signatures == ('["evidence",true,true]',) * 4
+    assert len(set(g.sibling_accepted_signatures)) == 1
+    assert g.sibling_returns[0] - g.sibling_returns[-1] == F(1, 50)
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_r11_identifying_probe_id_cannot_borrow_later_terminal_spread(domain):
+    w = next(w for w in generate_train_worlds()
+             if w.domain == domain and w.shock == "steady")
+    lift = ["L", "T", write(w)[2]]
+    a = (["O", "T", 1], lift, ["S"], ["A"]) + (["A"],) * 5
+    b = (["O", "T", 2], lift, ["S"], ["S"]) + (["A"],) * 5
+    s = R1ReplaySpec("probe", w.world_id, "identifying_probe", 1, (a, a, a, b))
+    g, ok = replay_r1_group(s, {w.world_id: w})
+    assert ok and all(g.sibling_branch_delivered)
+    assert g.sibling_returns[0] - g.sibling_returns[-1] == F(1, 40)
+    assert evaluate_r1_signal_gate([g])["meaningful_share"] == 0
+
+
 def test_r1_tier_w_counterexamples_fail_closed():
     train = generate_train_worlds()
     specs = _r1_verifier_specs(train)
