@@ -1,4 +1,8 @@
-"""Compute a sealed continuous shared-prefix lower bound from an O2 v2 DEV receipt."""
+"""Compute a sealed continuous shared-prefix lower bound from an O2 v2 DEV receipt.
+
+Run strict publication from a Git worktree containing both pinned commits.
+On a tarball-only compute node, only historical reproduction is available.
+"""
 
 import argparse
 import json
@@ -9,7 +13,7 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from hegel_contingency.causal_frontier_o2 import validate_dev_path
+from hegel_contingency.causal_frontier_o2 import TURN12, validate_dev_path
 from hegel_contingency.shared_lower_bound_o2 import SOLVER_PRIMAL_TOLERANCE, compute_shared_lp
 
 
@@ -20,11 +24,10 @@ def main(argv=None):
                         help="independent SHA-256 of the original receipt bytes")
     parser.add_argument("--historical-reproduction", action="store_true",
                         help="reproduce only the immutable Turn-15 stale-clock export")
-    commit = os.environ.get("HEGEL_CODE_COMMIT") or None
-    parser.add_argument("--expected-archive-commit", default=commit,
-                        help="publication archive revision (defaults to HEGEL_CODE_COMMIT)")
-    parser.add_argument("--expected-analysis-commit", default=commit,
-                        help="publication analysis revision (defaults to HEGEL_CODE_COMMIT)")
+    parser.add_argument("--expected-archive-commit", default=TURN12,
+                        help="publication archive revision (defaults to Turn-12, %(default)s)")
+    parser.add_argument("--expected-analysis-commit", default=os.environ.get("HEGEL_CODE_COMMIT") or None,
+                        help="full analysis commit required for publication (defaults to HEGEL_CODE_COMMIT)")
     parser.add_argument("--output", type=Path, required=True, help="new JSON file")
     args = parser.parse_args(argv)
     source = validate_dev_path(args.input_receipt)

@@ -204,7 +204,23 @@ def _write_panel(path, panel):
     return sha256(raw).hexdigest()
 
 
-def test_publication_requires_byte_pin_and_rejects_reduced_panel(tmp_path, reduced_panel):
+@pytest.fixture
+def commit_pins():
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT, text=True).strip()
+    return dict(expected_archive_commit=o2.TURN12, expected_analysis_commit=head)
+
+
+@pytest.fixture
+def publication_panel(commit_pins):
+    """Attach current provenance to all 84 archived roots and all 161 actions."""
+    panel = json.loads(DEV.read_bytes())
+    panel["provenance"] = o2._v2_provenance(
+        panel["roots"], panel["actions"], panel["archive"],
+        analysis_commit=commit_pins["expected_analysis_commit"])
+    return panel
+
+
+def test_publication_requires_byte_pin_and_rejects_reduced_panel(tmp_path, reduced_panel, commit_pins):
     path = tmp_path / "dev.json"
     pin = _write_panel(path, reduced_panel)
     with patch.object(lp, "solve_class") as solve:
@@ -213,17 +229,77 @@ def test_publication_requires_byte_pin_and_rejects_reduced_panel(tmp_path, reduc
         with pytest.raises(ValueError, match="SHA-256 mismatch"):
             lp.compute_shared_lp(path, expected_input_sha256="0" * 64)
         with pytest.raises(ValueError, match="provenance"):
-            lp.compute_shared_lp(path, expected_input_sha256=pin)
+            lp.compute_shared_lp(path, expected_input_sha256=pin, **commit_pins)
 
         # Even correct provenance and the complete action bank cannot certify two roots.
         reduced_panel["actions"] = [a.record() for a in o2.action_bank()]
         reduced_panel["archive"]["code_commit"] = o2.TURN12
         reduced_panel["provenance"] = o2._v2_provenance(
             reduced_panel["roots"], reduced_panel["actions"], reduced_panel["archive"],
-            analysis_commit="a" * 40)
+            analysis_commit=commit_pins["expected_analysis_commit"])
         with pytest.raises(ValueError, match="84-root"):
-            lp.compute_shared_lp(path, expected_input_sha256=_write_panel(path, reduced_panel))
+            lp.compute_shared_lp(path, expected_input_sha256=_write_panel(path, reduced_panel),
+                                 **commit_pins)
         solve.assert_not_called()
+
+
+@pytest.mark.parametrize("missing", ["expected_archive_commit", "expected_analysis_commit"])
+def test_publication_requires_both_commit_pins(tmp_path, publication_panel, commit_pins, missing):
+    path = tmp_path / "dev.json"
+    digest = _write_panel(path, publication_panel)
+    del commit_pins[missing]
+    with pytest.raises(ValueError, match=missing):
+        lp.compute_shared_lp(path, expected_input_sha256=digest, **commit_pins)
+
+
+@pytest.mark.parametrize("pin,field", [
+    ("expected_analysis_commit", "analysis_executable_commit"),
+    ("expected_archive_commit", "source_archive_executable_commit"),
+])
+@pytest.mark.parametrize("revision,reason", [
+    ("f" * 40, "invalid O2"),
+    ("0" * 40, "invalid O2"),
+    ("Aa" * 20, "invalid O2"),
+    ("0123456789abcdef" * 2 + "01234567", "cannot verify O2 Git object"),
+])
+def test_publication_rejects_forged_revision_even_when_pinned(
+        tmp_path, publication_panel, commit_pins, pin, field, revision, reason):
+    # Match both the external revision pin and the byte hash to the forged receipt.
+    commit_pins[pin] = revision
+    publication_panel["provenance"][field] = revision
+    if pin == "expected_archive_commit":
+        publication_panel["archive"]["code_commit"] = revision
+    path = tmp_path / "dev.json"
+    digest = _write_panel(path, publication_panel)
+    with pytest.raises(ValueError, match=reason):
+        lp.compute_shared_lp(path, expected_input_sha256=digest, **commit_pins)
+
+
+def test_publication_rejects_real_commit_with_different_sources(
+        tmp_path, publication_panel, commit_pins):
+    stale = "1b09a35e53b0768cf0d82ea09f813c6ec8095867"
+    commit_pins["expected_analysis_commit"] = stale
+    publication_panel["provenance"]["analysis_executable_commit"] = stale
+    path = tmp_path / "dev.json"
+    digest = _write_panel(path, publication_panel)
+    with pytest.raises(ValueError, match="analysis_module_sha256 differs from committed"):
+        lp.compute_shared_lp(path, expected_input_sha256=digest, **commit_pins)
+
+
+def test_publication_requires_measured_factorial_attribution(
+        tmp_path, publication_panel, commit_pins, dev_result):
+    audit = o2.m_safe_discrepancy_audit(o2.root_from_receipt(r) for r in publication_panel["roots"])
+    assert audit["n_discrepancy_roots"] == 20
+    assert audit["n_measured_attribution_roots"] == 0
+    assert audit["factorial_attribution_summary"]["total_replays"] == 0
+    publication_panel["m_safe_discrepancy_audit"] = audit
+    path = tmp_path / "dev.json"
+    digest = _write_panel(path, publication_panel)
+    with pytest.raises(ValueError, match="complete measured factorial attribution"):
+        lp.compute_shared_lp(path, expected_input_sha256=digest, **commit_pins)
+    # Historical reproduction succeeds only on the original, byte-pinned export.
+    assert dev_result["input_receipt_sha256"] == PIN
+    assert dev_result["mode"] == "historical_stale_clock_reproduction"
 
 
 @pytest.mark.parametrize("problem,reason", [
@@ -231,13 +307,13 @@ def test_publication_requires_byte_pin_and_rejects_reduced_panel(tmp_path, reduc
     ("bad_analysis", "analysis_executable_commit"),
     ("empty_plans", "selected class witness"),
 ])
-def test_publication_replays_provenance_and_witnesses_before_solving(tmp_path, problem, reason):
-    panel = json.loads(DEV.read_bytes())
+def test_publication_replays_provenance_and_witnesses_before_solving(
+        tmp_path, publication_panel, commit_pins, problem, reason):
+    panel = publication_panel
     if problem == "wrong_archive":
-        panel["archive"]["code_commit"] = "b" * 40
-    panel["provenance"] = o2._v2_provenance(
-        panel["roots"], panel["actions"], panel["archive"],
-        analysis_commit="invalid" if problem == "bad_analysis" else "a" * 40)
+        commit_pins["expected_archive_commit"] = commit_pins["expected_analysis_commit"]
+    if problem == "bad_analysis":
+        panel["provenance"]["analysis_executable_commit"] = "invalid"
     if problem == "empty_plans":
         # Reach the real witness check with current class digests on the archived worlds.
         roots = {r["root_id"]: root_from_receipt(r) for r in panel["roots"]}
@@ -250,18 +326,18 @@ def test_publication_replays_provenance_and_witnesses_before_solving(tmp_path, p
     path = tmp_path / "dev.json"
     pin = _write_panel(path, panel)
     with patch.object(lp, "solve_class") as solve, pytest.raises(ValueError, match=reason):
-        lp.compute_shared_lp(path, expected_input_sha256=pin)
+        lp.compute_shared_lp(path, expected_input_sha256=pin, **commit_pins)
     solve.assert_not_called()
 
 
 @pytest.mark.parametrize("override", [False, True])
-def test_cli_forwards_publication_commit_pins(tmp_path, monkeypatch, override):
-    monkeypatch.setenv("HEGEL_CODE_COMMIT", "f" * 40)
+def test_cli_forwards_publication_commit_pins(tmp_path, monkeypatch, commit_pins, override):
+    head = commit_pins["expected_analysis_commit"]
+    monkeypatch.setenv("HEGEL_CODE_COMMIT", head)
     output = tmp_path / "bound.json"
     args = ["--input-receipt", str(DEV), "--expected-input-sha256", PIN, "--output", str(output)]
     if override:
-        args.extend(["--expected-archive-commit", o2.TURN12,
-                     "--expected-analysis-commit", "a" * 40])
+        args.extend(["--expected-archive-commit", head, "--expected-analysis-commit", o2.TURN12])
     # A correct byte pin on the stale export alone cannot authorize publication.
     with patch.object(lp, "verify_o2_v2_receipt_consistency",
                       wraps=o2.verify_o2_v2_receipt_consistency) as verify:
@@ -269,8 +345,28 @@ def test_cli_forwards_publication_commit_pins(tmp_path, monkeypatch, override):
             cli.main(args)
     verify.assert_called_once()
     assert verify.call_args.kwargs == dict(
-        strict_publication=True, expected_archive_commit=o2.TURN12 if override else "f" * 40,
-        expected_analysis_commit="a" * 40 if override else "f" * 40)
+        strict_publication=True, expected_archive_commit=head if override else o2.TURN12,
+        expected_analysis_commit=o2.TURN12 if override else head, require_clean_commit_blob=True)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("revision,reason", [
+    (None, "expected_analysis_commit"),
+    ("not-a-commit", "analysis_executable_commit"),
+    ("f" * 40, "analysis_executable_commit"),
+])
+def test_cli_rejects_missing_or_invalid_analysis_default(
+        tmp_path, monkeypatch, publication_panel, revision, reason):
+    if revision is None:
+        monkeypatch.delenv("HEGEL_CODE_COMMIT", raising=False)
+    else:
+        monkeypatch.setenv("HEGEL_CODE_COMMIT", revision)
+        publication_panel["provenance"]["analysis_executable_commit"] = revision
+    path, output = tmp_path / "dev.json", tmp_path / "bound.json"
+    digest = _write_panel(path, publication_panel)
+    with pytest.raises(ValueError, match=reason):
+        cli.main(["--input-receipt", str(path), "--expected-input-sha256", digest,
+                  "--output", str(output)])
     assert not output.exists()
 
 

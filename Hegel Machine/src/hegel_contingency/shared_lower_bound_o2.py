@@ -357,6 +357,8 @@ def compute_shared_lp(source, *, expected_input_sha256=None, historical_reproduc
                       expected_analysis_commit=None):
     """Publish only after a byte pin and strict Stream A replay.
 
+    Strict publication requires both commit pins and a Git worktree containing
+    both commits. A staged tarball alone cannot authenticate the source blobs.
     The immutable Turn-15 export and reduced test fixtures have separate,
     mutually exclusive modes. Neither mode issues a publication receipt.
     """
@@ -380,10 +382,14 @@ def compute_shared_lp(source, *, expected_input_sha256=None, historical_reproduc
         raise ValueError("expected an O2 v2 frontier receipt")
     verification = None
     if strict_publication:
+        if expected_archive_commit is None:
+            raise ValueError("publication requires expected_archive_commit")
+        if expected_analysis_commit is None:
+            raise ValueError("publication requires expected_analysis_commit")
         mode = "strict_publication"
         verification = verify_o2_v2_receipt_consistency(
             panel, strict_publication=True, expected_archive_commit=expected_archive_commit,
-            expected_analysis_commit=expected_analysis_commit)
+            expected_analysis_commit=expected_analysis_commit, require_clean_commit_blob=True)
         producer_digest = panel["provenance"]["input_world_digest"]
     else:
         mode = ("historical_stale_clock_reproduction" if historical_reproduction
