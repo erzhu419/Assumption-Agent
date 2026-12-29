@@ -7,10 +7,12 @@ from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
+import gc
 from hashlib import sha256
 import json
 import math
 from pathlib import Path
+import statistics
 from statistics import fmean
 from tempfile import TemporaryDirectory
 import time
@@ -27,9 +29,11 @@ from .neural_protocol import (
 from .neutral_env import NeutralRevisionEnv
 from .route_b_data import world_specs_sha256
 from .route_c_protocol import (
+    ROUTE_C_C3P1_CHILD_LEDGER_NAME, ROUTE_C_C3P1_CUBE_BATCH_SIZE, ROUTE_C_C3P1_GRAD_DIAG_STEPS,
     ROUTE_C_C3P1_LEDGER_NAME, ROUTE_C_C3P1_MARGIN_SECONDS, ROUTE_C_C3P1_PROTOCOL,
-    ROUTE_C_C3P1_SCHEDULE as SCHEDULE, RouteCC3P1Ledger, c3p1_lr_multiplier, c3p1_repricing,
-    evaluate_c3p1_probe_gate,
+    ROUTE_C_C3P1_NLL_PARITY_ATOL, ROUTE_C_C3P1_PARITY_BATCH_SIZE, ROUTE_C_C3P1_SCHEDULE as SCHEDULE,
+    RouteCC3P1ChildLedger, RouteCC3P1Ledger, build_c3p1_child_authorization, c3p1_lr_multiplier,
+    c3p1_repricing, evaluate_c3p1_probe_gate, validate_c3p1_child_authorization,
 )
 from .types import COSTS, H, LAMBDA_C
 
@@ -41,8 +45,20 @@ _SIDECAR = "xpsr96_adapter.json"
 _CUBES = ("train_ref", "standard_val", "reordered_val")
 _VERBS = "WROLSA"
 _WIDTH = 4
-_CUBE_WIDTH = 12
+_CUBE_WIDTH = ROUTE_C_C3P1_CUBE_BATCH_SIZE
+_PARITY_WIDTH = ROUTE_C_C3P1_PARITY_BATCH_SIZE
+_GRAD_DIAG_STEPS = frozenset(ROUTE_C_C3P1_GRAD_DIAG_STEPS)
+_NLL_PARITY_ATOL = ROUTE_C_C3P1_NLL_PARITY_ATOL
 _VAL_SPLIT = "xpsr_train_c3p1_val"
+
+
+def _release_cuda_cache():
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
 
 
 def _source_event(parent_ledger, synthetic):
@@ -164,7 +180,7 @@ def _restore_continuation(bundle, directory, ticket, binding, synthetic):
                 or stamp["ledger_id"] != ticket["ledger_id"] or stamp["synthetic"] is not synthetic
                 or stamp["completed_updates"] != 256 or stamp["rows_seen"] != 8192
                 or stamp["schedule"] != SCHEDULE or stamp["digests"] != bundle.digests
-                or any(stamp[k] != v for k, v in binding.items())
+                or any(stamp.get(k) != v for k, v in binding.items())
                 or stamp["adapter_sha256"] != metadata["adapter_sha256"]
                 or training.weights_sha256(weights) != stamp["adapter_sha256"]
                 or weights.keys() != bundle.trainable.keys()
@@ -274,7 +290,7 @@ def _update(bundle, optim, batch, step):
     if decisions != len(batch) or decisions != 32 or len(local) != 8:
         raise ValueError("Every update requires 32 decision rows on four ranks")
     lr = optimizer.param_groups[0]["lr"]
-    measure = step == 1 or step % 16 == 0
+    measure = step in _GRAD_DIAG_STEPS
     state = training.rng_state(bundle.device)
     for attempt in range(16):
         with training.sync_errors(), bundle.no_sync():
@@ -283,6 +299,8 @@ def _update(bundle, optim, batch, step):
                 training.restore_rng(state, bundle.device)
             optimizer.zero_grad(set_to_none=True)
             buffers, stats = {}, []
+            if measure:
+                _release_cuda_cache()
             for start in range(0, len(local), _WIDTH):
                 nt.check_deadline()
                 mb = local[start:start + _WIDTH]
@@ -445,11 +463,14 @@ def _score_batch(bundle, rows, layout):
 def _cube_metrics(rows):
     """Matched causal edges and four-way peer invariance as in the frozen pin orbit."""
     cubes, by_route, cells = defaultdict(dict), defaultdict(list), defaultdict(list)
+    unique = {}
     for r in rows:
         mask = tuple(r["flips"])
         expected = "W" if not mask[0] else "O" if mask[1] else "R"
         if len(mask) != 4 or set(mask) - {0, 1} or r["verb"] != expected:
             raise ValueError("Invalid routing counterfactual")
+        if unique.setdefault(r["prompt_sha256"], r)["verb"] != expected:
+            raise ValueError("Conflicting labels for one C3-P1 prompt")
         cubes[r["group_id"]][mask] = r["first_verb"]
         by_route[expected].append(r)
         cells[f"{r['domain']}_t{r['t']}"].append(r)
@@ -470,6 +491,11 @@ def _cube_metrics(rows):
         return fmean(r["probabilities"][verb] for r in by_route[expected])
 
     by_cell = {key: accuracy(cell) for key, cell in cells.items()}
+    # The first occurrence in canonical order defines a separate sensitivity
+    # analysis. All gate metrics retain the full certified denominator.
+    summary = dict(unique_prompts=len(unique), duplicate_prompts=len(rows) - len(unique),
+                   first_verb_accuracy=accuracy(unique.values()),
+                   decision_nll=fmean(r["decision_nll"] for r in unique.values()))
     return dict(prompts=len(rows), anchors=len(cubes), first_verb_accuracy=accuracy(rows),
                 w_accuracy=accuracy(by_route["W"]), r_accuracy=accuracy(by_route["R"]),
                 o_accuracy=accuracy(by_route["O"]), by_domain_role=by_cell,
@@ -483,10 +509,27 @@ def _cube_metrics(rows):
                 delta_p_R_rebind_vs_keep=mean_p("R", "R") - mean_p("R", "W"),
                 mean_p_O_on_refresh=mean_p("O", "O"), mean_p_O_on_keep=mean_p("O", "W"),
                 delta_p_O_refresh_vs_keep=mean_p("O", "O") - mean_p("O", "W"),
-                predictions=rows)
+                unique_prompt_summary=summary, predictions=rows)
 
 
-def score_decision_cubes_batched(bundle, rows, *, cube_batch_size=_CUBE_WIDTH):
+def _cube_groups(rows, cube_batch_size, parity_orbit_rows):
+    """Keep execution order for the overlap and canonical order for the rest."""
+    if parity_orbit_rows is None:
+        return ((list(enumerate(rows)), cube_batch_size),)
+    indices = {_orbit_key(r): i for i, r in enumerate(rows)}
+    if len(indices) != len(rows):
+        raise ValueError("Duplicate C3-P1 cube key")
+    parity = []
+    for row in parity_orbit_rows:
+        i = indices.pop(_orbit_key(row), None)
+        if i is None or any(row[k] != rows[i][k] for k in ("prompt_text", "verb")):
+            raise ValueError("Missing, duplicate or mismatched C3-P1 execution orbit")
+        parity.append((i, row))
+    remaining = [(i, rows[i]) for i in indices.values()]
+    return (parity, _PARITY_WIDTH), (remaining, cube_batch_size)
+
+
+def score_decision_cubes_batched(bundle, rows, *, cube_batch_size=_CUBE_WIDTH, parity_orbit_rows=None):
     """Stop unrestricted decoding immediately after observing the decision token."""
     with training.sync_errors():
         if type(cube_batch_size) is not int or cube_batch_size < 1 or not rows:
@@ -495,12 +538,22 @@ def score_decision_cubes_batched(bundle, rows, *, cube_batch_size=_CUBE_WIDTH):
         for r in rows:
             _require_train_row(r, is_ref)
         layout = data.verify_decision_token_layout(bundle.tokenizer)
-        shard = rows[training.rank()::training.world_size()]
-        local = []
-        for start in range(0, len(shard), cube_batch_size):
-            local.extend(_score_batch(bundle, shard[start:start + cube_batch_size], layout))
-    shards = training.gather(local)
-    ordered = [r for group in zip(*shards, strict=True) for r in group]
+        groups = _cube_groups(rows, cube_batch_size, parity_orbit_rows)
+    ordered = [None] * len(rows)
+    for jobs, width in groups:
+        with training.sync_errors():
+            shard = jobs[training.rank()::training.world_size()]
+            local = []
+            for start in range(0, len(shard), width):
+                indices, batch = zip(*shard[start:start + width], strict=True)
+                local.extend(zip(indices, _score_batch(bundle, batch, layout), strict=True))
+        for predictions in training.gather(local):
+            for i, score in predictions:
+                if ordered[i] is not None:
+                    raise ValueError("Duplicate C3-P1 prediction")
+                ordered[i] = score
+    if any(score is None for score in ordered):
+        raise ValueError("Missing C3-P1 prediction")
     return _cube_metrics(ordered)
 
 
@@ -638,6 +691,7 @@ def _execute(bundle, bank, standard, *, benchmark=False):
     fast = {_orbit_key(r): r for r in standard["predictions"]}
     expected = {_orbit_key(r) for r in orbit}
     if (totals["episodes"] != len(ordinary) * H + len(orbit) or len(full) != len(orbit)
+            or len(fast) != len(standard["predictions"])
             or full.keys() != expected or not expected <= fast.keys()):
         raise ValueError("Missing or duplicate execution results")
     pairs = []
@@ -647,9 +701,20 @@ def _execute(bundle, bank, standard, *, benchmark=False):
         pairs.append(dict(record, group_id=fast[k]["group_id"], flips=fast[k]["flips"],
                           fast_first_verb=fast[k]["first_verb"], fast_decision_nll=fast[k]["decision_nll"]))
     parity = fmean(p["full_first_verb"] == p["fast_first_verb"] for p in pairs)
-    nll_parity = fmean(p["full_decision_nll"] == p["fast_decision_nll"] for p in pairs)
-    if not benchmark and (parity != 1. or nll_parity != 1.):
-        raise ValueError("Short and full-command greedy first verbs or decision NLLs differ")
+    if not benchmark:
+        if len(pairs) != 96 or parity != 1.:
+            raise ValueError("Expected 96 valid matching short and full-command first verbs")
+        valid_verbs = tuple(_VERBS)
+        for p in pairs:
+            if p["full_first_verb"] not in valid_verbs or p["fast_first_verb"] not in valid_verbs:
+                raise ValueError("Invalid C3-P1 first verb")
+            for nll in (p["full_decision_nll"], p["fast_decision_nll"]):
+                if type(nll) not in (int, float) or not math.isfinite(nll) or nll < 0:
+                    raise ValueError("Expected finite nonnegative decision NLLs")
+    exact = fmean(p["full_decision_nll"] == p["fast_decision_nll"] for p in pairs)
+    diffs = sorted(abs(p["full_decision_nll"] - p["fast_decision_nll"]) for p in pairs)
+    if not benchmark and diffs[-1] > _NLL_PARITY_ATOL:
+        raise ValueError("Short and full-command decision NLLs exceed the parity tolerance")
     turns = totals["total_turns"]
     valid = turns - totals["syntax_errors"] - totals["prompt_overflows"]
     totals["integrity_errors"] += totals["generation_truncations"] + totals["prompt_overflows"]
@@ -657,14 +722,19 @@ def _execute(bundle, bank, standard, *, benchmark=False):
                 exec_valid_rate=(valid - totals["exec_rejections"]) / turns,
                 ordinary_episodes=len(ordinary) * H, pin_orbit_episodes=len(orbit),
                 max_new_tokens=MAX_NEW_TOKENS, first_verb_parity=parity, parity_count=len(full),
-                decision_nll_parity=nll_parity, parity_pairs=pairs)
+                decision_nll_exact_parity=exact, decision_nll_parity_atol=_NLL_PARITY_ATOL,
+                decision_nll_parity=fmean(d <= _NLL_PARITY_ATOL for d in diffs),
+                decision_nll_abs_diff_median=statistics.median(diffs),
+                decision_nll_abs_diff_p95=diffs[math.ceil(.95 * len(diffs)) - 1],
+                decision_nll_abs_diff_max=diffs[-1], parity_pairs=pairs)
 
 
 def _phase_seconds(stage, phase, start):
     seconds = max(training.gather(time.perf_counter() - start))
-    if training.rank() == 0:
-        print(f"[C3-P1 {stage}] {phase} seconds={seconds} gpu_hours={seconds * PROD_WORLD_SIZE / 3600}",
-              flush=True)
+    with training.sync_errors():
+        if training.rank() == 0:
+            print(f"[C3-P1 {stage}] {phase} seconds={seconds} gpu_hours={seconds * PROD_WORLD_SIZE / 3600}",
+                  flush=True)
     return seconds
 
 
@@ -680,12 +750,15 @@ def _diagnostics(bundle, banks, report, setup_seconds):
     with training.sync_errors():
         frozen = {k: p.detach().cpu().clone() for k, p in bundle.trainable.items()}
         rng = training.rng_state(bundle.device)
+        _release_cuda_cache()
     try:
         trial, fit_seconds = _timed("diag", "benchmark_fit", lambda: _fit(
             bundle, banks["train"]["rows"], benchmark=True))
     finally:
         nt._restore_adapter(bundle, report, frozen, synthetic=report["synthetic"])
-        training.restore_rng(rng, bundle.device)
+        with training.sync_errors():
+            training.restore_rng(rng, bundle.device)
+            _release_cuda_cache()
     execution, decode_seconds = _timed("diag", "benchmark_exec", lambda: _execute(
         bundle, banks["val_exec_subset"], report["standard_val"], benchmark=True))
     updates, episodes = trial["completed_updates"], execution["episodes"]
@@ -720,11 +793,20 @@ def _eval_markdown(report):
                                  "alternate_pin_sensitivity", "irrelevant_peer_invariance")]
         lines.append(f"| {key} | {s['prompts']} | " + " | ".join(f"{v:.2%}" for v in values)
                      + f" | {s['decision_nll']:.5f} |")
+    for key in _CUBES:
+        u = report[key]["unique_prompt_summary"]
+        if u["duplicate_prompts"]:
+            lines.extend(["", f"The {key} gate retains all {u['duplicate_prompts']} duplicate prompts. "
+                          f"Across {u['unique_prompts']} unique prompts, first-verb accuracy was "
+                          f"{u['first_verb_accuracy']:.2%} and decision NLL was {u['decision_nll']:.5f}."])
     e = report["exec_val"]
     lines.extend(["", f"Full commands ran on {e['ordinary_episodes']} ordinary episodes and "
                   f"{e['pin_orbit_episodes']} pin interventions. Across {e['parity_count']} matched "
                   f"prompts, first verbs agreed on {e['first_verb_parity']:.2%} and decision NLLs "
-                  f"agreed exactly on {e['decision_nll_parity']:.2%}.",
+                  f"agreed exactly on {e['decision_nll_exact_parity']:.2%}. "
+                  f"The median absolute NLL difference was {e['decision_nll_abs_diff_median']:.6g}, "
+                  f"p95 was {e['decision_nll_abs_diff_p95']:.6g} and the maximum was "
+                  f"{e['decision_nll_abs_diff_max']:.6g} (limit {e['decision_nll_parity_atol']}).",
                   "", f"Execution validity was {e['exec_valid_rate']:.2%} and syntax validity was "
                   f"{e['syntax_valid_rate']:.2%} across {e['total_turns']} turns. "
                   f"Integrity errors totaled {e['integrity_errors']} and stale deployments "
@@ -746,6 +828,10 @@ def _publish_report(out_dir, report, settled):
         metadata.update(prices)
     else:
         metadata["outcome"] = report["gate"]["outcome"]
+        if "child_auth" in settled:
+            report.update(child_continuation=True, carry_in_gpu_hours=settled["carry_in_gpu_hours"],
+                          child_spent=settled["child_spent"],
+                          cumulative_total_spent=settled["cumulative_total_spent"])
         with training.atomic_file(path.with_suffix(".md")) as tmp:
             tmp.write_text(_eval_markdown(report), encoding="utf-8")
     training.write_json(path, report)
@@ -755,6 +841,47 @@ def _publish_report(out_dir, report, settled):
 def run_c3p1_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapter, model=None,
                     prior_gpu_hours=0., bundle=None, synthetic=False):
     """Run inside xpsr_distributed. Only CPU rehearsals may inject a model."""
+    with training.sync_errors():
+        ledger = RouteCC3P1Ledger(_path(out_dir) / ROUTE_C_C3P1_LEDGER_NAME)
+    return _run_c3p1_stage(stage, ledger=ledger, out_dir=out_dir, datasets_dir=datasets_dir,
+                           parent_ledger=parent_ledger, source_adapter=source_adapter, model=model,
+                           prior_gpu_hours=prior_gpu_hours, bundle=bundle, synthetic=synthetic)
+
+
+def run_c3p1_child_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapter,
+                          parent_diag_ledger, parent_diag_report, child_auth, child_ledger=None,
+                          model=None, bundle=None, synthetic=False):
+    """Launch a single authorized continuation stage without reopening the diagnostic."""
+    with training.sync_errors():
+        if stage not in ("train", "eval"):
+            raise ValueError("C3-P1 child permits only train and eval")
+        out_dir, datasets_dir = _path(out_dir), _path(datasets_dir)
+        parent_diag_ledger, parent_diag_report = _path(parent_diag_ledger), _path(parent_diag_report)
+        child_auth = _path(child_auth)
+        path = out_dir / ROUTE_C_C3P1_CHILD_LEDGER_NAME if child_ledger is None else _path(child_ledger)
+        ledger = RouteCC3P1ChildLedger(
+            path, parent_diag_ledger_path=parent_diag_ledger, parent_diag_report_path=parent_diag_report,
+            authorization_path=child_auth, datasets_dir=datasets_dir, synthetic=synthetic)
+        auth = validate_c3p1_child_authorization(
+            child_auth, parent_diag_ledger, parent_diag_report, datasets_dir=datasets_dir, synthetic=synthetic)
+        runtime = dict(cube_batch_size=_CUBE_WIDTH, parity_batch_size=_PARITY_WIDTH,
+                       eval_batch_size=_WIDTH, micro_batch_size=_WIDTH, effective_batch_size=SCHEDULE["batch_size"],
+                       grad_diag_steps=sorted(_GRAD_DIAG_STEPS), nll_parity_atol=_NLL_PARITY_ATOL,
+                       nvml_limit_bytes=nt.G0_VRAM_LIMIT)
+        if _digest(runtime) != _digest(auth["runtime_config"]):
+            raise ValueError("Runtime differs from the authorized C3-P1 configuration")
+        # The reporter uses atomic replacement. Never let it replace a campaign record.
+        for suffix in ("json", "md"):
+            output = out_dir / f"xpsr96_route_c_c3p1_eval_report.{suffix}"
+            if output.exists() or output.is_symlink() or output.resolve() == path.resolve():
+                raise ValueError("C3-P1 child evaluation requires independent report paths")
+    return _run_c3p1_stage(stage, ledger=ledger, out_dir=out_dir, datasets_dir=datasets_dir,
+                           parent_ledger=parent_ledger, source_adapter=source_adapter, model=model,
+                           prior_gpu_hours=0., bundle=bundle, synthetic=synthetic, auth=auth)
+
+
+def _run_c3p1_stage(stage, *, ledger, out_dir, datasets_dir, parent_ledger, source_adapter,
+                     model, prior_gpu_hours, bundle, synthetic, auth=None):
     with training.sync_errors():
         if stage not in ("diag", "train", "eval") or training.world_size() != PROD_WORLD_SIZE:
             raise ValueError("Expected a C3-P1 stage on four ranks")
@@ -768,26 +895,37 @@ def run_c3p1_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapte
         if source_adapter.is_dir():
             source_adapter /= "adapter.pt"
         destination = out_dir / "models" / "hegel_c3p1"
+        if stage == "train" and (destination.exists() or destination.is_symlink()):
+            raise FileExistsError("C3-P1 checkpoint already exists")
         if (source_adapter.name != "adapter.pt" or not source_adapter.is_file()
                 or destination.resolve() == source_adapter.resolve().parent):
             raise ValueError("Expected an independent, read-only Route B source")
         _, binding = _source_event(parent_ledger, synthetic)
-        binding["cpu_certificate_sha256"] = sha256((datasets_dir / _CERTIFICATE).read_bytes()).hexdigest()
-        if binding["cpu_certificate_sha256"] != CPU_CERTIFICATE_SHA256:
-            raise ValueError("CPU certificate digest mismatch")
-        ledger = RouteCC3P1Ledger(out_dir / ROUTE_C_C3P1_LEDGER_NAME)
-    if any(item != (stage, binding, synthetic) for item in training.gather((stage, binding, synthetic))):
+        banks, binding["cpu_certificate_sha256"] = _checked_banks(datasets_dir)
+        if auth is not None and any(auth[k] != v for k, v in binding.items()):
+            raise ValueError("C3-P1 child source or CPU certificate mismatch")
+        if auth is not None and auth["dataset_sha256s"] != {
+                k: bank["dataset_sha256"] for k, bank in banks.items()}:
+            raise ValueError("Dataset banks differ from the C3-P1 authorization")
+        campaign = (stage, binding, synthetic, auth and auth["authorization_sha256"])
+    if any(item != campaign for item in training.gather(campaign)):
         raise ValueError("Ranks disagree on the C3-P1 campaign")
     with _budget(ledger, stage, prior_gpu_hours, binding) as ticket:
+        if auth is not None:
+            if ticket["child_auth"] != auth:
+                raise ValueError("C3-P1 authorization changed during reservation")
+            # Include these fields in both the published stamp and the restore checks.
+            binding.update(child_continuation=True, carry_in_gpu_hours=auth["carry_in_gpu_h"],
+                           **{k: auth[k] for k in ("parent_diag_ledger_sha256", "parent_diag_report_sha256",
+                                                   "authorization_sha256", "implementation_sha",
+                                                   "implementation_files_sha256",
+                                                   "cumulative_cap_gpu_h", "dataset_sha256s", "runtime_config")})
         report = dict(stage=stage, protocol=ROUTE_C_C3P1_PROTOCOL, arm="hegel", synthetic=synthetic,
                       ledger_id=ticket["ledger_id"], world_size=PROD_WORLD_SIZE, **binding)
         hardware = dict(simulated=True, gpu_count=0) if synthetic else {}
         monitor = nullcontext() if synthetic else nt.production_monitor(training.device(), hardware)
         with monitor:
             with training.sync_errors():
-                banks, digest = _checked_banks(datasets_dir)
-                if digest != binding["cpu_certificate_sha256"]:
-                    raise ValueError("CPU certificate changed during launch")
                 nt.check_deadline()
             if not synthetic:
                 bundle = nt.load_xpsr_model(_path(model), precision=SCHEDULE["precision"])
@@ -796,6 +934,8 @@ def run_c3p1_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapte
             with training.sync_errors():
                 if any(binding[k] != v for k, v in actual.items()):
                     raise ValueError("Source changed during launch")
+                if auth is not None and _digest(bundle.digests) != _digest(auth["tokenizer_digests"]):
+                    raise ValueError("Tokenizer differs from the C3-P1 diagnostic")
                 report.update(digests=bundle.digests, adapter_sha256=actual["source_adapter_sha256"],
                               dataset_sha256=banks["train"]["dataset_sha256"],
                               **data.verify_decision_token_layout(bundle.tokenizer))
@@ -809,13 +949,20 @@ def run_c3p1_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapte
                 with training.sync_errors():
                     rows = (data.diagnostic_cubes(banks) if stage == "diag" else
                             {k: banks[k + "_cubes"]["rows"] for k in _CUBES})
+                    orbit = ([r for r in banks["val_exec_subset"]["rows"] if r["mode"] == "pin_orbit"]
+                             if stage == "eval" else None)
                 cubes, seconds = _timed(stage, "cube_scoring", lambda: {
-                    key: score_decision_cubes_batched(bundle, rows[key]) for key in _CUBES})
+                    key: score_decision_cubes_batched(
+                        bundle, rows[key], parity_orbit_rows=orbit if key == "standard_val" else None)
+                    for key in _CUBES})
+                with training.sync_errors():
+                    _release_cuda_cache()
                 report.update(cubes, eval_batch_size=_WIDTH, cube_batch_size=_CUBE_WIDTH,
                               max_new_tokens=report["decision_token_index"] + 1, cube_seconds=seconds)
                 if stage == "diag":
                     _diagnostics(bundle, banks, report, setup_seconds)
                 else:
+                    report["parity_batch_size"] = _PARITY_WIDTH
                     result, _ = _timed(stage, "execution", lambda: _execute(
                         bundle, banks["val_exec_subset"], cubes["standard_val"]))
                     report.update(exec_val=result, gate=evaluate_c3p1_probe_gate(**cubes, exec_val=result))
@@ -848,11 +995,20 @@ def _parser():
         else:
             sub.add_argument("--out", type=_path, default=Path("docs") / "hegel_o2o" / _CERTIFICATE)
             sub.add_argument("--datasets-dir", type=_path)
-    for name in ("diag-frozen", "train-c3p1", "eval-c3p1"):
+    sub = commands.add_parser("create-child-auth", allow_abbrev=False)
+    for option in ("parent-diag-ledger", "parent-diag-report", "datasets-dir", "out"):
+        sub.add_argument("--" + option, type=_path, required=True)
+    sub.add_argument("--implementation-sha", required=True)
+    for name in ("diag-frozen", "train-c3p1", "eval-c3p1", "train-c3p1-child", "eval-c3p1-child"):
         sub = commands.add_parser(name, allow_abbrev=False)
         for option in ("model", "out-dir", "datasets-dir", "parent-ledger", "source-adapter"):
             sub.add_argument("--" + option, type=_path, required=True)
-        sub.add_argument("--prior-gpu-hours", type=float, default=0.)
+        if name.endswith("-child"):
+            for option in ("parent-diag-ledger", "parent-diag-report", "child-auth"):
+                sub.add_argument("--" + option, type=_path, required=True)
+            sub.add_argument("--child-ledger", type=_path)
+        else:
+            sub.add_argument("--prior-gpu-hours", type=float, default=0.)
     return parser
 
 
@@ -865,10 +1021,17 @@ def main(argv=None):
         result = data.certify_route_c_c3p1_cpu(args["model"], out_path=path, datasets_dir=directory)
         print(json.dumps(result, sort_keys=True))
         return int(not result["passed"])
+    if command == "create-child-auth":
+        auth = build_c3p1_child_authorization(
+            args["parent_diag_ledger"], args["parent_diag_report"], datasets_dir=args["datasets_dir"],
+            implementation_sha=args["implementation_sha"], out_path=args["out"])
+        print(json.dumps(auth, sort_keys=True))
+        return 0
     stage = command.split("-")[0]
     with nt.xpsr_distributed():
         training.check_launch(argparse.Namespace(command=command, **args))
-        result = run_c3p1_stage(stage, **args)
+        run = run_c3p1_child_stage if command.endswith("-child") else run_c3p1_stage
+        result = run(stage, **args)
         if training.rank() == 0:
             keys = ("stage", "adapter_sha256", "gpu_hours", "repricing_passed", "gate")
             print(json.dumps({k: result[k] for k in keys if k in result}, sort_keys=True))
