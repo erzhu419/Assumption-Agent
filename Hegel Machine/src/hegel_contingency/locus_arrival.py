@@ -1,8 +1,9 @@
 """Stationary occlusion geometry in the ego-centred, lane-aligned scene frame.
 
-The front channel can carry an older measurement even with a current packet
-timestamp. Live ranges and pedestrian emergence reserve only age beyond
-the ego delay. Missing observations retain their full elapsed time.
+The front channel can repeat startup measurements with current packet
+timestamps. Keep the full history for association, but reserve only the
+live scan allowance beyond ego delay for range and pedestrian emergence.
+Missing or stale observations retain their full elapsed time.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from .track_s import DT, TrackSObservation
 
 
 OBSERVATION_AGE_S = (0., .30)
+_LIVE_SCAN_ALLOWANCE_S = .20
 _HISTORY_TICKS = round(OBSERVATION_AGE_S[1] / DT)
 _EDGE_EPS_M = .05  # half the nominal 10 cm longitudinal pose allowance
 _VAN_LENGTH_M = 5.5
@@ -167,7 +169,7 @@ class ArrivalState:
         loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel)
                 for box in self.loci if box.s_far - travel + _MAX_REACH_M >= rear - _ROUND_OFF_M]
         if any(p.sensor == "front" and p.capture_ns == now for p in obs.packets):
-            excess_age_s = max(0., OBSERVATION_AGE_S[1] - ego.rho)
+            excess_age_s = max(0., _LIVE_SCAN_ALLOWANCE_S - ego.rho)
             d_excess = _age_distance(history, ego.max_decel, window_s=excess_age_s)
             observations = []
             for track in obs.visible_front_tracks:

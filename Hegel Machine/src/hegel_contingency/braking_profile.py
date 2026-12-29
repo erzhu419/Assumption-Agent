@@ -9,8 +9,53 @@ from dataclasses import dataclass, field, KW_ONLY
 import math
 
 
+V52_LOW_SPEED_BRAKE_THRESHOLD_MPS = 6.0
+
+
 def _scalar(*args):
     return all(isinstance(x, (float, int)) for x in args)
+
+
+def stop_segments(v, br, max_decel, low_speed_brake_threshold_mps=0.0):
+    """Duration at the weak gain and entry speed into the full-brake STOP tail."""
+    if low_speed_brake_threshold_mps <= 0. or br >= max_decel:
+        return v / br, 0.
+    if isinstance(v, (float, int)):
+        low = min(v, low_speed_brake_threshold_mps)
+    else:
+        import numpy as np
+        low = np.minimum(v, low_speed_brake_threshold_mps)
+    return (v - low) / br, low
+
+
+def stop_duration(v, br, max_decel, low_speed_brake_threshold_mps=0.0):
+    high_time, low = stop_segments(v, br, max_decel, low_speed_brake_threshold_mps)
+    return high_time + low / max_decel
+
+
+def _stop_times(v, br, max_decel, threshold, elapsed):
+    high_time, low = stop_segments(v, br, max_decel, threshold)
+    if _scalar(v, elapsed):
+        return min(max(elapsed, 0.), high_time), min(max(elapsed - high_time, 0.), low / max_decel), low
+    import numpy as np
+    return np.clip(elapsed, 0., high_time), np.clip(elapsed - high_time, 0., low / max_decel), low
+
+
+def stop_distance(v, br, max_decel, low_speed_brake_threshold_mps=0.0, *, elapsed=math.inf):
+    """Front emergency travel from the switch, clamped at rest."""
+    high_t, low_t, low = _stop_times(v, br, max_decel, low_speed_brake_threshold_mps, elapsed)
+    return high_t * (v - .5 * br * high_t) + low_t * (low - .5 * max_decel * low_t)
+
+
+def stop_speed(v, br, max_decel, low_speed_brake_threshold_mps=0.0, *, elapsed):
+    high_time, low = stop_segments(v, br, max_decel, low_speed_brake_threshold_mps)
+    if _scalar(v, elapsed):
+        if elapsed < high_time:
+            return v - br * max(0., elapsed)
+        return max(0., low - max_decel * (elapsed - high_time))
+    import numpy as np
+    return np.where(elapsed < high_time, v - br * np.maximum(0., elapsed),
+                    np.maximum(0., low - max_decel * (elapsed - high_time)))
 
 
 def authorized_profile_horizon(dv, duration, brake_gain, j_max, *, max_decel=6., max_horizon=3.5):

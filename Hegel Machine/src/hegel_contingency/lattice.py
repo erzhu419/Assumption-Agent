@@ -3,8 +3,8 @@
 Ego starts at s=0 (vehicle centre). At d + sigma a quintic changes the
 reference speed and lateral position. The reference has acceleration a0
 until the common terminal time T and then coasts. Observation overrides
-longitudinal control at reveal + sigma + rho with the ideal uniform brake
-of boundary.py in STOP. Conditional recovery additionally checks the full
+longitudinal control at reveal + sigma + rho with an ideal emergency brake
+in STOP. Conditional recovery additionally checks the full
 unbraked reference through handback. The jerk limits apply to preparation,
 including the benign twin. Emergency brake slew is outside this ideal model.
 
@@ -29,6 +29,7 @@ import numpy as np
 
 from . import _native_kernel, boundary, braking_profile
 from ._native_kernel import use_lattice_backend as use_lattice_backend
+from .braking_profile import stop_distance as _stop_distance
 
 
 DELAYS = (0., .25, .5, 1.)
@@ -1413,8 +1414,27 @@ def _front_brake(ego, front_stop_decel: float | None) -> float:
     return min(front_stop_decel, ego.max_decel)
 
 
+def _inverse_two_regime(distance, horizon, switch, br, full, threshold, uniform):
+    """Invert v*switch + STOP travel at the near face, including finite windows."""
+    elapsed = np.maximum(0., horizon - switch)
+    low = boundary.inverse_speed(distance, horizon, full, switch)
+    # Above threshold, a complete stop removes a constant distance from
+    # the uniform-brake parabola. Solve its stationary root without cancellation.
+    adjusted = distance + .5 * threshold**2 * (1./br - 1./full)
+    offset = br * switch
+    stopped = 2.*br*adjusted / (np.sqrt(offset**2 + 2.*br*adjusted) + offset)
+    # At speed edge the transition occurs exactly at the window exit.
+    # For a moving low-speed exit with w = edge - v, the distance shortfall
+    # from that edge is horizon*w + (full-br)*w²/(2*br²).
+    edge = threshold + br * elapsed
+    shortfall = np.maximum(0., edge*horizon - .5*br*elapsed**2 - distance)
+    moving = edge - 2.*shortfall / (horizon + np.sqrt(horizon**2 + 2.*(full-br)*shortfall/br**2))
+    mixed = np.where(stopped <= edge - br*threshold/full, stopped, moving)
+    return np.where(low <= threshold, low, np.where(uniform >= edge, uniform, mixed))
+
+
 def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | None = None,
-                    forbid_hidden_pass_before=False):
+                    low_speed_brake_threshold_mps: float = 0.0, forbid_hidden_pass_before=False):
     """Invert both corridor faces, conditioned on each policy's reveal time.
 
     For t >= r write s(t) = x - v*r + displacement(v,t,b,r), v = v0 + c.
@@ -1430,7 +1450,7 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     if not len(i):
         return margin, intervals
     t = np.array([last, first])
-    br = _front_brake(e, front_stop_decel)
+    br = weak = _front_brake(e, front_stop_decel)
     if br < e.max_decel:
         # The near face must clear the longest travel at exit. Passing
         # requires even the shortest travel at entry to clear the far face.
@@ -1441,10 +1461,16 @@ def _backward_front(scene, p, r, x, v, windows, *, front_stop_decel: float | Non
     # At infinity the stopped branch is exact. A finite horizon long
     # enough to stop at the requested distance yields that same inverse.
     h = np.where(np.isinf(t), switch + np.sqrt(2*np.maximum(net, 0.)/br) + 1., t)
-    inv = boundary.inverse_speed(np.maximum(net, 0.), np.where(h > 0, h, 1.), br, switch)
-    cut = np.where(net < 0, -inf, inv + (e.v0 - speed))
+    h = np.where(h > 0, h, 1.)
+    inv = boundary.inverse_speed(np.maximum(net, 0.), h, br, switch)
     u = np.clip(t-switch, 0., speed/br)
     s = pos + u*(speed - .5*br*u)
+    if weak < e.max_decel and low_speed_brake_threshold_mps > 0.:
+        inv[0] = _inverse_two_regime(np.maximum(net[0], 0.), h[0], switch, weak, e.max_decel,
+                                     low_speed_brake_threshold_mps, inv[0])
+        s[0] = pos + _stop_distance(speed, weak, e.max_decel, low_speed_brake_threshold_mps,
+                                    elapsed=last - switch)
+    cut = np.where(net < 0, -inf, inv + (e.v0 - speed))
     before = t < switch
     if before.any():
         prefix, _ = _profile_prefix(scene, p, np.minimum(t, switch), i)
@@ -1816,13 +1842,20 @@ def _backward_rear(scene, p, r, x, v, evidence_age=None, *, conditional=False, s
     return _RearGaps(worst, continuous)
 
 
-def _handback(scene, windows, r, p=None):
-    """First full tick beyond preparation, response and every finite conflict.
+def _handback(scene, windows, r, p=None, *, stop_speed=None, front_stop_decel: float | None = None,
+              low_speed_brake_threshold_mps: float = 0.0):
+    """End of the longest STOP, or the first full tick beyond rolling conflicts.
 
     Persistent lateral overlaps can only be safe if the ego has already
     passed the far face at entry. The longitudinal sweep checks this even
     for obstacles whose onset is later than the planned maneuver.
     """
+    if stop_speed is not None:
+        br = _front_brake(scene.ego, front_stop_decel)
+        if br < scene.ego.max_decel and low_speed_brake_threshold_mps > 0.:
+            return r + braking_profile.stop_duration(stop_speed, br, scene.ego.max_decel,
+                                                      low_speed_brake_threshold_mps)
+        return r + stop_speed/br
     end = np.maximum(scene.T if p is None else p.preparation_end(scene.T), r)
     np.maximum.at(end, windows.rows, np.where(np.isfinite(windows.last), windows.last, windows.first))
     return _usable_tick(end) + _FOLLOWER_DT
@@ -2003,6 +2036,7 @@ def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, 
                             override_s: float | None = None,
                             continuation_mode: str = "STOP", *, conditional_recovery: bool = False,
                             front_stop_decel: float | None = None,
+                            low_speed_brake_threshold_mps: float = 0.0,
                             use_executable_profile: bool = False) -> bool | None:
     """Sweep the owned suffix through current front geometry and benign solids."""
     profile = _committed_suffix(scene, contract, elapsed_s, initial_accel, override_s,
@@ -2013,7 +2047,8 @@ def committed_front_contact(scene: SceneGeometry, contract: PreventiveContract, 
     suffix, p, r, x, v = profile
     windows = _front_windows(suffix, p, connected=continuation_mode != "STOP")
     if continuation_mode == "STOP":
-        margin, _ = _backward_front(suffix, p, r, x, v, windows, front_stop_decel=front_stop_decel)
+        margin, _ = _backward_front(suffix, p, r, x, v, windows, front_stop_decel=front_stop_decel,
+                                    low_speed_brake_threshold_mps=low_speed_brake_threshold_mps)
     else:
         margin = _rolling_front(suffix, p, windows)
     solid_hit = _benign_hits(suffix, p, windows, lambda idx, t: _profile_prefix(suffix, p, t, idx)[0])
@@ -2087,7 +2122,8 @@ def _rear_events(scene, p, r, stops, bf, rf, speed):
 
 
 def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=False, requested=None,
-             front_stop_decel: float | None = None, forbid_hidden_pass_before=False, follower_horizon=0.):
+             front_stop_decel: float | None = None, low_speed_brake_threshold_mps: float = 0.0,
+             forbid_hidden_pass_before=False, follower_horizon=0.):
     """Integrate speeds on the forward grid, independently of the inverse
     map, the prefix position primitive, and the scalar rear oracle.
     """
@@ -2106,16 +2142,22 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     v = np.maximum(0., nominal_speed(r, np.s_[:]))
     # In the rolling branch these are handback epochs. Continue integrating
     # through the follower's response and all relative velocity extrema.
-    stops = _handback(scene, windows, r, p) if rolling else r + v/br
+    stops = _handback(scene, windows, r, p, stop_speed=None if rolling else v, front_stop_decel=br,
+                      low_speed_brake_threshold_mps=low_speed_brake_threshold_mps)
     # Both stop epochs are events, even without a follower. Full braking
     # sets the earliest stop for lateral completion and all rear checks.
     split_stop = not rolling and br < e.max_decel
+    two_regime = split_stop and low_speed_brake_threshold_mps > 0.
     stops_fast = r + v/e.max_decel if split_stop else stops
 
     def speed(t, idx=np.s_[:, None], *, brake_decel=e.max_decel):
         if rolling:
             return nominal_speed(t, idx)
-        brake = np.maximum(0., v[idx] - brake_decel*(t-r[idx]))
+        if two_regime and brake_decel == br:
+            brake = braking_profile.stop_speed(v[idx], br, e.max_decel, low_speed_brake_threshold_mps,
+                                                elapsed=t-r[idx])
+        else:
+            brake = np.maximum(0., v[idx] - brake_decel*(t-r[idx]))
         return np.where(t < r[idx], nominal_speed(t, idx), brake)
 
     nominal = windows
@@ -2127,6 +2169,9 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
     events.extend(_ramp_events(p, e.j_max))
     if split_stop:
         events.append(stops_fast)
+    if two_regime:
+        high_time, _ = braking_profile.stop_segments(v, br, e.max_decel, low_speed_brake_threshold_mps)
+        events.append(r + high_time)
     if isfinite(o.t_clear):
         events.append([o.t_clear])
     followers = (_follower_brake_times(scene, p, None if rolling else r,
@@ -2284,6 +2329,7 @@ def _follower_horizons(scene, contracts, delays=DELAYS, *, conditional_recovery=
 
 def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling, conditional,
                      front_stop_decel: float | None = None, forbid_hidden_pass_before=False,
+                     low_speed_brake_threshold_mps: float = 0.0,
                      _precomputed_reveal=None, _precomputed_road=None, hidden_sweeps=(),
                      use_executable_profile: bool = False, follower_horizon=0., _bank=None, _overlaps=None):
     if dt is not None and scene.additional_rears:
@@ -2293,6 +2339,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         banks = (_evaluate_branch(replace(scene, rear=rear, additional_rears=()), contracts, delays,
                                   budget, dt, max_steps, rolling=rolling, conditional=conditional,
                                   front_stop_decel=front_stop_decel,
+                                  low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                                   use_executable_profile=use_executable_profile, follower_horizon=follower_horizon,
                                   forbid_hidden_pass_before=forbid_hidden_pass_before, hidden_sweeps=hidden_sweeps)
                  for rear in tracks)
@@ -2371,11 +2418,17 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         else:
             x, v = _profile_prefix(scene, p, r)
             v = np.maximum(0., v)
-            stops = r + v/br
+            stops = _handback(scene, windows, r, p, stop_speed=v, front_stop_decel=br,
+                              low_speed_brake_threshold_mps=low_speed_brake_threshold_mps)
             stops_fast = r + v/e.max_decel if br < e.max_decel else stops
-            tau = np.clip(scene.T - r, 0., v/br)
-            travel = np.where(scene.T <= r, base_distance-loss, x + tau*(v-.5*br*tau))
+            if br < e.max_decel and low_speed_brake_threshold_mps > 0.:
+                tail = _stop_distance(v, br, e.max_decel, low_speed_brake_threshold_mps, elapsed=scene.T-r)
+            else:
+                tau = np.clip(scene.T - r, 0., v/br)
+                tail = tau*(v-.5*br*tau)
+            travel = np.where(scene.T <= r, base_distance-loss, x + tail)
             front, intervals = _backward_front(scene, p, r, x, v, windows, front_stop_decel=br,
+                                               low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                                                forbid_hidden_pass_before=forbid_hidden_pass_before)
             samples = None
             if follower_horizon or (scene.additional_rears and (conditional or any(
@@ -2388,6 +2441,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
         result = _forward(scene, p, r, dt, max_steps, windows,
                           rolling=rolling, conditional=conditional, requested=requested,
                           follower_horizon=follower_horizon,
+                          low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                           front_stop_decel=front_stop_decel, forbid_hidden_pass_before=forbid_hidden_pass_before)
         if result is None:
             return unresolved(0, "rollout_budget")
@@ -2458,6 +2512,7 @@ def _evaluate_branch(scene, contracts, delays, budget, dt, max_steps, *, rolling
 
 def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, conditional_recovery=False,
               front_stop_decel: float | None = None, allow_hidden_rolling: bool = True,
+              low_speed_brake_threshold_mps: float = 0.0,
               use_executable_profile: bool = False, follower_horizons=None, hidden_sweeps=()):
     if type(use_executable_profile) is not bool:
         raise ValueError("use_executable_profile must be a bool")
@@ -2469,6 +2524,7 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
     try:
         return _evaluate_branches(scene, contracts, delays, budget, dt, max_steps,
                                   conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
+                                  low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                                   use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
                                   forbid_hidden_pass_before=forbid_hidden_pass_before, hidden_sweeps=tuple(hidden_sweeps))
     finally:
@@ -2477,6 +2533,7 @@ def _evaluate(scene, contracts, delays, budget, dt=None, max_steps=10000, *, con
 
 def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, conditional_recovery,
                        front_stop_decel, forbid_hidden_pass_before, use_executable_profile: bool = False,
+                       low_speed_brake_threshold_mps: float = 0.0,
                        follower_horizons=None, hidden_sweeps=()):
     """Resolve every follower for each continuation before selecting a branch.
 
@@ -2506,6 +2563,7 @@ def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, condi
                     road = _actual_lane_and_recovery_ok(scene, p)
     stop = _evaluate_branch(*args, rolling=False, conditional=conditional_recovery,
                             front_stop_decel=front_stop_decel, forbid_hidden_pass_before=forbid_hidden_pass_before,
+                            low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                             _precomputed_reveal=reveal, _precomputed_road=road, _bank=p, _overlaps=overlaps,
                             use_executable_profile=use_executable_profile, follower_horizon=stop_clock,
                             hidden_sweeps=hidden_sweeps)
@@ -2531,6 +2589,7 @@ def _evaluate_branches(scene, contracts, delays, budget, dt, max_steps, *, condi
 
 def evaluate_branch_diagnostics(scene, contracts=None, delays=DELAYS, *,
                                 conditional_recovery=True, max_candidates=10000,
+                                low_speed_brake_threshold_mps: float = 0.0,
                                 use_executable_profile: bool = False, front_stop_decel: float | None = None):
     """Inspect both physical branches before selection or swept-side filtering.
 
@@ -2543,6 +2602,7 @@ def evaluate_branch_diagnostics(scene, contracts=None, delays=DELAYS, *,
     for name, rolling in (("stop", False), ("rolling", True)):
         rows = _evaluate_branch(scene, grid, delays, max_candidates, None, 10000,
                                 rolling=rolling, conditional=conditional_recovery,
+                                low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                                 use_executable_profile=use_executable_profile, front_stop_decel=front_stop_decel)
         result[name] = [
             dict(contract_id=r.contract_id, delay_s=r.delay_s, reason=r.reason,
@@ -2557,12 +2617,14 @@ def evaluate_backward_library(scene: SceneGeometry, contracts=GRID, delays=DELAY
                               budget: int | None = None,
                               conditional_recovery: bool = False,
                               front_stop_decel: float | None = None,
+                              low_speed_brake_threshold_mps: float = 0.0,
                               allow_hidden_rolling: bool = True,
                               use_executable_profile: bool = False, follower_horizons=None,
                               hidden_sweeps=()) -> tuple[PolicyEvaluation, ...]:
     """Verify the full grid, or a deterministic prefix of the candidate budget."""
     return _evaluate(scene, contracts, delays, budget, conditional_recovery=conditional_recovery,
                      front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
+                     low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                      use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
                      hidden_sweeps=hidden_sweeps)
 
@@ -2576,6 +2638,7 @@ def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS
                              max_steps: int = 10000,
                              conditional_recovery: bool = False,
                              front_stop_decel: float | None = None,
+                             low_speed_brake_threshold_mps: float = 0.0,
                              allow_hidden_rolling: bool = True,
                              use_executable_profile: bool = False, follower_horizons=None,
                              hidden_sweeps=()) -> tuple[PolicyEvaluation, ...]:
@@ -2584,6 +2647,7 @@ def evaluate_forward_library(scene: SceneGeometry, contracts=GRID, delays=DELAYS
         raise ValueError("invalid rollout step or step budget")
     return _evaluate(scene, contracts, delays, budget, dt, max_steps,
                      conditional_recovery=conditional_recovery, front_stop_decel=front_stop_decel,
+                     low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                      allow_hidden_rolling=allow_hidden_rolling, use_executable_profile=use_executable_profile,
                      follower_horizons=follower_horizons, hidden_sweeps=hidden_sweeps)
 
@@ -2610,11 +2674,13 @@ def compare_backward_vs_forward(scene: SceneGeometry, contracts=GRID, delays=DEL
                                 *, budget=None, dt=.02, max_steps=10000,
                                 conditional_recovery: bool = False,
                                 front_stop_decel: float | None = None,
+                                low_speed_brake_threshold_mps: float = 0.0,
                                 allow_hidden_rolling: bool = True,
                                 use_executable_profile: bool = False, hidden_sweeps=()) -> ParityReport:
     contracts, delays = tuple(contracts), tuple(delays)
     options = dict(budget=budget, conditional_recovery=conditional_recovery,
                    front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
+                   low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                    use_executable_profile=use_executable_profile, hidden_sweeps=hidden_sweeps)
     backward = evaluate_backward_library(scene, contracts, delays, **options)
     forward = evaluate_forward_library(scene, contracts, delays, dt=dt, max_steps=max_steps, **options)
@@ -2709,6 +2775,7 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
                                budget=None, forward=False, dt=.02, max_steps=10000,
                                conditional_recovery: bool = False,
                                front_stop_decel: float | None = None,
+                               low_speed_brake_threshold_mps: float = 0.0,
                                allow_hidden_rolling: bool = True,
                                use_executable_profile: bool = False, follower_horizons=None,
                                hidden_sweeps=()) -> NestedPolicyLibrary:
@@ -2722,6 +2789,7 @@ def build_nested_delay_library(scene: SceneGeometry, contracts=GRID, delays=DELA
     contracts, delays = tuple(contracts), tuple(delays)
     options = dict(budget=budget, conditional_recovery=conditional_recovery,
                    front_stop_decel=front_stop_decel, allow_hidden_rolling=allow_hidden_rolling,
+                   low_speed_brake_threshold_mps=low_speed_brake_threshold_mps,
                    use_executable_profile=use_executable_profile, follower_horizons=follower_horizons,
                    hidden_sweeps=hidden_sweeps)
     if forward:

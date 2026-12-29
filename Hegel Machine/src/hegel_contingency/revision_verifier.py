@@ -11,7 +11,7 @@ from itertools import islice
 import numpy as np
 
 from . import lattice
-from .braking_profile import BrakingProfile, authorized_profile_horizon
+from .braking_profile import BrakingProfile, authorized_profile_horizon, stop_distance, stop_duration, stop_speed
 from .lattice import Feasibility
 from .track_s import DT
 from .triggers import TriggerThresholds, _TIE_EPS
@@ -851,6 +851,8 @@ class _Motion:
     profile: CombinedProfile
     switch: float
     brake: float
+    low_speed_brake_threshold_mps: float = 0.
+    max_decel: float | None = None
 
     @property
     def rolling(self):
@@ -864,13 +866,23 @@ class _Motion:
     def _switch_position(self):
         return self.profile.x(self.switch)
 
+    @cached_property
+    def _stop_args(self):
+        # A residual can have a lower deceleration cap than the ego's
+        # emergency brake. Only the latter bounds the low-speed STOP tail.
+        limit = self.profile.max_decel if self.max_decel is None else self.max_decel
+        return self._switch_speed, self.brake, limit, self.low_speed_brake_threshold_mps
+
     @property
     def stop(self):
+        if self.low_speed_brake_threshold_mps > 0.:
+            return self.switch + stop_duration(*self._stop_args)
         return self.switch + self._switch_speed / self.brake
 
     def full_braking(self, ego):
         """Shortest travel and earliest stop for this same switch clock."""
-        return self if self.brake == ego.max_decel else replace(self, brake=ego.max_decel)
+        return self if self.brake == ego.max_decel else replace(
+            self, brake=ego.max_decel, low_speed_brake_threshold_mps=0.)
 
     def x(self, t):
         p = self.profile
@@ -879,6 +891,14 @@ class _Motion:
                 return math.inf if p.v(p.T) > 0. else p.x(p.T)
             return p.x(t)
         r = self.switch
+        if self.low_speed_brake_threshold_mps > 0.:
+            if isinstance(t, np.ndarray):
+                start = p.x(np.minimum(t, r))
+            elif t < r:
+                return p.x(t)
+            else:
+                start = self._switch_position
+            return start + stop_distance(*self._stop_args, elapsed=t - r)
         v = self._switch_speed
         if not isinstance(t, np.ndarray):
             u = max(0., min(t - r, v / self.brake))
@@ -890,6 +910,12 @@ class _Motion:
     def v(self, t):
         if self.rolling:
             return self.profile.v(t)
+        if self.low_speed_brake_threshold_mps > 0.:
+            if not isinstance(t, np.ndarray):
+                return (max(0., self.profile.v(t)) if t < self.switch
+                        else stop_speed(*self._stop_args, elapsed=t - self.switch))
+            return np.where(t < self.switch, np.maximum(0., self.profile.v(np.minimum(t, self.switch))),
+                            stop_speed(*self._stop_args, elapsed=t - self.switch))
         return np.maximum(0., self.profile.v(np.minimum(t, self.switch))
                           - self.brake * np.maximum(t - self.switch, 0.))
 
@@ -1273,7 +1299,7 @@ def _rear_checks(scene, prep, elapsed, branches):
 
 def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles, *, extras_only=False,
                   front_stop_decel: float | None = None, use_executable_profile: bool = False,
-                  hidden_sweeps=(), allow_hidden_rolling=True):
+                  hidden_sweeps=(), allow_hidden_rolling=True, low_speed_brake_threshold_mps: float = 0.):
     p = combined_profile(scene, prep, elapsed_s, use_executable_profile=use_executable_profile,
                          front_stop_decel=front_stop_decel)
     reveal = _reveal(scene, p, conditional_recovery)
@@ -1288,7 +1314,8 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
     if not rolling and not extras_only:
         switch = _hidden_switch(scene, prep, elapsed_s, response)
     br_front = scene.ego.max_decel if rolling else lattice._front_brake(scene.ego, front_stop_decel)
-    motion = _Motion(p, switch, br_front)
+    threshold = low_speed_brake_threshold_mps if br_front < scene.ego.max_decel else 0.
+    motion = _Motion(p, switch, br_front, threshold, scene.ego.max_decel)
     sweeps = _front_windows(scene, prep, p, extra_front_obstacles, extras_only=extras_only,
                             hidden_sweeps=hidden_sweeps)
     if switch < response:
@@ -1303,11 +1330,13 @@ def _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obst
 
 def revised_front_contact(scene, prep, elapsed_s, *, conditional_recovery=False, extra_front_obstacles=(),
                           extras_only=False, front_stop_decel: float | None = None,
-                          use_executable_profile: bool = False, hidden_sweeps=(), allow_hidden_rolling=True):
+                          use_executable_profile: bool = False, hidden_sweeps=(), allow_hidden_rolling=True,
+                          low_speed_brake_threshold_mps: float = 0.):
     result = _owned_motion(scene, prep, elapsed_s, conditional_recovery, extra_front_obstacles,
                            extras_only=extras_only, front_stop_decel=front_stop_decel,
                            use_executable_profile=use_executable_profile, hidden_sweeps=hidden_sweeps,
-                           allow_hidden_rolling=allow_hidden_rolling)
+                           allow_hidden_rolling=allow_hidden_rolling,
+                           low_speed_brake_threshold_mps=low_speed_brake_threshold_mps)
     if result is None:
         return None
     _, _, (margin, benign_hit, _) = result
@@ -1452,7 +1481,8 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                  owned_continuation_mode=None, extra_front_obstacles=(),
                                  allow_yield_bank: bool = False, front_stop_decel: float | None = None,
                                  allow_v5_yield_escalation: bool = False, use_executable_profile: bool = False,
-                                 hidden_sweeps=(), allow_hidden_rolling=True, max_hidden_wait_s=math.inf):
+                                 hidden_sweeps=(), allow_hidden_rolling=True, max_hidden_wait_s=math.inf,
+                                 low_speed_brake_threshold_mps: float = 0.):
     """Verify KEEP and standard requests before considering a braking/yield fallback."""
     if type(allow_yield_bank) is not bool:
         raise ValueError("allow_yield_bank must be boolean")
@@ -1546,7 +1576,9 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
         response = _causal_switch(scene, reveal)
         for mode in item.modes:
             switch = response if mode == "STOP" else math.inf
-            motion = _Motion(p, switch, br_front if mode == "STOP" else e.max_decel)
+            brake = br_front if mode == "STOP" else e.max_decel
+            threshold = low_speed_brake_threshold_mps if brake < e.max_decel else 0.
+            motion = _Motion(p, switch, brake, threshold, e.max_decel)
             front, hit, end = _front(scene, motion, response, sweeps, allow_hidden_rolling=allow_hidden_rolling)
             row = RevisionEvaluation(item.target, item.delay, unresolved, "recovery_budget", reveal_time=reveal,
                                      switch_s=switch, continuation_mode=mode, handback_s=elapsed_s+end,
