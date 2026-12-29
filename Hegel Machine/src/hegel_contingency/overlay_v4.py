@@ -2,7 +2,9 @@
 
 Issue one evaluate_dev_qualification_v4 receipt per DEV panel before building
 the registration. All evaluators accept (registered name, raw matrix row) pairs
-including failed attempts. Preflight replays signed evidence before acquisition.
+including failed attempts. Supply attempt_manifest as the separate list of
+producer records for each shard (matrix.read_attempt_manifest_v4). Preflight
+replays signed evidence before acquisition.
 Stage report validation also replays the original trajectories.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ from .canonical import canonical_digest
 from .contact_adjudication import ContactProfile, contact_censoring_metadata, extract_harm_atoms, serialize_harm_atoms
 from .contracts import _digest
 from .ipc_protocol import decode_msg, encode_msg, make_packet_digest
-from .receipts import DirectEdgeEvidenceV4, build_direct_edge_evidence_v4
+from .receipts import ActuationFIFOV4, DirectEdgeEvidenceV4, build_direct_edge_evidence_v4
 from .selection_v3 import certification_projection_v3
 from .overlay_v3 import _sign_receipt, _verify_signature
 from .tree_promotion import (
@@ -116,6 +118,7 @@ def _arm_evidence(matrix, reg, name, row, root, regime):
             or run["prehistory_s"] != root.get("prehistory_s", critical.PREHISTORY_S)
             or any(type(metrics[k]) is not bool for k in ("legal", "script_executed"))
             or not metrics["script_executed"] or not row["attempt_uid"].strip()
+            or run["follower_cohort"] != reg["follower_cohort"]
             or run["follower_cohort"] != run["timeline"]["follower_cohort"]):
         raise ValueError("incomplete or mismatched v4 trajectory")
     seal = matrix._recorded_seal(arm, run, row["seal"])
@@ -123,8 +126,13 @@ def _arm_evidence(matrix, reg, name, row, root, regime):
             or run["native_backend"] != _worker_backend(reg)):
         raise ValueError("unregistered v4 arm seal")
     decisions = run["decisions"]
+    fifo = ActuationFIFOV4.from_row(row)
+    delay = (root.get("criticality_profile") or {}).get("actuation_delay_s", 0.)
+    if abs(fifo.delay * matrix.fixtures.DT - delay) > 1e-9:
+        raise ValueError("FIFO delay disagrees with the registered scenario")
     matrix._trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
-                  settings_digest=run.get("settings_digest"), wait_mode=run["config"].get("wait_mode", "full_wait"))
+                  settings_digest=run.get("settings_digest"), wait_mode=run["config"].get("wait_mode", "full_wait"),
+                  fifo=fifo)
     observed = screen._clocked_row_v4(row)
     profile = observed[0]
     start, end = run["timeline"]["observation_start_frame"], decisions[-1]["applied_frame"]
@@ -352,34 +360,58 @@ def _policy_pins(seals):
 
 def _execution(reg):
     return dict(protocol_digest=OVERLAY_PROTOCOL_V4_2_DIGEST, executable_commit=reg["executable_commit"],
+                follower_cohort=reg["follower_cohort"],
                 runtime_dependency_digest=reg["runtime_dependency_digest"],
                 native_backend_seal=reg["native_backend_seal"], **_policy_pins(reg["active_seals"]))
 
 
+def canonical_geometry_receipt_v4(receipt):
+    """Import a sealed offline selection-v4 wire receipt into the v4/2 digest format.
+
+    The map CLI uses JSON packet hashes. Verify that seal before converting the
+    outer hash to the canonical array and binary64 encoding used by v4/2.
+    Registration checks the resulting seal and the geometry outcome separately.
+    """
+    if not isinstance(receipt, dict) or receipt.get("schema") != selection_v4.CROSSVAL_SCHEMA:
+        raise ValueError("missing Stage 1B geometry replay receipt")
+    body = deepcopy({k: v for k, v in receipt.items() if k != "sha256"})
+    if receipt.get("sha256") != make_packet_digest(body):
+        raise ValueError("invalid geometry replay packet seal")
+    return dict(body, sha256=canonical_digest(body))
+
+
 def build_overlay_registration_v4(
     selection_manifest, *, stage, selection_public_key, active_seals, executable_commit,
-    runtime_dependency_digest, native_backend_seal, dev_qualification_receipts, external_geometry_replay_digest,
+    runtime_dependency_digest, native_backend_seal, dev_qualification_receipts, follower_cohort,
+    external_geometry_replay_receipt=None, external_geometry_replay_digest=None,
     official_xmls=None, xodr_by_town=None, expected_excluded_digests=None,
     downstream_cohort_pins=None, dev_qualification_receipt_digests=None, dev_attempt_inventory_digest=None,
 ):
-    """Construct a prospective lock from the design and independently signed DEV panels."""
+    """Bind the Stage 1B design, canonical_geometry_receipt_v4 output and signed DEV panels."""
     doc = screen.read_document(selection_manifest)
     projection = project_selection_manifest_v4(doc, stage=stage, official_xmls=official_xmls,
                                               xodr_by_town=xodr_by_town,
                                               expected_excluded_digests=expected_excluded_digests)
+    if not isinstance(external_geometry_replay_receipt, dict):
+        raise ValueError("missing v4/2 external geometry replay receipt")
+    geometry = deepcopy(external_geometry_replay_receipt)
+    if external_geometry_replay_digest is None:
+        external_geometry_replay_digest = geometry.get("sha256")
     optional = tuple(n for n in _SELECTION["optional_matched_comparators"] if n in active_seals)
     backend = dict(native_backend_seal)
     backend.setdefault("shared_object_sha256", backend.get("compiled_binary_sha256"))
     reg = dict(schema=_SPEC["registration"], protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION,
                protocol_digest=OVERLAY_PROTOCOL_V4_2_DIGEST, stage=stage, automatic_stage3=False,
                adjudicator_version=_SPEC["adjudicator_version"], roster=list(ROSTER_V4 + optional),
-               active_seals=dict(active_seals), selection_public_key=selection_public_key,
+               active_seals=dict(active_seals), selection_public_key=selection_public_key, follower_cohort=follower_cohort,
                executable_commit=executable_commit, runtime_dependency_digest=runtime_dependency_digest,
-               native_backend_seal=backend, external_geometry_replay_digest=external_geometry_replay_digest,
-               dev_qualification_receipts=deepcopy(dev_qualification_receipts), **_geometry_bindings(doc, projection))
+               native_backend_seal=backend, external_geometry_replay_receipt=geometry,
+               external_geometry_replay_digest=external_geometry_replay_digest, **_geometry_bindings(doc, projection))
+    certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
     if not set(ROSTER_V4) <= reg["active_seals"].keys():
         raise ValueError("incomplete v4/2 policy roster")
     reg.update(_policy_pins(active_seals))
+    reg["dev_qualification_receipts"] = deepcopy(dev_qualification_receipts)
     reg.update(_dev_bindings(reg))
     for field, supplied in (("downstream_cohort_pins", downstream_cohort_pins),
                             ("dev_qualification_receipt_digests", dev_qualification_receipt_digests),
@@ -393,17 +425,19 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
                                      xodr_by_town=None, expected_excluded_digests=None):
     reg = screen.read_document(registration)
     fields = {"schema", "protocol_version", "protocol_digest", "stage", "automatic_stage3", "roster",
-              "active_seals", "selection_public_key", "manifest_sha256", "stage_manifest_digest",
+              "active_seals", "selection_public_key", "manifest_sha256", "stage_manifest_digest", "follower_cohort",
               "adjudicator_version", "executable_commit", "runtime_dependency_digest", "native_backend_seal",
               "candidate_policy_seal", "parent_policy_seal", "reference_policy_seals", "geometry_manifest_digest",
-              "external_geometry_replay_digest", "dev_qualification_receipts", "dev_qualification_receipt_digests",
+              "external_geometry_replay_receipt", "external_geometry_replay_digest",
+              "dev_qualification_receipts", "dev_qualification_receipt_digests",
               "dev_attempt_inventory_digest", "downstream_cohort_pins", "cert_projection_digest",
               "excluded_family_uids_digest", "root_families"}
     if (not isinstance(reg, dict) or reg.keys() != fields or reg["schema"] != _SPEC["registration"]
             or reg["protocol_version"] != OVERLAY_PROTOCOL_V4_2_VERSION
             or reg["protocol_digest"] != OVERLAY_PROTOCOL_V4_2_DIGEST
+            or reg["follower_cohort"] not in screen._scripts().matrix.FOLLOWER_COHORTS
             or reg["adjudicator_version"] != _SPEC["adjudicator_version"]
-            or reg["automatic_stage3"] is not False or reg["stage"] not in ("1A", "1B")
+            or reg["automatic_stage3"] is not False or reg["stage"] != "1B"
             or type(reg["executable_commit"]) is not str or not re.fullmatch("[0-9a-f]{40}", reg["executable_commit"])
             or reg["manifest_sha256"] != reg["geometry_manifest_digest"]):
         raise ValueError("invalid v4/2 registration")
@@ -441,6 +475,7 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
                 or set(Counter(mapping.values()).values()) != {4} or seen.intersection(mapping.values())):
             raise ValueError("overlapping or incomplete stage families")
         seen.update(mapping.values())
+    certification.verify_geometry_replay_v4(reg)
     if any(reg[k] != v for k, v in _dev_bindings(reg).items()):
         raise ValueError("unregistered DEV receipt or attempt inventory")
     if selection_manifest is not None:
@@ -451,6 +486,9 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
     return reg
 
 
+verify_overlay_registration_v4 = validate_overlay_registration_v4
+
+
 def _stage_roots(reg, partition, doc, *, official_xmls=None, xodr_by_town=None, expected_excluded_digests=None):
     if partition == _SELECT:
         projection = project_selection_manifest_v4(doc, stage=reg["stage"], official_xmls=official_xmls,
@@ -458,6 +496,7 @@ def _stage_roots(reg, partition, doc, *, official_xmls=None, xodr_by_town=None, 
                                                   expected_excluded_digests=expected_excluded_digests)
         if any(reg[k] != v for k, v in _geometry_bindings(doc, projection).items()):
             raise ValueError("unregistered v4/2 manifest projection")
+        certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
     elif partition in (_REPLICATE, _CONFIRM):
         (critical if partition == _REPLICATE else dev_manifest_v2)._verify(doc, official_xmls=official_xmls)
     elif partition == _CERT:
@@ -497,7 +536,7 @@ def _raw_rows(episodes):
             yield name, row
 
 
-def _collect(reg, partition, roots, episodes):
+def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
     """Release raw trajectories as soon as a matched cell can be reconstructed."""
     matrix = screen._scripts().matrix
     roster = _roster(reg, partition)
@@ -508,6 +547,7 @@ def _collect(reg, partition, roots, episodes):
     def validate_attempt(name, row):
         # Startup can fail before reset. Any recorded provenance must still
         # agree with the final attempt, including on separately resumed shards.
+        matrix._check_follower_v4(row, reg["follower_cohort"])
         root = roots[str(row["root_id"])]
         for source in (row, row.get("root", {}), row.get("run") or {}):
             if any(source[k] != root[k] for k in ("partition", "source_manifest_digest", "root_id",
@@ -544,7 +584,7 @@ def _collect(reg, partition, roots, episodes):
 
     accepted, inventory, digest = screen.reconcile_attempt_history_v4(
         _raw_rows(episodes), _expected(roots, partition, roster), transform_pass=ingest,
-        validate_attempt=validate_attempt)
+        validate_attempt=validate_attempt, attempt_manifest=attempt_manifest)
     for record in inventory:
         if record["status"] == "PASS":
             key = record["root_id"], record["regime"], record["arm"]
@@ -585,7 +625,8 @@ def _replay_edge(data, left, right):
 def _replay_ledger(report, partition, families, roster):
     """Recompute endpoint permissions and safety summaries from signed observations."""
     inventory = report["attempt_inventory"]
-    accepted = screen.validate_attempt_inventory_v4(inventory, _expected(families, partition, roster))
+    accepted = screen.validate_attempt_inventory_v4(inventory, _expected(families, partition, roster),
+                                                    follower_cohort=report["follower_cohort"])
     if canonical_digest(inventory) != report["attempt_inventory_digest"]:
         raise ValueError("changed v4/2 attempt inventory")
     ledger = {}
@@ -662,7 +703,8 @@ def _dev_metadata(reg, panel, source, families):
 
 
 def evaluate_dev_qualification_v4(panel, manifest, episodes, *, active_seals, executable_commit,
-                                  runtime_dependency_digest, native_backend_seal, selection_public_key, signing_key):
+                                  runtime_dependency_digest, native_backend_seal, selection_public_key, signing_key,
+                                  follower_cohort, attempt_manifest=None):
     """Issue the five-arm qualification evidence later replayed at registration and preflight."""
     if panel not in _DEV:
         raise ValueError("unknown DEV panel")
@@ -676,9 +718,10 @@ def evaluate_dev_qualification_v4(panel, manifest, episodes, *, active_seals, ex
     backend = dict(native_backend_seal)
     backend.setdefault("shared_object_sha256", backend.get("compiled_binary_sha256"))
     reg = dict(active_seals=active_seals, selection_public_key=selection_public_key, executable_commit=executable_commit,
-               native_backend_seal=backend, runtime_dependency_digest=runtime_dependency_digest)
+               native_backend_seal=backend, runtime_dependency_digest=runtime_dependency_digest,
+               follower_cohort=follower_cohort)
     _check_runtime(reg)
-    ledger, _, history = _collect(reg, panel, roots, episodes)
+    ledger, _, history = _collect(reg, panel, roots, episodes, attempt_manifest=attempt_manifest)
     receipt = dict(_dev_metadata(reg, panel, doc["sha256"], _families(roots)), **history,
                    **_score(ledger, panel), episodes=_serialize(ledger))
     _sign_receipt(reg, receipt, signing_key)
@@ -714,6 +757,7 @@ def _metadata(reg, partition, ancestry):
     names = _roster(reg, partition)
     return dict(schema=_RECEIPTS[partition] + "-v4/2", partition=partition,
                 stage=reg["stage"] if partition == _SELECT else partition, automatic_stage3=False,
+                follower_cohort=reg["follower_cohort"],
                 registration_digest=canonical_digest(reg), protocol_digest=OVERLAY_PROTOCOL_V4_2_DIGEST,
                 manifest_sha256=_source_pin(reg, partition), adjudicator_version=reg["adjudicator_version"],
                 policy_seals={n: reg["active_seals"][n] for n in names},
@@ -749,9 +793,11 @@ def _chain(reg, partition, selection_lock, expected_lock_digest, replication_rep
 
 def preflight_overlay_v4(partition, *, registration, selection_lock=None, expected_lock_digest=None,
                          replication_report=None, confirmation_report=None, manifest=None,
-                         official_xmls=None, xodr_by_town=None, expected_excluded_digests=None):
+                         official_xmls=None, xodr_by_town=None, expected_excluded_digests=None, follower_cohort=None):
     """Verify DEV and every required ancestor before allowing access to the next cohort."""
     reg = validate_overlay_registration_v4(registration)
+    if follower_cohort is not None and follower_cohort != reg["follower_cohort"]:
+        raise ValueError("mismatched registered v4/2 follower cohort")
     _check_runtime(reg)
     _chain(reg, partition, selection_lock, expected_lock_digest, replication_report, confirmation_report)
     if manifest is not None:
@@ -762,7 +808,7 @@ def preflight_overlay_v4(partition, *, registration, selection_lock=None, expect
     return reg
 
 
-def _certificate(doc, roots, ledger, seal, score):
+def _certificate(reg, doc, roots, ledger, seal, score):
     from .cert_cohort_adapter import build_cert_expected_assignment_map
 
     direct = {name: {k: cell["edges"][name] for k, cell in ledger.items()} for name in _pairs(_CERT)}
@@ -773,7 +819,7 @@ def _certificate(doc, roots, ledger, seal, score):
         seal, screen._dual_rows(panels, couplings, seal.digest(), roots), direct_edges=direct,
         expected_assignment_map=build_cert_expected_assignment_map(doc),
         delta_by_regime=dict.fromkeys(certification.REGIMES, .05),
-        protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION, **certification.JOINT_95_CERT_ALLOCATION)
+        protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION, registration=reg, **certification.JOINT_95_CERT_ALLOCATION)
     e = certificate.regime_reports["E"]
     net = len(e.newly_protected) - len(e.newly_lost)
     if (not certificate.approved or net != score["net_verified_E"]
@@ -784,16 +830,16 @@ def _certificate(doc, roots, ledger, seal, score):
     score.update(cert_allocation="joint_95", W_net=net, incremental_certification=certificate.to_dict())
 
 
-def _adjudicate(reg, partition, manifest, episodes, ancestry, **geometry):
+def _adjudicate(reg, partition, manifest, episodes, ancestry, *, attempt_manifest=None, **geometry):
     info = _metadata(reg, partition, ancestry)
     try:
         doc = screen.read_document(manifest)
         roots = _stage_roots(reg, partition, doc, **geometry)
-        ledger, seals, history = _collect(reg, partition, roots, episodes)
+        ledger, seals, history = _collect(reg, partition, roots, episodes, attempt_manifest=attempt_manifest)
         info.update(history)
         result = _score(ledger, partition)
         if partition == _CERT:
-            _certificate(doc, roots, ledger, seals[_V], result)
+            _certificate(reg, doc, roots, ledger, seals[_V], result)
     except _ERRORS as exc:
         if isinstance(exc, screen.InvalidAttemptHistoryV4):
             info.update(attempt_inventory=exc.attempt_inventory, attempt_inventory_digest=exc.attempt_inventory_digest)
@@ -803,31 +849,34 @@ def _adjudicate(reg, partition, manifest, episodes, ancestry, **geometry):
                 winner_name=_V if result["status"] == _PASSED[partition] else None)
 
 
-def adjudicate_stage1_v4(registration, selection_manifest, episodes):
-    return _adjudicate(validate_overlay_registration_v4(registration), _SELECT, selection_manifest, episodes, {})
+def adjudicate_stage1_v4(registration, selection_manifest, episodes, *, attempt_manifest=None):
+    return _adjudicate(validate_overlay_registration_v4(registration), _SELECT, selection_manifest, episodes, {},
+                       attempt_manifest=attempt_manifest)
 
 
 def evaluate_overlay_stage_v4(partition, manifest, episodes, *, registration, signing_key, selection_lock=None,
                               expected_lock_digest=None, replication_report=None, confirmation_report=None,
-                              official_xmls=None, xodr_by_town=None, expected_excluded_digests=None):
+                              official_xmls=None, xodr_by_town=None, expected_excluded_digests=None, attempt_manifest=None):
     """Sign passes and stops. Only a verified pass can authorize the next stage."""
     reg = validate_overlay_registration_v4(registration)
     _check_runtime(reg)
     ancestry = _chain(reg, partition, selection_lock, expected_lock_digest, replication_report, confirmation_report)
-    report = _adjudicate(reg, partition, manifest, episodes, ancestry, official_xmls=official_xmls,
+    report = _adjudicate(reg, partition, manifest, episodes, ancestry, attempt_manifest=attempt_manifest,
+                         official_xmls=official_xmls,
                          xodr_by_town=xodr_by_town, expected_excluded_digests=expected_excluded_digests)
     _sign_receipt(reg, report, signing_key)
     report[_RECEIPTS[partition] + "_digest"] = canonical_digest(report)
     return report
 
 
-def evaluate_overlay_selection_v4(registration, selection_manifest, episodes, *, signing_key):
+def evaluate_overlay_selection_v4(registration, selection_manifest, episodes, *, signing_key, attempt_manifest=None):
     return evaluate_overlay_stage_v4(_SELECT, selection_manifest, episodes, registration=registration,
-                                     signing_key=signing_key)
+                                     signing_key=signing_key, attempt_manifest=attempt_manifest)
 
 
 def validate_overlay_stage_report_v4(partition, report, registration, *, manifest, episodes, selection_lock=None,
-                                     expected_lock_digest=None, replication_report=None, confirmation_report=None):
+                                     expected_lock_digest=None, replication_report=None, confirmation_report=None,
+                                     attempt_manifest=None):
     """Verify the signature and replay original evidence independent of all supplied scores."""
     reg = validate_overlay_registration_v4(registration)
     ancestry = _chain(reg, partition, selection_lock, None if partition == _SELECT else expected_lock_digest,
@@ -840,22 +889,26 @@ def validate_overlay_stage_report_v4(partition, report, registration, *, manifes
         raise ValueError("stage report digest mismatch")
     _verify_signature(reg, row)
     row.pop("signature")
-    expected = _adjudicate(reg, partition, manifest, episodes, ancestry)
+    expected = _adjudicate(reg, partition, manifest, episodes, ancestry, attempt_manifest=attempt_manifest)
     if canonical_digest(expected) != canonical_digest(row):
         raise ValueError("v4 replay disagrees with signed adjudication")
     row[field] = digest
     return row
 
 
-def validate_selection_report_v4(report, registration, *, selection_manifest, episodes, expected_lock_digest=None):
+def validate_selection_report_v4(report, registration, *, selection_manifest, episodes, expected_lock_digest=None,
+                                 attempt_manifest=None):
     return validate_overlay_stage_report_v4(_SELECT, report, registration, manifest=selection_manifest,
-                                            episodes=episodes, expected_lock_digest=expected_lock_digest)
+                                            episodes=episodes, expected_lock_digest=expected_lock_digest,
+                                            attempt_manifest=attempt_manifest)
 
 
-def validate_selection_lock_v4(selection_lock, registration, *, selection_manifest, episodes, expected_lock_digest):
+def validate_selection_lock_v4(selection_lock, registration, *, selection_manifest, episodes, expected_lock_digest,
+                               attempt_manifest=None):
     _digest(expected_lock_digest)
     result = validate_selection_report_v4(selection_lock, registration, selection_manifest=selection_manifest,
-                                          episodes=episodes, expected_lock_digest=expected_lock_digest)
+                                          episodes=episodes, expected_lock_digest=expected_lock_digest,
+                                          attempt_manifest=attempt_manifest)
     if result["status"] != _PASS:
         raise ValueError("failed selection cannot authorize a v4 lock")
     return result

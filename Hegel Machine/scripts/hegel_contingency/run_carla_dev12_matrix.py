@@ -41,7 +41,12 @@ replication_sealed, --manifest-v2 for unopened_confirmation and
 after Selection, the signed replication report from Confirmation onward and
 the signed Confirmation report at certification. Each aggregate requires
 all registered stage arms, every attempt and --signing-key-file.
+The registration must embed the passing Stage 1B geometry receipt. Use
+overlay_v4.canonical_geometry_receipt_v4 on the offline map CLI receipt
+before building the registration. Preflight rechecks this evidence at every stage.
 Use --retain-dev-retries when collecting the DEV inputs for v4/2 qualification.
+Keep each <shard>.attempt_manifest.jsonl alongside its shard. Both resume and
+aggregation verify this producer ledger and any telemetry it references.
 
 Use a .jsonl.gz suffix for compressed shards. --arm-batch-json accepts an
 arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
@@ -91,6 +96,7 @@ from hegel_contingency import dev_criticality_v1 as criticality
 from hegel_contingency import dev_manifest_v2 as dev2
 from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
+from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.contact_adjudication import (
     compare_contact_profiles, extract_contact_profile, validate_trajectory_frames,
 )
@@ -311,11 +317,11 @@ def _unsupported_request(receipt):
 
 
 def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None, wait_mode=None,
-           causal_config=None):
+           causal_config=None, fifo=None, legacy_feedback_only=False):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
-    from hegel_contingency.receipts import CommandReceipt, TickReceipt, canonical_digest
+    from hegel_contingency.receipts import ActuationFIFOV4, CommandReceipt, TickReceipt, canonical_digest
 
     if not decisions:
         raise ValueError("empty episode")
@@ -391,6 +397,13 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
                     raise ValueError("causal_stopping_v1 replay mismatch for %s at tick %d" % (key, len(trace)))
         trace.append(TickReceipt(Observation(last_ns, packets), receipt,
                                  final["controller_memory_digest"]))
+    # A worker can authenticate arbitrary applied feedback. Establish that it
+    # followed the offers independently before accepting prospective evidence.
+    # The unclocked controller calibration replay injects feedback by design.
+    calibration = replay is not None and all("frame" not in d and "applied_frame" not in d for d in decisions)
+    if fifo is not None or not (legacy_feedback_only or calibration):
+        fifo = fifo or ActuationFIFOV4.from_sources(decisions[0])
+        fifo.verify(decisions)
     return trace
 
 
@@ -720,9 +733,10 @@ def _panel_stack(row):
 def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
                  allow_sealed_replication=False, allow_certification=False, engineering_screen=False,
                  attempt_audit=None, normalize_contacts=False, require_decision_frames=False, legacy_partition=None,
-                 diagnostic_only=False, legacy_role_only=False, prepublish_candidate=None):
+                 diagnostic_only=False, legacy_role_only=False, prepublish_candidate=None, require_fifo=False):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
+    from hegel_contingency.receipts import ActuationFIFOV4
 
     if legacy_partition == "selection":
         raise ValueError("Selection-16 must be adjudicated across all three frozen entrants via "
@@ -873,6 +887,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                     or any(d["receipt"].get(k, False) is not run.get(k, False) for k in _V52_OPT_INS)
                     or d["receipt"].get("continuation_policy") is not None for d in decisions):
                 raise ValueError("tree receipt disagrees with sealed policy")
+            fifo = ActuationFIFOV4.from_row(row) if require_fifo or stage == "selection_v4" else None
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts, legal=metrics.get("legal"),
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
@@ -880,6 +895,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                                           source.get("rescue_eligible", True) is True for source in (row, run, metrics))),
                                       trace=_trace(decisions, worker_arm, run["prior_sha256"], run.get("tree_sha256"),
                                                    settings_digest=run.get("settings_digest"),
+                                                   fifo=fifo, legacy_feedback_only=fifo is None,
                                                    wait_mode=run["config"].get("wait_mode", "full_wait")))
             if diagnostic_only:
                 trial.update(diagnostic_only=True, rescue_eligible=False)
@@ -1012,11 +1028,16 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
     return sorted(product(roots, regimes)), timings
 
 
-def _overlay_protocol(registration, requested=None):
-    """Do not let a prospective registration fall through to a historical evaluator."""
+def _registration_document(registration):
     if isinstance(registration, (str, Path)):
         assert_no_forbidden_eval_path(registration)
-        registration = decode_msg(Path(registration).read_bytes())
+        return decode_msg(Path(registration).read_bytes())
+    return registration
+
+
+def _overlay_protocol(registration, requested=None):
+    """Do not let a prospective registration fall through to a historical evaluator."""
+    registration = _registration_document(registration)
     detected = "v2"
     if isinstance(registration, Mapping):
         # Mirror OVERLAY_PROTOCOL_V4_VERSION without importing tree_promotion on Python 3.8.
@@ -1041,6 +1062,128 @@ def _v4_tree_seals(registration, partition):
     return tuple(d for n, d in registration["active_seals"].items() if n not in ("B0", "B0_emg", "B5"))
 
 
+def _attempt_manifest_path_v4(path):
+    path = Path(str(path) + ".attempt_manifest.jsonl")
+    assert_no_forbidden_eval_path(path)
+    return path
+
+
+class _AttemptLedgerV4:
+    """Append one independent receipt per acquired row, including interrupted runs.
+
+    A shard has at most one policy per worker arm. The panel verifier resolves
+    HEGEL_TREE to the registered policy and rechecks the chain across shards.
+    """
+
+    def __init__(self, telemetry_dir=None):
+        self.telemetry_dir = str(Path(telemetry_dir).resolve()) if telemetry_dir else None
+        self.last = {}
+        self.total = 0
+
+    def record(self, row):
+        cell = row["root_id"], row["regime"], row["arm"]
+        index, previous = self.last.get(cell, (0, None))
+        row.update(attempt_index=index + 1, previous_attempt_uid=previous)
+        self.last[cell] = index + 1, row["attempt_uid"]
+        self.total += 1
+        record = dict(schema="attempt-manifest-v4/2", total_attempts_recorded=self.total,
+                      telemetry_dir=self.telemetry_dir, row_digest=make_packet_digest(row),
+                      **{k: row[k] for k in _ATTEMPT_FIELDS_V4})
+        return dict(record, sha256=canonical_digest(record))
+
+
+_ATTEMPT_FIELDS_V4 = ("arm", "root_id", "regime", "status", "attempt_uid", "attempt_index", "previous_attempt_uid")
+
+
+def read_attempt_manifest_v4(path):
+    """Read the separate acquisition file, never deriving a manifest from input trajectories."""
+    manifest = _attempt_manifest_path_v4(path)
+    if not manifest.is_file():
+        raise ValueError("missing producer attempt_manifest for " + str(path))
+    with manifest.open("rb") as stream:
+        return [decode_msg(line) for line in stream]
+
+
+class _AttemptManifestV4:
+    """Check the producer files before consuming the corresponding raw attempts."""
+
+    def __init__(self, shards):
+        if not isinstance(shards, (list, tuple)) or not shards:
+            raise ValueError("missing producer attempt_manifest")
+        if isinstance(shards[0], Mapping):
+            shards = [shards]
+        self.pending, self.sidecars = {}, {}
+        fields = {*_ATTEMPT_FIELDS_V4, "schema", "row_digest", "total_attempts_recorded", "telemetry_dir"}
+        for records in shards:
+            if not isinstance(records, (list, tuple)) or not records:
+                raise ValueError("empty producer attempt_manifest")
+            last = {}
+            for total, entry in enumerate(records, 1):
+                body = dict(entry)
+                digest = body.pop("sha256", None)
+                if (body.keys() != fields or body["schema"] != "attempt-manifest-v4/2"
+                        or digest != canonical_digest(body) or type(body["total_attempts_recorded"]) is not int
+                        or body["total_attempts_recorded"] != total
+                        or body["telemetry_dir"] != records[0]["telemetry_dir"]):
+                    raise ValueError("invalid producer attempt_manifest seal or count")
+                uid = body["attempt_uid"]
+                cell = body["arm"], body["root_id"], body["regime"]
+                index, previous = last.get(cell, (0, None))
+                if (type(uid) is not str or not uid or uid in self.pending
+                        or type(body["attempt_index"]) is not int or body["attempt_index"] != index + 1
+                        or body["previous_attempt_uid"] != previous):
+                    raise ValueError("duplicate UID or broken producer attempt_index chain")
+                last[cell] = index + 1, uid
+                self.pending[uid] = body
+            directory = records[0]["telemetry_dir"]
+            if directory is not None:
+                if type(directory) is not str or not directory or directory in self.sidecars:
+                    raise ValueError("invalid or shared v4/2 telemetry directory")
+                self.sidecars[directory] = _SidecarVerifierV4(Path(directory))
+
+    def verify(self, row, row_digest):
+        entry = self.pending.pop(row.get("attempt_uid"), None)
+        if (entry is None or entry["row_digest"] != row_digest
+                or any(k not in row or row[k] != entry[k] for k in _ATTEMPT_FIELDS_V4)):
+            raise ValueError("row disagrees with producer attempt_manifest")
+        directory = entry["telemetry_dir"]
+        if directory is not None:
+            self.sidecars[directory].verify(row)
+        elif "telemetry_digest" in row:
+            raise ValueError("missing v4/2 telemetry sidecars")
+
+    def finish(self):
+        if self.pending:
+            raise ValueError("missing producer attempt_manifest rows")
+        for verifier in self.sidecars.values():
+            verifier.finish()
+
+
+def _check_follower_v4(row, cohort):
+    run = row.get("run") or {}
+    if (cohort not in FOLLOWER_COHORTS or row.get("follower_cohort", run.get("follower_cohort")) != cohort
+            or any(source.get("follower_cohort", cohort) != cohort
+                   for source in (run, run.get("timeline", {}), row.get("root", {})))):
+        raise ValueError("missing or mismatched v4/2 follower cohort")
+
+
+def _publish_attempt_v4(entry, stream, row, baseline):
+    """Flush the producer record before the trajectory. A partial write blocks resume."""
+    episode = telemetry.build_episode_manifest(row)
+    row.update({key: episode[key] for key in telemetry.JOIN_KEYS})
+    try:
+        if entry.telemetry_dir:
+            if row["arm"] == "B0" and row["status"] == "PASS":
+                baseline = _baseline(row["run"], final_row=row)
+            row["telemetry_digest"] = _write_telemetry(
+                entry.telemetry_dir, episode, row, baseline, entry.worker_python, retained=True)
+    finally:
+        record = entry.attempt_ledger.record(row)
+        _append_jsonl_row(entry.attempt_stream, record, False)
+        _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
+    return baseline
+
+
 def _attempt_rows_v4(paths, registration):
     """Keep every attempt, including failures before a worker reset acknowledgement.
 
@@ -1055,6 +1198,7 @@ def _attempt_rows_v4(paths, registration):
         for row in rows:
             if row is exhausted:
                 continue
+            _check_follower_v4(row, registration["follower_cohort"])
             seal = row["seal"]
             if row["arm"] != seal["settings"]["arm"]:
                 raise ValueError("v4 attempt arm disagrees with plan")
@@ -1166,7 +1310,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                     confirmation_report_json=None, replication_report_json=None, protocol_version=None,
                     official_xmls=None, xodr_root=None, signing_key_file=None, follower_cohort="continuous_gap_delayed",
                     tree_json=None, leaf_support_json=None, selection_lock_json=None,
-                    expected_selection_lock_digest=None, dual_dev_evidence_json=None):
+                    expected_selection_lock_digest=None, dual_dev_evidence_json=None, telemetry_dir=None):
     """Check each timing separately against a crossed DEV panel.
 
     Expected IDs can be root/regime/timing strings or triples. Without a
@@ -1206,7 +1350,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         else:
             from hegel_contingency.overlay_v4 import evaluate_overlay_stage_v4, preflight_overlay_v4
 
-            reg = preflight_overlay_v4(partition, **prerequisites)
+            reg = preflight_overlay_v4(partition, follower_cohort=follower_cohort, **prerequisites)
             prerequisites["registration"] = reg
         if signing_key_file is None:
             raise ValueError(protocol + " aggregation requires --signing-key-file")
@@ -1280,10 +1424,18 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
             xodrs = None
             if xodr_root and partition == "selection_v4":
                 xodrs = {town: str(_xodr_path(xodr_root, town)) for town in manifest["opendrive_sha256_by_town"]}
+            manifests = [read_attempt_manifest_v4(p) for p in paths]
+            if telemetry_dir and (len(manifests) != 1 or not manifests[0]
+                                  or manifests[0][0].get("telemetry_dir") != str(Path(telemetry_dir).resolve())):
+                raise ValueError("supplied telemetry directory disagrees with producer attempt_manifest")
             summary = evaluate_overlay_stage_v4(
                 partition, manifest, _attempt_rows_v4(paths, reg), **prerequisites,
-                signing_key=signing_key, official_xmls=official_xmls or None, xodr_by_town=xodrs)
-            return _write_summary(summary, summary_json, paths)
+                attempt_manifest=manifests, signing_key=signing_key, official_xmls=official_xmls or None,
+                xodr_by_town=xodrs)
+            inputs = paths + [_attempt_manifest_path_v4(p) for p in paths]
+            inputs.extend(Path(shard[0]["telemetry_dir"]) / name for shard in manifests
+                          if shard and shard[0].get("telemetry_dir") for name in SIDECARS)
+            return _write_summary(summary, summary_json, inputs)
         if v3:
             summary = aggregate_overlay_v3(paths, manifest, partition, **prerequisites,
                                            tree_and_support_paths=(tree_json, leaf_support_json),
@@ -2775,13 +2927,15 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                         ego_brake_frame=None, rear_brake_frame=None,
                                         rear_stop_frame=None)
     fixtures.clear_settle_contacts(e)
+    launch_control = None
     if "actuation_delay_s" in phys:
         # Hold the measured launch command until the first selected command
         # arrives. Feedback and coupling still use actual CARLA actuation.
         lag = round(phys["actuation_delay_s"] / dt)
         timeline.update(actuation_delay_s=phys["actuation_delay_s"], actuation_delay_ticks=lag)
         if lag:
-            e.actuation_queue = deque([fixtures.command(e.ego)] * lag)
+            launch_control = fixtures.command(e.ego)
+            e.actuation_queue = deque([launch_control] * lag)
     if delay_ticks:
         front_history = []
         timeline.update(obs_delay_s=phys["obs_delay_s"], obs_delay_ticks=delay_ticks,
@@ -2882,7 +3036,14 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             else:
                 rear_target, cruising = rear_speed, True
             targets.append((e.actors["rear"], rear_target))
+        if launch_control is not None:
+            queued = e.actuation_queue[0]
         receipt = e.drive(step, target_velocities=targets)
+        if launch_control is not None:
+            decision = e.run["decisions"][-1]
+            decision["u_queued"] = queued
+            if i == 0:
+                decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
         if active_refs:
             # Retry eligibility is stricter than coupling, which tolerates rounding and gear shifts.
             applied = receipt["u_applied"]
@@ -3069,13 +3230,36 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized
 
 
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
-               probe=None, expected_partition=None, expected_manifest_digest=None, protocol_version=None):
+               probe=None, expected_partition=None, expected_manifest_digest=None, protocol_version=None,
+               attempt_ledger=None):
     done, roots = set(), {}
     attempts_by_cell = {}
+    if protocol_version == "v4" and attempt_ledger is None:
+        attempt_ledger = _AttemptLedgerV4()
+    if attempt_ledger is not None and not (path.exists() and path.stat().st_size):
+        manifest = _attempt_manifest_path_v4(path)
+        if manifest.exists() and manifest.stat().st_size:
+            raise ValueError("orphan producer attempt_manifest")
+        if attempt_ledger.telemetry_dir and any(
+                (Path(attempt_ledger.telemetry_dir) / name).exists() for name in SIDECARS):
+            raise ValueError("orphan v4/2 telemetry sidecars")
     if path.exists() and path.stat().st_size:
         if not resume:
             raise FileExistsError("use --resume to continue an existing shard")
+        if attempt_ledger is not None:
+            records = read_attempt_manifest_v4(path)
+            manifest = _AttemptManifestV4(records)
+            if records[0]["telemetry_dir"] != attempt_ledger.telemetry_dir:
+                raise ValueError("changed v4/2 telemetry directory on resume")
         for row in iter_jsonl(path):
+            if attempt_ledger is not None:
+                _check_follower_v4(row, cohort)
+                manifest.verify(row, make_packet_digest(row))
+                attempt_ledger.total += 1
+                if records[attempt_ledger.total - 1]["attempt_uid"] != row["attempt_uid"]:
+                    raise ValueError("reordered v4/2 resume shard")
+                cell = row["root_id"], row["regime"], row["arm"]
+                attempt_ledger.last[cell] = row["attempt_index"], row["attempt_uid"]
             if expected_partition is not None:
                 root, run = row.get("root"), row.get("run")
                 if (not isinstance(root, Mapping) or root.get("partition") != expected_partition
@@ -3120,6 +3304,8 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 if baselines is not None:
                     baselines[key[:3]] = _baseline(row["run"], final_row=row)
             done.add(key)
+        if attempt_ledger is not None:
+            manifest.finish()
     return done, roots
 
 
@@ -3283,23 +3469,102 @@ def _decision_records(manifest, run, baseline, worker_python):
     return decisions
 
 
-def _write_telemetry(directory, manifest, row, baseline, worker_python):
+def _write_telemetry(directory, manifest, row, baseline, worker_python, *, retained=False):
     assert_no_forbidden_eval_path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     episode_path, decision_path, outcome_path = (directory / name for name in SIDECARS)
+    # An interrupted startup has no finalized trajectory for burden or bank replay.
+    interrupted = retained and row["status"] != "PASS"
+    if interrupted:
+        baseline = None
     outcome = telemetry.build_outcome_sidecar(
         manifest, row, base_motion=baseline["motion"] if baseline else None,
         trial_motion=_motion_for_burden(row) if baseline and row.get("status") == "PASS" else None)
     tags = {"probe": row["probe"]} if "probe" in row else {}
+    digest = hashlib.sha256()
+
+    def emit(stream, record):
+        packet = encode_msg(dict(record, **tags))
+        stream.write(packet)
+        if retained:
+            digest.update(packet.encode("utf-8"))
+
     # Publish the attempt and every raw contact even if a diagnostic fails.
     for path, record in ((episode_path, manifest), (outcome_path, outcome)):
         assert_no_forbidden_eval_path(path)
         with path.open("a", encoding="utf-8") as stream:
-            stream.write(encode_msg(dict(record, **tags)))
+            emit(stream, record)
     assert_no_forbidden_eval_path(decision_path)
     with decision_path.open("a", encoding="utf-8") as stream:
-        for record in _decision_records(manifest, row["run"], baseline, worker_python):
-            stream.write(encode_msg(dict(record, **tags)))
+        if interrupted:
+            tracker = telemetry.DiagnosticAnchorTracker()
+            for tick in row["run"].get("decisions", ()):
+                emit(stream, telemetry.build_decision_sidecar(manifest, tick, tracker))
+        else:
+            for record in _decision_records(manifest, row["run"], baseline, worker_python):
+                emit(stream, record)
+    if retained:
+        return digest.hexdigest()
+
+
+def _sidecar_observations_v4(record):
+    """Replay facts available from this shard. The producer also seals all B0-dependent diagnostics."""
+    if record["schema"] == "hc-decision/1":
+        fields = (*telemetry.JOIN_KEYS, "schema", "frame", "decision_ns", "tick", "u_base", "u_proposed",
+                  "u_selected", "u_applied", "observation_digest", "settings_digest", "trace_digest",
+                  "controller_memory_digest", "decision_state_digest", "front_history_digest")
+        record = {k: record[k] for k in fields}
+    elif record["schema"] == "hc-outcome/1":
+        record = {k: v for k, v in record.items() if k != "fixed_horizon_burden"}
+    return encode_msg(record).encode("utf-8")
+
+
+class _SidecarVerifierV4:
+    """Index per-attempt hashes only, so shard interleaving cannot affect the join."""
+
+    def __init__(self, directory):
+        episode, decision, outcome = (Path(directory) / name for name in SIDECARS)
+        self.pending = {}
+        outcomes = set()
+        for path, schema in ((episode, "hc-episode-manifest/1"), (outcome, "hc-outcome/1"),
+                             (decision, "hc-decision/1")):
+            for record in iter_jsonl(path):
+                uid = record.get("attempt_uid")
+                if (record.get("schema") != schema or not isinstance(uid, str) or not uid
+                        or path == episode and uid in self.pending
+                        or path != episode and uid not in self.pending
+                        or path == outcome and uid in outcomes):
+                    raise ValueError("unexpected or duplicate v4/2 telemetry sidecar record")
+                if path == episode:
+                    self.pending[uid] = hashlib.sha256(), hashlib.sha256()
+                if path == outcome:
+                    outcomes.add(uid)
+                full, observed = self.pending[uid]
+                full.update(encode_msg(record).encode("utf-8"))
+                try:
+                    observed.update(_sidecar_observations_v4(record))
+                except KeyError as exc:
+                    raise ValueError("missing v4/2 telemetry sidecar field") from exc
+        if outcomes != self.pending.keys():
+            raise ValueError("missing v4/2 outcome sidecar")
+
+    def verify(self, row):
+        uid = row["attempt_uid"]
+        if uid not in self.pending or any(k not in row for k in telemetry.JOIN_KEYS):
+            raise ValueError("missing v4/2 telemetry sidecar or join key")
+        full, observed = self.pending.pop(uid)
+        manifest = telemetry.build_episode_manifest(row)
+        expected = hashlib.sha256(_sidecar_observations_v4(manifest))
+        expected.update(_sidecar_observations_v4(telemetry.build_outcome_sidecar(manifest, row)))
+        tracker = telemetry.DiagnosticAnchorTracker()
+        for tick in row["run"].get("decisions", ()):
+            expected.update(_sidecar_observations_v4(telemetry.build_decision_sidecar(manifest, tick, tracker)))
+        if full.hexdigest() != row.get("telemetry_digest") or observed.digest() != expected.digest():
+            raise ValueError("v4/2 telemetry sidecar mismatch for " + uid)
+
+    def finish(self):
+        if self.pending:
+            raise ValueError("unmatched v4/2 telemetry sidecar attempts")
 
 
 def _require_training_design(args):
@@ -3604,7 +3869,8 @@ def _verify_shared_prefix(rows, allow_certification, allow_sealed_replication,
     """Apply the ordinary shard seal, trace and contact checks before publishing a pair."""
     if not _supported_reuse_pair(ref_arm, cand_arm):
         raise ValueError("unsupported shared prefix pair")
-    options = dict(iter_rows=iter, retain_traces=True, allow_certification=allow_certification,
+    v4 = protocol_version == "v4" or rows[0]["root"].get("partition") == "selection_v4"
+    options = dict(iter_rows=iter, retain_traces=True, allow_certification=allow_certification, require_fifo=v4,
                    allow_sealed_replication=allow_sealed_replication)
     if ref_arm == cand_arm == "HEGEL_TREE":
         if (len(rows) != 2 or any(row.get("arm") != "HEGEL_TREE" or "seal" not in row for row in rows)
@@ -3629,7 +3895,7 @@ def _verify_shared_prefix(rows, allow_certification, allow_sealed_replication,
         panels, _, _, _ = _load_panels([rows], **options)
         ref_panel, = panels.values()
         cand_panel = ref_panel
-    if protocol_version == "v4" or rows[0]["root"].get("partition") == "selection_v4":
+    if v4:
         edge = _couple_v4(*rows)
         if edge.classification != "STRICT_CAUSAL" or edge.coupling.diverged:
             raise ValueError("shared prefix failed direct v4 coupling")
@@ -3711,9 +3977,11 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
             if (encode_msg(final["u_applied"]) != encode_msg(applied)
                     or encode_msg(final["u_selected"]) != encode_msg(offer["u_selected"])):
                 raise ValueError("shared prefix worker feedback mismatch")
+            actuation = {k: copy.deepcopy(tick[k]) for k in
+                         ("actuation_delay_ticks", "launch_control", "u_queued", "u_clipped") if k in tick}
             decisions.append(dict(frame=tick["frame"], applied_frame=tick["applied_frame"],
                                   observation=copy.deepcopy(observation), policy_ns=latency,
-                                  offered_trace=offer["trace_digest"], receipt=final))
+                                  offered_trace=offer["trace_digest"], receipt=final, **actuation))
         healthy = True
     finally:
         pool.release(entry.worker_python, script, worker, healthy=healthy)
@@ -4107,6 +4375,8 @@ def _load_arm_batch(args):
             _require_training_design(entry)
         inputs.update(p.resolve() for p in (entry.tree_json, entry.leaf_support_json, entry.prior_model_json) if p)
         outputs.append(entry.out_jsonl.resolve())
+        if args.protocol_version == "v4" or getattr(args, "retain_dev_retries", False):
+            outputs.append(_attempt_manifest_path_v4(entry.out_jsonl).resolve())
         if entry.telemetry_dir:
             outputs.append(entry.telemetry_dir.resolve())
             for name in SIDECARS:
@@ -4135,13 +4405,16 @@ def _stage_regimes(args):
     """Validate the requested stage before any shard, manifest or simulator I/O."""
     registered = getattr(args, "registration_json", None)
     replication = getattr(args, "replication_report_json", None)
-    protocol = _overlay_protocol(registered, getattr(args, "protocol_version", None))
+    registration = _registration_document(registered)
+    protocol = _overlay_protocol(registration, getattr(args, "protocol_version", None))
     args.protocol_version = protocol
     v3 = protocol == "v3"
     fresh = args.partition == "selection_v3"
     design_v3 = getattr(args, "manifest_v3", None)
     design_v4 = getattr(args, "manifest_v4", None)
     if protocol == "v4":
+        if not getattr(args, "follower_cohort_explicit", False):
+            args.follower_cohort = registration.get("follower_cohort")
         designs = {"selection_v4": design_v4, "replication_sealed": args.manifest_criticality_v1,
                    "unopened_confirmation": args.manifest_v2, "certification": args.manifest_cert_cohort}
         if (not args.incremental_overlay or not designs.get(args.partition)
@@ -4321,7 +4594,7 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
         reg = preflight_overlay_v4(partition, registration=registration, selection_lock=selection_lock,
                                    expected_lock_digest=expected_lock_digest, replication_report=replication_report,
                                    confirmation_report=confirmation, manifest=manifest, official_xmls=official_xmls,
-                                   xodr_by_town=xodr_by_town)
+                                   xodr_by_town=xodr_by_town, follower_cohort=follower_cohort)
         if plans is None and manifest_digest is None:
             return
         if manifest is None or manifest["sha256"] != manifest_digest:
@@ -4404,10 +4677,7 @@ def _registered_preflight_request(args):
         return str(value) if isinstance(value, Path) else value
 
     # Share the same registration snapshot across preflight and all live resets.
-    registration = args.registration_json
-    if isinstance(registration, (str, Path)):
-        assert_no_forbidden_eval_path(registration)
-        registration = decode_msg(Path(registration).read_bytes())
+    registration = _registration_document(args.registration_json)
     return dict(partition=args.partition, protocol_version=args.protocol_version, worker_python=args.worker_python,
                 follower_cohort=args.follower_cohort,
                 registration=registration, selection_lock=path(args.selection_lock_json),
@@ -4436,6 +4706,8 @@ def _collect_matrix(args, shards, *, batch=False):
             protected = {Path(p).resolve() for k in _OVERLAY_PATHS if (p := getattr(args, k, None))}
             for entry, _ in shards:
                 outputs = [entry.out_jsonl]
+                if retain_attempts:
+                    outputs.append(_attempt_manifest_path_v4(entry.out_jsonl))
                 if entry.telemetry_dir:
                     outputs.extend(entry.telemetry_dir / name for name in SIDECARS)
                 if protected.intersection(p.resolve() for p in outputs):
@@ -4512,6 +4784,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 raise ValueError("missing registered v4 reset pins")
             pins = iter(reset_digests)
             for (entry, _), (_, seals) in zip(shards, checked):
+                if entry.follower_cohort != receipt_request["registration"]["follower_cohort"]:
+                    raise ValueError("mismatched v4/2 plan follower cohort")
                 entry.v4_reset_pins = {arm: (seal, next(pins)) for arm, seal in seals.items()}
     if v3:
         reg = receipt_request["registration"]
@@ -4547,8 +4821,10 @@ def _collect_matrix(args, shards, *, batch=False):
         configs, seals = checked[index] if registered_worker else _plan_seals(entry, arms)
         done, previous = set(), {}
         if entry.out_jsonl:
+            entry.attempt_ledger = _AttemptLedgerV4(entry.telemetry_dir) if retain_attempts else None
             done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
                                         cohort=args.follower_cohort, t0_ref=t0_ref,
+                                        attempt_ledger=entry.attempt_ledger,
                                         protocol_version=args.protocol_version,
                                         expected_partition=args.partition if partition is not None else None,
                                         expected_manifest_digest=manifest["sha256"] if partition is not None else None,
@@ -4627,6 +4903,8 @@ def _collect_matrix(args, shards, *, batch=False):
             entry.worker_pool = pool
             path = entry.out_jsonl
             path.parent.mkdir(parents=True, exist_ok=True)
+            if retain_attempts:
+                entry.attempt_stream = stack.enter_context(_attempt_manifest_path_v4(path).open("ab"))
             is_gz = path.suffix == ".gz"
             stream = streams[path] = stack.enter_context(path.open("ab" if is_gz else "a+b"))
             if not is_gz and stream.tell():
@@ -4749,11 +5027,12 @@ def _collect_matrix(args, shards, *, batch=False):
                             raise
                         discarded_attempts.append(_discarded_retry_attempt(retries, exc, run))
                         if retain_attempts:
+                            discarded_attempts[-1].update({k: v for k, v in run.items() if k.endswith("_frame")})
                             # Publish each startup attempt before replacing its
                             # run. The final row separately declares these UIDs.
                             discarded = dict(row, status="DISCARDED", **discarded_attempts[-1])
                             discarded["run"] = {k: v for k, v in run.items() if k != "physx_t0_retries"}
-                            _append_jsonl_row(streams[entry.out_jsonl], discarded, entry.out_jsonl.suffix == ".gz")
+                            _publish_attempt_v4(entry, streams[entry.out_jsonl], discarded, None)
                         run = row["run"] = _new_run(*run_args)
                         if need_stabilize:
                             run["largemap_origin_stabilized"] = True
@@ -4773,13 +5052,19 @@ def _collect_matrix(args, shards, *, batch=False):
                         if not crossed and plan is parent_tree_plan and _observation_only(row):
                             continue
                         completed[key] = row
-                attempt = telemetry.build_episode_manifest(row)
-                row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
-                _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
-                if baselines is not None and arm == "B0" and row["status"] == "PASS":
-                    baselines[key] = _baseline(run, final_row=row)
-                if entry.telemetry_dir:
-                    _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
+                if retain_attempts:
+                    baseline = _publish_attempt_v4(entry, streams[entry.out_jsonl], row,
+                                                   baselines.get(key) if baselines else None)
+                    if baseline and arm == "B0" and row["status"] == "PASS":
+                        baselines[key] = baseline
+                else:
+                    attempt = telemetry.build_episode_manifest(row)
+                    row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
+                    _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
+                    if baselines is not None and arm == "B0" and row["status"] == "PASS":
+                        baselines[key] = _baseline(run, final_row=row)
+                    if entry.telemetry_dir:
+                        _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
                 shared = run.get("shared_prefix_execution")
                 suffix = " [shared-prefix=%s]" % shared["reference_arm"] if shared else ""
                 if args.partition in SEALED_PARTITIONS:
@@ -4809,6 +5094,7 @@ def _aggregation_options(args):
                        follower_cohort=args.follower_cohort)
     if args.protocol_version == "v4":
         options["xodr_root"] = args.xodr_root
+        options["telemetry_dir"] = args.telemetry_dir
     return options
 
 
@@ -5026,6 +5312,8 @@ def _run_cli(parser, args):
                                       args.continuation_out_jsonl, args.summary_json,
                                       args.export_corridor_triggers_cache,
                                       args.telemetry_dir, *sidecars) if p]
+    if args.out_jsonl and (args.protocol_version == "v4" or getattr(args, "retain_dev_retries", False)):
+        outputs.append(_attempt_manifest_path_v4(args.out_jsonl).resolve())
     inputs = _input_paths(args) + [p.resolve() for p in overlay_inputs]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")

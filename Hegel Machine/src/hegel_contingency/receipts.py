@@ -175,6 +175,112 @@ class EvaluationRecorder(Protocol):
 _COUPLING_FIELDS = tuple(f.name for f in fields(EpisodeCouplingOutcome))
 _GEAR_ONLY = "autonomous_transmission_state_divergence"
 _UNEXPLAINED = "unexplained_physical_divergence"
+_LAUNCH_MISMATCH = "launch_queue_mismatch"
+_POST_DIVERGENCE = "unexplained_post_divergence_actuation"
+_UNATTRIBUTED = (_GEAR_ONLY, _UNEXPLAINED, _LAUNCH_MISMATCH, _POST_DIVERGENCE)
+
+
+class ActuationMismatchV4(ValueError):
+    def __init__(self, tick, reason):
+        self.tick, self.reason = tick, reason
+        super().__init__(f"{reason} at FIFO tick {tick}")
+
+
+@dataclass(frozen=True, slots=True)
+class ActuationFIFOV4:
+    """Replay the matrix's measured launch hold, delayed offers and magnitude caps."""
+
+    delay: int
+    limits: tuple[tuple[str, float], ...]
+    launch: Command | None
+
+    @classmethod
+    def from_sources(cls, *sources):
+        from .tree_telemetry import DT
+
+        if not all(isinstance(s, Mapping) for s in sources):
+            raise ActuationMismatchV4(0, _UNEXPLAINED)
+
+        def first(key, default):
+            return next((s[key] for s in sources if key in s), default)
+
+        delay = first("actuation_delay_ticks", 0)
+        limits = first("actuation_limits", {})
+        launch = first("launch_control", None)
+        if (type(delay) is not int or delay < 0 or not isinstance(limits, Mapping)
+                or limits.keys() - {"brake", "throttle", "steer"}
+                or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in limits.values())):
+            raise ActuationMismatchV4(0, _UNEXPLAINED)
+        for source in sources:
+            ticks = source.get("actuation_delay_ticks", delay)
+            seconds = source.get("actuation_delay_s", delay * DT)
+            if (source.get("actuation_limits", limits) != limits or type(ticks) is not int or ticks != delay
+                    or type(seconds) not in (int, float) or not abs(seconds - delay * DT) <= 1e-9):
+                raise ActuationMismatchV4(0, _UNEXPLAINED)
+            if source.get("launch_control", launch) != launch:
+                raise ActuationMismatchV4(0, _LAUNCH_MISMATCH)
+        try:
+            return cls(delay, tuple(sorted(limits.items())), None if launch is None else Command(**launch))
+        except (TypeError, ValueError) as exc:
+            raise ActuationMismatchV4(0, _LAUNCH_MISMATCH) from exc
+
+    @classmethod
+    def from_row(cls, row):
+        run = row["run"]
+        if not run["decisions"]:
+            raise ValueError("empty episode")
+        return cls.from_sources(run["timeline"], run, row, run.get("criticality_profile") or {},
+                                run["decisions"][0])
+
+    def verify(self, decisions, *, physical=None, contact=None):
+        """Retain the first change's source while checking every application through contact."""
+        from .tree_telemetry import control_diverged
+
+        # Feedback cannot establish its own provenance. The matrix samples
+        # the launch command before populating the delay queue.
+        if self.delay and self.launch is None:
+            raise ActuationMismatchV4(0, _LAUNCH_MISMATCH)
+        launch = asdict(self.launch) if self.launch else None
+        source = None
+        stop = len(decisions) if contact is None else min(len(decisions), contact + 1)
+        for tick in range(stop):
+            step = decisions[tick]
+            selected = launch if tick < self.delay else decisions[tick - self.delay]["receipt"]["u_selected"]
+            expected = selected
+            if self.limits:
+                expected = dict(selected)
+                for key, cap in self.limits:
+                    expected[key] = min(cap, max(-cap, selected[key]))
+            actual = step["receipt"]["u_applied"]
+            manual = expected.get("manual_gear_shift", False)
+            if (control_diverged(expected, actual) or manual != actual.get("manual_gear_shift", False)
+                    or manual and expected.get("gear") != actual.get("gear")
+                    or not _queue_matches_v4(step, selected, expected)):
+                reason = _LAUNCH_MISMATCH if tick < self.delay else _UNEXPLAINED
+                if physical is not None and tick > physical:
+                    reason = _POST_DIVERGENCE
+                raise ActuationMismatchV4(tick, reason)
+            if tick == physical:
+                if tick < self.delay:
+                    raise ActuationMismatchV4(tick, _LAUNCH_MISMATCH)
+                source = tick - self.delay, expected
+        # Decision d applies at relative frame d+1, including a terminal contact.
+        if contact is not None and len(decisions) < contact:
+            raise ActuationMismatchV4(len(decisions), _UNEXPLAINED)
+        return source
+
+
+def _queue_matches_v4(step, selected, expected):
+    """Check both copies of optional queue metadata with the worker's command defaults."""
+    try:
+        for record in (step, step["receipt"]):
+            if "u_queued" in record and Command(**record["u_queued"]) != Command(**selected):
+                return False
+            if "u_clipped" in record and Command(**record["u_clipped"]) != Command(**expected):
+                return False
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _strict_chronology_v4(outcome, receipt):
@@ -266,7 +372,7 @@ class DirectEdgeEvidenceV4:
         else:
             raise ValueError("unknown v4 evidence classification")
         if self.classification != "UNRESOLVED" and (
-                receipt.get("divergence_kind") == _GEAR_ONLY or outcome.reason in (_GEAR_ONLY, _UNEXPLAINED)):
+                receipt.get("divergence_kind") == _GEAR_ONLY or outcome.reason in _UNATTRIBUTED):
             raise ValueError("unattributed actuation cannot establish coupling")
         _digest(self.evidence_digest)
         payload = self.to_dict()
@@ -325,7 +431,7 @@ def build_direct_edge_evidence_v4(
     applied = outcome.first_divergence_applied_frame
     prefix_ok = (scenario_identity_match is True and observations_match is True
                  and earlier_scene_contact_mismatch is False and kind != _GEAR_ONLY
-                 and outcome.reason not in (_GEAR_ONLY, _UNEXPLAINED)
+                 and outcome.reason not in _UNATTRIBUTED
                  and not (ref_safe is True and c is not None)
                  and not (cand_safe is True and cand is not None and cand.first_tick is not None))
     same_primary = (ref is not None and cand is not None and c is not None

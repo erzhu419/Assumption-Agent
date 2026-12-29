@@ -488,12 +488,14 @@ class InvalidAttemptHistoryV4(ValueError):
         self.attempt_inventory_digest = canonical_digest(inventory)
 
 
-def validate_attempt_inventory_v4(inventory, expected_cells):
+def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None):
     """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
     fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
-              "scene_contacts", "row_digest", "discarded_retry_attempts"}
+              "scene_contacts", "row_digest", "discarded_retry_attempts", "attempt_index",
+              "previous_attempt_uid", "follower_cohort"}
     expected = set(expected_cells)
     accepted, retained, declared = {}, {}, {}
+    chains = defaultdict(list)
     if not isinstance(inventory, list) or not expected:
         raise ValueError("missing v4 attempt inventory or assignment")
     for item in inventory:
@@ -508,6 +510,9 @@ def validate_attempt_inventory_v4(inventory, expected_cells):
         if uid in retained:
             raise ValueError("duplicate_attempt_uid")
         _digest(item["row_digest"])
+        if follower_cohort is not None and item["follower_cohort"] != follower_cohort:
+            raise ValueError("mismatched v4/2 inventory follower cohort")
+        chains[cell].append(item)
         retained[uid] = cell, status
         for key in ("collisions", "scene_contacts"):
             count = item[key]
@@ -534,10 +539,25 @@ def validate_attempt_inventory_v4(inventory, expected_cells):
     # A FAIL may be a separately recorded interrupted run before --resume.
     # A discarded startup, however, must be represented in both directions.
     for uid, cell in declared.items():
-        if retained.get(uid) not in ((cell, "DISCARDED"), (cell, "FAIL")):
+        if retained.get(uid) != (cell, "DISCARDED"):
             raise ValueError("missing_or_mismatched_retained_retry_attempt")
     if any(status == "DISCARDED" and uid not in declared for uid, (_, status) in retained.items()):
         raise ValueError("unlisted_discarded_attempt")
+    for chain in chains.values():
+        if any(type(item["attempt_index"]) is not int for item in chain):
+            raise ValueError("missing producer attempt_index")
+        previous, pending = None, []
+        for index, item in enumerate(sorted(chain, key=lambda i: i["attempt_index"]), 1):
+            if (item["attempt_index"] != index or item["previous_attempt_uid"] != previous
+                    or item["status"] == "PASS" and index != len(chain)):
+                raise ValueError("broken producer attempt_index chain")
+            previous = item["attempt_uid"]
+            if item["status"] == "DISCARDED":
+                pending.append(previous)
+            else:
+                if item["discarded_retry_attempts"] != pending:
+                    raise ValueError("mismatched_discarded_retry_order")
+                pending = []
     return accepted
 
 
@@ -554,7 +574,24 @@ def _attempt_count_v4(row, run, key):
     return count
 
 
-def reconcile_attempt_history_v4(raw_rows, expected_cells, *, transform_pass=None, validate_attempt=None):
+def _discarded_metadata_v4(row, run, item):
+    """Project the independently acquired startup, preserving optional frame and clock fields."""
+    keys = {"attempt", "timestamp_utc", "reason", "ticks", "t0_observation_diff"}
+    result = {k: item[k] for k in ("attempt_uid", "collisions", "scene_contacts")}
+    for source in (row, run):
+        for key, value in source.items():
+            if key in keys or key in ("frame", "timestamp", "started_at", "finished_at") or key.endswith("_frame"):
+                if key in result and canonical_digest(result[key]) != canonical_digest(value):
+                    raise ValueError("mismatched_discarded_retry_metadata")
+                result[key] = value
+    if (type(result.get("ticks")) is not int or result["ticks"] < 0
+            or "decisions" in run and result["ticks"] != len(run["decisions"])):
+        raise ValueError("mismatched_discarded_retry_metadata")
+    return result
+
+
+def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=None, transform_pass=None,
+                                 validate_attempt=None):
     """Join declared retries to independently retained rows across the entire panel.
 
     Matrix rows are paired with their registered name because the parent and
@@ -565,12 +602,18 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, transform_pass=Non
     accepted, inventory, histories = {}, [], {}
     declared, retained = {}, {}
     error = None
+    try:
+        producer = matrix._AttemptManifestV4(attempt_manifest) if attempt_manifest is not None else None
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidAttemptHistoryV4(str(exc), inventory) from exc
     for raw in raw_rows:
         name, row = (raw["arm"], raw) if isinstance(raw, Mapping) else raw
         run = row.get("run") or {}
         uid, status = row.get("attempt_uid"), row.get("status")
         cell = row["root_id"], row["regime"], name
         item = dict(root_id=cell[0], regime=cell[1], arm=name, attempt_uid=uid, status=status,
+                    attempt_index=row.get("attempt_index"), previous_attempt_uid=row.get("previous_attempt_uid"),
+                    follower_cohort=row.get("follower_cohort", run.get("follower_cohort")),
                     collisions=_attempt_count_v4(row, run, "collisions"),
                     scene_contacts=_attempt_count_v4(row, run, "scene_contacts"),
                     discarded_retry_attempts=[], row_digest=make_packet_digest(row))
@@ -583,39 +626,51 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, transform_pass=Non
             if validate_attempt is not None:
                 validate_attempt(name, row)
             matrix._reject_exhausted_retries(row)
-            if status != "PASS":
-                retained[uid] = {key: source[key] for source in (row, run)
-                                 for key in ("attempt", "timestamp_utc", "reason", "ticks", "t0_observation_diff")
-                                 if key in source}
+            if status == "DISCARDED":
+                retained[uid] = _discarded_metadata_v4(row, run, item)
+            declarations = []
             for source in (row, run):
                 retries = source.get("discarded_retry_attempts", ())
                 if not isinstance(retries, (list, tuple)):
                     raise ValueError("invalid discarded_retry_attempts")
-                for retry in retries:
+                for index, retry in enumerate(retries):
+                    if type(retry.get("attempt")) is not int or retry["attempt"] != index:
+                        raise ValueError("mismatched_discarded_retry_metadata")
                     item["discarded_retry_attempts"].append(retry["attempt_uid"])
                     declared[retry["attempt_uid"]] = retry
+                    declarations.append(retry)
                     if retry["collisions"] or retry["scene_contacts"]:
                         raise ValueError("contact_bearing_discarded_attempt")
-                count = source.get("physx_t0_retries", len(retries))
+                count = source.get("physx_t0_retries", 0)
                 if type(count) is not int or count != len(retries):
                     raise ValueError("inconsistent PhysX retry count")
+            for source in (row, run):
+                if "discarded_retry_metadata" in source:
+                    metadata = source["discarded_retry_metadata"]
+                    if not isinstance(metadata, list) or canonical_digest(metadata) != canonical_digest(declarations):
+                        raise ValueError("mismatched_discarded_retry_metadata")
             if item["discarded_retry_attempts"]:
                 # Keep the worker's clock, reason and PhysX count checks. Retry
                 # references aren't independent observations of those UIDs.
                 if matrix._validate_retry_history(dict(row, arm=name), histories):
                     raise ValueError("unattributable legacy retry")
+            if producer is not None:
+                producer.verify(row, item["row_digest"])
             if status == "PASS" and cell not in accepted:
                 accepted[cell] = row if transform_pass is None else transform_pass(name, row)
         except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError) as exc:
             error = error or str(exc)
     inventory.sort(key=lambda item: str(item["attempt_uid"]))
     try:
-        validate_attempt_inventory_v4(inventory, expected_cells)
         if error is not None:
             raise ValueError(error)
+        validate_attempt_inventory_v4(inventory, expected_cells)
         for uid, retry in declared.items():
-            if any(retry.get(k) != v for k, v in retained[uid].items()):
+            if canonical_digest(retry) != canonical_digest(retained[uid]):
                 raise ValueError("mismatched_discarded_retry_metadata")
+        if producer is None:
+            raise ValueError("missing producer attempt_manifest")
+        producer.finish()
     except ValueError as exc:
         raise InvalidAttemptHistoryV4(str(exc), inventory) from exc
     return accepted, inventory, canonical_digest(inventory)
@@ -712,56 +767,18 @@ def reconstruct_direct_edge_v4(ref_row, cand_row):
     return _reconstruct_validated_edge_v4(ref_row, cand_row, _clocked_row_v4(ref_row), _clocked_row_v4(cand_row))
 
 
-def _actuation_source_v4(row, physical) -> tuple[int, dict] | None:
-    """Replay the runner's fixed FIFO through the first changed application.
+def _actuation_source_v4(row, physical, *, contact=None) -> tuple[int, dict] | None:
+    """Prove the whole FIFO history even when the two arms never diverge."""
+    from .receipts import ActuationFIFOV4
 
-    A recorded actuation_limits map caps normalized control magnitudes after
-    dequeue. Absent a cap, only CARLA float rounding and automatic gear are
-    ignored. The FIFO initially holds the launch control, never a policy offer.
-    """
-    from .tree_telemetry import DT, control_diverged
-
-    run = row["run"]
-    timeline, decisions = run["timeline"], run["decisions"]
-    sources = (timeline, run, row, run.get("criticality_profile") or {})
-    if not all(isinstance(s, Mapping) for s in sources):
-        return None
-    lag = next((s["actuation_delay_ticks"] for s in sources if "actuation_delay_ticks" in s), 0)
-    if type(lag) is not int or not 0 <= lag <= physical:
-        return None
-    limits = next((s["actuation_limits"] for s in sources if "actuation_limits" in s), {})
-    if (not isinstance(limits, Mapping) or limits.keys() - {"brake", "throttle", "steer"}
-            or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in limits.values())):
-        return None
-    for source in sources:
-        ticks = source.get("actuation_delay_ticks", lag)
-        seconds = source.get("actuation_delay_s", lag * DT)
-        if (source.get("actuation_limits", limits) != limits or type(ticks) is not int or ticks != lag
-                or type(seconds) not in (int, float) or not abs(seconds - lag * DT) <= 1e-9):
-            return None
-    for tick in range(physical + 1):
-        step = decisions[tick]
-        actual = step["receipt"]["u_applied"]
-        if tick < lag:
-            if control_diverged(actual, decisions[0]["receipt"]["u_applied"]):
-                return None
-            continue
-        selected = decisions[tick - lag]["receipt"]["u_selected"]
-        expected = dict(selected)
-        for key, cap in limits.items():
-            expected[key] = min(cap, max(-cap, selected[key]))
-        if (control_diverged(expected, actual)
-                or expected.get("manual_gear_shift", False) != actual.get("manual_gear_shift", False)):
-            return None
-        for record in (step, step["receipt"]):
-            if record.get("u_queued", selected) != selected or record.get("u_clipped", expected) != expected:
-                return None
-    return physical - lag, expected
+    return ActuationFIFOV4.from_row(row).verify(row["run"]["decisions"], physical=physical, contact=contact)
 
 
 def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidence):
     """Reuse one validated contact log per arm across direct comparisons."""
-    from .receipts import _GEAR_ONLY, _UNEXPLAINED, EpisodeCouplingOutcome, build_direct_edge_evidence_v4
+    from .receipts import (
+        _GEAR_ONLY, _UNEXPLAINED, ActuationMismatchV4, EpisodeCouplingOutcome, build_direct_edge_evidence_v4,
+    )
     from .tree_telemetry import classify_trace_divergence_v4, control_diverged
 
     ref, ref_events, ref_missing = ref_evidence
@@ -789,13 +806,18 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
 
     # A change in the selected command can precede actual actuation by several
     # ticks. The coupled observation and contact prefix must cover that lag.
-    source = None
-    if physical is not None and policy is not None and policy <= physical:
-        ref_source = _actuation_source_v4(ref_row, physical)
-        cand_source = _actuation_source_v4(cand_row, physical)
-        if (ref_source and cand_source and policy <= ref_source[0] == cand_source[0]
+    source = attribution_error = None
+    failure_tick = first if matched else 0
+    try:
+        ref_source = _actuation_source_v4(ref_row, physical, contact=ref.first_tick)
+        cand_source = _actuation_source_v4(cand_row, physical, contact=ref.first_tick)
+        if (ref_source and cand_source and policy is not None and policy <= ref_source[0] == cand_source[0]
                 and control_diverged(ref_source[1], cand_source[1])):
             source = ref_source[0]
+    except ActuationMismatchV4 as exc:
+        attribution_error = exc
+        first = min(first, exc.tick) if first is not None else exc.tick
+        end = min(end, exc.tick)
     failures = []
     if observed is not None and (physical is None or observed <= physical):
         failures.append((observed, "observation_mismatch"))
@@ -805,9 +827,11 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
         reason = "scenario_identity_mismatch"
     elif missing is not None:
         reason = "missing_applied_gear"
+    elif attribution_error:
+        reason, failure_tick = attribution_error.reason, attribution_error.tick
     elif gear is not None and (physical is None or gear < physical):
         reason = _GEAR_ONLY
-    elif physical is not None and source is None:
+    elif physical is not None and source is None and (common is None or physical <= common):
         reason = _UNEXPLAINED
     elif failures:
         reason = min(failures)[1]
@@ -827,7 +851,7 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
         receipt = EpisodeCouplingOutcome(True, False, None, None, reason)
         boundary = len(left) + 1
     else:
-        receipt = EpisodeCouplingOutcome(False, False, None, first if matched else 0, reason)
+        receipt = EpisodeCouplingOutcome(False, False, None, failure_tick, reason)
         boundary = common if common is not None else len(left) + 1
     return build_direct_edge_evidence_v4(
         strict_receipt=receipt, actuation_source_tick=source,
