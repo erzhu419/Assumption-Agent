@@ -35,10 +35,14 @@ TRAIN_BLOCKS = 8
 CUMULATIVE_GPU_HOUR_CAP = 88.0
 V3_INCREMENTAL_GPU_HOUR_CAP = 30.0
 DEFAULT_PRIOR_GPU_HOURS = 54.7633
-BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2", "tranche_d_diag")
+TRANCHE_B_SCOPES = ("tranche_b1_early_stop", "tranche_b2_stage3", "tranche_b3_dev")
+BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2", "tranche_d_diag", *TRANCHE_B_SCOPES)
 AMENDED_TRANCHE_A_CAPS = (90.0, 35.0)
 AMENDED_TRANCHE_A2_CAPS = (100.0, 45.0)
 AMENDED_TRANCHE_B_CAPS = (125.0, 70.0)
+AMENDED_TRANCHE_B1_CAPS = (106.5, 51.75)
+AMENDED_TRANCHE_B2_CAPS = (111.5, 56.75)
+AMENDED_TRANCHE_B3_CAPS = (125.0, 70.0)
 AMENDED_TRANCHE_D_CAPS = (105.0, 50.0)
 TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP = 1.25
 SFT_QUOTAS = {"A": 4096, "B": 3584, "C": 512}
@@ -47,11 +51,20 @@ _HEGEL, _CURRENT, _GENERIC = NEURAL_ARMS
 
 def _budget_ok(prior, pending, *, v3_origin_gpu_hours, gpu_hour_cap, v3_incremental_cap,
                budget_amendment=None, budget_scope="full_campaign", allow_tranche_b_caps=False,
-               allow_tranche_a2_caps=False, allow_tranche_d_caps=False):
+               allow_tranche_a2_caps=False, allow_tranche_d_caps=False, allow_tranche_b1_caps=False,
+               allow_tranche_b2_caps=False, allow_tranche_b3_caps=False):
     if budget_scope not in BUDGET_SCOPES:
         raise ValueError("Invalid V3 budget scope")
     max_cum, max_v3 = CUMULATIVE_GPU_HOUR_CAP, V3_INCREMENTAL_GPU_HOUR_CAP
-    if budget_scope == "tranche_d_diag":
+    if budget_scope in TRANCHE_B_SCOPES:
+        verified, (max_cum, max_v3) = {
+            "tranche_b1_early_stop": (allow_tranche_b1_caps, AMENDED_TRANCHE_B1_CAPS),
+            "tranche_b2_stage3": (allow_tranche_b2_caps, AMENDED_TRANCHE_B2_CAPS),
+            "tranche_b3_dev": (allow_tranche_b3_caps, AMENDED_TRANCHE_B3_CAPS),
+        }[budget_scope]
+        if verified is not True or not isinstance(budget_amendment, str) or not budget_amendment.strip():
+            raise ValueError(f"{budget_scope} requires verified repricing and a non-empty amendment")
+    elif budget_scope == "tranche_d_diag":
         if (allow_tranche_d_caps is not True or not isinstance(budget_amendment, str)
                 or not budget_amendment.strip()):
             raise ValueError("Tranche D ceilings require verified Tranche D repricing")
@@ -95,6 +108,7 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     rates = (b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec, eval_eps_per_sec)
     tranche_a = budget_scope == "tranche_a_stage2"
     tranche_a2 = budget_scope == "tranche_a2_stage2"
+    split_b = budget_scope in TRANCHE_B_SCOPES
     tranche_d = budget_scope == "tranche_d_diag"
     if tranche_a or tranche_a2:
         _require_tranche_a_eval_rate_cap(eval_rate_cap)
@@ -117,22 +131,30 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     if tranche_d and (continuation or eval_rate_cap is None or contingency_factor < 1.15
                       or not (include_lineage_v2 or include_lineage_flip_v2)):
         raise ValueError("Tranche D requires a capped diagnostic workload and at least 15% contingency")
+    if split_b and (continuation or eval_rate_cap is None or contingency_factor < 1.15
+                    or budget_amendment is None or include_lineage_v2 or include_lineage_flip_v2):
+        raise ValueError("Split Tranche B requires capped, amended work with at least 15% contingency")
     # The prior ledger covers epoch one on continuation and all of Stage 2 for Tranches B and D.
     if tranche_b_post_stage2:
         contingency_factor = max(1.15, contingency_factor)
-    screened = tranche_b_post_stage2 or tranche_d
+    screened = tranche_b_post_stage2 or tranche_d or split_b
     canaries = int(not (continuation or screened))
     epochs_pending = 0 if screened else sft_epochs - int(continuation)
     rows = 3 * 8192 * epochs_pending
     stage2 = 3 * 64 * H * epochs_pending
     rollout = calibration = stage3 = dev = matched = contrast = 0
-    if budget_scope == "full_campaign":
+    if budget_scope in ("full_campaign", "tranche_b1_early_stop"):
         # One full world and three individual episodes, each with four siblings.
         rollout = 3 * rloo_updates * (H + 3) * 4
         calibration = 3 * 2 * 8 * 4
-        stage3 = 7 * 64 * H + 2 * 128 * H
+        stage3, contrast = 3 * 64 * H, 64 * H
+    if budget_scope in ("full_campaign", "tranche_b2_stage3"):
+        # Stage 3 completion adds four controls, legacy lineage stress and matched prefixes.
+        stage3 += 4 * 64 * H + 2 * 128 * H
+        matched = 2 * 64 * 3
+    if budget_scope in ("full_campaign", "tranche_b3_dev"):
         dev = 9 * 128 * H
-        matched, contrast = 2 * (64 + 128) * 3, 64 * H
+        matched += 2 * 128 * 3
     diagnostic_episodes = 2 * 128 * H if budget_scope == "full_campaign" or tranche_d else 0
     lineage_v2 = diagnostic_episodes if include_lineage_v2 else 0
     lineage_flip_v2 = diagnostic_episodes if include_lineage_flip_v2 else 0
@@ -144,8 +166,12 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     limits = dict(v3_origin_gpu_hours=v3_origin_gpu_hours, gpu_hour_cap=gpu_hour_cap,
                   v3_incremental_cap=v3_incremental_cap, budget_scope=budget_scope,
                   budget_amendment=budget_amendment)
-    within_budget = _budget_ok(prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2,
-                               allow_tranche_a2_caps=tranche_a2, allow_tranche_d_caps=tranche_d, **limits)
+    within_budget = _budget_ok(
+        prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2,
+        allow_tranche_a2_caps=tranche_a2, allow_tranche_d_caps=tranche_d,
+        allow_tranche_b1_caps=budget_scope == "tranche_b1_early_stop",
+        allow_tranche_b2_caps=budget_scope == "tranche_b2_stage3",
+        allow_tranche_b3_caps=budget_scope == "tranche_b3_dev", **limits)
     cumulative = prior_gpu_hours + incremental
     if not 0 < cumulative <= float_info.max:
         raise ValueError("Non-finite V3 projection")

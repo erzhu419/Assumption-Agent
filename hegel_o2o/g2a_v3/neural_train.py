@@ -11,6 +11,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
@@ -18,6 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from random import Random
@@ -30,7 +32,7 @@ from .._g1_objective import _future
 from ..canary import DEFAULT_MODEL, _uuid
 from .neural_data import (
     BUDGET_SCOPES, CUMULATIVE_GPU_HOUR_CAP, DEFAULT_PRIOR_GPU_HOURS, LOCKED_G0_DIGESTS, TRAIN_BLOCKS,
-    TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP,
+    TRANCHE_A_CONSERVATIVE_EVAL_RATE_CAP, TRANCHE_B_SCOPES,
     V3_INCREMENTAL_GPU_HOUR_CAP, _budget_ok, _require_train_v3, _require_tranche_a_eval_rate_cap,
     advance_teacher_episode, arm_teacher,
     build_g2a_training_datasets, load_g2a_dataset, project_v3_gpu_hours, save_g2a_dataset,
@@ -370,6 +372,9 @@ def _check_budget(prior, report, pending=0., *, v3_origin_gpu_hours=DEFAULT_PRIO
                                    and "extension_of" in report and "tranche_a_report" in report),
         allow_tranche_d_caps=bool(report and report.get("budget_scope") == "tranche_d_diag"
                                   and "tranche_d_of" in report and "tranche_a_report" in report),
+        allow_tranche_b1_caps="tranche_b1_of" in report and "amended_failed_stage2" in report,
+        allow_tranche_b2_caps="tranche_b2_of" in report and "stage3_prefix_sha256" in report,
+        allow_tranche_b3_caps="tranche_b3_of" in report and "stage3_sha256" in report,
         gpu_hour_cap=report.get("gpu_hour_cap", CUMULATIVE_GPU_HOUR_CAP),
         v3_incremental_cap=report.get("v3_incremental_cap", V3_INCREMENTAL_GPU_HOUR_CAP))
     if (not within_budget or report.get("v3_origin_gpu_hours", v3_origin_gpu_hours) != v3_origin_gpu_hours
@@ -391,7 +396,11 @@ def _require_full_campaign(report):
 def _qualification(arm, report, prior, synthetic, *, train_blocks, precision, seed, post_stage2=False):
     with training.sync_errors():
         report = _read_report(report)
-        if post_stage2:
+        scope = (report or {}).get("budget_scope")
+        if scope in TRANCHE_B_SCOPES:
+            if scope != "tranche_b1_early_stop" or not post_stage2:
+                raise ValueError(f"{scope} does not authorize this training or calibration stage")
+        elif post_stage2:
             _require_full_campaign(report)
         else:
             _reject_tranche_d(report)
@@ -407,6 +416,10 @@ def _qualification(arm, report, prior, synthetic, *, train_blocks, precision, se
     return report
 
 
+def _sft_b0(report):
+    return report.get("tranche_b1_of", report.get("tranche_b_of", report["b0_sha256"]))
+
+
 def _dataset(arm, tokenizer, path, train_blocks, sft_rows, pref_pairs, seed, report, synthetic):
     with training.sync_errors():
         if path is None:
@@ -418,7 +431,7 @@ def _dataset(arm, tokenizer, path, train_blocks, sft_rows, pref_pairs, seed, rep
         identity = _identity(data)
         if report and any(report["datasets"][arm][key] != value for key, value in identity.items()):
             raise ValueError("B0 did not qualify this TRAIN bank")
-        identity.update(b0_sha256=report.get("tranche_b_of", report["b0_sha256"]) if report else None,
+        identity.update(b0_sha256=_sft_b0(report) if report else None,
                         synthetic=synthetic)
     if any(other != identity for other in training.gather(identity)):
         raise ValueError("Workers loaded different TRAIN banks or B0 reports")
@@ -1370,10 +1383,23 @@ def _sft_source(bundle, path, arm, report, seed, synthetic, *, training_mode):
                                mode="rloo_init" if training_mode else "inference", allow_unpinned_model=synthetic)
         if sft["sft_updates"] != sft["sft_target_updates"] or seed != sft["seed"]:
             raise ValueError("Expected the completed step_0 for this training seed")
-        if report and (sft["b0_sha256"] != report.get("tranche_b_of", report["b0_sha256"])
+        if report and (sft["b0_sha256"] != _sft_b0(report)
                        or sft["epochs"] != report["sft_epochs"]
                        or sft["micro_batch_size"] != report["micro_batch_size"]):
             raise ValueError("SFT adapter differs from B0 qualification")
+        if report and report.get("budget_scope") == "tranche_b1_early_stop":
+            from .neural_eval import (
+                _stage2_authorized_failed, _stamp_ok, _tranche_authorized, validate_amended_stage2_exception,
+            )
+
+            root = bundle.adapter_path.parent.parent.parent
+            if not synthetic and not _tranche_authorized(report, root):
+                raise ValueError("Calibration and RLOO require an authenticated Tranche B1 authorization")
+            failed = report["amended_failed_stage2"]
+            if (not validate_amended_stage2_exception(failed, report["tranche_a_report"])
+                    or not _stage2_authorized_failed(failed, root)
+                    or not _stamp_ok(sft, arm, 0, report)):
+                raise ValueError("Tranche B1 requires the authenticated 512-update Stage 2 exception")
         if report and "tranche_b_of" in report:
             from .neural_eval import _stage2_authorized, validate_stage2_report
             if not validate_stage2_report(report["passing_stage2"], arm, sft):
@@ -1509,7 +1535,15 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
     sft = _sft_source(bundle, sft_adapter or step_zero, arm, report, seed, allow_unpinned_model, training_mode=True)
     with training.sync_errors():
         stage2, stage2_sha256 = _read_report(stage2_report), None
-        if stage2 is not None or not allow_unpinned_model:
+        amended = (report or {}).get("budget_scope") == "tranche_b1_early_stop"
+        if amended:
+            from .neural_eval import _digest as stage_digest
+
+            # _sft_source authenticated the embedded failure at the actual adapter root.
+            stage2_sha256 = stage_digest(stage2)
+            if stage2_sha256 != stage_digest(report["amended_failed_stage2"]):
+                raise ValueError("RLOO requires the exact failed Stage 2 report priced by Tranche B1")
+        elif stage2 is not None or not allow_unpinned_model:
             from .neural_eval import _digest as stage_digest, _stage2_authorized, validate_stage2_report
             if not stage2 or not validate_stage2_report(stage2, arm, sft):
                 raise ValueError("RLOO requires the matching passing Stage 2 report")
@@ -1545,8 +1579,10 @@ def train_g2a_rloo(arm, *, output_dir, sft_adapter=None, model=DEFAULT_MODEL, da
                   max_new_tokens=max_new_tokens, replay_micro_batch_size=replay_micro_batch_size,
                   max_grad_norm=max_grad_norm, sft_anchor_weight=sft_anchor_weight, seed=seed,
                   warmup_steps=0, schedule="cosine")
-    if report and "tranche_b_of" in report:
+    if amended or (report and "tranche_b_of" in report):
         config.update(sft_b0_sha256=sft["b0_sha256"], b0_sha256=report["b0_sha256"])
+    if amended:
+        config["stage2_exception_applied"] = True
     steps, groups, memory = [], [], {}
     with training.monitor(bundle.device, memory):
         for index in range(updates):
@@ -1905,7 +1941,8 @@ def _projection(report):
              for key in ("sft_rows_per_sec", "sampled_episodes_per_sec", "eval_episodes_per_sec")}
     post_stage2 = "tranche_b_of" in report
     diag_only = "tranche_d_of" in report
-    continuation = "extension_of" in report and not post_stage2 and not diag_only
+    continuation = ("extension_of" in report and not post_stage2 and not diag_only
+                    and report.get("budget_scope") not in TRANCHE_B_SCOPES)
     projected = project_v3_gpu_hours(
         report["elapsed_seconds"], rates["sft_rows_per_sec"], rates["sampled_episodes_per_sec"],
         rates["eval_episodes_per_sec"], prior_gpu_hours=report["prior_gpu_hours"],
@@ -1966,6 +2003,9 @@ _EXTENSION_FIELDS = {"extension_of", "initial_prior_gpu_hours", "failed_stage2",
 _TRANCHE_B_FIELDS = {"tranche_b_of", "passing_stage2", "measured_eval_eps_per_sec", "include_lineage_v2"}
 _TRANCHE_D_FIELDS = {"tranche_d_of", "tranche_a_report", "measured_eval_eps_per_sec", "include_lineage_v2",
                      "include_lineage_flip_v2", "diagnostic_checkpoints"}
+_SPLIT_B_FIELDS = {"tranche_b1_of", "tranche_b2_of", "tranche_b3_of", "amended_failed_stage2",
+                   "tranche_b1_report", "tranche_b2_report", "stage2_exception", "gate_d_b0_report",
+                   "stage3_prefix_sha256", "stage3_sha256", "intervening_ledger"}
 
 
 def _qualified_micro_batches(micro_batch_size, replay_micro_batch_size):
@@ -1981,6 +2021,9 @@ def validate_b0_report(report) -> bool:
                 or report["b0_sha256"] != _digest({k: v for k, v in report.items() if k != "b0_sha256"})):
             return False
         scope = report.get("budget_scope", "full_campaign")
+        if scope in TRANCHE_B_SCOPES or _SPLIT_B_FIELDS.intersection(report):
+            expected = _reconstruct_split_b(report)
+            return report["b0_sha256"] == expected["b0_sha256"]
         if scope == "tranche_d_diag" or "tranche_d_of" in report or "diagnostic_checkpoints" in report:
             if not _TRANCHE_D_FIELDS.issubset(report):
                 return False
@@ -2297,6 +2340,271 @@ def reprice_tranche_d(report, *, checkpoint_root, prior_gpu_hours, measured_eval
     return result
 
 
+def _read_ledger(ledger):
+    if isinstance(ledger, (str, Path)):
+        ledger = json.loads(Path(ledger).read_text(encoding="utf-8"), parse_float=Decimal)
+    if not isinstance(ledger, Mapping) or not isinstance(ledger.get("events"), list):
+        raise ValueError("Expected a cumulative GPU-hour ledger")
+    return ledger
+
+
+def _portable_ledger(ledger):
+    """Snapshot JSON numbers after exact replay, without retaining mutable event references."""
+    def number(value):
+        if not isinstance(value, Decimal) or Decimal(str(float(value))) != value:
+            raise ValueError("Ledger number would lose precision in a portable report")
+        return float(value)
+
+    return json.loads(json.dumps(ledger, default=number, allow_nan=False))
+
+
+def _reconcile_intervening_ledger(ledger, *, a2_closing_gpu_hours, gate_d_b0, prior_gpu_hours):
+    """Replay from the immutable origin and charge only the amendment after the exact boundary."""
+    ledger = _read_ledger(ledger)
+    unit = Decimal("0.0001")
+
+    def amount(value):
+        n = Decimal(str(value))
+        if not n.is_finite() or n < 0:
+            raise ValueError("Invalid GPU ledger quantity")
+        return n
+
+    try:
+        total = origin = amount(ledger["v3_origin_gpu_hours"])
+        opening = amount(a2_closing_gpu_hours)
+        amendment = gate_d_b0["budget_amendment"]
+        if (origin != Decimal(str(DEFAULT_PRIOR_GPU_HOURS)) or opening != amount(gate_d_b0["prior_gpu_hours"])
+                or not isinstance(amendment, str) or not amendment.strip()):
+            raise ValueError("Ledger origin or opening amendment mismatch")
+        boundary = None
+        for index, event in enumerate(ledger["events"], 1):
+            if boundary is not None and event.get("amendment") != amendment:
+                raise ValueError("Unexpected intervening ledger amendment")
+            seconds, cards = amount(event["wall_seconds"]), amount(event["gpus"])
+            cost = (seconds * cards / 3600).quantize(unit)
+            total = (total + cost).quantize(unit)
+            if (cards != cards.to_integral_value() or cost != amount(event["gpu_hours"])
+                    or total != amount(event["cumulative_spent_gpu_hours"])):
+                raise ValueError("Inconsistent GPU ledger event cost or running total")
+            if boundary is None and total == opening:
+                boundary = index
+        if (boundary is None or total <= opening or total != amount(prior_gpu_hours)
+                or total != amount(ledger.get("cumulative_spent_gpu_hours", total))
+                or total > amount(gate_d_b0["gpu_hour_cap"])
+                or total - origin > amount(gate_d_b0["v3_incremental_cap"])):
+            raise ValueError("Missing ledger boundary, intervening spend or invalid closing balance")
+        snapshot = _portable_ledger(ledger)
+        return float(opening), float(total - opening), snapshot["events"][boundary:], _digest(snapshot)
+    except (AttributeError, KeyError, TypeError, ArithmeticError) as exc:
+        raise ValueError("Invalid intervening ledger evidence") from exc
+
+
+def _tranche_revision(code_revision):
+    """Resolve the issuing code revision only at repricing time."""
+    if code_revision is not None:
+        return code_revision
+    try:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+            text=True, stderr=subprocess.PIPE).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError("Cannot determine Git HEAD. Supply --code-revision") from exc
+    if not re.fullmatch("[a-f0-9]{40}", revision):
+        raise ValueError("Invalid Git HEAD. Supply --code-revision")
+    return revision
+
+
+def _sign_split_b(result, checkpoint_root):
+    from .neural_eval import _sign_tranche_authorization, _signing_key
+
+    # Replace the provisional price digest only after all live evidence has been verified.
+    del result["b0_sha256"]
+    result["authorization_signature"] = _sign_tranche_authorization(result, _signing_key(checkpoint_root))
+    result["b0_sha256"] = _digest(result)
+
+
+def _price_split_b(a2, previous, ledger, scope, *, code_revision, prior_gpu_hours, measured_eval_eps_per_sec,
+                   gpu_hour_cap, v3_incremental_cap, budget_amendment, contingency_factor, **evidence):
+    """Each authorization pays only for its own phase. Earlier event history is append-only."""
+    if not isinstance(code_revision, str) or code_revision.strip().lower() in ("", "unknown"):
+        raise ValueError("Split Tranche B requires a non-empty code_revision")
+    allowance = {"tranche_b1_early_stop": 4., "tranche_b2_stage3": 5., "tranche_b3_dev": 11.}[scope]
+    if (type(measured_eval_eps_per_sec) not in (int, float) or not 0 < measured_eval_eps_per_sec <= float_info.max
+            or type(prior_gpu_hours) not in (int, float) or type(gpu_hour_cap) not in (int, float)
+            or gpu_hour_cap > prior_gpu_hours + allowance + 1e-9):
+        raise ValueError("Invalid split Tranche B rate or incremental phase ceiling")
+    opening, spent, events, digest = _reconcile_intervening_ledger(
+        ledger, a2_closing_gpu_hours=previous["prior_gpu_hours"], gate_d_b0=previous,
+        prior_gpu_hours=prior_gpu_hours)
+    snapshot = _portable_ledger(ledger)
+    if scope == "tranche_b1_early_stop":
+        evidence.update(a2_closing_gpu_hours=opening, gate_d_spent_gpu_hours=spent)
+    else:
+        if _digest(snapshot["events"][:-len(events)]) != _digest(previous["intervening_ledger"]["events"]):
+            raise ValueError("Earlier ledger events changed across split Tranche B phases")
+        evidence.update(previous_phase_spent_gpu_hours=spent)
+    return _price_amendment(
+        a2, budget_scope=scope, code_revision=code_revision, prior_gpu_hours=prior_gpu_hours,
+        measured_eval_eps_per_sec=measured_eval_eps_per_sec,
+        gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap, budget_amendment=budget_amendment,
+        contingency_factor=contingency_factor, include_lineage_v2=False, include_lineage_flip_v2=False,
+        eval_rate_cap=min(a2["eval_episodes_per_sec"], measured_eval_eps_per_sec),
+        intervening_ledger=snapshot, intervening_ledger_sha256=digest, intervening_events=events, **evidence)
+
+
+def _reconstruct_tranche_b1(parent, gate_d, ledger, stage2, **terms):
+    from .neural_eval import _canonical, stage2_exception_record, validate_amended_stage2_exception
+
+    if (not isinstance(parent, Mapping) or parent.get("budget_scope") != "tranche_a2_stage2"
+            or not isinstance(gate_d, Mapping) or gate_d.get("budget_scope") != "tranche_d_diag"
+            or not validate_b0_report(gate_d) or gate_d["tranche_d_of"] != parent.get("b0_sha256")):
+        raise ValueError("Tranche B1 requires the matching Tranche A2 and Gate D authorizations")
+    _check_tranche_parent(parent, gate_d["prior_gpu_hours"], for_a2=False)
+    if not validate_amended_stage2_exception(stage2, parent):
+        raise ValueError("Tranche B1 requires the disclosed 512-update Stage 2 exception")
+    return _price_split_b(
+        parent, gate_d, ledger, "tranche_b1_early_stop", tranche_b1_of=parent["b0_sha256"],
+        gate_d_b0_report=gate_d, amended_failed_stage2=json.loads(_canonical(stage2)),
+        stage2_exception=stage2_exception_record(stage2), **terms)
+
+
+def _reconstruct_tranche_b2(b1, ledger, prefix_digest, checkpoints, **terms):
+    from .neural_eval import HEGEL, _stamp_ok
+
+    if (not validate_b0_report(b1) or b1.get("budget_scope") != "tranche_b1_early_stop"
+            or not isinstance(prefix_digest, str) or not re.fullmatch("[a-f0-9]{64}", prefix_digest)
+            or not isinstance(checkpoints, Mapping) or set(checkpoints) != {*NEURAL_ARMS, "comparator"}):
+        raise ValueError("Tranche B2 requires the passing B1 prefix and its frozen checkpoints")
+    try:
+        if (not _stamp_ok(checkpoints["comparator"], HEGEL, 0, b1)
+                or not all(_stamp_ok(checkpoints[a], a, 8, b1) for a in NEURAL_ARMS)
+                or len({checkpoints[a]["temperature"] for a in NEURAL_ARMS}) != 1):
+            raise ValueError("Tranche B2 checkpoint or calibrated temperature mismatch")
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError("Incomplete Tranche B2 prefix checkpoints") from exc
+    return _price_split_b(
+        b1["tranche_a_report"], b1, ledger, "tranche_b2_stage3", tranche_b2_of=b1["b0_sha256"],
+        tranche_b1_report=b1, stage3_prefix_sha256=prefix_digest, prefix_checkpoints=checkpoints, **terms)
+
+
+def _reconstruct_tranche_b3(b2, ledger, stage3, **terms):
+    from .neural_eval import DIAG, _canonical, _digest as stage_digest
+
+    if (not validate_b0_report(b2) or b2.get("budget_scope") != "tranche_b2_stage3"
+            or stage3.get("stage") != "stage3" or stage3.get("split") != DIAG
+            or stage3.get("protocol") != PROTOCOL or stage3.get("renderer_version") != RENDERER_VERSION
+            or stage3.get("synthetic") is not False or stage3.get("selected_step") != 8
+            or stage3.get("passed") is not True or stage3.get("official_authorization_eligible") is not True
+            or not all(stage3["checks"][k] is True for k in ("B1", "H1", "mask", "perm", "safety"))
+            or not re.fullmatch("[a-f0-9]{64}", stage3.get("signature", ""))
+            or stage3["checkpoints"] != b2["prefix_checkpoints"]):
+        raise ValueError("Tranche B3 requires the matching signed Stage 3 PASS")
+    return _price_split_b(
+        b2["tranche_a_report"], b2, ledger, "tranche_b3_dev", tranche_b3_of=b2["b0_sha256"],
+        tranche_b2_report=b2, stage3_report=json.loads(_canonical(stage3)), stage3_sha256=stage_digest(stage3), **terms)
+
+
+def _reconstruct_split_b(report):
+    """Rebuild a phase from portable evidence. No HMAC key or adapter files are read here."""
+    scope = report["budget_scope"]
+    signature = report.get("authorization_signature")
+    if not isinstance(signature, str) or not re.fullmatch("[a-f0-9]{64}", signature):
+        raise ValueError("Missing or invalid split Tranche B authorization signature")
+    terms = {k: report[k] for k in ("prior_gpu_hours", "measured_eval_eps_per_sec", "gpu_hour_cap",
+                                    "v3_incremental_cap", "budget_amendment", "contingency_factor",
+                                    "code_revision", "authorization_signature")}
+    ledger = report["intervening_ledger"]
+    if not isinstance(ledger, Mapping):
+        raise ValueError("Portable validation requires the embedded ledger")
+    if scope == "tranche_b1_early_stop":
+        return _reconstruct_tranche_b1(report["tranche_a_report"], report["gate_d_b0_report"], ledger,
+                                       report["amended_failed_stage2"], **terms)
+    if scope == "tranche_b2_stage3":
+        return _reconstruct_tranche_b2(report["tranche_b1_report"], ledger, report["stage3_prefix_sha256"],
+                                       report["prefix_checkpoints"], **terms)
+    if scope == "tranche_b3_dev":
+        return _reconstruct_tranche_b3(report["tranche_b2_report"], ledger, report["stage3_report"], **terms)
+    raise ValueError("Split Tranche B evidence outside its budget scope")
+
+
+def reprice_tranche_b1(report, *, gate_d_b0_report, ledger_path, checkpoint_root, stage2_report,
+                       prior_gpu_hours, measured_eval_eps_per_sec, gpu_hour_cap, v3_incremental_cap,
+                       budget_amendment, contingency_factor=1.15, code_revision=None):
+    """Issue an early-stop price only after CPU verification of all three 512-update SFT restarts."""
+    from .neural_eval import _stage2_authorized_failed
+
+    with training.sync_errors():
+        stage2 = _read_report(stage2_report)
+        if not _stage2_authorized_failed(stage2, checkpoint_root):
+            raise ValueError("Tranche B1 requires an authenticated failed Stage 2 report")
+        result = _reconstruct_tranche_b1(
+            _read_report(report), _read_report(gate_d_b0_report), _read_ledger(ledger_path), stage2,
+            code_revision=_tranche_revision(code_revision),
+            prior_gpu_hours=prior_gpu_hours, measured_eval_eps_per_sec=measured_eval_eps_per_sec,
+            gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap,
+            budget_amendment=budget_amendment, contingency_factor=contingency_factor)
+        for arm in NEURAL_ARMS:
+            _sft_resume_source(Path(checkpoint_root) / arm / "step_0", arm, stage2, expected_epochs=2)
+        _sign_split_b(result, checkpoint_root)
+    _require_consensus(result["b0_sha256"], "Tranche B1 repricing and exception")
+    return result
+
+
+def reprice_tranche_b2(report, *, stage3_prefix_receipt, ledger_path, checkpoint_root, prior_gpu_hours,
+                       measured_eval_eps_per_sec, gpu_hour_cap, v3_incremental_cap, budget_amendment,
+                       contingency_factor=1.15, code_revision=None):
+    """Pin the authenticated receipt digest and selected adapters without copying its rollout payloads."""
+    from .neural_data import train_diag_worlds_v3
+    from .neural_eval import _authenticate_stage3_prefix, _tranche_authorized
+
+    with training.sync_errors():
+        b1 = _read_report(report)
+        if not _tranche_authorized(b1, checkpoint_root):
+            raise ValueError("Tranche B2 requires an authenticated Tranche B1 authorization")
+        receipt = _read_report(stage3_prefix_receipt)
+        if not receipt or receipt.get("passed") is not True:
+            raise ValueError("Tranche B2 requires a passing Stage 3 prefix")
+        result = _reconstruct_tranche_b2(
+            b1, _read_ledger(ledger_path), receipt.get("report_sha256"), receipt.get("checkpoints"),
+            code_revision=_tranche_revision(code_revision),
+            prior_gpu_hours=prior_gpu_hours, measured_eval_eps_per_sec=measured_eval_eps_per_sec,
+            gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap,
+            budget_amendment=budget_amendment, contingency_factor=contingency_factor)
+        stamps = {}
+        for arm in NEURAL_ARMS:
+            path = Path(checkpoint_root) / arm
+            stamps[arm, 0] = _sft_resume_source(path / "step_0", arm, b1["amended_failed_stage2"], expected_epochs=2)[1]
+            stamps[arm, 8] = _read_checkpoint(path / "step_8", arm, "rloo")[1]
+        _authenticate_stage3_prefix(receipt, checkpoint_root, stage2_report=b1["amended_failed_stage2"],
+                                    b0_report=result, records=train_diag_worlds_v3(), stamps=stamps)
+        _sign_split_b(result, checkpoint_root)
+    _require_consensus(result["b0_sha256"], "Tranche B2 repricing and prefix receipt")
+    return result
+
+
+def reprice_tranche_b3(report, *, stage3_report, ledger_path, checkpoint_root, prior_gpu_hours,
+                       measured_eval_eps_per_sec, gpu_hour_cap, v3_incremental_cap, budget_amendment,
+                       contingency_factor=1.15, code_revision=None):
+    """Bind the single DEV price to the signed decision on B2's exact four selected checkpoints."""
+    from .neural_eval import _authorized, _tranche_authorized
+
+    with training.sync_errors():
+        b2 = _read_report(report)
+        if not _tranche_authorized(b2, checkpoint_root):
+            raise ValueError("Tranche B3 requires an authenticated Tranche B2 authorization")
+        stage3 = _read_report(stage3_report)
+        if not _authorized(stage3, checkpoint_root):
+            raise ValueError("Tranche B3 requires an authenticated Stage 3 PASS")
+        result = _reconstruct_tranche_b3(
+            b2, _read_ledger(ledger_path), stage3, code_revision=_tranche_revision(code_revision),
+            prior_gpu_hours=prior_gpu_hours, measured_eval_eps_per_sec=measured_eval_eps_per_sec,
+            gpu_hour_cap=gpu_hour_cap, v3_incremental_cap=v3_incremental_cap,
+            budget_amendment=budget_amendment, contingency_factor=contingency_factor)
+        _sign_split_b(result, checkpoint_root)
+    _require_consensus(result["b0_sha256"], "Tranche B3 repricing and Stage 3 PASS")
+    return result
+
+
 def run_b0_canary(*, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None, train_blocks=TRAIN_BLOCKS,
                   seed=0, precision="fp16", micro_batch_size=1, eval_batch_size=8, replay_micro_batch_size=1,
                   max_new_tokens=DEFAULT_ROLLOUT_MAX_NEW_TOKENS, allow_unpinned_model=False,
@@ -2310,6 +2618,8 @@ def run_b0_canary(*, output_dir, dataset_dir, model=DEFAULT_MODEL, bundle=None, 
     start = time.perf_counter()
     output_dir = Path(output_dir)
     with training.sync_errors():
+        if budget_scope in TRANCHE_B_SCOPES:
+            raise ValueError("Split Tranche B requires verified repricing for each phase")
         if budget_scope == "tranche_d_diag":
             raise ValueError("Tranche D requires verified repricing via reprice-tranche-d")
         if budget_scope == "tranche_a2_stage2":
@@ -2423,13 +2733,16 @@ def main(argv=None):
     selector.add_argument("--mode")
     mode = selector.parse_known_args(argv)[0].mode
     parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS, allow_abbrev=False)
+    split_modes = {"reprice-tranche-b1": reprice_tranche_b1, "reprice-tranche-b2": reprice_tranche_b2,
+                   "reprice-tranche-b3": reprice_tranche_b3}
     actions = {"sft": train_g2a_sft, "rloo": train_g2a_rloo, "canary": run_b0_canary,
                "reprice-sft-extension": reprice_sft_extension, "reprice-tranche-a2": reprice_tranche_a2,
                "reprice-tranche-b": reprice_tranche_b, "reprice-tranche-d": reprice_tranche_d,
-               "calibrate-temp": calibrate_temp, "build-datasets": build_datasets}
+               "calibrate-temp": calibrate_temp, "build-datasets": build_datasets, **split_modes}
     repricing = {"reprice-sft-extension": "b0_extension_report.json",
                  "reprice-tranche-a2": "b0_tranche_a2_report.json", "reprice-tranche-b": "b0_tranche_b_report.json",
-                 "reprice-tranche-d": "b0_tranche_d_report.json"}
+                 "reprice-tranche-d": "b0_tranche_d_report.json", "reprice-tranche-b1": "b0_tranche_b1_report.json",
+                 "reprice-tranche-b2": "b0_tranche_b2_report.json", "reprice-tranche-b3": "b0_tranche_b3_report.json"}
     parser.add_argument("--mode", choices=actions, required=True)
     if mode not in repricing:
         parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -2441,22 +2754,32 @@ def main(argv=None):
     if mode in repricing:
         parser.add_argument("--b0-report", dest="report", type=Path, required=True)
         parser.add_argument("--checkpoint-root", type=Path, required=True)
-        if mode != "reprice-tranche-d":
+        if mode in split_modes:
+            parser.add_argument("--ledger-path", type=Path, required=True)
+            parser.add_argument("--code-revision")
+        if mode == "reprice-tranche-b1":
+            parser.add_argument("--gate-d-b0-report", type=Path, required=True)
+        if mode == "reprice-tranche-b2":
+            parser.add_argument("--stage3-prefix-receipt", "--prefix-receipt", type=Path, required=True)
+        elif mode == "reprice-tranche-b3":
+            parser.add_argument("--stage3-report", type=Path, required=True)
+        elif mode != "reprice-tranche-d":
             parser.add_argument("--stage2-report", type=Path, required=True)
         parser.add_argument("--prior-gpu-hours", type=float, required=True)
     elif mode != "build-datasets":
         parser.add_argument("--precision", choices=("fp16",))
         parser.add_argument("--prior-gpu-hours", type=float)
-    if mode in ("canary", "reprice-tranche-a2", "reprice-tranche-b", "reprice-tranche-d"):
+    if mode in ("canary", "reprice-tranche-a2", "reprice-tranche-b", "reprice-tranche-d", *split_modes):
         parser.add_argument("--gpu-hour-cap", type=float, required=mode in repricing)
         parser.add_argument("--v3-incremental-cap", type=float, required=mode in repricing)
         parser.add_argument("--budget-amendment", required=mode in repricing)
     if mode in ("canary", "reprice-tranche-a2"):
         parser.add_argument("--eval-rate-cap", type=float)
-    if mode in ("reprice-tranche-a2", "reprice-tranche-b", "reprice-tranche-d"):
+    if mode in ("reprice-tranche-a2", "reprice-tranche-b", "reprice-tranche-d", *split_modes):
         parser.add_argument("--contingency-factor", type=float)
-    if mode in ("reprice-tranche-b", "reprice-tranche-d"):
+    if mode in ("reprice-tranche-b", "reprice-tranche-d", *split_modes):
         parser.add_argument("--measured-eval-eps-per-sec", type=float, required=True)
+    if mode in ("reprice-tranche-b", "reprice-tranche-d"):
         parser.add_argument("--include-lineage-v2", action=argparse.BooleanOptionalAction)
         if mode == "reprice-tranche-d":
             parser.add_argument("--include-lineage-flip-v2", action=argparse.BooleanOptionalAction)
@@ -2502,8 +2825,8 @@ def main(argv=None):
     if mode == "build-datasets":
         print(json.dumps(launch(**options), indent=2, sort_keys=True, allow_nan=False))
         return
-    # CPU repricing of the frozen diagnostics requires no device setup.
-    with nullcontext() if mode == "reprice-tranche-d" else training.distributed():
+    # These repricings verify evidence on CPU without device setup.
+    with nullcontext() if mode in ("reprice-tranche-d", *split_modes) else training.distributed():
         training.check_launch(args)
         if mode in repricing:
             output = options.pop("output_dir") / repricing[mode]
