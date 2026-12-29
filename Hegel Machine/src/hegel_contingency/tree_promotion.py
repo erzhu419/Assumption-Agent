@@ -1289,6 +1289,16 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
     "predecessor_digest": OVERLAY_PROTOCOL_V4_DIGEST,
     "registration": "overlay-registration-v4/2",
     "adjudicator_version": "overlay-adjudicator-v4/2",
+    "stage_1b_designs": {
+        "stage_1b_15": {"towns": {"Town11": 7, "Town12": 2, "Town13": 6},
+                        "strata": {"S0": 5, "S1": 5, "S2": 5}, "source": "opendrive"},
+        "stage_1b_15_2c": {"towns": {"Town11": 6, "Town12": 2, "Town13": 7},
+                           "strata": {"S0": 5, "S1": 5, "S2": 5}, "source": "opendrive+carla_map_linked",
+                           "replace_slot": 4, "replacement_stratum": "S1", "rank": "first eligible by _rank"},
+        "stage_1b_12_2a": {"towns": {"Town11": 6, "Town12": 2, "Town13": 4},
+                           "strata": {"S0": 4, "S1": 4, "S2": 4}, "source": "opendrive",
+                           "drop_slots": (4, 12, 14)},
+    },
     "automatic_stage3": False,
     "chronology": "first divergent offer < attributable FIFO/clipped application <= reference contact",
     "actuation": "both arms through contact, measured FIFO initialization, queued and clipped controls, full worker trace",
@@ -1302,14 +1312,28 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
     "attempt_reconciliation": "bidirectional retry metadata and counts, all supplied telemetry, including resumed attempts",
     "decision_sidecar": "reconcile every directly reconstructible decision field on every retained attempt",
     "follower_cohort": "one registered model across all arms, regimes, attempts, DEV panels and downstream stages",
-    "geometry": "canonical selection-v4-carla-map-crossval/2 receipt for this stage_1b_15 manifest, zero rollouts, 15/15",
+    "geometry": "canonical selection-v4-carla-map-crossval/2, one pass per registered corridor UID, zero rollouts",
+    "selection-v4/2": "preserve retained slots and scenarios, check linked successors and connector roads at <=1 m",
     "geometry_inventory": "bind each corridor's peers, exclusions, traffic lights and official route counts "
                           "to the selection manifest, zero official routes only in allowed unlisted towns",
     "geometry_evidence": "canonical receipt and corridor seals, producer thresholds and nonnegative margins, "
                          "adjacent Z error <= 0.75 m, no failures or shared roads including official vertices and infill",
     "backend": {"backend_id": "c99_lattice_v1", "fallback_policy": "strict_fail_closed"},
     "dev_roots_min_safe_E": {"dev_criticality": (84, 81), "discover": (48, 48), "dev_stress": (72, 67)},
+    # dev_stress_factorial_v1_manifest.json reuses 18 opened DEV families.
+    # The assignment map includes the entire runnable root for each local ID.
+    "dev_stress_manifest_pin": {
+        "sha256": "b6b107526ce25e9e908c11fc9feba3e7c0b1faaac7fbaae012a1ce081bad13d2",
+        "scenario_sha256": "4b1c75c71169c384cc8a499b83e6959488e485d19a62bb4ba381d31941023d26",
+        "assignment_map_digest": "000732e72a16ec219e96f37f89dbc764d6a47950551f46298378e78c5d44ced1",
+        "root_families_digest": "e93b7b9a752c661684d402934a9342718e43406ddc3ffdb4faf03f377fa750a1",
+    },
     "dev": "signed five-arm replay, no criticality E collision, incremental or extra native harm or lost T1",
+    "dev_diagnostic": "replay COMMON_PRIMARY_ONLY by edge under certification containment and family exposure",
+    "authorization": "replay the sealed selection manifest, downstream projections, all signed DEV panels and "
+                     "three signed ancestors, exact candidate seal and all 2400 certification assignments",
+    "certification": {"allocation": "joint_95", "claims": "five regime harm bounds and E efficacy",
+                      "separate_exposure_confidence": .95, "retention": "option_b"},
     "ordered_stages": ("selection_v4", "replication_sealed", "unopened_confirmation", "certification"),
     "downstream_roster": ("B0", "B0_emg", "B5", "V5.2"),
     "downstream_families": {"replication_sealed": 12, "unopened_confirmation": 12, "certification": 120},

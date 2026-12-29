@@ -45,6 +45,9 @@ The registration must embed the passing Stage 1B geometry receipt. Use
 overlay_v4.canonical_geometry_receipt_v4 on the offline map CLI receipt
 before building the registration. Preflight rechecks this evidence at every stage.
 Use --retain-dev-retries when collecting the DEV inputs for v4/2 qualification.
+DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
+Qualification seals the same runnable roots as the matrix and reports common-primary
+compatibility on each DEV panel before Stage 1B.
 Keep each <shard>.attempt_manifest.jsonl alongside its shard. Both resume and
 aggregation verify this producer ledger and any telemetry it references.
 
@@ -1848,6 +1851,19 @@ def _partition_roots(manifest, partition):
     corridors = {c["corridor_uid"]: c for c in manifest["corridors"]}
     return [dict(corridors[s["corridor_uid"]], **s, source_manifest_digest=manifest["sha256"])
             for s in manifest["scenarios"] if s["partition"] == partition]
+
+
+def dev_stress_manifest_pin(manifest):
+    """Pin the actual matrix inputs, including profiles, mechanisms and local root order."""
+    criticality._verify(manifest)
+    roots = _partition_roots(manifest, "dev_criticality")
+    if ((manifest["n_dev"], manifest["n_replication"]) != (18, 0)
+            or [r["root_id"] for r in roots] != list(range(72))):
+        raise ValueError("expected the 18-family DEV-only stress design")
+    assignments = {str(r["root_id"]): r for r in roots}
+    return dict(sha256=manifest["sha256"], scenario_sha256=manifest["scenario_sha256"],
+                assignment_map_digest=canonical_digest(assignments),
+                root_families_digest=canonical_digest({k: r["family_uid"] for k, r in assignments.items()}))
 
 
 def _check_corridor(firewall, town, route, rotations):

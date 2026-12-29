@@ -1024,6 +1024,8 @@ _CERT_EDGES_V4 = {
 
 def verify_geometry_replay_v4(registration, *, selection_manifest=None):
     """Check the complete Stage 1B cross-validation receipt at every v4/2 gate."""
+    from .ipc_protocol import decode_msg, encode_msg
+    from .overlay_v4 import _verified_selection_bindings
     from .selection_v4 import geometry_inventory_v4, verify_canonical_geometry_receipt_v4
 
     receipt = registration.get("external_geometry_replay_receipt") if isinstance(registration, Mapping) else None
@@ -1033,28 +1035,40 @@ def verify_geometry_replay_v4(registration, *, selection_manifest=None):
     rows = receipt["corridors"]
     proof_fields = ("excluded_manifest_digests", "total_unique_excluded_corridor_uids", "borrowed_cert_reserves")
     map_fields = ("opendrive_sha256_by_town", "official_xml_sha256")
-    if (registration.get("stage") != "1B" or receipt["all_15_passed"] is not True
+    if (registration.get("stage") != "1B" or receipt.get("all_passed", receipt.get("all_15_passed")) is not True
             or any(k not in receipt for k in (*proof_fields, *map_fields))
             or receipt.get("manifest_sha256") != registration.get("manifest_sha256")
             or receipt["sha256"] != registration.get("external_geometry_replay_digest")):
         raise ValueError("failed, unsealed or mismatched Stage 1B geometry replay")
     for key in ("manifest_sha256", "census_sha256", "carla_map_probe_sha256"):
         _digest(receipt.get(key))
-    families = registration.get("root_families", {}).get("selection_v4")
-    inventory_fields = ("town", "family_uid", "stratum", "peers_checked", "excluded_checked",
-                        "traffic_lights_checked", "official_routes_checked")
-    observed = {r["corridor_uid"]: {k: r.get(k) for k in inventory_fields} for r in rows}
-    if (not isinstance(families, Mapping) or len(observed) != 15
-            or {r["family_uid"] for r in rows} != set(families.values())):
-        raise ValueError("geometry corridors do not cover the registered families")
-    if canonical_digest(observed) != registration.get("geometry_inventory_digest"):
+    # The receipt and its summary can both be re-sealed by the caller. Rebuild
+    # every pin from the original sealed design, even at manifest-free gates.
+    doc = registration.get("selection_manifest")
+    if not isinstance(doc, dict) or selection_manifest is not None and selection_manifest != doc:
+        raise ValueError("missing or mismatched registered geometry manifest")
+    bindings = decode_msg(_verified_selection_bindings(encode_msg(doc)))
+    for field, value in bindings.items():
+        if registration.get(field) != value:
+            raise ValueError("mismatched registered geometry projection: " + field)
+    inventory = geometry_inventory_v4(doc)
+    if ([r["corridor_uid"] for r in rows] != list(inventory)
+            or any(any(r.get(k) != v for k, v in inventory[r["corridor_uid"]].items()) for r in rows)):
         raise ValueError("geometry corridor counts or identities disagree with the registered inventory")
-    if selection_manifest is not None:
-        if (observed != geometry_inventory_v4(selection_manifest)
-                or any(receipt[k] != selection_manifest[k] for k in ("stage_mode", *map_fields))
-                or receipt["manifest_sha256"] != selection_manifest["sha256"]
-                or any(receipt[k] != selection_manifest["exclusion_proof"][k] for k in proof_fields)):
-            raise ValueError("geometry replay disagrees with the Selection-v4 manifest")
+    if (any(receipt[k] != doc[k] for k in ("stage_mode", *map_fields))
+            or any(receipt[k] != doc["exclusion_proof"][k] for k in proof_fields)):
+        raise ValueError("geometry replay disagrees with the Selection-v4 manifest")
+
+
+def _cert_containment_v4(native, inherited, inherited_lower, uncertain_edges):
+    """Apply identical conservative bounds to certification and the DEV rehearsal."""
+    from .tree_promotion import evaluate_inherited_harm_containment_v4
+
+    return evaluate_inherited_harm_containment_v4(
+        h_upper_candidate=frozenset(native), h_lower_reference=frozenset(inherited_lower),
+        incremental_harm_verified="emergency_to_candidate" not in uncertain_edges,
+        secondary_uncertainty_can_flip=("native_to_candidate" in uncertain_edges
+                                        or bool(native & (inherited - inherited_lower))))
 
 
 def certify_incremental_overlay_policy_v4(
@@ -1067,36 +1081,48 @@ def certify_incremental_overlay_policy_v4(
     exposure_confidence: float = .95, max_exposure_harm: float | None = None,
     protocol_version: str = "overlay-protocol-v4/1",
     registration: Mapping | None = None,
+    selection_lock=None, expected_lock_digest=None, replication_report=None, confirmation_report=None,
 ) -> IncrementalOverlayCertificationVerdictV4:
     """Apply Option B to four direct evidence maps keyed by comparator then episode.
 
     The emergency edge controls superiority and exposure. The three native
     edges control B5 retention. An observed common collision cannot be a
     rescue on either arm, and its suffix cannot establish inherited harm.
+    Prospective authorization requires the original signed predecessors and
+    the independent selection lock pin, just as for the matrix preflight.
     """
     from .tree_promotion import (
         OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION, OVERLAY_PROTOCOL_V4_2_VERSION,
         OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_2_SPEC, compute_overlay_retention_report,
-        evaluate_inherited_harm_containment_v4,
     )
 
     prospective = protocol_version == OVERLAY_PROTOCOL_V4_2_VERSION
-    # The legacy default must never silently ignore a supplied registration.
+    if type(seal) is not PolicySeal:
+        raise TypeError("confirmation requires a complete policy seal")
+    digest = seal.digest()
+    ancestors = (selection_lock, expected_lock_digest, replication_report, confirmation_report)
     if prospective or registration is not None:
-        verify_geometry_replay_v4(registration)
-    if prospective:
+        from . import overlay_v4
+
+        reg = overlay_v4.validate_overlay_registration_v4(registration)
+        if not prospective:
+            raise ValueError("v4/2 registration requires explicit overlay-protocol-v4/2")
+        if digest != reg["candidate_policy_seal"] or seal.code_commit != reg["executable_commit"]:
+            raise ValueError("candidate policy seal differs from the v4/2 registration")
         if (expected_assignment_map is None or delta_by_regime != dict.fromkeys(REGIMES, .05)
                 or max_exposure_harm not in (None, .25)):
             raise ValueError("v4/2 requires the complete pinned assignment and joint-95 limits")
-    elif protocol_version != OVERLAY_PROTOCOL_V4_VERSION:
+        assignments = _checked_assignments(expected_assignment_map)
+        if canonical_digest(assignments) != reg["cert_assignment_map_digest"]:
+            raise ValueError("assignment map differs from the registered certification cohort")
+        overlay_v4._chain(reg, "certification", *ancestors)
+    elif protocol_version != OVERLAY_PROTOCOL_V4_VERSION or any(a is not None for a in ancestors):
         raise ValueError("unknown v4 certification protocol")
-    if type(seal) is not PolicySeal:
-        raise TypeError("confirmation requires a complete policy seal")
+    else:
+        assignments = _checked_assignments(expected_assignment_map) if expected_assignment_map is not None else None
     if dict(harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
             exposure_confidence=exposure_confidence) != JOINT_95_CERT_ALLOCATION:
         raise ValueError("v4 requires the registered joint-95 certification allocation")
-    digest = seal.digest()
-    assignments = _checked_assignments(expected_assignment_map) if expected_assignment_map is not None else None
     if assignments is not None and expected_episode_ids is None:
         expected_episode_ids = assignments.keys()
     if (not expected_episode_ids or isinstance(expected_episode_ids, str)
@@ -1210,12 +1236,7 @@ def certify_incremental_overlay_policy_v4(
         vetoes.add("missing_assignment_map")
     if unresolved:
         vetoes.add("unresolved_direct_edge")
-    uncertain = common | unresolved
-    containment = evaluate_inherited_harm_containment_v4(
-        h_upper_candidate=frozenset(native), h_lower_reference=frozenset(inherited_lower),
-        incremental_harm_verified=not any(name == "emergency_to_candidate" for name, _ in uncertain),
-        secondary_uncertainty_can_flip=(any(name == "native_to_candidate" for name, _ in uncertain)
-                                        or bool(native & (inherited - inherited_lower))))
+    containment = _cert_containment_v4(native, inherited, inherited_lower, {name for name, _ in common | unresolved})
     if containment["status"] == "UNRESOLVED":
         vetoes.add("unresolved_harm_containment")
     elif containment["status"] != "CONTAINED":

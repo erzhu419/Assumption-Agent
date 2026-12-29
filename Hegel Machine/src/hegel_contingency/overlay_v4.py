@@ -15,6 +15,7 @@ from copy import deepcopy
 from functools import lru_cache
 from math import fsum, isfinite
 import re
+from types import MappingProxyType
 
 from . import dev_criticality_v1 as critical
 from . import certification, dev_manifest_v2, native_attestation_v3
@@ -40,6 +41,8 @@ _SELECTION = _SPEC["selection"]
 _STAGES = _SPEC["ordered_stages"]
 _SELECT, _REPLICATE, _CONFIRM, _CERT = _STAGES
 _DEV = _SPEC["dev_roots_min_safe_E"]
+_DESIGNS = _SPEC["stage_1b_designs"]
+_STRESS_PIN = MappingProxyType(dict(_SPEC["dev_stress_manifest_pin"]))
 _COHORT = "cert_cohort_n120_v1"
 _SOURCES = {_REPLICATE: "dev_criticality_v1", _CONFIRM: "dev_manifest_v2", _CERT: _COHORT}
 _DEV_SOURCES = {"dev_criticality": _REPLICATE, "discover": _CONFIRM}
@@ -72,6 +75,17 @@ def project_selection_manifest_v4(manifest, *, stage, official_xmls=None, xodr_b
         raise ValueError("expected a sealed Stage 1A or 1B Selection-v4 manifest")
     selection_v4.verify_selection_v4_manifest(doc, official_xmls=official_xmls, xodr_by_town=xodr_by_town,
                                               expected_excluded_digests=expected_excluded_digests)
+    mode = doc["stage_mode"]
+    if stage == "1B":
+        design = _DESIGNS.get(mode)
+        if (not design or doc["candidate_source"] != design["source"]
+                or Counter(r["town"] for r in doc["corridors"]) != design["towns"]):
+            raise ValueError("unregistered Selection-v4 Stage 1B roster or source")
+        required_strata = design["strata"]
+    elif mode == "stage_1a_24":
+        required_strata = _SELECTION["strata"][stage]
+    else:
+        raise ValueError("wrong Selection-v4 stage mode")
     geometry = {r["corridor_uid"]: r for r in doc["corridors"]}
     if len(geometry) != len(doc["corridors"]):
         raise ValueError("duplicate registered corridor geometry")
@@ -94,10 +108,10 @@ def project_selection_manifest_v4(manifest, *, stage, official_xmls=None, xodr_b
             raise ValueError("unregistered or mismatched corridor geometry")
         roots[str(uid)] = deepcopy(dict(corridor_row, **s))
     strata = Counter(stratum for _, stratum in families.values())
-    if (strata != _SELECTION["strata"][stage]
+    if (strata != required_strata or len(families) != len(geometry)
             or any(group != set(critical.MECHANISMS) for group in mechanisms.values())):
         raise ValueError("incomplete Stage 1 family, stratum or mechanism coverage")
-    projection = dict(schema="stage-manifest-v4/2", stage=stage, source_sha256=doc["sha256"],
+    projection = dict(schema="stage-manifest-v4/2", stage=stage, stage_mode=mode, source_sha256=doc["sha256"],
                       assignment_digest=canonical_digest(roots), family_count=len(families),
                       root_count=len(roots), cells_per_arm=len(roots) * len(_SELECTION["regimes"]))
     return dict(projection, stage_manifest_digest=canonical_digest(projection), roots=roots)
@@ -171,10 +185,59 @@ def _stage1_status(invalid, failed, rescues):
     return _PASS
 
 
+def diagnose_common_primary_cert_compatibility(dev_ledger):
+    """Rehearse the final gates on DEV common primaries, without awarding credit.
+
+    Accept live ledger objects or the signed receipt's serialized episodes.
+    A failure of the emergency exposure edge affects its entire family.
+    Other gates and statistical power are outside this diagnostic.
+    """
+    by_edge = {name: dict(episodes=[], incompatible_episodes=[], exposure_failure_families=[])
+               for name in _PAIRS}
+    details, exposure_failures = {}, set()
+    for key, cell in sorted(dev_ledger.items()):
+        edges = {name: DirectEdgeEvidenceV4.from_dict(e) if isinstance(e, Mapping) else e
+                 for name, e in cell["edges"].items()}
+        common = sorted(name for name, e in edges.items() if e.classification == "COMMON_PRIMARY_ONLY")
+        if not common:
+            continue
+        arms, family = cell["arms"], cell["family_uid"]
+        profiles = {name: ContactProfile.from_dict(a["contact_profile"])
+                    if isinstance(a["contact_profile"], Mapping) else a["contact_profile"]
+                    for name, a in arms.items()}
+
+        def harms(left, right):
+            return extract_harm_atoms(key, family, cell["regime"], profiles[left], profiles[right],
+                                      ref_safe=arms[left]["safe"], cand_safe=arms[right]["safe"])
+
+        native, inherited = harms(_B, _V), harms(_B, _M)
+        uncertain = {name for name in _pairs(_CERT) if edges[name].classification != "STRICT_CAUSAL"}
+        lower = set() if "native_to_emergency" in uncertain else inherited
+        containment = certification._cert_containment_v4(native, inherited, lower, uncertain)
+        incompatible = set()
+        for name in common:
+            report = by_edge[name]
+            report["episodes"].append(key)
+            if name == "emergency_to_candidate":
+                exposure_failures.add(family)
+            if (name in ("native_to_candidate", "emergency_to_candidate")
+                    or name == "native_to_emergency" and native & inherited):
+                report["incompatible_episodes"].append(key)
+                incompatible.add(name)
+        details[key] = dict(family_uid=family, common_primary_edges=common,
+                            incompatible_edges=sorted(incompatible), containment=containment["status"],
+                            extra_native_harm_atoms=serialize_harm_atoms(containment["extra_atoms"]),
+                            incremental_harm_atoms=serialize_harm_atoms(harms(_M, _V)))
+    by_edge["emergency_to_candidate"]["exposure_failure_families"] = sorted(exposure_failures)
+    for report in by_edge.values():
+        report["compatible"] = not report["incompatible_episodes"]
+    return dict(compatible=all(r["compatible"] for r in by_edge.values()), by_edge=by_edge, episodes=details)
+
+
 def _score(ledger, partition=_SELECT):
     selection = partition == _SELECT
     pairs = _pairs(partition)
-    rescues = _family_rescues(ledger) if selection else {}
+    diagnostics = _family_rescues(ledger) if selection else {}
     invalid, lost, failed = [], [], []
     common, noncompletion, unsafe = [], [], []
     native, inherited, lower, incremental = set(), set(), set(), set()
@@ -261,7 +324,7 @@ def _score(ledger, partition=_SELECT):
         if veto:
             failed.append(name)
     if selection:
-        status = _stage1_status(invalid, failed, rescues)
+        status = _stage1_status(invalid, failed, diagnostics)
     elif partition in _DEV:
         emergency = [c["arms"][_V] for c in ledger.values() if c["regime"] == "E"]
         if sum(a["safe"] for a in emergency) < _DEV[partition][1]:
@@ -275,7 +338,10 @@ def _score(ledger, partition=_SELECT):
         if not retention.pooled_denominator or not retention.incremental_B_pass:
             failed.append("option_b")
         status = _INVALID if invalid else _STOP if failed else _PASSED[partition]
-    return dict(status=status, failed_gates=failed, invalid_evidence=invalid, **rescues,
+    if partition in _DEV:
+        # The rehearsal is signed and replayed independently of the DEV gates.
+        diagnostics["common_primary_cert_compatibility"] = diagnose_common_primary_cert_compatibility(ledger)
+    return dict(status=status, failed_gates=failed, invalid_evidence=invalid, **diagnostics,
                 LostT1=len(lost), lost_parent_episodes=lost, illegal_episodes=illegal,
                 common_benign_noncompletion=common, candidate_benign_noncompletion=noncompletion,
                 unsafe_benign_episodes=unsafe, c_n=c_n, c_r=c_r, direct_pair_couplings=edge_counts,
@@ -321,6 +387,8 @@ def _families(roots):
 
 def _geometry_bindings(doc, projection):
     """Bind the exact downstream containers already excluded by Selection-v4."""
+    from .cert_cohort_adapter import build_cert_expected_assignment_map
+
     sources = doc["exclusion_sources"]
     downstream = {p: sources[name] for p, name in _SOURCES.items()}
     downstream[_CERT] = certification_projection_v3(downstream[_CERT])
@@ -335,11 +403,22 @@ def _geometry_bindings(doc, projection):
         families[stage] = _families(_roots(downstream[source], stage))
     for stage, manifest in downstream.items():
         families[stage] = _families(_roots(manifest, stage))
+    assignments = build_cert_expected_assignment_map(downstream[_CERT])
     return dict(manifest_sha256=doc["sha256"], geometry_manifest_digest=doc["sha256"],
+                stage_mode=projection["stage_mode"],
+                cert_assignment_map_digest=certification.assignment_map_digest(assignments),
                 geometry_inventory_digest=canonical_digest(selection_v4.geometry_inventory_v4(doc)),
                 stage_manifest_digest=projection["stage_manifest_digest"], downstream_cohort_pins=pins,
                 cert_projection_digest=make_packet_digest(downstream[_CERT]),
                 excluded_family_uids_digest=canonical_digest(excluded), root_families=families)
+
+
+@lru_cache(maxsize=2)
+def _verified_selection_bindings(manifest_json):
+    """Cache only immutable bytes, never a caller's digest or mutable projection."""
+    doc = decode_msg(manifest_json)
+    projection = project_selection_manifest_v4(doc, stage="1B")
+    return encode_msg(_geometry_bindings(doc, projection))
 
 
 def _worker_backend(reg):
@@ -393,6 +472,7 @@ def build_overlay_registration_v4(
     external_geometry_replay_receipt=None, external_geometry_replay_digest=None,
     official_xmls=None, xodr_by_town=None, expected_excluded_digests=None,
     downstream_cohort_pins=None, dev_qualification_receipt_digests=None, dev_attempt_inventory_digest=None,
+    dev_stress_manifest_pin=None,
 ):
     """Bind the Stage 1B design, canonical_geometry_receipt_v4 output and signed DEV panels."""
     doc = screen.read_document(selection_manifest)
@@ -413,6 +493,7 @@ def build_overlay_registration_v4(
                active_seals=dict(active_seals), selection_public_key=selection_public_key, follower_cohort=follower_cohort,
                executable_commit=executable_commit, runtime_dependency_digest=runtime_dependency_digest,
                native_backend_seal=backend, external_geometry_replay_receipt=geometry,
+               selection_manifest=deepcopy(doc), dev_stress_manifest_pin=dict(_STRESS_PIN),
                external_geometry_replay_digest=external_geometry_replay_digest, **_geometry_bindings(doc, projection))
     certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
     if not set(ROSTER_V4) <= reg["active_seals"].keys():
@@ -421,6 +502,7 @@ def build_overlay_registration_v4(
     reg["dev_qualification_receipts"] = deepcopy(dev_qualification_receipts)
     reg.update(_dev_bindings(reg))
     for field, supplied in (("downstream_cohort_pins", downstream_cohort_pins),
+                            ("dev_stress_manifest_pin", dev_stress_manifest_pin),
                             ("dev_qualification_receipt_digests", dev_qualification_receipt_digests),
                             ("dev_attempt_inventory_digest", dev_attempt_inventory_digest)):
         if supplied is not None and reg[field] != supplied:
@@ -438,6 +520,7 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
               "geometry_inventory_digest", "external_geometry_replay_receipt", "external_geometry_replay_digest",
               "dev_qualification_receipts", "dev_qualification_receipt_digests",
               "dev_attempt_inventory_digest", "downstream_cohort_pins", "cert_projection_digest",
+              "cert_assignment_map_digest", "selection_manifest", "stage_mode", "dev_stress_manifest_pin",
               "excluded_family_uids_digest", "root_families"}
     if (not isinstance(reg, dict) or reg.keys() != fields or reg["schema"] != _SPEC["registration"]
             or reg["protocol_version"] != OVERLAY_PROTOCOL_V4_2_VERSION
@@ -446,8 +529,12 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
             or reg["adjudicator_version"] != _SPEC["adjudicator_version"]
             or reg["automatic_stage3"] is not False or reg["stage"] != "1B"
             or type(reg["executable_commit"]) is not str or not re.fullmatch("[0-9a-f]{40}", reg["executable_commit"])
-            or reg["manifest_sha256"] != reg["geometry_manifest_digest"]):
+            or reg["manifest_sha256"] != reg["geometry_manifest_digest"]
+            or not isinstance(reg["selection_manifest"], dict)
+            or type(reg["stage_mode"]) is not str or reg["stage_mode"] not in _DESIGNS):
         raise ValueError("invalid v4/2 registration")
+    if reg["dev_stress_manifest_pin"] != _STRESS_PIN:
+        raise ValueError("wrong v4/2 DEV-Stress manifest pin")
     seals, backend, pins = reg["active_seals"], reg["native_backend_seal"], reg["downstream_cohort_pins"]
     if (not all(isinstance(d, dict) for d in (seals, backend, pins, reg["root_families"]))
             or set(pins) != {_REPLICATE, _CONFIRM, _COHORT}
@@ -468,7 +555,7 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
             or not ed25519_valid_public_key(bytes.fromhex(reg["selection_public_key"]))
             or len(set(pins.values()) | {reg["manifest_sha256"]}) != 4):
         raise ValueError("invalid v4/2 policy, cohort or Ed25519 identity")
-    counts = {_SELECT: sum(_SELECTION["strata"][reg["stage"]].values()), **_SPEC["downstream_families"],
+    counts = {_SELECT: sum(_DESIGNS[reg["stage_mode"]]["strata"].values()), **_SPEC["downstream_families"],
               **{p: _DEV[p][0] // 4 for p in _DEV_SOURCES}}
     if reg["root_families"].keys() != counts.keys():
         raise ValueError("missing v4/2 stage assignment")
@@ -708,8 +795,13 @@ def _verify_panel(reg, partition, receipt, families, metadata):
 
 
 def _dev_metadata(reg, panel, source, families):
-    return dict(schema="dev-qualification-v4/2", automatic_stage3=False, partition=panel,
+    data = dict(schema="dev-qualification-v4/2", automatic_stage3=False, partition=panel,
                 manifest_sha256=source, root_families=families, **_execution(reg))
+    if panel == "dev_stress":
+        if source != _STRESS_PIN["sha256"] or canonical_digest(families) != _STRESS_PIN["root_families_digest"]:
+            raise ValueError("wrong DEV-Stress manifest or assignment map")
+        data["dev_stress_manifest_pin"] = dict(_STRESS_PIN)
+    return data
 
 
 def evaluate_dev_qualification_v4(panel, manifest, episodes, *, active_seals, executable_commit,
@@ -719,9 +811,11 @@ def evaluate_dev_qualification_v4(panel, manifest, episodes, *, active_seals, ex
     if panel not in _DEV:
         raise ValueError("unknown DEV panel")
     doc = screen.read_document(manifest)
-    (dev_manifest_v2 if panel == "discover" else critical)._verify(doc)
-    if panel == "dev_stress" and (doc["n_dev"], doc["n_replication"]) != (18, 0):
-        raise ValueError("expected a DEV-only stress design")
+    if panel == "dev_stress":
+        if screen._scripts().matrix.dev_stress_manifest_pin(doc) != _STRESS_PIN:
+            raise ValueError("wrong DEV-Stress manifest or assignment map")
+    else:
+        (dev_manifest_v2 if panel == "discover" else critical)._verify(doc)
     roots = _roots(doc, panel)
     if len(roots) != _DEV[panel][0]:
         raise ValueError("incomplete DEV root panel")
@@ -781,6 +875,8 @@ def _chain(reg, partition, selection_lock, expected_lock_digest, replication_rep
         raise ValueError("unknown v4/2 stage")
     reports = (selection_lock, replication_report, confirmation_report)
     if partition != _SELECT:
+        if expected_lock_digest is None:
+            raise ValueError("missing independent selection lock SHA-256 pin")
         _digest(expected_lock_digest)
     elif expected_lock_digest is not None:
         raise ValueError("unexpected selection lock pin")
@@ -791,7 +887,10 @@ def _chain(reg, partition, selection_lock, expected_lock_digest, replication_rep
             raise ValueError("missing or unexpected " + _RECEIPTS[previous])
         if required:
             field = _RECEIPTS[previous] + "_digest"
-            receipt = dict(screen.read_document(supplied))
+            document = screen.read_document(supplied)
+            if not isinstance(document, Mapping):
+                raise ValueError("invalid signed " + _RECEIPTS[previous])
+            receipt = dict(document)
             digest = receipt.pop(field, None)
             metadata = dict(_metadata(reg, previous, ancestry), winner_name=_V)
             actual = _verify_panel(reg, previous, receipt, reg["root_families"][previous], metadata)
@@ -818,7 +917,7 @@ def preflight_overlay_v4(partition, *, registration, selection_lock=None, expect
     return reg
 
 
-def _certificate(reg, doc, roots, ledger, seal, score):
+def _certificate(reg, doc, roots, ledger, seal, score, predecessors):
     from .cert_cohort_adapter import build_cert_expected_assignment_map
 
     direct = {name: {k: cell["edges"][name] for k, cell in ledger.items()} for name in _pairs(_CERT)}
@@ -830,7 +929,7 @@ def _certificate(reg, doc, roots, ledger, seal, score):
         expected_assignment_map=build_cert_expected_assignment_map(doc),
         delta_by_regime=dict.fromkeys(certification.REGIMES, .05),
         protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION, registration=reg,
-        **certification.JOINT_95_CERT_ALLOCATION)
+        **predecessors, **certification.JOINT_95_CERT_ALLOCATION)
     e = certificate.regime_reports["E"]
     net = len(e.newly_protected) - len(e.newly_lost)
     if (not certificate.approved or net != score["net_verified_E"]
@@ -841,7 +940,14 @@ def _certificate(reg, doc, roots, ledger, seal, score):
     score.update(cert_allocation="joint_95", W_net=net, incremental_certification=certificate.to_dict())
 
 
-def _adjudicate(reg, partition, manifest, episodes, ancestry, *, attempt_manifest=None, **geometry):
+def _adjudicate(reg, partition, manifest, episodes, *, attempt_manifest=None, selection_lock=None,
+                expected_lock_digest=None, replication_report=None, confirmation_report=None, **geometry):
+    # Resolve paths once so the outer receipt and direct certifier replay
+    # exactly the same signed documents, even if a path is later replaced.
+    predecessors = dict(selection_lock=screen.read_document(selection_lock), expected_lock_digest=expected_lock_digest,
+                        replication_report=screen.read_document(replication_report),
+                        confirmation_report=screen.read_document(confirmation_report))
+    ancestry = _chain(reg, partition, **predecessors)
     info = _metadata(reg, partition, ancestry)
     try:
         doc = screen.read_document(manifest)
@@ -850,7 +956,7 @@ def _adjudicate(reg, partition, manifest, episodes, ancestry, *, attempt_manifes
         info.update(history)
         result = _score(ledger, partition)
         if partition == _CERT:
-            _certificate(reg, doc, roots, ledger, seals[_V], result)
+            _certificate(reg, doc, roots, ledger, seals[_V], result, predecessors)
     except _ERRORS as exc:
         if isinstance(exc, screen.InvalidAttemptHistoryV4):
             info.update(attempt_inventory=exc.attempt_inventory, attempt_inventory_digest=exc.attempt_inventory_digest)
@@ -861,7 +967,7 @@ def _adjudicate(reg, partition, manifest, episodes, ancestry, *, attempt_manifes
 
 
 def adjudicate_stage1_v4(registration, selection_manifest, episodes, *, attempt_manifest=None):
-    return _adjudicate(validate_overlay_registration_v4(registration), _SELECT, selection_manifest, episodes, {},
+    return _adjudicate(validate_overlay_registration_v4(registration), _SELECT, selection_manifest, episodes,
                        attempt_manifest=attempt_manifest)
 
 
@@ -871,8 +977,9 @@ def evaluate_overlay_stage_v4(partition, manifest, episodes, *, registration, si
     """Sign passes and stops. Only a verified pass can authorize the next stage."""
     reg = validate_overlay_registration_v4(registration)
     _check_runtime(reg)
-    ancestry = _chain(reg, partition, selection_lock, expected_lock_digest, replication_report, confirmation_report)
-    report = _adjudicate(reg, partition, manifest, episodes, ancestry, attempt_manifest=attempt_manifest,
+    report = _adjudicate(reg, partition, manifest, episodes, attempt_manifest=attempt_manifest,
+                         selection_lock=selection_lock, expected_lock_digest=expected_lock_digest,
+                         replication_report=replication_report, confirmation_report=confirmation_report,
                          official_xmls=official_xmls,
                          xodr_by_town=xodr_by_town, expected_excluded_digests=expected_excluded_digests)
     _sign_receipt(reg, report, signing_key)
@@ -890,8 +997,6 @@ def validate_overlay_stage_report_v4(partition, report, registration, *, manifes
                                      attempt_manifest=None):
     """Verify the signature and replay original evidence independent of all supplied scores."""
     reg = validate_overlay_registration_v4(registration)
-    ancestry = _chain(reg, partition, selection_lock, None if partition == _SELECT else expected_lock_digest,
-                      replication_report, confirmation_report)
     row = dict(screen.read_document(report))
     field = _RECEIPTS[partition] + "_digest"
     digest = row.pop(field, None)
@@ -900,7 +1005,10 @@ def validate_overlay_stage_report_v4(partition, report, registration, *, manifes
         raise ValueError("stage report digest mismatch")
     _verify_signature(reg, row)
     row.pop("signature")
-    expected = _adjudicate(reg, partition, manifest, episodes, ancestry, attempt_manifest=attempt_manifest)
+    expected = _adjudicate(reg, partition, manifest, episodes, attempt_manifest=attempt_manifest,
+                           selection_lock=selection_lock,
+                           expected_lock_digest=None if partition == _SELECT else expected_lock_digest,
+                           replication_report=replication_report, confirmation_report=confirmation_report)
     if canonical_digest(expected) != canonical_digest(row):
         raise ValueError("v4 replay disagrees with signed adjudication")
     row[field] = digest

@@ -16,7 +16,8 @@ from hegel_contingency.seal import PARTS, PolicySeal
 import test_selection_v3_geometry as geometry
 from test_selection_v3_geometry import reseal
 from test_selection_v4_geometry import (
-    _crossval, _stage1b_600m_road, build as build_manifest, sources, stage1b, town_map,
+    _crossval, _extract_town13, _replacement_roundtrip, _stage1b_600m_road, archived_stage1b,
+    build as build_manifest, sources, stage1b, town_map,
 )
 import test_turn8_overlay_wiring as historical
 
@@ -81,11 +82,12 @@ def direct_certify_v42(qualified):
     rows, edges = _certification_evidence(seal, assignments)
     assert len(rows) == 2400
 
-    def certify(registration, *, protocol_version=promotion.OVERLAY_PROTOCOL_V4_2_VERSION):
+    def certify(registration, *, candidate=seal, expected=assignments, **options):
+        options.setdefault("protocol_version", promotion.OVERLAY_PROTOCOL_V4_2_VERSION)
         return cert.certify_incremental_overlay_policy_v4(
-            seal, rows.values(), direct_edges=edges, expected_assignment_map=assignments,
+            candidate, rows.values(), direct_edges=edges, expected_assignment_map=expected,
             delta_by_regime=dict.fromkeys(cert.REGIMES, .05),
-            protocol_version=protocol_version, registration=registration)
+            registration=registration, **options)
 
     return certify
 
@@ -322,6 +324,21 @@ def _common_pair():
     cand = _row(300, [(4, 2), (4, 4), (6, 3)])
     _steps(cand)[4]["observation"]["ego"]["speed_mps"] += .001
     return ref, cand
+
+
+def test_production_stress_pin_reproduces_preselected_open_dev_slots():
+    from pathlib import Path
+
+    archive = (Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn15_receipts"
+               / "t15_stage1b_pure_xodr_15fam_manifest.json")
+    docs = json.loads(archive.read_text())["exclusion_sources"]
+    slots = (0, 1, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17, 19, 20, 21, 22)
+    rows = [docs["dev_criticality_v1"]["corridors"][i] for i in slots]
+    assert all(r["partition"] == "dev_criticality" for r in rows)
+    stress = v4.critical.build_manifest_criticality_v1(
+        rows, excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
+    assert matrix.dev_stress_manifest_pin(stress) == promotion.OVERLAY_PROTOCOL_V4_2_SPEC["dev_stress_manifest_pin"]
+    assert stress["sha256"] == "b6b107526ce25e9e908c11fc9feba3e7c0b1faaac7fbaae012a1ce081bad13d2"
 
 
 def test_protocol_parity_and_gear_channels():
@@ -668,6 +685,9 @@ def qualified(tmp_path_factory, stage1b):
                   and i * 4 not in screen.FROZEN_CRITICALITY_EXCLUSIONS]
         stress = v4.critical.build_manifest_criticality_v1(
             opened[:18], excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
+        # Historical synthetic geography has a distinct, test-only external
+        # anchor. Production callers cannot nominate their own stress design.
+        patch.setattr(v4, "_STRESS_PIN", matrix.dev_stress_manifest_pin(stress))
         receipts = {}
         for panel, doc in (("dev_criticality", critical), ("discover", docs["dev_manifest_v2"]),
                            ("dev_stress", stress)):
@@ -953,6 +973,37 @@ def test_secondary_harm_survives_common_primary():
     assert result["status"] != "PASSED_SELECTION_V4"
     assert "incremental_harm" in result["failed_gates"]
     assert [atom["actor_role"] for atom in result["incremental_harm_atoms"]] == ["rear"]
+
+
+@pytest.mark.parametrize("edge,compatible", [
+    ("native_to_emergency", True), ("native_to_b5", True), ("parent_to_candidate", True),
+    ("native_to_candidate", False), ("emergency_to_candidate", False)])
+def test_dev_common_primary_replays_certification_uncertainty_by_edge(edge, compatible):
+    cell = _cell("family", hits=v4.ROSTER_V4)
+    ref, cand = _row(100, [(4, 2)]), _row(300, [(4, 2)])
+    _steps(cand)[4]["observation"]["ego"]["speed_mps"] += .001
+    cell["edges"][edge] = matrix._couple_v4(ref, cand)
+    assert cell["edges"][edge].classification == "COMMON_PRIMARY_ONLY"
+    ledger = {"0/E": cell, "1/E": deepcopy(cell)}
+    report = v4.diagnose_common_primary_cert_compatibility(ledger)
+    assert report == v4.diagnose_common_primary_cert_compatibility(v4._serialize(deepcopy(ledger)))
+    assert report["compatible"] is compatible
+    assert report["by_edge"][edge]["episodes"] == ["0/E", "1/E"]
+    assert report["by_edge"][edge]["exposure_failure_families"] == (
+        ["family"] if edge == "emergency_to_candidate" else [])
+    assert report["episodes"]["0/E"]["containment"] == ("CONTAINED" if compatible else "UNRESOLVED")
+
+
+def test_dev_common_primary_reference_cannot_cover_candidate_secondary_harm():
+    a, b = _common_pair()
+    cell = _cell("family", hits=(B, M, V))
+    for arm, row in ((B, a), (M, b), (V, b)):
+        cell["arms"][arm]["contact_profile"] = _contact(row)
+    cell["edges"]["native_to_emergency"] = matrix._couple_v4(a, b)
+    report = v4.diagnose_common_primary_cert_compatibility({"4/E": cell})
+    assert report["by_edge"]["native_to_emergency"]["incompatible_episodes"] == ["4/E"]
+    assert report["episodes"]["4/E"]["containment"] == "UNRESOLVED"
+    assert report["episodes"]["4/E"]["extra_native_harm_atoms"][0]["actor_role"] == "rear"
 
 
 def test_rollout_summary_uses_actual_arm_commits(monkeypatch):
@@ -1336,12 +1387,11 @@ def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, mo
     _reject_geometry_at_all_gates(stage, qualified[0], reg, receipt, direct_certify_v42, "geometry replay schema")
 
 
-def test_v42_direct_certification_accepts_public_registration_only_with_canonical_geometry(
+def test_v42_direct_certification_requires_signed_ancestry_and_canonical_geometry(
         stage1b, qualified, direct_certify_v42):
     reg = v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
-    verdict = direct_certify_v42(reg)
-    assert verdict.approved and verdict.policy_digest == reg["candidate_policy_seal"]
-    assert verdict.protocol_digest == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
+    with pytest.raises(ValueError, match="SHA-256"):
+        direct_certify_v42(reg)
     # The former private adapter used wire corridor hashes inside a canonical receipt.
     mixed = deepcopy(reg["external_geometry_replay_receipt"])
     for row in mixed["corridors"]:
@@ -1351,6 +1401,106 @@ def test_v42_direct_certification_accepts_public_registration_only_with_canonica
         with pytest.raises(ValueError, match="geometry"):
             direct_certify_v42(dict(reg, external_geometry_replay_receipt=receipt,
                                     external_geometry_replay_digest=receipt["sha256"]))
+
+
+@pytest.fixture(scope="module")
+def direct_registration(stage1b, qualified):
+    return v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
+
+
+def test_direct_rejects_partial_registration_and_missing_registration(direct_registration, direct_certify_v42):
+    partial = {k: direct_registration[k] for k in (
+        "stage", "manifest_sha256", "geometry_inventory_digest", "root_families", "candidate_policy_seal",
+        "external_geometry_replay_receipt", "external_geometry_replay_digest")}
+    for supplied in (partial, None):
+        with pytest.raises(ValueError, match="invalid v4/2 registration"):
+            direct_certify_v42(supplied)
+
+
+def test_direct_rejects_implicit_and_explicit_legacy_fallback(direct_registration, direct_certify_v42, qualified):
+    with pytest.raises(ValueError, match="requires explicit"):
+        direct_certify_v42(direct_registration, protocol_version=promotion.OVERLAY_PROTOCOL_V4_VERSION)
+    run, plan, _ = qualified[1][V]
+    seal = matrix._recorded_seal(run["arm"], run, plan)
+    with pytest.raises(ValueError, match="requires explicit"):
+        cert.certify_incremental_overlay_policy_v4(
+            seal, (), direct_edges={}, registration=direct_registration, delta_by_regime=dict.fromkeys(cert.REGIMES, .05))
+
+
+def test_direct_rejects_different_candidate_seal(direct_registration, direct_certify_v42):
+    other = PolicySeal("S", direct_registration["executable_commit"], tuple((p, "a"*64) for p in PARTS))
+    with pytest.raises(ValueError, match="candidate policy seal"):
+        direct_certify_v42(direct_registration, candidate=other)
+    with pytest.raises(ValueError, match="policy"):
+        direct_certify_v42(dict(direct_registration, candidate_policy_seal=other.digest()))
+
+
+def test_direct_rejects_internally_valid_alternate_assignment_map(direct_registration, direct_certify_v42):
+    from hegel_contingency.cert_cohort_adapter import build_cert_expected_assignment_map
+
+    assignments = build_cert_expected_assignment_map(geometry.source_documents()["cert_cohort_n120_v1"])
+    for regime in cert.REGIMES:
+        key = f"0/{regime}/exogenous"
+        assignments[key] = (*assignments[key][:-1], "a"*64)
+    alternate = cert.assignment_map_digest(assignments)
+    assert alternate != direct_registration["cert_assignment_map_digest"]
+    with pytest.raises(ValueError, match="assignment map differs"):
+        direct_certify_v42(direct_registration, expected=assignments)
+    with pytest.raises(ValueError, match="cert_assignment_map_digest"):
+        direct_certify_v42(dict(direct_registration, cert_assignment_map_digest=alternate), expected=assignments)
+
+
+@pytest.mark.parametrize("panel", v4._DEV)
+def test_direct_rejects_missing_or_invalid_dev_receipt(panel, direct_registration, direct_certify_v42):
+    receipts = dict(direct_registration["dev_qualification_receipts"])
+    original = receipts.pop(panel)
+    with pytest.raises(ValueError, match="all three DEV"):
+        direct_certify_v42(dict(direct_registration, dev_qualification_receipts=receipts))
+    receipts[panel] = dict(original, signature="0"*128)
+    with pytest.raises(ValueError, match="signature"):
+        direct_certify_v42(dict(direct_registration, dev_qualification_receipts=receipts))
+
+
+@pytest.mark.parametrize("cohort", ["cert_cohort_n120_v1", "replication_sealed", "unopened_confirmation"])
+def test_direct_rejects_replaced_downstream_pin(cohort, direct_registration, direct_certify_v42):
+    changed = dict(direct_registration["downstream_cohort_pins"], **{cohort: "c"*64})
+    with pytest.raises(ValueError, match="downstream_cohort_pins"):
+        direct_certify_v42(dict(direct_registration, downstream_cohort_pins=changed))
+
+
+def test_direct_rejects_jointly_resealed_inventory_and_receipt(direct_registration, direct_certify_v42):
+    reg = direct_registration
+    replay = deepcopy(reg["external_geometry_replay_receipt"])
+    inventory = v4.selection_v4.geometry_inventory_v4(reg["selection_manifest"])
+    row = replay["corridors"][0]
+    row["traffic_lights_checked"] += 1
+    inventory[row["corridor_uid"]]["traffic_lights_checked"] += 1
+    _canonical_seal(row)
+    _canonical_seal(replay)
+    changed = dict(reg, external_geometry_replay_receipt=replay, external_geometry_replay_digest=replay["sha256"],
+                   geometry_inventory_digest=canonical_digest(inventory))
+    for verify in (cert.verify_geometry_replay_v4, v4.validate_overlay_registration_v4, direct_certify_v42):
+        with pytest.raises(ValueError, match="geometry_inventory_digest"):
+            verify(changed)
+
+
+@pytest.mark.parametrize("field", ["sha256", "scenario_sha256", "assignment_map_digest", "root_families_digest"])
+def test_stress_pin_is_external_even_for_a_resigned_panel(field, direct_registration, direct_certify_v42):
+    reg = direct_registration
+    original = reg["dev_qualification_receipts"]["dev_stress"]
+    assert original["dev_stress_manifest_pin"] == reg["dev_stress_manifest_pin"]
+    assert original["common_primary_cert_compatibility"]["compatible"]
+    pin = dict(reg["dev_stress_manifest_pin"], **{field: "a"*64})
+    changed = dict(original, dev_stress_manifest_pin=pin, manifest_sha256=pin["sha256"])
+    changed.pop("signature")
+    v4._sign_receipt(reg, changed, KEY)
+    receipts = dict(reg["dev_qualification_receipts"], dev_stress=changed)
+    digests = dict(reg["dev_qualification_receipt_digests"], dev_stress=canonical_digest(changed))
+    substituted = dict(reg, dev_qualification_receipts=receipts, dev_qualification_receipt_digests=digests)
+    with pytest.raises(ValueError, match="DEV-Stress|dev_stress"):
+        direct_certify_v42(substituted)
+    with pytest.raises(ValueError, match="DEV-Stress manifest pin"):
+        direct_certify_v42(dict(substituted, dev_stress_manifest_pin=pin))
 
 
 def test_v42_rejects_round3_missing_town12_official_clearance(stage1b, qualified, direct_certify_v42):
@@ -1428,6 +1578,37 @@ def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(st
         reject(changed)
 
 
+@pytest.mark.parametrize("command,n", [("build-2c", 15), ("build-2a", 12)])
+def test_revised_stage1b_registration_binds_sparse_original_slots(archived_stage1b, qualified, tmp_path, command, n):
+    flags = _extract_town13(archived_stage1b, tmp_path) if n == 15 else []
+    doc, _, replay = _replacement_roundtrip(archived_stage1b, tmp_path, command, *flags)
+    options = dict(qualified[0], external_geometry_replay_receipt=v4.canonical_geometry_receipt_v4(replay))
+    reg = v4.build_overlay_registration_v4(doc, stage="1B", **options)
+    assert v4.validate_overlay_registration_v4(reg)["stage_mode"] == doc["stage_mode"]
+    roots = v4._stage_roots(reg, "selection_v4", doc)
+    omitted = set() if n == 15 else {s*4 + offset for s in (4, 12, 14) for offset in range(4)}
+    assert {int(uid) for uid in roots} == set(range(60)) - omitted
+    assert len(v4._expected(roots, "selection_v4", reg["roster"])) == 80*n
+    assert v4._stage1_status([], [], {"parent_headroom_families": ["one"]}) == "INCONCLUSIVE_PARENT_HEADROOM"
+    assert v4._stage1_status([], [], {"parent_headroom_families": ["one", "two"],
+                                    "verified_dual_reference_rescue_families": ["one"]}) == "STOP_NO_WINNER"
+
+
+def test_stress_family_swap_even_with_unchanged_design_pin(direct_registration, direct_certify_v42):
+    reg = direct_registration
+    original = reg["dev_qualification_receipts"]["dev_stress"]
+    families = dict(original["root_families"])
+    families["0"], families["4"] = families["4"], families["0"]
+    panel = dict(original, root_families=families)
+    panel.pop("signature")
+    v4._sign_receipt(reg, panel, KEY)
+    changed = dict(reg, dev_qualification_receipts=dict(reg["dev_qualification_receipts"], dev_stress=panel),
+                   dev_qualification_receipt_digests=dict(reg["dev_qualification_receipt_digests"],
+                                                         dev_stress=canonical_digest(panel)))
+    with pytest.raises(ValueError, match="DEV-Stress manifest or assignment"):
+        direct_certify_v42(changed)
+
+
 def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
     options, _ = qualified
     manifest = stage1b.manifest
@@ -1486,7 +1667,7 @@ def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
             v4.preflight_overlay_v4("selection_v4", registration=changed)
 
 
-def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
+def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified, direct_certify_v42):
     """Full sealed 15/12/12/120 family ladder using generated inputs only."""
     from hegel_contingency import cert_cohort_adapter
 
@@ -1594,6 +1775,23 @@ def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qual
     assert verdict["exposure_bound"]["n_total"] == 120
     assert verdict["regime_reports"]["E"]["n_episodes"] == report["W_net"] == 480
     assert report["direct_edge_count"] == 9600
+    # The public direct API independently verifies all three signed ancestors.
+    prior = dict(selection_lock=tmp_path / "selection_v4-receipt.json",
+                 expected_lock_digest=ancestry["selection_lock_digest"],
+                 replication_report=tmp_path / "replication_sealed-receipt.json",
+                 confirmation_report=tmp_path / "unopened_confirmation-receipt.json")
+    direct = direct_certify_v42(reg, **prior)
+    assert direct.approved and direct.policy_digest == reg["candidate_policy_seal"]
+    assert direct.protocol_digest == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
+    assert direct.assignment_map_digest == reg["cert_assignment_map_digest"]
+    for key in ("selection_lock", "replication_report", "confirmation_report"):
+        with pytest.raises(ValueError, match="missing"):
+            direct_certify_v42(reg, **dict(prior, **{key: None}))
+        changed = dict(json.loads(prior[key].read_text()), signature="0"*128)
+        with pytest.raises(ValueError, match="signature"):
+            direct_certify_v42(reg, **dict(prior, **{key: changed}))
+    with pytest.raises(ValueError, match="selection_lock_digest"):
+        direct_certify_v42(reg, **dict(prior, expected_lock_digest="a"*64))
 
 
 def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
