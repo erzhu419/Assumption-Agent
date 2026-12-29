@@ -18,7 +18,8 @@
 | **`Discover-48` Exit Gates (`48/48`, Full 8-Arm Ablation)** | **EXACT** | `V5_full` (`a7c6ba678`): **`48/48` `E_safe`**, `46/48` `ER_safe`, `48/48` `N_ok`/`R_ok`, **`incH = 0, extH = 0, lostT1 = 0`**, **`c_n = 0.01221`** (strictly lower than BOTH `V4.2`'s `0.01286` and `T1`'s `0.01320`), `c_r = 0.01680 <= 0.050`. |
 | **`DEV-Stress-Factorial-v1` Exit Gates (`72/72`, 18 DEV-Only Families)** | **EXACT** | `V5_full` (`a7c6ba678`): **`67/72` `E_safe` (`+23 vs M, +6 vs T1, +3 vs V4.2`)**, **`ER_safe = 39/72 (+1)`**, **`incH = 0, extH = 0, lostT1 = 0`** (while `T1` had `incH=2, extH=2` and `V4.2` had `incH=1, extH=1`!), **`c_n = 0.04613 <= 0.050`**, **`c_r = 0.00380 <= 0.050`**, strict dual-reference rescue **`|G| = 3 >= 2` vs `T1`** AND **`|G| = 2 >= 2` vs `V4.2`** across `Town12` + `Town13`. |
 | **`O0/O1/O2/O3` Causal-Feasibility Study** | **EXACT** | Completed on `DEV-Criticality-21` (`21/21` `O1/O2`, `15` `M_safe` traps, `C_N*(O2, g0)=0.0677`) and read-only diagnostic retired `FS24` (`24/24` `O1/O2`, `15` `M_safe` traps explaining Turn-11 `r16/E` & `r60/E` `incH` failures). |
-| **Strict Evaluation Firewall (`ZERO` Unopened Cohort Access)** | **EXACT** | Zero rollouts, zero queries, and zero manifest modifications on `replication_sealed`, `Unopened Confirmation-48`, sealed `T`, `cert-cohort-unopened/1`, all `15` spare `Town11` families, Bench2Drive 220, Track N, or Halos-366. `DEV-Stress-Factorial-v1` verified `n_dev = 18, n_replication = 0`. |
+| **User-Authorized `RETIRED_FORENSIC_REGRESSION_CHECK` on Retired `FS24` (`96/96` Roots, Non-Promotable)** | **EXACT (TURN-11 §7.1 AUTHORIZED DIAGNOSTIC)** | Executed zero-shot on frozen `a7c6ba678` across all `24/24` permanently retired `Fresh Selection-24` families (`1,920/1,920 PASS`, `100%` C99 `2686d011...`, `0 / 1,536` safe diffs vs Turn-11 baselines; every row stamped `RETIRED_FORENSIC_REGRESSION_CHECK_NOT_ELIGIBLE_FOR_PROMOTION`). Result: **`92/96` (`+31 vs M`, `+8 vs T1`, `+7 vs V4.2`), `ER +3` (`54/96`), `|G|=4 vs T1`, `|G|=3 vs V4.2`, `lostT1=0`, `c_n=0.04107 <= 0.050`, `c_r=0.01337 <= 0.050`**; eliminated `60/E` & `63/E` Turn-11 harms, cleanly isolating **`16/E` (`S1`)** (`incH=2, extH=2`) as the sole remaining gap. |
+| **Strict Evaluation Firewall (`ZERO` Unopened Cohort Access)** | **EXACT** | Zero rollouts, zero queries, and zero manifest modifications on `replication_sealed`, `Unopened Confirmation-48`, sealed `T`, `cert-cohort-unopened/1`, all `15` spare `Town11` families, Bench2Drive 220, Track N, or Halos-366. `DEV-Stress-Factorial-v1` verified `n_dev = 18, n_replication = 0`; retired `FS24` forensic check hard-pinned exclusively to retired `44c905d1...` (`eligible_for_promotion = false`). |
 
 ---
 
@@ -35,16 +36,17 @@ Every code milestone underwent independent `read-only` Codex (`gpt-6.3-astra @ u
 
 ---
 
-## 3. Reconciled Zero-Silent-Retry Accounting & Backend Seal Verification (`5,664 / 5,664 PASS`)
+## 3. Reconciled Zero-Silent-Retry Accounting & Backend Seal Verification (`7,584 / 7,584 PASS`)
 
-All `102` frozen `a7c6ba678` shards (`66` DEV ablation + `36` DEV-only stress factorial) were audited directly from raw `.jsonl.gz` files (`t12_v5_dev_ablation_a7c6ba6_receipt.json` & `t12_v5_dev_stress_factorial_a7c6ba6_receipt.json`):
+All `150` frozen `a7c6ba678` shards (`66` DEV ablation + `36` DEV-only stress factorial + `48` non-promotable retired `FS24` forensic check) were audited directly from raw `.jsonl.gz` files:
 
 | Panel | Logical `PASS` Cells | Strict C99 `2686d011...` Attested | Total JSONL Rows | Retained `FAIL` Rows (Zero Deleted) | Exact Retained `FAIL` Details |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **`DEV-Criticality-21`** (`8` arms) | `2,688 / 2,688` | **`2,688 / 2,688`** (`100%`) | `2,689` | `1` | `B0_emg` `Town12_r08_09` `9/E_R` (`4fd73ec9...`, simulator retry via `--resume`) |
 | **`Discover-48`** (`8` arms) | `1,536 / 1,536` | **`1,536 / 1,536`** (`100%`) | `1,540` | `4` | `B0` `Town13_r44_45` `44/E` (`×2`: `5859b2f8...`, `ec29e637...`) & `Town13_r46_47` `46/E` (`×2`: `9fa88623...`, `ede027cc...`) fast-renderer `load_world` 180s timeouts, cleanly completed via Mesa `--resume` |
 | **`DEV-Stress-Factorial-v1`** (`5` arms) | `1,440 / 1,440` | **`1,440 / 1,440`** (`100%`) | `1,442` | `2` | `B0_emg` `Town12_r06_07` `6/E` (`c1337231...`) & `Town12_r14_15` `15/E_R` (`44b63118...`), simulator timeout retries via `--resume` |
-| **TOTAL** | **`5,664 / 5,664`** | **`5,664 / 5,664` (`100%`)** | **`5,671`** | **`7`** | **Zero silent retries; zero deleted shard logs; zero private keys in repo** |
+| **`Retired FS24 Forensic Check`** (`5` arms, Non-Promotable) | `1,920 / 1,920` | **`1,920 / 1,920`** (`100%`) | `1,942` | `22` | `22` simulator `180000ms` `load_world` startup timeouts during initial 12-way `node002` load; all `22` retained verbatim in raw `.jsonl.gz` and itemized in `t12_retired_fs24_forensic_a7c6ba6_receipt.json` (`0 / 1,536` Turn-11 baseline parity diffs) |
+| **TOTAL** | **`7,584 / 7,584`** | **`7,584 / 7,584` (`100%`)** | **`7,613`** | **`29`** | **Zero silent retries; zero deleted shard logs; zero private keys in repo** |
 
 ---
 
@@ -53,3 +55,4 @@ All `102` frozen `a7c6ba678` shards (`66` DEV ablation + `36` DEV-only stress fa
 - `t12_v5_dev_ablation_a7c6ba6_receipt.json` — `55,486` bytes · `sha256: 61dcb1d1824e9fb72e27954216da34a8e65f0203196739a3ae80877b25a3020d`
 - `t12_v5_dev_stress_factorial_a7c6ba6_receipt.json` — `29,759` bytes · `sha256: e390f02799619f7761cf2c51cde84152e75185e6e07dc4b0b2bace1e2214a806`
 - `t12_o0_o1_o2_o3_causal_feasibility_receipt.json` — `4,751` bytes · `sha256: 1904806bcaf593fbd6ab95a8077b9c33f4f4b469f52ca253d99dd36fcce05ff6`
+- `t12_retired_fs24_forensic_a7c6ba6_receipt.json` — `106,419` bytes · `sha256: 350eae7af2d0a595b5f2cd9d0fa065e70b2e3f57bffe64b4f8f9174f29fd69bd`

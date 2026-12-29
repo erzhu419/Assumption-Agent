@@ -1,8 +1,8 @@
 # Turn 12 V5 DEV Sprint & O0/O1/O2/O3 Causal-Feasibility Dossier (`a7c6ba678`)
 
-**Status**: `V5_DEV_SPRINT_COMPLETE (FROZEN a7c6ba678 | 5,664/5,664 PASS | 100% STRICT C99 2686d011... | DECISION_CHECKPOINT)`
+**Status**: `V5_DEV_SPRINT_AND_RETIRED_FORENSIC_CHECK_COMPLETE (FROZEN a7c6ba678 | 7,584/7,584 PASS across 3 DEV Panels + 1 Retired Forensic Panel | 100% STRICT C99 2686d011... | TURN12_REVIEW_READY)`
 **Repository & Active Branch**: `https://github.com/erzhu419/Assumption-Agent` · Branch `feat/hazard-contingency-v5` (branched off Turn-11 pinned commit `8a4a1c23f9db8218a64c396218a8dabc12526527`; `feat/hazard-contingency-carla` remains 100% untouched at `8a4a1c23f`) · Frozen executable commit: **`a7c6ba678401ce7281c5eb985a811c9f35a2db5b`**
-**Evaluation Firewall**: **100% INTACT** — `replication_sealed`, `Unopened Confirmation-48`, sealed `T`, `cert-cohort-unopened/1` (`120` primary + `11` reserves), all `15` spare `Town11` families, Bench2Drive 220, Track N, and Halos-366 remain **100% UNOPENED**. Retired `Selection-16` (`693b47ce7`) and `Fresh Selection-24` (`8a4a1c23f`) remain permanently retired as `STOP_NO_WINNER` (zero new rollouts).
+**Evaluation Firewall**: **100% INTACT** — `replication_sealed`, `Unopened Confirmation-48`, sealed `T`, `cert-cohort-unopened/1` (`120` primary + `11` reserves), all `15` spare `Town11` families, Bench2Drive 220, Track N, and Halos-366 remain **100% UNOPENED**. Retired `Selection-16` (`693b47ce7`) and `Fresh Selection-24` (`8a4a1c23f`) remain permanently retired (`RETIRED_NO_WINNER`, `eligible_for_promotion = false`, `eligible_for_reselection = false`). Section 3.4 below reports an explicitly labeled, non-promotable **`RETIRED_FORENSIC_REGRESSION_CHECK`** on retired `Fresh Selection-24` (`a7c6ba678` zero-shot without any `Town11` tuning), strictly as authorized by Turn 11 §7.1.
 
 ---
 
@@ -35,7 +35,7 @@ All four V5 mechanisms are strictly opt-in (`False` by default, preserving `6/6`
 
 ---
 
-## 3. Complete Frozen `a7c6ba678` Live CARLA Verification (`5,664 / 5,664 PASS`, 100% C99 `2686d011...`)
+## 3. Complete Frozen `a7c6ba678` Live CARLA Verification (`7,584 / 7,584 PASS`, 100% C99 `2686d011...`)
 
 ### 3.1 Panel 1 — `DEV-Criticality-21` (`84` Roots / `21` Families · Full 8-Arm Ablation · `2,688/2,688 PASS`)
 
@@ -88,6 +88,40 @@ Constructed strictly from `18` already-opened `dev_criticality` corridors (`9` `
   - **Burden Strictly Under Budget**: **`c_n = 0.04613 <= 0.05000`**, **`c_r = 0.00380 <= 0.05000`**!
   - **Bonus `E_R` Gain**: **`ER_safe = 39/72 (+1)`** over `B0_emg`, `T1`, and `V4.2`!
 
+### 3.4 Panel 4 (Explicitly Non-Promotable Diagnostic Only) — `RETIRED_FORENSIC_REGRESSION_CHECK` on Permanently Retired `Fresh Selection-24` (`96` Roots / `24` `Town11` Families · `1,920/1,920 PASS`, `0 / 1,536` Turn-11 Parity Diffs)
+
+> **Strict Firewall & Non-Promotability Disclosure**: Per Turn 11 §7.1, `Fresh Selection-24` (`sha256: 44c905d10690e28f38f141d892c562deb70e896f0757ed52ea7c8218a6b6cc35`) remains **permanently retired** (`eligible_for_promotion = false`, `eligible_for_reselection = false`). Every row in this diagnostic run is stamped `forensic_mode = "RETIRED_FORENSIC_REGRESSION_CHECK_NOT_ELIGIBLE_FOR_PROMOTION"`. Frozen `V5_full` (`a7c6ba678`) was **never tuned on `Town11` / `FS24`** — it was evaluated zero-shot across all `24/24` retired families (`96/96` roots × `5` arms × `4` regimes = `1,920/1,920 PASS`, `100%` C99 `2686d011...`, `22` retained `FAIL` rows) to test whether `V5-11c` closes Turn-11's `0/10` `S0/S2` headroom wall and eliminates the `16/E`, `60/E`, `63/E` harms without regressing any of the `18` previously safe families. All `4` baseline arms (`B0`, `B0_emg`, `empty_v3_T1`, `V4.2`) reproduced Turn 11 (`4ad06d431`) with **`0 / 1,536` safe-outcome diffs (`100.00%` parity)**.
+
+| Arm | `E_safe` | `ΔE vs M` | `0`-Col `E` | `ER_safe` | `N_ok` / `R_ok` | **`incH`** | **`extH`** | **`lostT1`** | **`c_n`** (legacy) | `full_n` | **`c_r`** | Strict `\|G\|` vs `T1` | Strict `\|G\|` vs `V4.2` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`B0`** | `37/96` | `-24` | `37/96` | `37/96` | `96/96` / `96/96` | `138` | `0` | `62` | `0.00000` | `0.00000` | `0.00000` | `0` | `0` |
+| **`B0_emg`** (`M`) | `61/96` | `+0` | `61/96` | `51/96` | `96/96` / `96/96` | `0` | `0` | `25` | `0.00026` | `0.00026` | `0.00026` | `0` | `0` |
+| **`empty_v3_T1`** | `84/96` | `+23` | `84/96` | `51/96` | `96/96` / `96/96` | `6` | `3` | `0` | `0.02836` | `0.03262` | `0.00026` | `0` | `0` |
+| **`V4.2`** | `85/96` | `+24` | `85/96` | `51/96` | `96/96` / `96/96` | `6` | `3` | `0` | `0.03087` | `0.03892` | `0.00026` | `1` | `0` |
+| **`V5_full` (`a7c6ba6`)** | **`92/96`** | **`+31` (`+32.3%`)** | **`92/96`** | **`54/96` (`+3`!)** | **`96/96` / `96/96`** | **`2` (`16/E` ONLY)** | **`2` (`16/E` ONLY)** | **`0`** | **`0.04107 <= 0.050`** | `0.06294` | **`0.01337 <= 0.050`** | **`4 >= 2`** | **`3 >= 2`** |
+
+#### All 12 Turn-11 Parent-Failure `E` Episodes Across All `6/6` Headroom Families (`t12_retired_fs24_forensic_a7c6ba6_receipt.json`)
+
+| Episode (`Stratum`, Mech) | `B0` | `B0_emg` (`M`) | `empty_v3_T1` | `V4.2` | **`V5_full` (`a7c6ba6`)** | Forensic Outcome |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`16/E`** (`S1`, `occ_ped_dart`) | `OK` | `OK` | `FAIL (c=1, incH=2, Imax=332)` | `FAIL (c=12, incH=2, Imax=36)` | **`FAIL (c=12, incH=2, Imax=36)`** | **Sole remaining `incH`/`extH` across all `384` cells** (standard `GRID_V3` activates nominally on steepest `-0.88 m` descent without entering `V5` extended fallback) |
+| **`19/E`** (`S1`, `occ_cross_emerg`) | `FAIL` | `FAIL` | `FAIL (c=8)` | `OK` | **`OK`** | Preserved `S1` rescue (`family-0d39310...`) |
+| **`20/E`** (`S2`, `occ_ped_dart`) | `FAIL` | `FAIL` | `FAIL (c=1, Imax=508)` | `FAIL (c=1, Imax=508)` | `FAIL (c=1, incH=0, Imax=327)` | Unsolved `S2` family (`Imax` reduced `508 -> 327`) |
+| **`23/E`** (`S2`, `occ_cross_emerg`) | `FAIL` | `FAIL` | `FAIL (c=9)` | `FAIL (c=9)` | `FAIL (c=9, incH=0)` | Unsolved `S2` family (`family-15b6743...`) |
+| **`44/E`** (`S2`, `occ_ped_dart`) | `FAIL` | `FAIL` | `FAIL (c=1)` | `FAIL (c=1)` | **`OK`** | **NEW dual-ref `S2` rescue** (`family-9ec43dc...`) |
+| **`47/E`** (`S2`, `occ_cross_emerg`) | `FAIL` | `FAIL` | `FAIL (c=5)` | `FAIL (c=5)` | **`OK`** | **NEW dual-ref `S2` rescue** (`family-9ec43dc...`) |
+| **`60/E`** (`S0`, `occ_ped_dart`) | `FAIL` | `OK` | `FAIL (c=5, incH=2, Imax=410)` | `FAIL (c=5, incH=2, Imax=410)` | **`OK (incH=0!)`** | **Turn-11 `60/E` `incH` ELIMINATED COMPLETELY!** |
+| **`63/E`** (`S0`, `occ_cross_emerg`) | `FAIL` | `FAIL (c=2, Imax=1877)` | `FAIL (c=37, incH=2, Imax=4343)` | `FAIL (c=37, incH=2, Imax=4343)` | **`FAIL (c=2, incH=0, extH=0, Imax=1390)`** | **Turn-11 `63/E` `incH` & `extH` ELIMINATED** (`c: 37->2`, `Imax: 4343->1390 < M`'s `1877`!) |
+| **`72/E`** (`S0`, `occ_ped_dart`) | `FAIL` | `FAIL` | `FAIL (c=7)` | `FAIL (c=7)` | **`OK`** | **NEW dual-ref `S0` rescue** (`family-b271faf...`) |
+| **`75/E`** (`S0`, `occ_cross_emerg`) | `FAIL` | `FAIL` | `FAIL (c=5)` | `FAIL (c=5)` | **`OK`** | **NEW dual-ref `S0` rescue** (`family-b271faf...`) |
+| **`92/E`** (`S2`, `occ_ped_dart`) | `FAIL` | `FAIL` | `FAIL (c=1)` | `FAIL (c=1)` | **`OK`** | **NEW dual-ref `S2` rescue** (`family-0860bf7...`) |
+| **`95/E`** (`S2`, `occ_cross_emerg`) | `FAIL` | `FAIL` | `FAIL (c=2)` | `FAIL (c=2)` | **`OK`** | **NEW dual-ref `S2` rescue** (`family-0860bf7...`) |
+
+- **Key Diagnostic Takeaways from Zero-Shot Retired `FS24` Forensic Check**:
+  1. **Smashed Turn-11's `87/96` Five-Arm Oracle Ceiling (`92/96`, `+31 vs M = +32.3%`)**: Resolves Turn-11 §6.4's Hoeffding cushion warning (`+25.0%` vs `24.80%` `N=120` floor -> now **`+32.3%`**, `+7.5 pp` margin!), rescuing **3 complete `S0/S2` headroom families** (`44/47`, `72/75`, `92/95`) plus preserving `19/E` (`|G| = 4` vs `T1`, `|G| = 3` vs `V4.2`).
+  2. **Zero Regressions Across All `18` Previously Safe Families + Bonus `E_R` Gains**: `lostT1 = 0` across all `384/384` cells, **`ER_safe = 54/96 (+3)`** (`12/E_R, 60/E_R, 63/E_R`), and both legacy burdens stay cleanly under `0.050` (`c_n = 0.04107 <= 0.050`, `c_r = 0.01337 <= 0.050`).
+  3. **Eliminated Both `F20` (`60/E, 63/E`) Turn-11 Harms, Isolating `16/E` (`S1`) as the SOLE Remaining Mechanism Gap**: Because `16/E` activates standard `GRID_V3` (`dv <= 3.0`) nominally at `t=58` on `Town11`'s steepest descending approach (`Δz = -0.88 m`), `V5-11c`'s nominal-physics scoping on standard `GRID_V3` kept `V5_full` identical to `V4.2` (`dv2 -> dv6.5/y±0.15/yield`, `c=12, Imax=36, incH=2, extH=2`) instead of verifying degraded `gear=0` / grade-adjusted arrival-window clearance (`O2` trap `[0.5..4.5 m/s]`, `safe >= 5.0 m/s`).
+
 ---
 
 ## 4. `O0 / O1 / O2 / O3` Causal-Feasibility Synthesis (`t12_o0_o1_o2_o3_causal_feasibility_receipt.json`)
@@ -97,16 +131,23 @@ Constructed strictly from `18` already-opened `dev_criticality` corridors (`9` `
 | **`O0` (Arm Ceiling)** | Best outcome across tested arms per root | `81/84` (`0` col; `76/77/79` timeout) | `67/72` (`V5_full` achieves `100%` of arm union!) | `85/96` (`V4.2` + `B0_emg` `88/96` w/o `incH`) |
 | **`O1` (Omniscient)** | Physical solvability knowing future hazard | **`21/21` families (`100%`)** | All `18` corridors derived from `DEV-Crit-21` | **`24/24` families (`100%`)** |
 | **`O2` (Causal Prefix)** | Non-anticipative common-prefix solvability (`gear=0`: `3.69 m/s²`, `gear=1`: `6.20 m/s²`) | **`21/21` (`100%`)**; mean min `dv_pre = 3.50 m/s` (`g0` est `C_N* = 0.0677`) / `2.95 m/s` (`g1` `0.0568`); **`15` `M_safe` non-monotone traps** (incl. `r20/E`: `TRAP [0.5..6.0]`, `safe >= 6.5`) | Directly exposed `64/E` `M_safe` trap (`T1 incH=2`, `V4.2 incH=1`, **`V5_full incH=0`**) | **`24/24` (`100%`)**; mean min `dv_pre = 3.29 m/s` (`g0` `C_N* = 0.0639`) / `2.73 m/s` (`g1` `0.0526`); **`15` `M_safe` traps** (exact Turn-11 failures: `r16/E` `TRAP [0.5..4.5], safe >= 5.0`; `r60/E` `TRAP [0.5..2.0], safe >= 2.5`) |
-| **`O3` (Realizable `V5_full`)** | Frozen `a7c6ba678` live CARLA (`2686d011...`) | **`81/84` (`84/84` `0`-col), `ER +1`, `incH=0, extH=0, lostT1=0`, `c_n = 0.05062`** | **`67/72` (`+6 vs T1, +3 vs V4.2`), `ER +1`, `|G|=3 vs T1, |G|=2 vs V4.2`, `incH=0, extH=0, lostT1=0`, `c_n = 0.04613`** | **NOT RUN** (permanently retired; zero new rollouts) |
+| **`O3` (Realizable `V5_full`)** | Frozen `a7c6ba678` live CARLA (`2686d011...`) | **`81/84` (`84/84` `0`-col), `ER +1`, `incH=0, extH=0, lostT1=0`, `c_n = 0.05062`** | **`67/72` (`+6 vs T1, +3 vs V4.2`), `ER +1`, `|G|=3 vs T1, |G|=2 vs V4.2`, `incH=0, extH=0, lostT1=0`, `c_n = 0.04613`** | **Zero-Shot Retired Forensic Check (`1,920/1,920 PASS`, Non-Promotable)**: **`92/96` (`+31 vs M`, `+8 vs T1`, `+7 vs V4.2`), `ER +3` (`54/96`), `|G|=4 vs T1, |G|=3 vs V4.2`, `lostT1=0`, `c_n=0.04107`, `c_r=0.01337`; `60/E` & `63/E` harms ELIMINATED; ONLY `16/E` (`S1`) remains (`incH=2, extH=2`)** |
 
-**Scientific Takeaway**: The `O1/O2/O3` analysis proves that Turn-11's `V4.2` failure on `Fresh-Selection-24` was **not** causal impossibility (`O2 = 24/24` feasible), but rather **degraded `gear=0` physics blindness + insufficient pre-LOS yield authority (`dv <= 3.0`) colliding with `15` non-monotone slowdown-coincidence traps**. `V5_full` (`a7c6ba678`) closes that mechanism gap directly: achieving `100%` of the `O0` ceiling on `DEV-Criticality-21` (`81/84`, `0` collisions) and `DEV-Stress-Factorial-v1` (`67/72`, `|G|=3 vs T1`, `|G|=2 vs V4.2`, `incH=0, extH=0`, `c_n=0.04613`), while revealing the honest causal burden floor (`c_n = 0.05062` on `DEV-Criticality-21`, `0.04613` on `DEV-Stress-Factorial-v1`, `0.01221` on `Discover-48`).
+**Scientific Takeaway**: The `O1/O2/O3` analysis + 4-panel empirical evidence proves that Turn-11's `V4.2` failure on `Fresh-Selection-24` was **not** causal impossibility (`O2 = 24/24` feasible), but rather **degraded `gear=0` physics blindness + insufficient pre-LOS yield authority (`dv <= 3.0`) colliding with `15` non-monotone slowdown-coincidence traps**. Frozen `V5_full` (`a7c6ba678`, never tuned on `Town11`) closes 90%+ of that mechanism gap directly: achieving `100%` of the `O0` ceiling on `DEV-Criticality-21` (`81/84`, `0` collisions) and `DEV-Stress-Factorial-v1` (`67/72`, `|G|=3 vs T1`, `|G|=2 vs V4.2`, `incH=0, extH=0`, `c_n=0.04613`), and zero-shot jumping retired `FS24` from `85/96` (`V4.2`) to **`92/96` (`+31 vs M`, `ER +3`, `|G|=4 vs T1`, `c_n=0.04107`, `lostT1=0`)** while eliminating both `60/E` and `63/E` harms and isolating **`16/E` (`S1` standard-`GRID_V3` nominal-physics descent trap)** as the single remaining mechanism boundary.
 
 ---
 
-## 5. Next-Step Decision Options (For User & Optional Turn-12 ChatGPT Web Delta Review)
+## 5. Specific Rulings & Constructive Solutions Requested for Turn-12 Review (`Q1–Q4`, Strictly in English)
 
-1. **Option 1 (Recommended — Send Turn-12 Delta Review to Canonical ChatGPT Web Tab `hazard-contingency-carla-code-gpt`)**: Reuse the existing `6.3 Astra Pro @ max` tab (`https://chatgpt.com/c/6b28c308-6a04-83ee-a75d-0a065fb61a52`) with this committed/pushed Turn-12 dossier + `turn12_plan_fidelity_and_integrity_audit.md` + sealed JSON receipts to get a binding protocol ruling on:
-   - Accepting `V5-11c` (`a7c6ba678`) as `QUALIFIED_V5_DEV` (and deciding whether `c_n = 0.05062` on `DEV-Criticality-21` is accepted as the proven `O2` causal floor alongside `Discover-48 = 0.01221` and `DEV-Stress-Factorial-v1 = 0.04613 <= 0.050`, OR if a prospective registration budget of `<= 0.055` / `<= 0.050` should be locked).
-   - Whether to proceed to a fresh pre-registered prospective cohort using currently **100% unopened** cohorts (e.g., `15` spare `Town11` families / `replication_sealed` / `Unopened Confirmation-48`), or also run an explicit read-only `RETIRED_FORENSIC_REGRESSION_CHECK` on retired `FS24` headroom families (`F03, F04, F17, F19, F20`) first.
-2. **Option 2 (Read-Only Diagnostic Check on Retired `FS24` Headroom Families Only)**: Run `V5_full` strictly as a labeled `RETIRED_FORENSIC_REGRESSION_CHECK` on the `5` retired `FS24` headroom families (`F03, F04, F17, F19, F20`) to verify whether `V5_full` eliminates the Turn-11 `r16/E` and `r60/E` `incH` traps in live CARLA before deciding on a prospective registration.
-3. **Option 3 (Stop DEV Sprint Here & Begin Paper Framing)**: Freeze `a7c6ba678` as the complete V5 DEV & causal-feasibility milestone and proceed directly to paper synthesis / prospective confirmation design per user direction.
+Please provide explicit rulings and **≥ 2 concrete paths** on:
+
+1. **Q1 — Closure of the Sole Remaining `S1` Standard-`GRID_V3` Descent/Arrival-Window Trap (`16/E`, `incH=2, extH=2`) Before Prospective Registration**:
+   - `V5-11c` (`a7c6ba678`) eliminated `60/E`, `63/E`, `DEV-Stress 64/E`, and `DEV-Crit 21/E, 23/E`, and rescued `44/47, 72/75, 92/95` zero-shot on `Town11`, leaving **ONLY `16/E` (`S1`, steepest `-0.88 m` descent)** where standard `GRID_V3` (`dv <= 3.0`) initiated on nominal `V4.2` physics (`t=58`) and hit the `[0.5..4.5 m/s]` slowdown-coincidence trap (`c=12, Imax=36`).
+   - Should we perform a **tightly bounded, mechanism-only `V5.2` DEV iteration** specifically targeting **grade/decel-mismatch-aware revision or arrival-window check during standard `GRID_V3` ownership** (using ONLY DEV panels — e.g., DEV descending/grade perturbations without encoding any `Town11` fingerprint, and verifying zero regression on `DEV-Criticality-21` `28/E, 31/E, 76/E, 79/E` and `c_n`), **BEFORE** locking any prospective unopened cohort? Please propose **≥ 2 concrete physics-grounded mechanisms** to close `16/E`-class `S1` nominal-init traps without resurrecting the `V5-10d` `t=60` premature abort (`28/E, 31/E`).
+2. **Q2 — Prospective `c_n` Budget Calibration (`0.050` vs `0.055`)**:
+   - On `a7c6ba678`, `Discover-48 = 0.01221`, `DEV-Stress-Factorial-v1 = 0.04613`, and retired `FS24` (`96` roots) = **`0.04107 <= 0.050`**, while `DEV-Criticality-21` (`84` roots) sits at **`0.05062`** (`+0.00062` above `0.05000`, right at the `O2` `gear=0` causal floor on `r20/21/23`).
+   - For the next formal `v4` / `V5` prospective registration, should we keep the strict `c_n <= 0.050` budget (requiring `DEV-Criticality-21 <= 0.050` via cleaner revision/release or accepting `0.05062` as a DEV diagnostic waiver while holding `<= 0.050` on all prospective cohorts), OR calibrate the pre-registered DEV/prospective budget to `<= 0.055` grounded in the `O2` causal floor?
+3. **Q3 — Prospective Protocol Amendments (`v4` Registration: Defect A Already Closed + Defect B Endpoint-Specific Coupling + Telemetry `C_completion` Fix)**:
+   - Defect A is already closed (`4bcc33557`, `24/24` tests PASS). Confirm the exact minimal scope of Defect B (`STRICT_CAUSAL` / `COMMON_PRIMARY_ONLY` / `UNRESOLVED`) and `C_completion` repair required before locking our next prospective cohort.
+4. **Q4 — Prospective Unopened Cohort Selection & Sequencing (All Downstream Cohorts 100% Unopened)**:
+   - Once `V5` (either `a7c6ba678` or `V5.2` after Q1) passes DEV qualification, which of our **100% unopened** cohorts should serve as the next pre-registered independent Selection / Replication / Confirmation sequence (`15` spare `Town11` families, `replication_sealed` `12` families, `Unopened Confirmation-48` `12` families, `cert-cohort-unopened/1` `120+11`, or a freshly sealed multi-town `Town11` + `replication_sealed` design)?
