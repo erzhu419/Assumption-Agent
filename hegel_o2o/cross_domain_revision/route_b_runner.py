@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack, contextmanager, nullcontext
 import gc
+from hashlib import sha256
 import json
 import math
 import os
@@ -23,7 +24,7 @@ from .neural_cli import _path
 from .neural_data import _digest, build_pin_orbit_tasks
 from .neural_protocol import (
     MAX_MODEL_WINDOW, MAX_NEW_TOKENS, NEURAL_ARMS, PROD_WORLD_SIZE,
-    load_xpsr_tokenizer, valid_sha256, verify_xpsr_tokenizer,
+    _hours, _unique_object, load_xpsr_tokenizer, valid_sha256, verify_xpsr_tokenizer,
 )
 from .neural_train import (
     adapter_path, check_deadline, load_xpsr_model, production_monitor, xpsr_distributed,
@@ -31,6 +32,8 @@ from .neural_train import (
 )
 from .route_b_protocol import (
     ROUTE_B_CAPS, ROUTE_B_PROD_SCHEDULE, ROUTE_B_PROTOCOL, ROUTE_B_STAGE1_CAP,
+    ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS, ROUTE_B_EVAL_COMPLETION_PROTOCOL,
+    RouteBEvalCompletionLedger, build_eval_completion_authorization,
     RouteBBudgetLedger, canary_metadata, check_route_b_budget, classify_syntax_failure,
     evaluate_gate_m, sft_metadata,
 )
@@ -641,6 +644,369 @@ def eval_route_b(*, checkpoints_dir, out_dir, model=None, canary_report=None, ev
     return report
 
 
+_COMPLETION_CELLS = (
+    ("hegel", "ordinary"), ("generic", "ordinary"), ("current", "ordinary"),
+    ("hegel", "permuted"),
+    ("hegel", "restored_t6"), ("generic", "restored_t6"), ("current", "restored_t6"),
+    ("hegel", "pin_orbit"), ("generic", "pin_orbit"),
+)
+
+
+def _completion_manifest(worlds, tasks):
+    root = Path(__file__).parent
+    implementation = sha256(b"".join((root / filename).read_bytes() for filename in (
+        "route_b_protocol.py", "route_b_runner.py", "neural_eval.py"))).hexdigest()
+    world_digest = _digest([w.world_id for w in worlds])
+    orbit_digest = _digest([{k: v for k, v in vars(task).items() if k != "prepared_env"}
+                            for task in tasks])
+    cells = []
+    for arm, battery in _COMPLETION_CELLS:
+        count = 96 if battery == "restored_t6" else 768
+        cells.append(dict(arm=arm, battery=battery, stored_rows=count,
+                          new_episodes=288 if battery == "permuted" else count,
+                          ordered_task_digest=orbit_digest if battery == "pin_orbit" else world_digest))
+    return cells, dict(implementation_sha=implementation, evaluation_manifest_sha256=_digest(cells))
+
+
+def _check_completion_rows(rows, cell, worlds, tasks, ordinary):
+    """Check the evaluator's actual world-major order, including all four orbit bits."""
+    battery = cell["battery"]
+    if not isinstance(rows, list) or len(rows) != cell["stored_rows"]:
+        raise ValueError("Incomplete evaluation cell")
+    if battery == "pin_orbit":
+        by_id = {w.world_id: w for w in worlds}
+        expected = ((by_id[task.anchor_world_id], task.t, list(task.flips)) for task in tasks)
+    else:
+        times = (6,) if battery == "restored_t6" else range(8)
+        expected = ((w, t, []) for w in worlds for t in times)
+    for i, (row, (w, t, flips)) in enumerate(zip(rows, expected, strict=True)):
+        if (not isinstance(row, dict) or row.get("arm") != cell["arm"]
+                or row.get("world_id") != w.world_id or row.get("domain") != w.domain
+                or row.get("parent_id") != w.parent_id or row.get("shock") != w.shock
+                or type(row.get("t")) is not int or row["t"] != t or row.get("flips", []) != flips
+                or (flips and (row.get("anchor_world_id") != w.world_id
+                               or any(type(bit) is not int for bit in row["flips"])))):
+            raise ValueError("Missing, duplicated or out-of-order evaluation episode")
+        if battery == "permuted" and t < 5 and row != ordinary[i]:
+            raise ValueError("Permutation prefix differs from the ordinary shard")
+
+
+def _completion_shard_digest(shard, binding, worlds, tasks, ordinary):
+    fields = {"rows", "failures_by_rank", "raw_rows_sha256", "syntax_failures_sha256",
+              "wall_seconds", "cumulative_gpu_hours"}
+    if (not isinstance(shard, dict) or set(shard) != set(binding) | fields
+            or _digest({k: shard[k] for k in binding}) != _digest(binding)
+            or not _hours(shard["wall_seconds"]) or not _hours(shard["cumulative_gpu_hours"])):
+        raise ValueError("Invalid evaluation shard binding")
+    rows, failures = shard["rows"], shard["failures_by_rank"]
+    if (shard["raw_rows_sha256"] != _digest(rows) or shard["syntax_failures_sha256"] != _digest(failures)
+            or not isinstance(failures, list) or len(failures) != binding["world_size"]
+            or any(not isinstance(group, list) for group in failures)
+            or any(not isinstance(f, dict) or f.get("arm") != binding["arm"]
+                   or f.get("battery") != binding["battery"] or not isinstance(f.get("prompt_text"), str)
+                   for group in failures for f in group)):
+        raise ValueError("Invalid evaluation shard evidence")
+    _check_completion_rows(rows, binding, worlds, tasks, ordinary)
+    return _digest(shard)
+
+
+def _publish_completion_shard(path, shard, digest, campaign, ticket):
+    """The campaign lock covers both atomic publication and the execution's digest record."""
+    if path.exists():
+        raise ValueError("Refusing to overwrite a committed evaluation shard")
+    with training.atomic_file(path) as tmp:
+        # Preserve the insertion order of the frozen diagnostics across JSON replay.
+        tmp.write_text(json.dumps(shard, allow_nan=False) + "\n", encoding="utf-8")
+        if _digest(json.loads(tmp.read_bytes(), object_pairs_hook=_unique_object)) != digest:
+            raise ValueError("Incomplete evaluation shard write")
+    try:
+        campaign.record_shard(ticket, path.stem, digest)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _completion_rollout(bundle, cell, worlds, tasks, width, snapshots, ordinary):
+    arm, battery = cell["arm"], cell["battery"]
+    if battery == "ordinary":
+        return ev.evaluate_worlds_batched(bundle, arm, worlds, eval_batch_size=width,
+                                          snapshots=snapshots if arm == "hegel" else None)
+    if battery == "permuted":
+        with training.sync_errors():
+            if snapshots is None:
+                prefixes = ev._prefixes(ordinary)
+                snapshots = {w.world_id: ev._reconstruct_prefix(w.world_id, prefixes[w.world_id])
+                             for w in worlds[training.rank()::training.world_size()]}
+        return ev.evaluate_permuted_batched(bundle, worlds, snapshots, ordinary, eval_batch_size=width)
+    return ev.evaluate_focal_episodes_batched(bundle, arm, tasks if battery == "pin_orbit" else worlds,
+                                              eval_batch_size=width)
+
+
+def _log_completion_cell(index, shard, timing, ordinary):
+    battery = shard["battery"]
+    summarize = ev.summarize_pin_orbit if battery == "pin_orbit" else ev.summarize_episodes
+    metrics = summarize(shard["rows"])
+    keys = ("utility", "public_reference_pct", "clean_terminal_rate", "exec_valid_rate",
+            "syntax_errors", "exact_route_accuracy")
+    print(f"[ROUTE B EVAL CELL {index}/9]", json.dumps({
+        **timing, **{k: metrics[k] for k in keys if k in metrics}}, allow_nan=False), flush=True)
+    if index == 3:
+        contrasts = {f"{a}-{b}": ev.paired_bootstrap(ordinary[a], ordinary[b]) for a, b in (
+            ("hegel", "generic"), ("hegel", "current"), ("generic", "current"))}
+        summary = {arm: {k: v for k, v in ev.summarize_episodes(rows).items() if k in keys}
+                   for arm, rows in ordinary.items()}
+        print("[ROUTE B PROVISIONAL ORDINARY] provisional=True, final_gate_s=False",
+              json.dumps(dict(ordinary=summary, paired_bootstrap=contrasts), allow_nan=False), flush=True)
+
+
+def _completion_failures(diagnostics):
+    first = {}
+    for order, battery in enumerate(("ordinary", "permuted", "restored_t6", "pin_orbit")):
+        for arm in NEURAL_ARMS:
+            for rank, failures in enumerate(diagnostics.get((arm, battery), ())):
+                for f in failures:
+                    first.setdefault((f["arm"], f["prompt_text"]), (order, rank, f))
+    # The original JSONL emits each battery in rank order. Stable ties retain
+    # the original arm and prompt order without changing any selected record.
+    return [f for _, _, f in sorted(first.values(), key=lambda item: item[:2])]
+
+
+def _completion_cells(bundle, checkpoints, width, synthetic, campaign, ticket, out_dir):
+    rank, size = training.rank(), training.world_size()
+    with training.sync_errors():
+        worlds = generate_xpsr96_worlds()
+        tasks = build_pin_orbit_tasks(worlds)
+        cells, manifest = _completion_manifest(worlds, tasks)
+        common = dict(manifest, protocol=ROUTE_B_EVAL_COMPLETION_PROTOCOL, world_size=size, synthetic=synthetic,
+                      eval_batch_size=width, parent_ledger_sha256=ticket["parent_ledger_sha256"],
+                      completion_authorization_sha256=ticket["completion_authorization_sha256"])
+        state = campaign.read()
+        events = state["events"]
+        if (not events or events[-1]["execution_id"] != ticket["execution_id"]
+                or events[-1]["status"] != "reserved" or state["ledger_id"] != ticket["ledger_id"]
+                or state["completion_authorization_sha256"] != common["completion_authorization_sha256"]):
+            raise ValueError("Missing active evaluation reservation")
+        receipts = {name: (event["execution_id"], digest) for event in events[:-1]
+                    for name, digest in event["shard_digests"].items()}
+        names = [f"{arm}_{battery}" for arm, battery in _COMPLETION_CELLS]
+        if set(receipts) != set(names[:len(receipts)]):
+            raise ValueError("Committed evaluation cells must form a prefix")
+        directory = out_dir / "eval_shards"
+        if {p.stem for p in directory.glob("*.json")} != set(receipts):
+            raise ValueError("Missing or unauthenticated evaluation shard")
+    if any(item != (common, receipts) for item in training.gather((common, receipts))):
+        raise ValueError("Ranks disagree on the evaluation manifest or committed shards")
+
+    ordinary, restored, orbit = {}, {}, {}
+    batteries = dict(ordinary=ordinary, restored_t6=restored, pin_orbit=orbit, permuted={})
+    snapshots = None if "hegel_ordinary" in receipts else {}
+    diagnostics, timings, digests = {}, [], {}
+    active_arm = prefix_sha = None
+    for index, (name, cell) in enumerate(zip(names, cells, strict=True), 1):
+        start = time.perf_counter()
+        arm, battery = cell["arm"], cell["battery"]
+        path = directory / (name + ".json")
+        stamp, weights = checkpoints[arm]
+        reused = name in receipts
+        execution, recorded = receipts.get(name, (ticket["execution_id"], None))
+        binding = dict(common, **cell, execution_id=execution, adapter_sha256=stamp["adapter_sha256"],
+                       prefix_parent_sha256=prefix_sha if battery == "permuted" else None)
+        with training.sync_errors():
+            check_deadline()
+            if path.exists() != reused or path.is_symlink():
+                raise ValueError("Shard presence differs from the ledger")
+            if reused:
+                shard = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+        if active_arm != arm:
+            nt._restore_adapter(bundle, stamp, weights, synthetic=synthetic)
+            with training.sync_errors():
+                if training.weights_sha256(bundle.trainable) != stamp["adapter_sha256"]:
+                    raise ValueError("Completion adapter restore failed")
+            active_arm = arm
+        if not reused:
+            # The frozen rollout already gathers all rows or a rank-local error.
+            # Keep collectives outside sync_errors, which only accepts local work.
+            with capture_syntax_failures() as local:
+                rows = _completion_rollout(bundle, cell, worlds, tasks, width, snapshots, ordinary.get("hegel"))
+            failures = training.gather(local)
+            cell_start, now = training.gather((start, time.perf_counter()))[0]
+            with training.sync_errors():
+                shard = dict(binding, rows=rows, failures_by_rank=failures,
+                             raw_rows_sha256=_digest(rows), syntax_failures_sha256=_digest(failures),
+                             wall_seconds=now - cell_start,
+                             cumulative_gpu_hours=ticket["completion_spent"] + (now - ticket["start"]) * size / 3600)
+        with training.sync_errors():
+            check_deadline()
+            if training.weights_sha256(bundle.trainable) != stamp["adapter_sha256"]:
+                raise ValueError("Adapter changed during evaluation cell")
+            digest = _completion_shard_digest(shard, binding, worlds, tasks, ordinary.get("hegel"))
+            if reused and recorded != digest:
+                raise ValueError("Evaluation shard differs from the settled execution")
+        if len(set(training.gather(digest))) != 1:
+            raise ValueError("Ranks disagree on evaluation cell evidence")
+        with training.sync_errors():
+            if rank == 0 and not reused:
+                _publish_completion_shard(path, shard, digest, campaign, ticket)
+        digests[name] = digest
+        if index == 1:
+            prefix_sha = shard["raw_rows_sha256"]
+        batteries[battery][arm] = shard["rows"]
+        diagnostics[arm, battery] = shard["failures_by_rank"]
+        with training.sync_errors():
+            if rank == 0:
+                now = time.perf_counter()
+                elapsed = now - start
+                new = 0 if reused else cell["new_episodes"]
+                timing = dict(arm=arm, battery=battery, reused=reused, wall_s=elapsed,
+                              cell_gpu_h=elapsed * size / 3600, new_episodes=new,
+                              cum_gpu_h=ticket["completion_spent"] + (now - ticket["start"]) * size / 3600,
+                              eps_per_s=new / elapsed if elapsed else 0.)
+                timings.append(timing)
+                _log_completion_cell(index, shard, timing, ordinary)
+
+    with training.sync_errors():
+        events = campaign.read()["events"]
+        if {k: v for e in events for k, v in e["shard_digests"].items()} != digests:
+            raise ValueError("Evaluation shards differ from the active reservation")
+        failures = _completion_failures(diagnostics)
+        report = ev.aggregate_route_a_eval(ordinary, restored, orbit, batteries["permuted"]["hegel"])
+        if report["evaluated_episodes"] != 4416:
+            raise ValueError("Incomplete Route B evaluation")
+        mechanism = evaluate_gate_m(report["ordinary"], report["restored_t6"], report["pin_orbit"])
+        report.update(manifest, protocol=ROUTE_B_PROTOCOL, synthetic=synthetic, mechanism_gate=mechanism,
+                      r1_release_eligible=bool(report["competence_gate"]["passed"] and mechanism["passed"]),
+                      r1_repricing_required=True, syntax_failure_prompts=len(failures),
+                      eval_completion_protocol=common["protocol"], cell_timings=timings, shard_digests=digests)
+        check_deadline()
+    return report, failures
+
+
+def _completion_checkpoints(bundle, directory, canary, campaign):
+    checkpoints, adapters = {}, {}
+    for arm in NEURAL_ARMS:
+        path = adapter_path(directory, arm)
+        checkpoints[arm] = _read_adapter(bundle, path, arm)
+        stamp, _ = checkpoints[arm]
+        with training.sync_errors():
+            check_deadline()
+            sidecar = json.loads(path.with_name("xpsr96_adapter.json").read_bytes(),
+                                 object_pairs_hook=_unique_object)
+            if (_digest(sidecar) != _digest(stamp) or stamp["micro_batch_size"] != canary["micro_batch_size"]
+                    or {k: stamp[k] for k in _IDENTITY} != canary["datasets"][arm]):
+                raise ValueError("Adapter differs from qualified Route B evidence")
+            campaign.verify_parent_sft(arm, stamp)
+            adapters[arm] = stamp["adapter_sha256"]
+    if any(other != adapters for other in training.gather(adapters)):
+        raise ValueError("Ranks loaded different adapters")
+    return checkpoints, adapters
+
+
+def _completion_deadline(ticket, size, margin, *, synthetic=False):
+    if not _hours(margin) or (not synthetic and margin < ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS):
+        raise ValueError("Invalid evaluation settlement margin")
+    budget_seconds = ticket["remaining"] * 3600 / size
+    if budget_seconds <= margin:
+        raise ValueError("Insufficient evaluation time after settlement margin")
+    return ticket["start"] + (budget_seconds - margin)
+
+
+def _completion_canary(report, campaign, width):
+    if isinstance(report, (str, Path)):
+        report = json.loads(_path(report).read_bytes(), object_pairs_hook=_unique_object)
+    try:
+        checks = _canary_checks(report)
+        if (report["passed"] is not True or report["checks"] != checks or not all(checks.values())
+                or type(width) is not int or width != report["eval_batch_size"]):
+            raise ValueError("Completion requires the passing four-card canary and its batch size")
+        campaign.verify_parent_canary(report)
+    except (KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+        raise ValueError("Invalid Route B canary evidence") from exc
+    return report
+
+
+def eval_route_b_complete(*, checkpoints_dir, out_dir, canary_report, parent_ledger, authorization,
+                          completion_ledger, model=None, eval_batch_size=4, require_pinned=True,
+                          prior_gpu_hours=0., settlement_margin_seconds=ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS,
+                          synthetic=False, bundle=None):
+    """Own the group lifetime so rank zero charges initialization through teardown."""
+    rank, size = training.rank(), training.world_size()
+    if size == 1:
+        rank, size = int(os.environ.get("RANK", 0)), int(os.environ.get("WORLD_SIZE", 1))
+    writer = error = None
+    with ExitStack() as settlement:
+        # A failed reservation must also rendezvous, otherwise peers hang in group setup.
+        try:
+            out_dir = _path(out_dir)
+            campaign = RouteBEvalCompletionLedger(
+                _path(completion_ledger), parent_ledger_path=_path(parent_ledger),
+                authorization_path=_path(authorization))
+            protected = {p.resolve() for p in (campaign.path, campaign.parent_ledger_path,
+                         campaign.authorization_path, campaign.lock_path, campaign.binding_path)}
+            if any((out_dir / name).resolve() in protected for name in (
+                    "raw_traces_sample.jsonl", "syntax_failures_sample.jsonl",
+                    "xpsr96_route_b_eval_report.md", "xpsr96_route_b_eval_report.json")):
+                raise ValueError("Evaluation report would replace a campaign record")
+            if (size != PROD_WORLD_SIZE or not _hours(settlement_margin_seconds)
+                    or (synthetic and (bundle is None or bundle.device.type != "cpu"))
+                    or (not synthetic and (bundle is not None or not require_pinned
+                                            or settlement_margin_seconds < ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS))):
+                raise ValueError("Invalid completion profile or settlement margin")
+            if rank == 0:
+                writer = settlement.enter_context(campaign.stage(
+                    world_size=size, prior_gpu_hours=prior_gpu_hours,
+                    minimum_wall_seconds=settlement_margin_seconds))
+        except Exception as exc:
+            error = exc
+        with xpsr_distributed():
+            with training.sync_errors():
+                if error is not None:
+                    raise error
+                if training.rank() != rank or training.world_size() != size:
+                    raise ValueError("Expected four matching evaluation ranks")
+            training.check_launch(argparse.Namespace(
+                command="eval-route-b-complete", eval_batch_size=eval_batch_size, synthetic=synthetic,
+                prior_gpu_hours=prior_gpu_hours, settlement_margin_seconds=settlement_margin_seconds))
+            ticket = training.gather(writer)[0]
+            if rank == 0:
+                ticket = writer
+            deadline = _completion_deadline(ticket, size, settlement_margin_seconds, synthetic=synthetic)
+            token = nt._DEADLINE.set(deadline)
+            try:
+                with training.sync_errors():
+                    check_deadline()
+                    canary = _completion_canary(canary_report, campaign, eval_batch_size)
+                    directory = _path(checkpoints_dir)
+                    if not synthetic:
+                        model = _path(model)
+                hardware = {}
+                with nullcontext() if synthetic else production_monitor(training.device(), hardware):
+                    if not synthetic:
+                        bundle = load_xpsr_model(model, require_pinned=True)
+                    checkpoints, adapters = _completion_checkpoints(bundle, directory, canary, campaign)
+                    report, failures = _completion_cells(bundle, checkpoints, eval_batch_size, synthetic,
+                                                         campaign, ticket, out_dir)
+                with training.sync_errors():
+                    check_deadline()
+                    del checkpoints, bundle
+            finally:
+                nt._DEADLINE.reset(token)
+    # The group is closed. Only the writer has the final measured charge.
+    if rank == 0:
+        report.update(hardware, datasets=canary["datasets"], adapter_sha256=adapters,
+                      eval_batch_size=eval_batch_size, world_size=size,
+                      settlement_margin_seconds=settlement_margin_seconds,
+                      ledger_id=ticket["ledger_id"], execution_id=ticket["execution_id"],
+                      parent_ledger_id=ticket["parent_ledger_id"], parent_ledger_sha256=ticket["parent_ledger_sha256"],
+                      completion_authorization_sha256=ticket["completion_authorization_sha256"],
+                      parent_stage1_spent_gpu_h=ticket["parent_stage1_spent_gpu_h"],
+                      cumulative_stage1_gpu_h=ticket["cumulative_stage1_spent"],
+                      cumulative_total_gpu_h=ticket["cumulative_total_spent"],
+                      completion_gpu_h=ticket["completion_spent"], wall_seconds=ticket["wall_seconds"],
+                      eval_gpu_h=ticket["gpu_hours"], prior_gpu_hours=ticket["prior_gpu_hours"])
+        _write_report(report, failures, out_dir)
+        return report
+
+
 def _write_report(report, failures, directory):
     def verdict(ok):
         return "PASS" if ok else "FAIL"
@@ -684,6 +1050,18 @@ def _write_report(report, failures, directory):
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    grant = commands.add_parser("authorize-eval-completion", allow_abbrev=False)
+    grant.add_argument("--parent-ledger", type=_path, required=True)
+    grant.add_argument("--out", type=_path, required=True)
+    grant.add_argument("--completion-cap-gpu-h", type=float)
+    complete = commands.add_parser("eval-route-b-complete", allow_abbrev=False)
+    for option in ("model", "out-dir", "checkpoints-dir", "canary-report", "parent-ledger",
+                   "authorization", "completion-ledger"):
+        complete.add_argument("--" + option, type=_path, required=True)
+    complete.add_argument("--eval-batch-size", type=int, default=4)
+    complete.add_argument("--prior-gpu-hours", type=float, default=0.)
+    complete.add_argument("--require-pinned", action="store_true", default=True,
+                          help="Hardware always verifies pinned assets.")
     for name in ("certify-cpu", "build-datasets", "canary", "train-sft", "eval-route-b"):
         sub = commands.add_parser(name, allow_abbrev=False)
         sub.add_argument("--model", type=_path, required=True)
@@ -711,6 +1089,17 @@ def _parser():
 def main(argv=None):
     args = vars(_parser().parse_args(argv))
     command = args.pop("command")
+    if command == "authorize-eval-completion":
+        grant = build_eval_completion_authorization(
+            args["parent_ledger"], completion_cap_gpu_h=args["completion_cap_gpu_h"], out_path=args["out"])
+        print(json.dumps(grant, sort_keys=True))
+        return 0
+    if command == "eval-route-b-complete":
+        result = eval_route_b_complete(**args)
+        if result is not None:
+            print(json.dumps({k: result[k] for k in (
+                "competence_gate", "mechanism_gate", "completion_gpu_h", "cumulative_stage1_gpu_h")}))
+        return 0
     if command in ("build-datasets", "certify-cpu"):
         directory = args.get("out_dir")
         target = directory / _CERTIFICATE if directory is not None else args["out"]

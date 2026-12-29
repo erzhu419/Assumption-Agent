@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
+import math
+import os
 from pathlib import Path
+import tempfile
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .. import _g1_training as training
 from .domain_views import normalize_ast, wire_to_ast
+from .neural_data import _digest
 from .neural_protocol import (
     NEURAL_ARMS, PROD_WORLD_SIZE, _hours, _unique_object, canary_metadata, valid_sha256,
 )
@@ -21,6 +26,10 @@ ROUTE_B_PROD_SCHEDULE = dict(lr=1e-4, warmup_steps=32, sft_updates=256, sft_rows
                              batch_size=32, precision="fp16")
 ROUTE_B_CAPS = dict(canary=1.0, sft=11.0, eval=5.0, r1=23.0, total=40.0)
 ROUTE_B_STAGE1_CAP = 17.0
+ROUTE_B_EVAL_COMPLETION_PROTOCOL = "xpsr96_route_b_b1b_eval_completion_v1"
+ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS = 180.41
+ROUTE_B_EVAL_COMPLETION_MAX_CAP = 8.1449
+_BINDING_NAME = "xpsr96_route_b_eval_completion_binding.json"
 _STAGE1 = ("canary", "sft", "eval")
 _STAGES = (*_STAGE1, "r1")
 _LEDGER_NAME = "xpsr96_route_b_gpu_hours.json"
@@ -280,6 +289,316 @@ class RouteBBudgetLedger:
                     persist(hours)
             if event["status"] == "over_budget":
                 raise TimeoutError("Route B GPU-hour limit reached")
+
+
+def _completion_parent(path):
+    """Recognize only a settled B1b campaign stopped by its first evaluation."""
+    path = Path(path)
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("Expected the original Route B campaign ledger")
+    raw = path.read_bytes()
+    state = RouteBBudgetLedger(path).read()
+    events, stages = state["events"], state["stage_spent"]
+    if (path.read_bytes() != raw or len(events) < 5
+            or any(e["world_size"] != PROD_WORLD_SIZE for e in events)
+            or any(e["stage"] != "canary" or e["status"] != "failed"
+                   or e.get("metadata", {}).get("passed") is True for e in events[:-5])
+            or events[-5]["stage"] != "canary" or events[-5]["status"] != "completed"
+            or events[-5].get("metadata", {}).get("passed") is not True
+            or any(e["gpu_hours"] <= 0 for e in events[-5:])
+            or events[-1]["stage"] != "eval" or events[-1]["status"] != "over_budget"
+            or stages["canary"] > ROUTE_B_CAPS["canary"] or stages["sft"] > ROUTE_B_CAPS["sft"]
+            or stages["eval"] <= ROUTE_B_CAPS["eval"] or stages["r1"] != 0.):
+        raise ValueError("Expected one passing canary, three SFT arms and a terminal eval overrun")
+    canary = events[-5]["metadata"]
+    adapters = {}
+    for event in events[-4:-1]:
+        stamp = event.get("metadata", {})
+        arm = stamp.get("arm")
+        if (event["stage"] != "sft" or event["status"] != "completed"
+                or arm not in NEURAL_ARMS or arm in adapters or event.get("arm", arm) != arm
+                or stamp.get("checkpoint_role") != "route_b_production_sft"
+                or type(stamp.get("completed_updates")) is not int
+                or stamp["completed_updates"] != ROUTE_B_PROD_SCHEDULE["sft_updates"]
+                or type(stamp.get("rows_seen")) is not int
+                or stamp["rows_seen"] != ROUTE_B_PROD_SCHEDULE["sft_rows"]
+                or not all(valid_sha256(stamp.get(k)) for k in ("adapter_sha256", *_BANK_DIGESTS))
+                or stamp["adapter_sha256"] == canary.get("adapter_sha256")
+                or stamp != sft_metadata(stamp)):
+            raise ValueError("Invalid parent Route B SFT event")
+        if "datasets" in canary:
+            banks = canary["datasets"]
+            if (not isinstance(banks, dict) or not isinstance(banks.get(arm), dict)
+                    or any(stamp[k] != banks[arm].get(k) for k in _BANK_DIGESTS)):
+                raise ValueError("Parent SFT dataset differs from qualifying canary")
+        adapters[arm] = stamp
+    spent = state["stage1_spent"]
+    remaining = math.floor((ROUTE_B_STAGE1_CAP - spent) * 10000) / 10000
+    if remaining <= 0:
+        raise ValueError("No Stage-1 GPU-hours available for eval completion")
+    return state, dict(parent_ledger_id=state["ledger_id"],
+                       parent_ledger_sha256=hashlib.sha256(raw).hexdigest(),
+                       parent_event_count=len(events), parent_eval_status="over_budget",
+                       parent_stage1_spent_gpu_h=spent, parent_total_spent_gpu_h=state["total_spent"],
+                       expected_adapters=adapters, remaining_floor=remaining,
+                       max_cap=min(ROUTE_B_EVAL_COMPLETION_MAX_CAP, remaining))
+
+
+def inspect_parent_ledger_for_eval_completion(parent_ledger_path):
+    return _completion_parent(parent_ledger_path)[1]
+
+
+def _authorization(parent, identifier, cap):
+    fields = parent.copy()
+    fields.pop("remaining_floor")
+    maximum = fields.pop("max_cap")
+    if (not isinstance(identifier, str) or UUID(identifier, version=4).hex != identifier
+            or not _hours(cap) or not 0 < cap <= maximum
+            or parent["parent_stage1_spent_gpu_h"] + cap > ROUTE_B_STAGE1_CAP):
+        raise ValueError("Invalid eval completion authorization ID or cap")
+    fields.update(protocol=ROUTE_B_EVAL_COMPLETION_PROTOCOL, authorization_id=identifier,
+                  completion_cap_gpu_h=cap, stage1_cap_gpu_h=ROUTE_B_STAGE1_CAP,
+                  conditional_r1_cap_gpu_h=ROUTE_B_CAPS["r1"], campaign_cap_gpu_h=ROUTE_B_CAPS["total"],
+                  authorized_operation="eval_completion_only", sft_retraining=False,
+                  canary_retraining=False, gate_changes=False)
+    return dict(fields, authorization_sha256=_digest(fields))
+
+
+def _publish_once(path, data):
+    """Atomically link a complete file without replacing an existing authorization or binding."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as tmp:
+        json.dump(data, tmp, indent=2, sort_keys=True, allow_nan=False)
+        tmp.write("\n")
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError as exc:
+            raise ValueError("Eval completion record already exists") from exc
+
+
+def _campaign_paths(parent):
+    return parent.with_name(parent.name + ".lock"), parent.with_name(_BINDING_NAME)
+
+
+def build_eval_completion_authorization(parent_ledger_path, *, completion_cap_gpu_h=None, out_path=None):
+    parent = inspect_parent_ledger_for_eval_completion(parent_ledger_path)
+    cap = parent["max_cap"] if completion_cap_gpu_h is None else completion_cap_gpu_h
+    authorization = _authorization(parent, uuid4().hex, cap)
+    if out_path is not None:
+        path = Path(out_path)
+        if path.resolve() in _campaign_paths(Path(parent_ledger_path).resolve()):
+            raise ValueError("Authorization path collides with campaign records")
+        _publish_once(path, authorization)
+    return authorization
+
+
+def _read_record(path):
+    if not path.is_file():
+        raise ValueError("Missing eval completion record")
+    obj = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+    if not isinstance(obj, dict):
+        raise ValueError("Invalid eval completion record")
+    return obj
+
+
+def _verified_completion(authorization, parent_ledger_path):
+    state, parent = _completion_parent(parent_ledger_path)
+    if isinstance(authorization, (str, Path)):
+        authorization = _read_record(Path(authorization))
+    if not isinstance(authorization, dict):
+        raise ValueError("Missing eval completion authorization")
+    expected = _authorization(parent, authorization.get("authorization_id"),
+                              authorization.get("completion_cap_gpu_h"))
+    # Canonical bytes also distinguish JSON booleans from integer zero and one.
+    if _digest(authorization) != _digest(expected):
+        raise ValueError("Eval completion authorization or parent ledger mismatch")
+    return expected, state
+
+
+def validate_eval_completion_authorization(authorization, parent_ledger_path):
+    return _verified_completion(authorization, parent_ledger_path)[0]
+
+
+def _completion_overrun(auth, spent, remaining, charge):
+    total = spent + charge
+    return (charge > remaining or total > auth["completion_cap_gpu_h"]
+            or auth["parent_stage1_spent_gpu_h"] + total > ROUTE_B_STAGE1_CAP
+            or auth["parent_total_spent_gpu_h"] + total > ROUTE_B_CAPS["total"])
+
+
+def _completion_state(auth, ledger_id, events):
+    """Replay all charges and allow only failed executions before the last event."""
+    if not isinstance(ledger_id, str) or not ledger_id or not isinstance(events, list):
+        raise ValueError("Malformed eval completion ledger")
+    spent = 0.
+    executions, cells = set(), set()
+    for index, event in enumerate(events):
+        execution, status = event["execution_id"], event["status"]
+        prior, carry = event["prior_gpu_hours"], event["carry_in_gpu_hours"]
+        shards = event["shard_digests"]
+        if (event["ledger_id"] != ledger_id or event["stage"] != "eval_completion"
+                or not isinstance(execution, str) or not execution or execution in executions
+                or type(event["world_size"]) is not int or event["world_size"] != PROD_WORLD_SIZE
+                or status not in ("failed", "completed", "reserved", "over_budget")
+                or (status != "failed" and index != len(events) - 1)
+                or not _hours(prior) or not _hours(carry)
+                or carry != prior - (auth["parent_total_spent_gpu_h"] + spent)
+                or not isinstance(shards, dict) or cells.intersection(shards)
+                or not all(key and valid_sha256(value) for key, value in shards.items())):
+            raise ValueError("Inconsistent eval completion event")
+        executions.add(execution)
+        cells.update(shards)
+        spent += carry
+        remaining = auth["completion_cap_gpu_h"] - spent
+        charge = event["gpu_hours"]
+        if remaining <= 0 or not _hours(charge) or event["pending_gpu_hours"] != remaining:
+            raise ValueError("Invalid eval completion allowance")
+        if status == "reserved":
+            if charge != remaining or "wall_seconds" in event:
+                raise ValueError("Invalid eval completion reservation")
+        elif (not _hours(event["wall_seconds"])
+              or charge != event["wall_seconds"] * PROD_WORLD_SIZE / 3600
+              or (status == "over_budget") != _completion_overrun(auth, spent, remaining, charge)):
+            raise ValueError("Inconsistent eval completion measurement")
+        spent += charge
+    result = dict(protocol=ROUTE_B_EVAL_COMPLETION_PROTOCOL, ledger_id=ledger_id,
+                  parent_ledger_id=auth["parent_ledger_id"], parent_ledger_sha256=auth["parent_ledger_sha256"],
+                  completion_authorization_sha256=auth["authorization_sha256"],
+                  completion_cap_gpu_h=auth["completion_cap_gpu_h"], events=events,
+                  completion_spent=spent, cumulative_stage1_spent=auth["parent_stage1_spent_gpu_h"] + spent,
+                  cumulative_total_spent=auth["parent_total_spent_gpu_h"] + spent)
+    return dict(result, ledger_sha256=_digest(result))
+
+
+class RouteBEvalCompletionLedger:
+    """One append-only evaluation authorization under the original campaign lock."""
+
+    def __init__(self, path, *, parent_ledger_path, authorization_path):
+        self.path = Path(path)
+        self.parent_ledger_path = Path(parent_ledger_path)
+        self.authorization_path = Path(authorization_path)
+        self.lock_path, self.binding_path = _campaign_paths(self.parent_ledger_path)
+        paths = (self.path, self.parent_ledger_path, self.authorization_path,
+                 self.lock_path, self.binding_path)
+        if (len({p.resolve() for p in paths}) != len(paths) or any(p.is_symlink() for p in paths)
+                or self.path.name == "xpsr96_gpu_hours.json"):
+            raise ValueError("Expected separate eval completion records")
+        self._active = None
+
+    def verify_parent_canary(self, report):
+        _, parent = _verified_completion(self.authorization_path, self.parent_ledger_path)
+        RouteBBudgetLedger(self.parent_ledger_path)._check_canary_event(parent, report)
+
+    def verify_parent_sft(self, arm, stamp):
+        auth, parent = _verified_completion(self.authorization_path, self.parent_ledger_path)
+        if (arm not in NEURAL_ARMS or not _production_profile(stamp, "route_b_production_sft")
+                or any(type(stamp.get(k)) is not type(v) or stamp[k] != v
+                       for k, v in auth["expected_adapters"][arm].items())):
+            raise ValueError("Adapter does not match parent SFT event")
+        RouteBBudgetLedger._verify_completed(parent, "sft", stamp, sft_metadata(stamp))
+
+    def _binding(self, auth, ledger_id):
+        return dict(parent_ledger_sha256=auth["parent_ledger_sha256"],
+                    parent_ledger_id=auth["parent_ledger_id"],
+                    authorization_sha256=auth["authorization_sha256"], child_ledger_id=ledger_id,
+                    child_ledger_name=os.path.relpath(self.path.resolve(), self.parent_ledger_path.resolve().parent))
+
+    def _read(self, auth):
+        if not self.binding_path.exists() and not self.path.exists():
+            return _completion_state(auth, uuid4().hex, [])
+        state = _read_record(self.path)
+        if (_read_record(self.binding_path) != self._binding(auth, state.get("ledger_id"))
+                or not state.get("events")):
+            raise ValueError("Campaign already bound to a different authorization or completion ledger")
+        try:
+            expected = _completion_state(auth, state["ledger_id"], state["events"])
+            if _digest(state) != _digest(expected):
+                raise ValueError("Inconsistent eval completion ledger totals or digest")
+        except (KeyError, TypeError, ArithmeticError) as exc:
+            raise ValueError("Malformed eval completion ledger") from exc
+        return expected
+
+    def read(self):
+        auth = validate_eval_completion_authorization(self.authorization_path, self.parent_ledger_path)
+        return self._read(auth)
+
+    def record_shard(self, ticket, cell_name, digest):
+        """Pin the complete shard to its producing execution while holding the campaign lock."""
+        if self._active is None or self._active[0] is not ticket:
+            raise ValueError("No active eval completion reservation")
+        _, event, persist = self._active
+        if not isinstance(cell_name, str) or not cell_name or cell_name in event["shard_digests"]:
+            raise ValueError("Invalid or duplicate eval completion shard")
+        event["shard_digests"][cell_name] = digest
+        try:
+            persist()
+        except BaseException:
+            del event["shard_digests"][cell_name]
+            raise
+
+    @contextmanager
+    def stage(self, *, world_size, prior_gpu_hours=0., execution_id=None, minimum_wall_seconds=0.):
+        if (training.rank() != 0 or type(world_size) is not int or world_size != PROD_WORLD_SIZE
+                or not _hours(prior_gpu_hours) or not _hours(minimum_wall_seconds)):
+            raise ValueError("Expected rank zero, four GPUs and valid eval completion costs")
+        with self.lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            auth = validate_eval_completion_authorization(self.authorization_path, self.parent_ledger_path)
+            state = self._read(auth)
+            events, ledger_id = state["events"], state["ledger_id"]
+            if any(e["status"] != "failed" for e in events):
+                raise ValueError("Eval completion already settled or reserved")
+            prior = max(prior_gpu_hours, state["cumulative_total_spent"])
+            carry = prior - state["cumulative_total_spent"]
+            spent = state["completion_spent"] + carry
+            remaining = auth["completion_cap_gpu_h"] - spent
+            if remaining * 3600 / world_size <= minimum_wall_seconds:
+                raise ValueError("Insufficient eval completion budget for settlement margin")
+            if execution_id is None:
+                execution_id = uuid4().hex
+            event = dict(stage="eval_completion", ledger_id=ledger_id, execution_id=execution_id,
+                         world_size=world_size, prior_gpu_hours=prior, carry_in_gpu_hours=carry,
+                         status="reserved", pending_gpu_hours=remaining, gpu_hours=remaining,
+                         shard_digests={})
+            events.append(event)
+
+            def persist(*, bind=False):
+                snapshot = _completion_state(auth, ledger_id, events)
+                if bind:
+                    _publish_once(self.binding_path, self._binding(auth, ledger_id))
+                training.write_json(self.path, snapshot)
+                return snapshot
+
+            persist(bind=len(events) == 1)
+            start = time.perf_counter()
+            ticket = dict(start=start, remaining=remaining, prior_gpu_hours=prior, ledger_id=ledger_id,
+                          execution_id=execution_id, completion_spent=spent,
+                          parent_ledger_id=auth["parent_ledger_id"],
+                          parent_ledger_sha256=auth["parent_ledger_sha256"],
+                          completion_authorization_sha256=auth["authorization_sha256"],
+                          parent_stage1_spent_gpu_h=auth["parent_stage1_spent_gpu_h"],
+                          completion_cap_gpu_h=auth["completion_cap_gpu_h"])
+            self._active = ticket, event, persist
+            status = "failed"
+            try:
+                yield ticket
+                if self.read() != _completion_state(auth, ledger_id, events):
+                    raise ValueError("Eval completion reservation changed during execution")
+                status = "completed"
+            finally:
+                self._active = None
+                seconds = time.perf_counter() - start
+                charge = seconds * world_size / 3600
+                if _completion_overrun(auth, spent, remaining, charge):
+                    status = "over_budget"
+                event.update(status=status, wall_seconds=seconds, gpu_hours=charge)
+                final = persist()
+                ticket.update(wall_seconds=seconds, gpu_hours=charge, completion_spent=final["completion_spent"],
+                              cumulative_stage1_spent=final["cumulative_stage1_spent"],
+                              cumulative_total_spent=final["cumulative_total_spent"])
+                if status == "over_budget":
+                    raise TimeoutError("Route B eval completion budget exceeded")
 
 
 def evaluate_gate_m(ordinary, restored_t6, pin_orbit):

@@ -1,12 +1,13 @@
 """CPU regressions for the XPSR-96 B1b curriculum and release decision."""
 
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import fields, replace
 import fcntl
 from fractions import Fraction as F
 from functools import lru_cache
+from hashlib import sha256
 from itertools import product
 import json
 import os
@@ -823,3 +824,491 @@ def test_closed_cli_and_cpu_only_launch_rejection(tmp_path, monkeypatch):
         runner.train_route_b_sft("hegel", out_dir=tmp_path, model="unused", datasets_dir=tmp_path,
                                  sft_updates=128, batch_size=32, warmup_steps=16)
     assert not runner.adapter_path(tmp_path, "hegel").exists()
+
+
+@pytest.fixture(scope="module")
+def completion_evidence(certified, canary_evidence):
+    """Price the same symbolic teacher paths at the production completion width."""
+    lengths = [runner._symbolic_lengths(certified[2], (i, 4)) for i in range(4)]
+    report = dict(canary_evidence, eval_batch_size=4, long_prompt_batch_size=4,
+                  terminal_scoring_batch_size=8, canary_wall_seconds=280., canary_gpu_h=280 / 900,
+                  canonical_teacher_budget=neural_data.pinned_teacher_budget(4),
+                  teacher_budget=neural_data.merge_teacher_budget_shards(lengths, 4))
+    report.update(neural_train._throughputs(report), **runner._projection(report))
+    report["checks"] = runner._canary_checks(report)
+    assert all(report["checks"].values())
+    return report
+
+
+def _completion_parent(tmp_path, completion_evidence, *, adapter_digests=None):
+    """Settle the original five events using measured wall time and the legacy ledger."""
+    ledger = protocol.RouteBBudgetLedger.for_run(tmp_path)
+    clock = SimpleNamespace(now=0.)
+    stamps = {}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(protocol, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+        with ledger.stage("canary", world_size=4) as ticket:
+            report = dict(completion_evidence, ledger_id=ticket["ledger_id"], passed=True)
+            clock.now += report["canary_wall_seconds"]
+            ticket["metadata"] = frozen.canary_metadata(report)
+        runner.require_route_b_canary(report, ledger=ledger)
+        for i, arm in enumerate(ARMS):
+            with ledger.stage("sft", world_size=4, arm=arm, canary_report=report,
+                              pending=report["sft_proj_gpu_h"] / 3) as ticket:
+                stamp = dict(protocol=protocol.ROUTE_B_PROTOCOL, **protocol.ROUTE_B_PROD_SCHEDULE,
+                             arm=arm, **report["datasets"][arm], ledger_id=ticket["ledger_id"],
+                             checkpoint_role="route_b_production_sft", synthetic=False,
+                             adapter_sha256=adapter_digests[arm] if adapter_digests else str(i) * 64,
+                             digests=report["digests"], loader_digests=report["digests"],
+                             pinned_tokenizer_verified=True, completed_updates=256, rows_seen=8192,
+                             micro_batch_size=4, max_grad_norm=1., overflow_skips=0,
+                             wall_seconds=1024., rows_per_sec=8., loss_curve=[1.] * 256,
+                             **{key: report[key] for key in runner._HARDWARE})
+                assert runner._training_ok(stamp, False)
+                stamps[arm] = stamp
+                ticket["metadata"] = protocol.sft_metadata(stamp)
+                clock.now += (1063., 1063., 1063.445141482045)[i]
+        with pytest.raises(TimeoutError), ledger.stage(
+                "eval", world_size=4, canary_report=report, pending=report["eval_proj_gpu_h"]):
+            clock.now += 4500.1359
+    assert ledger.read()["stage1_spent"] == 8.855090046091162
+    return ledger.path, report, stamps
+
+
+def test_completion_authorization_and_legacy_overrun(tmp_path, completion_evidence):
+    parent, report, stamps = _completion_parent(tmp_path, completion_evidence)
+    original = parent.read_bytes()
+    with pytest.raises(ValueError, match="budget"):
+        protocol.RouteBBudgetLedger(parent).verify_no_overruns()
+    with pytest.raises(ValueError, match="budget"):
+        runner.eval_route_b(checkpoints_dir=tmp_path, out_dir=tmp_path,
+                            canary_report=report, ledger=parent)
+
+    auth = tmp_path / "authorization.json"
+    assert runner.main(["authorize-eval-completion", "--parent-ledger", str(parent),
+                        "--out", str(auth)]) == 0
+    grant = json.loads(auth.read_bytes())
+    assert grant["protocol"] == "xpsr96_route_b_b1b_eval_completion_v1"
+    assert grant["parent_ledger_id"] == report["ledger_id"]
+    assert grant["parent_ledger_sha256"] == sha256(original).hexdigest()
+    assert grant["parent_event_count"] == 5 and grant["parent_eval_status"] == "over_budget"
+    assert grant["parent_stage1_spent_gpu_h"] == grant["parent_total_spent_gpu_h"] == 8.855090046091162
+    assert grant["completion_cap_gpu_h"] == 8.1449
+    assert grant["stage1_cap_gpu_h"] == 17. and grant["campaign_cap_gpu_h"] == 40.
+    assert grant["conditional_r1_cap_gpu_h"] == 23.
+    assert grant["authorized_operation"] == "eval_completion_only"
+    assert all(grant[k] is False for k in ("sft_retraining", "canary_retraining", "gate_changes"))
+    assert grant["authorization_sha256"] == neural_data._digest(
+        {k: v for k, v in grant.items() if k != "authorization_sha256"})
+    assert grant["expected_adapters"] == {a: protocol.sft_metadata(s) for a, s in stamps.items()}
+    assert parent.read_bytes() == original
+
+    for cap in (True, -1., 0., float("nan"), float("inf"), 8.144901, 8.145):
+        with pytest.raises(ValueError):
+            protocol.build_eval_completion_authorization(parent, completion_cap_gpu_h=cap)
+    for change in (dict(completion_cap_gpu_h=1.), dict(authorization_sha256="a" * 64)):
+        with pytest.raises(ValueError):
+            protocol.validate_eval_completion_authorization(dict(grant, **change), parent)
+    for change in (dict(gate_changes=True), dict(parent_event_count=6), dict(extra=True),
+                   dict(completion_cap_gpu_h=8.15), dict(expected_adapters={})):
+        altered = dict(grant, **change)
+        del altered["authorization_sha256"]
+        altered["authorization_sha256"] = neural_data._digest(altered)
+        with pytest.raises(ValueError):
+            protocol.validate_eval_completion_authorization(altered, parent)
+    parent.write_bytes(original + b"\n")
+    with pytest.raises(ValueError):
+        protocol.validate_eval_completion_authorization(grant, parent)
+
+
+def test_completion_rejects_ineligible_parents(tmp_path, completion_evidence):
+    parent, _, _ = _completion_parent(tmp_path, completion_evidence)
+    state = json.loads(parent.read_bytes())
+    events = state["events"]
+    duplicate = dict(events[2], arm="hegel", metadata=events[1]["metadata"])
+    for index, change in ((0, {"status": "failed"}), (1, {"status": "failed"}),
+                          (2, duplicate), (3, {"metadata": dict(events[3]["metadata"], rows_seen=4096)}),
+                          (4, {"status": "completed"}), (4, {"status": "reserved"})):
+        modified = deepcopy(state)
+        modified["events"][index].update(change)
+        training.write_json(parent, modified)
+        with pytest.raises(ValueError):
+            protocol.inspect_parent_ledger_for_eval_completion(parent)
+    # Zero-cost extra events preserve ledger totals, even after the timed-out eval.
+    for stage in ("canary", "sft", "eval", "r1"):
+        extra = dict(events[-1], stage=stage, wall_seconds=0., gpu_hours=0.,
+                     prior_gpu_hours=state["total_spent"], pending_gpu_hours=0., status="failed")
+        training.write_json(parent, dict(state, events=[*events, extra]))
+        with pytest.raises(ValueError):
+            protocol.build_eval_completion_authorization(parent)
+
+    # A longer overrun lowers the floor, even when the rounded value fits under 8.1449.
+    events[-1]["wall_seconds"] = 5400.18
+    state["stage_spent"]["eval"] = events[-1]["gpu_hours"] = 5400.18 / 900
+    state["stage1_spent"] = state["total_spent"] = sum(state["stage_spent"].values())
+    training.write_json(parent, state)
+    assert protocol.build_eval_completion_authorization(parent)["completion_cap_gpu_h"] == 7.1448
+    with pytest.raises(ValueError):
+        protocol.build_eval_completion_authorization(parent, completion_cap_gpu_h=7.1449)
+
+
+def test_completion_carry_in_lock_binding_and_resume(tmp_path, completion_evidence, monkeypatch):
+    parent, report, stamps = _completion_parent(tmp_path, completion_evidence)
+    original = parent.read_bytes()
+    auth = tmp_path / "authorization.json"
+    grant = protocol.build_eval_completion_authorization(parent, out_path=auth)
+    child = tmp_path / "child.json"
+    ledger = protocol.RouteBEvalCompletionLedger(child, parent_ledger_path=parent, authorization_path=auth)
+    ledger.verify_parent_canary(report)
+    with pytest.raises(ValueError):
+        ledger.verify_parent_canary(dict(report, eval_batch_size=16))
+    for arm, stamp in stamps.items():
+        ledger.verify_parent_sft(arm, stamp)
+        with pytest.raises(ValueError):
+            ledger.verify_parent_sft(arm, dict(stamp, adapter_sha256="e" * 64))
+    clock = SimpleNamespace(now=0.)
+    monkeypatch.setattr(protocol, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    prior = grant["parent_total_spent_gpu_h"] + .25
+    with pytest.raises(RuntimeError, match="interrupted"), ledger.stage(
+            world_size=4, prior_gpu_hours=prior) as ticket:
+        assert ticket["remaining"] == 8.1449 - .25
+        assert ledger.read()["events"][-1]["status"] == "reserved"
+        with parent.with_suffix(".json.lock").open("a") as handle, pytest.raises(BlockingIOError):
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clock.now += 450.
+        raise RuntimeError("interrupted")
+    state = ledger.read()
+    event, = state["events"]
+    assert event["status"] == "failed" and event["carry_in_gpu_hours"] == .25
+    assert event["wall_seconds"] == 450. and event["gpu_hours"] == .5
+    assert state["completion_spent"] == .75
+    assert state["cumulative_stage1_spent"] == state["cumulative_total_spent"] == prior + .5
+
+    other = tmp_path / "second.json"
+    protocol.build_eval_completion_authorization(parent, out_path=other)
+    for path, authorization in ((child, other), (tmp_path / "other.json", auth),
+                                (tmp_path / "other" / child.name, auth)):
+        with pytest.raises(ValueError):
+            attempt = protocol.RouteBEvalCompletionLedger(
+                path, parent_ledger_path=parent, authorization_path=authorization)
+            with attempt.stage(world_size=4):
+                pytest.fail("Duplicate consumption of one parent")
+    binding = tmp_path / "xpsr96_route_b_eval_completion_binding.json"
+    record = json.loads(binding.read_bytes())
+    assert record["child_ledger_id"] == state["ledger_id"]
+    assert record["authorization_sha256"] == grant["authorization_sha256"]
+    training.write_json(binding, dict(record, child_ledger_id="0" * 32))
+    with pytest.raises(ValueError):
+        ledger.read()
+    training.write_json(binding, record)
+    training.write_json(auth, dict(grant, sft_retraining=True))
+    with pytest.raises(ValueError):
+        ledger.read()
+    training.write_json(auth, grant)
+    with ledger.stage(world_size=4, prior_gpu_hours=prior) as ticket:
+        assert ticket["remaining"] == 8.1449 - .75
+        clock.now += 900.
+    state = ledger.read()
+    assert [e["status"] for e in state["events"]] == ["failed", "completed"]
+    assert state["completion_spent"] == 1.75 and state["events"][1]["carry_in_gpu_hours"] == 0.
+    with pytest.raises(ValueError), ledger.stage(world_size=4):
+        pytest.fail("Completed evaluation was charged twice")
+    assert parent.read_bytes() == original
+    state["events"][0]["wall_seconds"] += 1
+    training.write_json(child, state)
+    with pytest.raises(ValueError):
+        ledger.read()
+
+
+def test_completion_reservation_and_overrun_are_closed(tmp_path, completion_evidence, monkeypatch):
+    parent, _, _ = _completion_parent(tmp_path, completion_evidence)
+    auth = tmp_path / "authorization.json"
+    assert runner.main(["authorize-eval-completion", "--parent-ledger", str(parent),
+                        "--out", str(auth), "--completion-cap-gpu-h", "1"]) == 0
+    child = tmp_path / "child.json"
+    ledger = protocol.RouteBEvalCompletionLedger(child, parent_ledger_path=parent, authorization_path=auth)
+    clock = SimpleNamespace(now=0.)
+    monkeypatch.setattr(protocol, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    with pytest.raises(TimeoutError), ledger.stage(world_size=4) as ticket:
+        assert ticket["remaining"] == 1.
+        reserved = child.read_bytes()
+        clock.now += 901.
+        raise RuntimeError("teardown failed after the deadline")
+    state = ledger.read()
+    assert state["events"][-1]["status"] == "over_budget"
+    assert state["completion_spent"] == 901 / 900
+    with pytest.raises(ValueError), ledger.stage(world_size=4):
+        pytest.fail("Over-budget completion resumed")
+    child.write_bytes(reserved)
+    with pytest.raises(ValueError), ledger.stage(world_size=4):
+        pytest.fail("Unresolved reservation resumed")
+
+
+def _completion_fixture(root, evidence):
+    weights = {arm: {"actor": torch.tensor([i], dtype=torch.float16)} for i, arm in enumerate(ARMS, 1)}
+    digests = {arm: training.weights_sha256(w) for arm, w in weights.items()}
+    parent, report, stamps = _completion_parent(root, evidence, adapter_digests=digests)
+    for arm in ARMS:
+        path = runner.adapter_path(root, arm)
+        training.write_json(path.with_name("xpsr96_adapter.json"), stamps[arm])
+        torch.save(dict(metadata=stamps[arm], weights=weights[arm]), path)
+    training.write_json(root / "canary.json", report)
+    auth = root / "authorization.json"
+    protocol.build_eval_completion_authorization(parent, out_path=auth)
+    return protocol.RouteBEvalCompletionLedger(root / "child.json", parent_ledger_path=parent,
+                                               authorization_path=auth), report
+
+
+def _completion_bundle():
+    return SimpleNamespace(trainable={"actor": torch.zeros(1, dtype=torch.float16)},
+                           device=torch.device("cpu"), dtype=torch.float16, digests=frozen.LOCKED_G0_DIGESTS)
+
+
+def test_completion_deadline_margin_and_insufficient_time(tmp_path, completion_evidence, monkeypatch):
+    ledger, report = _completion_fixture(tmp_path, completion_evidence)
+    ticket = dict(start=100., remaining=8.1449)
+    assert protocol.ROUTE_B_EVAL_COMPLETION_MARGIN_SECONDS == 180.41
+    assert runner._completion_deadline(ticket, 4, 180.41) == pytest.approx(7250.)
+    assert runner._completion_deadline(ticket, 4, 1., synthetic=True) == pytest.approx(7429.41)
+    for margin in (180.4, 0., -1., True, float("inf"), float("nan"), 7331.):
+        with pytest.raises(ValueError):
+            runner._completion_deadline(ticket, 4, margin)
+    with pytest.raises(SystemExit):
+        runner.main([*_completion_args(tmp_path), "--settlement-margin-seconds", "1"])
+    monkeypatch.setattr(training, "world_size", lambda: 4)
+    monkeypatch.setattr(training, "gather", lambda v: [v] * 4)
+    monkeypatch.setattr(runner, "xpsr_distributed", nullcontext)
+    for changes in (dict(settlement_margin_seconds=180.4), dict(prior_gpu_hours=16.81)):
+        with pytest.raises(ValueError, match="margin"):
+            runner.eval_route_b_complete(
+                checkpoints_dir=tmp_path, out_dir=tmp_path, model=tmp_path, canary_report=report,
+                parent_ledger=ledger.parent_ledger_path, completion_ledger=ledger.path,
+                authorization=ledger.authorization_path, **changes)
+    assert not ledger.path.exists() and not ledger.binding_path.exists()
+
+
+def test_completion_authenticates_all_three_adapters_before_rollout(tmp_path, completion_evidence):
+    ledger, report = _completion_fixture(tmp_path, completion_evidence)
+    bundle = _completion_bundle()
+    assert runner._completion_canary(report, ledger, 4) == report
+    with pytest.raises(ValueError):
+        runner._completion_canary(report, ledger, 16)
+    checkpoints, digests = runner._completion_checkpoints(bundle, tmp_path, report, ledger)
+    assert set(checkpoints) == set(digests) == set(ARMS)
+    for arm in ARMS:
+        stamp, weights = checkpoints[arm]
+        path = runner.adapter_path(tmp_path, arm)
+        sidecar = path.with_name("xpsr96_adapter.json")
+        training.write_json(sidecar, dict(stamp, rows_seen=8191))
+        with pytest.raises(ValueError, match="sidecar"):
+            runner._completion_checkpoints(bundle, tmp_path, report, ledger)
+        altered = {"actor": weights["actor"] + 10}
+        for changes, tensors in (
+                ({}, altered), (dict(adapter_sha256=training.weights_sha256(altered)), altered),
+                (dict(ledger_id="other"), weights), (dict(checkpoint_role="route_b_canary"), weights),
+                (dict(completed_updates=255), weights), (dict(rows_seen=8191), weights),
+                (dict(four_gpu_profile=False), weights), (dict(precision="bf16"), weights),
+                (dict(digests=dict(stamp["digests"], chat_template_sha256="b" * 64)), weights),
+                *(({key: "f" * 64}, weights) for key in runner._IDENTITY)):
+            metadata = dict(stamp, **changes)
+            training.write_json(sidecar, metadata)
+            torch.save(dict(metadata=metadata, weights=tensors), path)
+            with pytest.raises(ValueError):
+                runner._completion_checkpoints(bundle, tmp_path, report, ledger)
+        torch.save(dict(metadata=stamp, weights=weights), path)
+        training.write_json(sidecar, stamp)
+    assert training.weights_sha256(bundle.trainable) not in digests.values()
+
+
+def _completion_args(root):
+    return ["eval-route-b-complete", "--model", str(root), "--checkpoints-dir", str(root),
+            "--out-dir", str(root), "--canary-report", str(root / "canary.json"),
+            "--parent-ledger", str(protocol.RouteBBudgetLedger.for_run(root).path),
+            "--authorization", str(root / "authorization.json"), "--completion-ledger", str(root / "child.json"),
+            "--eval-batch-size", "4", "--require-pinned", "--prior-gpu-hours", "0.0"]
+
+
+def test_completion_shard_bindings_order_and_prefix():
+    tasks = neural_data.build_pin_orbit_tasks(DEV)
+    cells, manifest = runner._completion_manifest(DEV, tasks)
+    assert manifest["evaluation_manifest_sha256"] == neural_data._digest(cells)
+    assert frozen.valid_sha256(manifest["implementation_sha"])
+    ordinary = [dict(arm="hegel", world_id=w.world_id, domain=w.domain, parent_id=w.parent_id,
+                     shock=w.shock, t=t, reward="1") for w in DEV for t in range(H)]
+    binding = dict(cells[3], **manifest, protocol=protocol.ROUTE_B_EVAL_COMPLETION_PROTOCOL,
+                   parent_ledger_sha256="a" * 64, completion_authorization_sha256="b" * 64,
+                   execution_id="execution", adapter_sha256="c" * 64, world_size=4, eval_batch_size=4,
+                   synthetic=False, prefix_parent_sha256=neural_data._digest(ordinary))
+    failures = [[], [], [], []]
+    shard = dict(binding, rows=ordinary, failures_by_rank=failures, wall_seconds=1., cumulative_gpu_hours=.5,
+                 raw_rows_sha256=neural_data._digest(ordinary), syntax_failures_sha256=neural_data._digest(failures))
+
+    def validate(item):
+        return runner._completion_shard_digest(item, binding, DEV, tasks, ordinary)
+
+    assert validate(shard) == neural_data._digest(shard)
+    for key in shard:
+        with pytest.raises(ValueError):
+            validate({**shard, key: None})
+    for rows in (ordinary[:-1], [ordinary[0], *ordinary[:-1]], [ordinary[1], ordinary[0], *ordinary[2:]],
+                 [dict(ordinary[0], reward="0"), *ordinary[1:]]):
+        with pytest.raises(ValueError):
+            validate(dict(shard, rows=rows, raw_rows_sha256=neural_data._digest(rows)))
+    with pytest.raises(ValueError):
+        validate(dict(shard, failures_by_rank=failures[:3], syntax_failures_sha256=neural_data._digest(failures[:3])))
+
+
+def _completion_worker(rank, root):
+    """Use the real distributed CLI, replacing GPU hardware and model forwards only."""
+    torch.set_num_threads(1)
+    os.environ.update(RANK=str(rank), WORLD_SIZE="4", LOCAL_RANK=str(rank), GLOO_SOCKET_IFNAME="lo")
+    bundle = _completion_bundle()
+    actors = {arm: data.B1bPublicTeacher(arm) for arm in ARMS}
+    original_aggregate, reconstruct = ev.aggregate_route_a_eval, ev._reconstruct_prefix
+    atomic, log = training.atomic_file, runner._log_completion_cell
+    captures, replays, calls, group_times = {}, [], [], {}
+
+    def forward(model, prompts, **kwargs):
+        if mode == "rollout" and rank == 2:
+            raise RuntimeError("injected rollout failure")
+        arm = ARMS[int(model.trainable["actor"].item()) - 1]
+        calls.append((arm, neural_data._digest(prompts)))
+        outputs = _public_turns(actors[arm], prompts)
+        # Exercise cached invalid responses on several batteries, including the fork.
+        for prompt, turn in zip(prompts, outputs, strict=True):
+            if arm in ("hegel", "generic") and memory.decode_prompt(prompt)["t"] == 6:
+                turn.text, turn.actor_ids = "[", (7, 8)
+        return outputs
+
+    def terminal(model, prompts):
+        calls.append(("terminal", neural_data._digest(prompts)))
+        return [["A"] for _ in prompts]
+
+    def aggregate(ordinary, restored, orbit, permuted):
+        captures[mode] = neural_data._digest([ordinary, restored, orbit, permuted])
+        return original_aggregate(ordinary, restored, orbit, permuted)
+
+    def replay(wid, history):
+        replays.append(wid)
+        return reconstruct(wid, history)
+
+    @contextmanager
+    def publish(path):
+        with atomic(path) as tmp:
+            yield tmp
+            if mode == "publication" and rank == 0 and path.name == "hegel_ordinary.json":
+                assert tmp.stat().st_size > 0
+                raise OSError("injected publication failure")
+
+    def progress(index, *args):
+        log(index, *args)
+        if mode == "interrupt" and index == 3:
+            raise RuntimeError("injected technical interruption")
+
+    @contextmanager
+    def group():
+        start = neural_train.time.perf_counter()
+        try:
+            with neural_train.xpsr_distributed(rendezvous=(root / mode).as_uri()):
+                assert training.world_size() == 4 and torch.distributed.get_backend() == "gloo"
+                yield
+        finally:
+            group_times[mode] = neural_train.time.perf_counter() - start
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(training, "device", lambda: torch.device("cpu"))
+        patch.setattr(training, "atomic_file", publish)
+        patch.setattr(runner, "xpsr_distributed", group)
+        patch.setattr(runner, "load_xpsr_model", lambda *a, **kw: bundle)
+        patch.setattr(runner, "production_monitor", lambda *a: nullcontext())
+        patch.setattr(neural_train, "production_monitor", lambda *a: nullcontext())
+        patch.setattr(runner, "_log_completion_cell", progress)
+        patch.setattr(ev, "xpsr_generate_batch", forward)
+        patch.setattr(ev, "xpsr_choose_terminal_sa_batch", terminal)
+        patch.setattr(ev, "aggregate_route_a_eval", aggregate)
+        patch.setattr(ev, "_reconstruct_prefix", replay)
+        mode = "original"
+        with group():
+            checkpoints = {arm: runner._read_adapter(bundle, runner.adapter_path(root / "full", arm), arm)
+                           for arm in ARMS}
+            baseline, failures = runner._batteries(bundle, checkpoints, 4, False)
+        assert {f["arm"] for f in failures} == {"hegel", "generic"}
+        original_calls = Counter(calls)
+        resumed = root / "resumed"
+        first = resumed / "eval_shards" / "hegel_ordinary.json"
+        for mode in ("full_run", "rollout", "publication", "interrupt", "tamper", "resume"):
+            directory = root / "full" if mode == "full_run" else resumed
+            replays.clear()
+            calls.clear()
+            if mode == "tamper" and rank == 0:
+                saved = first.read_bytes()
+                forged = json.loads(saved)
+                forged["rows"][0]["reward"] = "-99"
+                forged["raw_rows_sha256"] = neural_data._digest(forged["rows"])
+                training.write_json(first, forged)
+            if mode in ("full_run", "resume"):
+                assert runner.main(_completion_args(directory)) == 0
+                assert captures[mode] == captures["original"]
+                if mode == "full_run":
+                    assert Counter(calls) == original_calls
+                    uninterrupted = list(calls)
+                    original_replays = list(replays)
+                else:
+                    assert ordinary_calls + calls == uninterrupted
+                    assert replays == [w.world_id for w in DEV[rank::4]] + original_replays
+                if rank == 0:
+                    result = json.loads((directory / "xpsr96_route_b_eval_report.json").read_bytes())
+                    assert all(result[k] == v for k, v in baseline.items())
+                    assert (directory / "syntax_failures_sample.jsonl").read_bytes() == b"".join(
+                        (json.dumps(f) + "\n").encode() for f in failures)
+            else:
+                match = dict(rollout="injected rollout", publication="injected publication",
+                             interrupt="technical interruption", tamper="differs from the settled execution")
+                with pytest.raises((ValueError, RuntimeError, OSError), match=match[mode]):
+                    runner.main(_completion_args(directory))
+                if mode == "interrupt":
+                    ordinary_calls = list(calls)
+                if rank == 0:
+                    committed = {p.stem for p in first.parent.glob("*.json")}
+                    assert committed == (set() if mode in ("rollout", "publication")
+                                         else {arm + "_ordinary" for arm in ARMS})
+                    if mode == "tamper":
+                        first.write_bytes(saved)
+            assert not torch.distributed.is_initialized() and neural_train._DEADLINE.get() is None
+            if rank == 0:
+                event = json.loads((directory / "child.json").read_bytes())["events"][-1]
+                assert event["wall_seconds"] >= group_times[mode]
+
+
+def test_completion_four_rank_equivalence_and_exact_resume(tmp_path, completion_evidence):
+    ledgers = {name: _completion_fixture(tmp_path / name, completion_evidence)[0]
+               for name in ("full", "resumed")}
+    torch.multiprocessing.spawn(_completion_worker, args=(tmp_path,), nprocs=4)
+    expected = [(a, "ordinary") for a in ARMS] + [("hegel", "permuted")]
+    expected += [(a, "restored_t6") for a in ARMS] + [(a, "pin_orbit") for a in ARMS[:2]]
+    for name, ledger in ledgers.items():
+        state = ledger.read()
+        statuses = [e["status"] for e in state["events"]]
+        assert statuses == (["completed"] if name == "full" else ["failed"] * 4 + ["completed"])
+        assert all(e["gpu_hours"] > 0 for e in state["events"])
+        folder = tmp_path / name
+        report = json.loads((folder / "xpsr96_route_b_eval_report.json").read_bytes())
+        assert report["completion_gpu_h"] == state["completion_spent"]
+        assert report["cumulative_stage1_gpu_h"] == state["cumulative_stage1_spent"] < 17.
+        assert report["evaluated_episodes"] == 4416 and not any(report["integrity"].values())
+        assert report["permutation"]["pre_recall_matched"] and report["syntax_failure_prompts"] > 0
+        assert [(c["arm"], c["battery"]) for c in report["cell_timings"]] == expected
+        assert [c["reused"] for c in report["cell_timings"]] == [name == "resumed"] * 3 + [False] * 6
+        shards = {p.stem: json.loads(p.read_bytes()) for p in (folder / "eval_shards").glob("*.json")}
+        assert len(shards) == len(report["shard_digests"]) == 9
+        assert sum(s["new_episodes"] for s in shards.values()) == 4416
+        for key, shard in shards.items():
+            assert report["shard_digests"][key] == neural_data._digest(shard)
+            assert shard["eval_batch_size"] == shard["world_size"] == len(shard["failures_by_rank"]) == 4
+            assert shard["stored_rows"] == len(shard["rows"])
+            assert shard["adapter_sha256"] == report["adapter_sha256"][shard["arm"]]
+            assert shard["execution_id"] == next(e["execution_id"] for e in state["events"]
+                                                  if key in e["shard_digests"])
+        fork = shards["hegel_permuted"]
+        assert (fork["stored_rows"], fork["new_episodes"]) == (768, 288)
+        assert fork["prefix_parent_sha256"] == shards["hegel_ordinary"]["raw_rows_sha256"]
