@@ -12,7 +12,7 @@ from .. import _g1_training as training
 from .neural_data import build_xpsr_sft_dataset, dataset_path, save_xpsr_dataset
 from .neural_eval import run_route_a_eval
 from .neural_protocol import NEURAL_ARMS, PROD_SCHEDULE, XpsrBudgetLedger, check_budget, load_xpsr_tokenizer
-from .neural_train import canary_snapshot, run_xpsr_canary, train_xpsr_sft
+from .neural_train import canary_snapshot, run_xpsr_canary, train_xpsr_sft, xpsr_distributed
 
 _EXCLUDED = re.compile(
     r"(?<![a-z0-9])(?:dev[-_]128|sealed[-_]confirm|locked[-_]pilot|"
@@ -90,7 +90,7 @@ def main(argv=None):
                   "eval-route-a": ("eval", run_route_a_eval)}[name]
     check_budget(stage, args["prior_gpu_hours"])
     args["ledger"] = XpsrBudgetLedger.for_run(args["out_dir"], args["ledger"], args.get("canary_report")).path
-    with training.distributed():
+    with xpsr_distributed():
         training.check_launch(argparse.Namespace(command=name, **args))
         if stage != "canary":
             args["canary_report"] = canary_snapshot(

@@ -1262,6 +1262,32 @@ def test_rank_zero_broadcasts_one_immutable_canary(campaign, monkeypatch):
     assert all(s.report == campaign.report for s in snapshots)
 
 
+def test_cli_xpsr_distributed_preserves_cuda_defaults(tmp_path, monkeypatch):
+    device = torch.device("cuda", 0)
+    selected = []
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    monkeypatch.setattr(training, "device", lambda: device)
+    monkeypatch.setattr(torch.cuda, "set_device", selected.append)
+
+    def canary(**kwargs):
+        assert selected == [device]
+        assert os.environ.get("CUBLAS_WORKSPACE_CONFIG") is None
+        assert not torch.are_deterministic_algorithms_enabled()
+        return {"passed": True}
+
+    monkeypatch.setattr(cli, "run_xpsr_canary", canary)
+    previous = torch.get_deterministic_debug_mode()
+    try:
+        torch.set_deterministic_debug_mode("default")
+        assert cli.main(["canary", "--out-dir", str(tmp_path), "--model", "m",
+                         "--datasets-dir", "data"]) == 0
+        assert os.environ.get("CUBLAS_WORKSPACE_CONFIG") is None
+        assert not torch.are_deterministic_algorithms_enabled()
+    finally:
+        torch.set_deterministic_debug_mode(previous)
+
+
 def test_cli_shared_ledger_and_fail_on_gate(tmp_path, monkeypatch):
     seen = []
     startup = []
@@ -1283,7 +1309,7 @@ def test_cli_shared_ledger_and_fail_on_gate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "canary_snapshot", snapshot)
     monkeypatch.setattr(cli, "run_route_a_eval", evaluate)
-    monkeypatch.setattr(training, "distributed", distributed)
+    monkeypatch.setattr(cli, "xpsr_distributed", distributed)
     monkeypatch.setattr(training, "check_launch", lambda args: startup.append("check_launch"))
     args = ["eval-route-a", "--out-dir", str(tmp_path / "reports"), "--model", "m",
             "--canary-report", str(tmp_path / "report.json"), "--checkpoints-dir", "ckpts"]

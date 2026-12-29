@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -49,6 +50,34 @@ _CONTINGENCY = 1.15
 _IDENTITY = ("dataset_sha256", "world_ids_sha256")
 _VALID_GPU_UUID = re.compile(
     r"^(?:MIG-)?GPU-([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(?:/[0-9]+/[0-9]+)?$")
+
+
+@contextmanager
+def xpsr_distributed(*, rendezvous=None):
+    """Set up one rank per device without changing cuBLAS or PyTorch determinism."""
+    import torch
+    import torch.distributed as dist
+
+    create = not dist.is_initialized() and int(os.environ.get("WORLD_SIZE", 1)) > 1
+    try:
+        with training.sync_errors():
+            local = training.device()
+            if local.type == "cuda":
+                torch.cuda.set_device(local)
+        if create:
+            options = {}
+            if rendezvous:
+                # POSIX FileStore expects literal spaces in the URI path.
+                if os.name == "posix" and rendezvous.startswith("file://"):
+                    rendezvous = rendezvous.replace("%20", " ")
+                options.update(init_method=rendezvous, rank=int(os.environ["RANK"]),
+                               world_size=int(os.environ["WORLD_SIZE"]))
+            dist.init_process_group("nccl" if local.type == "cuda" else "gloo",
+                                    timeout=timedelta(hours=6), **options)
+        yield
+    finally:
+        if create and dist.is_initialized():
+            dist.destroy_process_group()
 
 
 def check_deadline():
