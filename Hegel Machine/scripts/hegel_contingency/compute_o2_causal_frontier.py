@@ -25,7 +25,7 @@ if __name__ == "__main__":
 
 from hegel_contingency import causal_frontier_o2 as o2, tree_telemetry as telemetry
 from hegel_contingency.canonical import canonical_digest
-from hegel_contingency.causal_frontier_o2 import TURN12, validate_dev_path
+from hegel_contingency.causal_frontier_o2 import ARMS, TURN12, validate_dev_path
 from hegel_contingency.ipc_protocol import decode_msg
 
 
@@ -40,7 +40,6 @@ TURN12_SOURCE_HASHES = {
 }
 SIDECARS = ("episode_manifest.jsonl", "decision_sidecar.jsonl", "outcome_sidecar.jsonl")
 WORLDS = ("E", "E_R", "N", "R")
-ARMS = ("B0", "B0_emg", "empty_v3_T1", "V4.2", "V5_full")
 HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
 
@@ -180,6 +179,11 @@ def _follower_cruise(run, profile):
     return None
 
 
+def _brake_tape(decisions, key):
+    brakes = tuple((d["receipt"].get(key) or {}).get("brake") for d in decisions)
+    return brakes if all(map(o2._valid_pedal, brakes)) else None
+
+
 def _brake_samples(run, *, arm, root_uid):
     """Pair low-speed pedals with measured interval drops on intact DEV E runs.
 
@@ -189,6 +193,8 @@ def _brake_samples(run, *, arm, root_uid):
     if arm not in ARMS or not root_uid:
         raise ValueError("brake calibration requires an archived arm and root identity")
     decisions = run["decisions"]
+    if arm == "B0_emg" and _brake_tape(decisions, "u_applied") is None:
+        return  # Neither the pedal nor its history can be inferred from speed.
     start = run["timeline"]["observation_start_frame"]
     ego = run["actors"]["ego"]
     grade = next((a.get("pitch") for s in run["snapshots"] if s["frame"] == start
@@ -222,6 +228,10 @@ def _emergency_trace(run, mechanism):
     timeline = run["timeline"]
     start = timeline["observation_start_frame"]
     decisions = run["decisions"]
+    brakes = _brake_tape(decisions, "u_applied")
+    commands = _brake_tape(decisions, "u_selected")
+    if brakes is None or commands is None:
+        return None
     delay = timeline.get("actuation_delay_ticks", 0)
     los = timeline["first_los_frame"]
     # The runner holds frame zero until the observation FIFO fills. A
@@ -234,10 +244,18 @@ def _emergency_trace(run, mechanism):
     hazard = ids[HAZARD_ROLE[mechanism]]
     snapshots = {s["frame"]: {a["actor_id"]: a for a in s["actors"]}
                  for s in run["snapshots"] if start <= s["frame"] <= decisions[-1]["applied_frame"]}
+    terminal = start + len(decisions)
+    for frame in range(start, terminal + int(terminal in snapshots)):
+        for actor_id in (ids["ego"], hazard):
+            actor = snapshots.get(frame, {}).get(actor_id, {})
+            if (any(actor.get(k) is None for k in ("x", "y", "yaw"))
+                    or any(len(actor.get(k) or ()) != 3 or None in actor[k]
+                           for k in ("extent", "box_offset"))):
+                return None
     yaw = math.radians(snapshots[start][ids["ego"]]["yaw"])
     speeds = [float(d["observation"]["ego"]["speed_mps"]) for d in decisions]
-    if start + len(speeds) in snapshots:
-        last = snapshots[start + len(speeds)][ids["ego"]]
+    if terminal in snapshots:
+        last = snapshots[terminal][ids["ego"]]
         speeds.append(math.hypot(last["vx"], last["vy"], last["vz"]))
     # Express both centres in the launch frame. Retain projected dimensions
     # separately so a lateral intervention cannot silently change box widths.
@@ -257,16 +275,13 @@ def _emergency_trace(run, mechanism):
         gaps.append(max(abs(x - other_x) - hx - ox, lateral[-1]))
     nearest = snapshots[start + gaps.index(min(gaps))]
     decision = emergency = applied = response = None
-    brakes = tuple(d["receipt"]["u_applied"]["brake"] for d in decisions)
     gears = tuple(d["receipt"]["u_applied"]["gear"] for d in decisions)
     accel = tuple((v1 - v0) / telemetry.DT for v0, v1 in zip(speeds, speeds[1:]))
     brake_ends = []
     decel = [0.] * len(speeds)
     for t, step in enumerate(decisions):
         receipt = step["receipt"]
-        # An older delay-free export may retain only the applied command.
-        selected = receipt.get("u_selected") or ({} if delay else receipt["u_applied"])
-        pedal = selected.get("brake", 0.)
+        pedal = commands[t]
         if pedal > .01:
             if decision is None:
                 decision = t
@@ -296,7 +311,8 @@ def _emergency_trace(run, mechanism):
         actual_hazard_center_by_tick_m=tuple(hazard_centres),
         actual_ego_half_extents_by_tick_m=tuple(ego_extents),
         actual_hazard_half_extents_by_tick_m=tuple(hazard_extents),
-        actual_applied_brake_by_tick=brakes, actual_applied_gear_by_tick=gears,
+        actual_brake_cmd_by_tick=commands, actual_applied_brake_by_tick=brakes,
+        actual_applied_gear_by_tick=gears,
         actual_longitudinal_accel_by_tick=accel,
         actual_brake_interval_end_ticks=tuple(brake_ends),
         actual_brake_interval_start_speed=tuple(speeds[t - 1] for t in brake_ends),
@@ -458,8 +474,8 @@ def _extract_root(scenario, worlds):
     delay = scenario.get("criticality_profile", {}).get("obs_delay_s", 0.)
     identity = _root_identity(scenario)
     trial["root"] = identity
-    # Keep V5's pre-ownership gear for historical replay. Only the B0
-    # gear prefix in metadata is observable to the shared policy.
+    # Keep V5's pre-ownership gear for historical replay only. The
+    # prospective plant consumes B0 applied gear at decision t+1.
     root = o2.Root(
         **identity, **geometry, **e[source]["geometry"]["hazard"], **worlds["E_R"]["B0"]["geometry"],
         gear=trial["gear"], b0_motion=base["motion"], v_ref=base["v_ref"],
@@ -620,7 +636,8 @@ def analyze_episodes(rows, *, expected_roots=84, partition="dev_criticality", au
                      delta_legacy_burden_sum=total, scaled_controller_difference=target,
                      clearance_basis="V5 N measured stations, E LOS or van clearance, plus delivery lag",
                      release_basis="first RECOVERING or BASE after ownership",
-                     gear_basis="V5 N last applied before ownership, else last prehistory tick")
+                     gear_basis=("Historical V5 N last applied before ownership, else last "
+                                 "prehistory tick. Prospective prefix uses B0 N gear through t-1."))
     return roots, controllers, ledger
 
 
@@ -663,7 +680,7 @@ def main(argv=None):
         v2 = o2.compute_frontier_v2(roots, controllers=controllers, archive=audit)
         v2["consistency_verification"] = o2.verify_o2_v2_receipt_consistency(
             v2, strict_publication=True, expected_archive_commit=TURN12,
-            expected_analysis_commit=o2._analysis_commit())
+            expected_analysis_commit=o2._analysis_commit(), require_clean_commit_blob=True)
         payloads.append(v2)
     for path, payload in zip(outputs, payloads, strict=True):
         with path.open("x", encoding="utf-8") as stream:

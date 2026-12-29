@@ -21,7 +21,7 @@ from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from itertools import chain, combinations, islice, product, zip_longest
-from math import ceil, fsum, inf, isfinite, sqrt
+from math import ceil, fsum, inf, isclose, isfinite, sqrt
 import os
 from pathlib import Path
 import re
@@ -62,6 +62,17 @@ BUDGET = .050000
 EPS = 1.e-10
 INFORMATION_CLOCK_VERSION = "obs_current_applied_feedback_1tick_delayed/1"
 TURN12 = "a7c6ba678401ce7281c5eb985a811c9f35a2db5b"
+ARMS = ("B0", "B0_emg", "empty_v3_T1", "V4.2", "V5_full")
+
+# Independent DEV-Criticality-21 pins. Turn 14 and Turn 15 agree on the
+# ordered identities and controller points. The remaining pins cover the
+# Turn 15 worlds and the measurements already available before re-extraction.
+DEV_MANIFEST_DIGEST = "a1c9deb2bf6e785794e9cf50afb260db050545b6aaa2bdfd612a9a8188a62575"
+PANEL_DIGEST = "33a55a822e287bde131b58af2d3cdada9502d015e77103df6445c20503f3cd70"
+DEV_WORLD_DIGEST = "f6649cc45712290faf7c018ebfee49545cdb6202031cd4c2559a3c2563cd2cd0"
+DEV_CONTROLLER_DIGEST = "7792c03111433e239cb7d138fc6ef39f9f9376de3a62fcf5ec2b77b0291fbc24"
+DEV_BRAKE_SAMPLES_DIGEST = "c3955edef33a320515f43065ef51daa258f813a3cb293bb77e7194ae2428d097"
+DEV_DISCREPANCY_DIGEST = "cb97acc03f741daed0383f9fa6e6cba413a00c28b1116b7e5dd9923fa127321c"
 
 _FORBIDDEN_DEV = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
@@ -561,6 +572,12 @@ class _GearSlewViolation(ValueError):
     """A loss of brake authority precludes the required command ramp."""
 
 
+def _feedback_gear(tape, tick):
+    """Decision t can first use the gear applied over interval t-1."""
+    gear = tape[tick - 1] if 0 < tick <= len(tape) else None
+    return None if gear is None else int(gear >= 1)
+
+
 def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
            historical=False, gear_transition=None, common_envelope=False):
     """Issue command t at interval j=t+FIFO. The first FIFO is preloaded.
@@ -569,19 +586,22 @@ def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
     under the running B0 speed ceiling through t. Only historical v1
     replay tracks the application-time target with a whole-tape ceiling.
     Lookahead through the command FIFO uses already committed actions.
-    Hazard observation access stops at t-lag. A gear scenario starts at
-    its issue tick, after the pending FIFO. In a shared policy the issued
-    acceleration must be feasible even in the weak plant. The actual
-    plant gain still determines normalized brake effort.
+    Hazard observation access stops at t-lag. Prospective gear replays
+    track delayed B0 feedback until onset. Scenario commands start after
+    the pending FIFO. The shared law respects the weak plant while each
+    plant gain determines normalized brake effort.
     """
     reference = root.b0_motion.speed_mps
-    high = root.high_brake
-    high_by_tick = None
-    if gear_transition is not None:
+    if gear_transition is None:
+        high = root.high_brake
+        high_by_tick = None
+        profile = _yield_commands(action.dv, high)
+    else:
         onset, gear, successors = gear_transition
+        feedback = root.metadata.get("b0_gears") or ()
         high_by_tick = []
+        profile = ()  # Initialized at onset, once the decision gear is available.
     ceiling = root.speed_limit if historical else reference[0]
-    profile = _yield_commands(action.dv, high)
     duty = model in (RAY, STRICT) and root.occ_near_m is not None
     if type(fifo) is not int or fifo < 0 or measurement_age not in (EXACT, UNKNOWN, WORST):
         raise ValueError("unknown clock or measurement-age model")
@@ -603,18 +623,19 @@ def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
     for j in range(root.deadline):
         t = j - fifo
         if gear_transition is not None:
-            # No change to any command issued before onset, including
-            # the ones yet to be applied when the feedback arrives.
-            if t > onset:
-                gear = successors.get((gear, ceil(v[t - 1] / 2.)), gear)
-            if t >= onset:
+            if t < onset:
+                # Before the first feedback or on a missing sample, gear 0
+                # bounds both feasible deceleration and worst pedal effort.
+                observed = _feedback_gear(feedback, t)
+                plant_high = high = BRAKE if observed == 1 else GEAR_ZERO_BRAKE
+            else:
+                if t > onset:
+                    gear = successors.get((gear, ceil(v[t - 1] / 2.)), gear)
                 plant_high = GEAR_ZERO_BRAKE if gear == 0 else BRAKE
                 high = GEAR_ZERO_BRAKE if common_envelope else plant_high
                 if t == onset:
                     profile = _yield_commands(action.dv, high)
-                high_by_tick.append(plant_high)
-            else:
-                high_by_tick.append(high)
+            high_by_tick.append(plant_high)
         target = _at(reference, j + 1 if historical else max(0, t))
         if not historical:
             ceiling = max(ceiling, target)
@@ -830,16 +851,23 @@ def calibrate_braking(roots):
     """
     cells = {}
     for root in roots:
+        seen = set()
         for sample in root.brake_samples:
             if not any(k in sample for k in ("arm", "root_uid", "interval_end_tick")):
                 # Preserve historical inputs for digest reconstruction only.
                 # Their anonymous samples cannot identify an arm.
                 continue
-            if (not sample.get("arm") or sample.get("root_uid") != root.root_uid
+            if (sample.get("arm") not in ARMS or sample.get("root_uid") != root.root_uid
                     or type(sample.get("interval_end_tick")) is not int
                     or sample["interval_end_tick"] < 1):
                 raise ValueError("unbound brake calibration sample")
+            interval = sample["arm"], sample["interval_end_tick"]
             v, decel = sample["speed_mps"], sample["decel_mps2"]
+            if (interval in seen or not 0. < v <= LOW or not 0. <= decel <= v / DT
+                    or not .01 < sample["pedal"] <= 1. or not 0. <= sample["previous_pedal"] <= 1.
+                    or type(sample["gear"]) is not int):
+                raise ValueError("duplicate or invalid brake calibration sample")
+            seen.add(interval)
             if v - DT * decel <= EPS:
                 continue
             key = _brake_cell(v, sample["gear"], sample["pedal"],
@@ -1333,6 +1361,57 @@ _DISCREPANCY_FACTORS = ("brake_response", "actor_dimensions", "actuation_delay",
                         "lateral_trajectory")
 
 
+def _valid_pedal(value):
+    return type(value) in (int, float) and 0. <= value <= 1.
+
+
+def _valid_response(samples):
+    return (isinstance(samples, (list, tuple))
+            and all(type(v) in (int, float) and 0. <= v < inf for v in samples))
+
+
+def _has_measured_brakes(trace, end):
+    """Bind each response at k+1 to application k and its earlier issue."""
+    response = trace.get("brake_response_by_tick_mps2")
+    pedals = trace.get("actual_applied_brake_by_tick")
+    commands = trace.get("actual_brake_cmd_by_tick")
+    delay = trace.get("actuation_delay_ticks")
+    trigger = trace.get("first_emergency_decision_tick")
+    # Without a final snapshot the last command has no measured endpoint.
+    if (not _valid_response(response) or len(response) <= end
+            or not isinstance(pedals, (list, tuple))
+            or len(pedals) not in (len(response) - 1, len(response))
+            or not isinstance(commands, (list, tuple)) or len(commands) != len(pedals)
+            or not all(map(_valid_pedal, chain(pedals, commands)))
+            or type(delay) is not int or delay < 0 or type(trigger) is not int or trigger < 0
+            or trigger + delay >= len(response) - 1):
+        return False
+    # Before the FIFO fills, the runner holds the launch control. Compare
+    # subsequent feedback with the same float32 tolerance as tree_telemetry.
+    if any(not isclose(applied, issued, rel_tol=5e-7, abs_tol=1e-8)
+           for applied, issued in zip(pedals[delay:], commands)):
+        return False
+    if "actual_brake_interval_end_ticks" in trace:
+        recorded = trace["actual_brake_interval_end_ticks"]
+        expected = [k + 1 for k, pedal in enumerate(pedals[:len(response) - 1]) if pedal > .01]
+        return isinstance(recorded, (list, tuple)) and list(recorded) == expected
+    return True
+
+
+def _has_measured_geometry(trace, size):
+    # An unsigned clearance cannot identify the separate interventions.
+    for actor, quantity in product(("ego", "hazard"), ("center", "half_extents")):
+        tape = trace.get(f"actual_{actor}_{quantity}_by_tick_m")
+        if not isinstance(tape, (list, tuple)) or len(tape) != size:
+            return False
+        for pair in tape:
+            if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                    or not all(type(v) in (int, float) and isfinite(v) for v in pair)
+                    or quantity == "half_extents" and min(pair) <= 0.):
+                return False
+    return True
+
+
 def _response_intervals(trace, trajectory, fifo, end):
     """Pair modeled and measured application intervals at equal trigger age."""
     if trajectory.delivery is None:
@@ -1353,14 +1432,16 @@ def _response_replay(root, trajectory, fifo, end):
     including pending cruise commands and the modeled clearance decision.
     The measured response clock is indexed by interval end.
     """
-    trace = root.b0_emg_trace
+    trace = root.b0_emg_trace or {}
+    if not _has_measured_brakes(trace, end):
+        raise ValueError("missing or misaligned measured brake tape")
     response = trace["brake_response_by_tick_mps2"]
-    pedals = trace.get("actual_applied_brake_by_tick")
+    pedals = trace["actual_applied_brake_by_tick"]
     commands = trajectory.a[:end]
     for j, k in _response_intervals(trace, trajectory, fifo, end):
         # A zero drop under an applied pedal is a measured response.
         # A released pedal supplies no response to a braking command.
-        if pedals is None or pedals[k] > .01:
+        if pedals[k] > .01:
             commands[j] = -response[k + 1]
     x, v, a = [trajectory.x[0]], [trajectory.v[0]], []
     ceiling = root.speed_limit
@@ -1388,21 +1469,17 @@ def _factorial_safe(root, trajectory, fifo, end, factors):
 def _factorial_attribution(root, baseline, conflict):
     trace = root.b0_emg_trace or {}
     end = max(root.horizon - 1, conflict)
-    delay = trace.get("actuation_delay_ticks")
-    trigger = trace.get("first_emergency_decision_tick")
-    response = trace.get("brake_response_by_tick_mps2")
-    pedals = trace.get("actual_applied_brake_by_tick")
-    if delay is None or trigger is None or not response or any(len(trace.get(k) or ()) <= end for k in (
-            "actual_ego_center_by_tick_m", "actual_hazard_center_by_tick_m",
-            "actual_ego_half_extents_by_tick_m", "actual_hazard_half_extents_by_tick_m")):
-        # Older receipts store only an unsigned separation minus both widths.
-        # That scalar cannot identify the two interventions independently.
+    if not _has_measured_brakes(trace, end):
+        return None
+    delay = trace["actuation_delay_ticks"]
+    size = len(trace["brake_response_by_tick_mps2"])
+    if not _has_measured_geometry(trace, size):
         return None
     measured_delay = _drive(root, Action(), R7, True, fifo=delay, historical=True)
     for trajectory, fifo in ((baseline, FIFO), (measured_delay, delay)):
         if len(trajectory.a) < end:
             return None
-        if any(k < 0 or k + 1 >= len(response) or (pedals is not None and k >= len(pedals))
+        if any(k < 0 or k + 1 >= size
                for _, k in _response_intervals(trace, trajectory, fifo, end)):
             return None  # Never extrapolate a measured response.
     safe = []
@@ -1468,13 +1545,15 @@ def _discrepancy(root, trial):
     zero = evaluate_action(root, Action(), fifo=0, follower_target=MEASURED, historical=True)
     speeds = trace.get("actual_speed_by_tick_mps", ())
     actual_speed = min(speeds[:end + 1]) if len(speeds) > end else None
-    decel = trace.get("brake_response_by_tick_mps2", ())
-    peak = max(decel[1:end + 1]) if len(decel) > end else None
+    decel = trace.get("brake_response_by_tick_mps2")
+    peak = max(decel[1:end + 1]) if _valid_response(decel) and len(decel) > end else None
     peak_tick = decel.index(peak, 1) if peak else None
     before = speeds[peak_tick - 1] if peak_tick and len(speeds) >= peak_tick else None
     model_peak = max(0., -min(e.a[:end]))
     lateral = trace.get("lateral_clearance_by_tick_m", ())[end - 1:end + 1]
     trigger = actual["first_emergency_decision_tick"]
+    if type(trigger) is not int:
+        trigger = None
     model_applied = next((j + 1 for j, (n, a) in enumerate(zip(trial.benign.a, e.a))
                           if a < n - EPS), None)
     evidence = []
@@ -1489,6 +1568,7 @@ def _discrepancy(root, trial):
     if (actual["actual_hazard_length_m"] is not None
             and actual["actual_hazard_length_m"] < root.hazard_far_m - root.hazard_near_m - EPS):
         evidence.append("smaller_measured_hazard_box")
+    attribution = _factorial_attribution(root, e, end)
     return dict(root_id=root.root_id, **actual, trace_available=bool(trace),
                 model_delivery_tick=e.delivery, model_first_changed_applied_tick=model_applied,
                 measured_minus_model_trigger_ticks=(
@@ -1502,7 +1582,10 @@ def _discrepancy(root, trial):
                 model_hazard_length_m=root.hazard_far_m - root.hazard_near_m,
                 model_ego_length_m=root.ego_length_m,
                 fifo_zero_still_conflicts=zero.contact, ranked_diagnostic_evidence=evidence,
-                factorial_attribution=_factorial_attribution(root, e, end))
+                measured_attribution_available=attribution is not None,
+                attribution_status=(attribution["attribution_status"] if attribution is not None
+                                    else "missing_measured_tape"),
+                factorial_attribution=attribution)
 
 
 def m_safe_discrepancy_audit(roots):
@@ -1522,6 +1605,8 @@ def m_safe_discrepancy_audit(roots):
     peak = max((r for r in rows if r["actual_peak_prefix_decel_tick"] is not None),
                key=lambda r: r["actual_peak_prefix_decel_mps2"], default={})
     return dict(m_safe_count=m_safe_count, conflict_count=len(rows),
+                n_discrepancy_roots=len(rows),
+                n_measured_attribution_roots=sum(r["measured_attribution_available"] for r in rows),
                 measured_trace_count=sum(r["trace_available"] for r in rows),
                 fifo_zero_conflict_count=sum(r["fifo_zero_still_conflicts"] for r in rows),
                 low_speed_threshold_mps=LOW, actual_prefix_speed_count=len(measured),
@@ -1850,6 +1935,8 @@ def _gear_training(roots, held_out_family):
             continue
         gears = root.metadata.get("b0_gears") or ()
         for old, speed, new in zip(gears, root.b0_motion.speed_mps[1:], gears[1:]):
+            if old is None or new is None:
+                continue
             key = (int(old >= 1), ceil(speed / 2.))
             cells.setdefault(key, set()).add(int(new >= 1))
     return tuple({key: choose(values) for key, values in cells.items() if choose(values) != key[0]}
@@ -1882,8 +1969,7 @@ class _GearChoice:
 def _decision_gear(root, action, start):
     tick = action.onset_tick if action.dv else start
     tape = root.metadata.get("b0_gears") or ()
-    gear = tape[tick - 1] if 0 < tick <= len(tape) else None
-    return tick, None if gear is None else int(gear >= 1)
+    return tick, _feedback_gear(tape, tick)
 
 
 def _gear_choices(root, action, nominal, start, training, *, common_envelope=True):
@@ -1910,9 +1996,11 @@ def _gear_choices(root, action, nominal, start, training, *, common_envelope=Tru
         for transitions in training:
             scenarios.append(plant(gear, transitions) if any(old == gear for old, _ in transitions)
                              else scenarios[gear])
-    # An undelivered BRAKE policy necessarily continues KEEP in that plant.
-    for i in range(max(len(nominal), *map(len, scenarios))):
-        yield _GearChoice(action, ("KEEP", "BRAKE_UNTIL_CLEAR")[i],
+    # Replay callers may supply nominal trials, but historical delivery
+    # cannot select which prospective recourses exist. Without delivery
+    # BRAKE continues KEEP in that plant.
+    for i, recourse in enumerate(("KEEP", "BRAKE_UNTIL_CLEAR")):
+        yield _GearChoice(action, recourse,
                           tuple(row[min(i, len(row) - 1)] for row in scenarios))
 
 
@@ -2004,6 +2092,9 @@ class _GearReport:
                    "weakest available acceleration envelope from the decision onward. Each plant "
                    "determines normalized brake effort. Minimize mean per-root worst burden. "
                    "No guarantee for arbitrary gear switching or CARLA."),
+            launch_prefix=("Before onset, issue t uses B0 gear at t-1. At launch and on missing "
+                           "feedback use gear 0 for feasible acceleration and worst pedal effort. "
+                           "Later observations cannot revise pending FIFO commands."),
             b0_decision_tick_gear=("Last applied B0 gear before action onset, or before the first "
                                    "bank issue for NO_INTERVENTION. Missing feedback is null."),
             adverse_gear_envelope=(
@@ -2094,9 +2185,12 @@ def _analysis_commit():
         return None
 
 
-def _v2_provenance(worlds, actions, archive, *, analysis_commit):
+def _analysis_files():
     module = Path(__file__).resolve()
-    producer = module.parents[2] / "scripts/hegel_contingency/compute_o2_causal_frontier.py"
+    return module, module.parents[2] / "scripts/hegel_contingency/compute_o2_causal_frontier.py"
+
+
+def _v2_provenance(worlds, actions, archive, *, analysis_commit):
     solver = dict(DT=DT, HZ=HZ, FIFO=FIFO, BRAKE=BRAKE, GEAR_ZERO_BRAKE=GEAR_ZERO_BRAKE,
                   ACCEL=ACCEL, JERK=JERK, SLEW=SLEW, LOW=LOW, STRONG_LOW=STRONG_LOW,
                   MAX_AGE=MAX_AGE, EPS=EPS, BUDGET=BUDGET, horizon_ticks_after_prehistory=87,
@@ -2106,28 +2200,71 @@ def _v2_provenance(worlds, actions, archive, *, analysis_commit):
     return dict(source_archive_executable_commit=archive.get("code_commit"),
                 analysis_executable_commit=analysis_commit,
                 analysis_module_sha256={p.name: sha256(p.read_bytes()).hexdigest()
-                                        for p in (module, producer)},
+                                        for p in _analysis_files()},
                 input_world_digest=canonical_digest(worlds),
                 information_clock_version=INFORMATION_CLOCK_VERSION,
                 action_bank_digest=canonical_digest(actions),
                 solver_configuration=solver, solver_configuration_digest=canonical_digest(solver))
 
 
-def _verify_provenance(receipt, strict, archive_commit, analysis_commit, world_digest, bank_digest):
+def _verify_git_revisions(recorded, *, strict, require_clean_commit_blob):
+    """Resolve objects in the verifier's worktree, independent of the caller's cwd."""
+    files = _analysis_files()
+    repo = next((p for p in files[0].parents if (p / ".git").exists()), None)
+    if repo is None:
+        # A source distribution has no object database. External pins and
+        # the on-disk source hashes still apply.
+        if require_clean_commit_blob:
+            raise ValueError("a Git worktree is required to verify committed O2 blobs")
+        return
+
+    def git(*args):
+        try:
+            return subprocess.check_output(["git", "--no-replace-objects", *args],
+                                           cwd=repo, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise ValueError(f"cannot verify O2 Git object {args[-1]}") from error
+
+    for key in ("source_archive_executable_commit", "analysis_executable_commit"):
+        revision = recorded[key]
+        if revision is not None and git("cat-file", "-t", revision).strip() != b"commit":
+            raise ValueError(f"O2 {key} is not a Git commit")
+    if strict or require_clean_commit_blob:
+        revision = recorded["analysis_executable_commit"]
+        # For local pre-commit replays only, allow the checked-out revision
+        # plus edits. The recorded hashes must still match both files on disk.
+        local = not require_clean_commit_blob and revision == git("rev-parse", "HEAD").decode().strip()
+        for path in files:
+            blob = git("show", f"{revision}:{path.relative_to(repo).as_posix()}")
+            if sha256(blob).hexdigest() != recorded["analysis_module_sha256"][path.name] and not local:
+                raise ValueError(f"O2 analysis_module_sha256 differs from committed {path.name}")
+
+
+def _verify_provenance(receipt, strict, archive_commit, analysis_commit, world_digest, bank_digest,
+                       require_clean_commit_blob):
     archive = receipt.get("archive", {})
     recorded = receipt["provenance"]
-    if strict and archive_commit is None and archive.get("partition") == "dev_criticality":
-        archive_commit = TURN12
-    for key, pin in (("source_archive_executable_commit", archive_commit),
-                     ("analysis_executable_commit", analysis_commit)):
+    if strict:
+        if (receipt["N"] != 84 or archive.get("roots") != 84 or len(receipt["roots"]) != 84
+                or receipt["primary_regime"] != R7):
+            raise ValueError("publication requires the 84-root primary R7 panel")
+        for name in ("without_ER", "with_ER"):
+            classes = receipt["regimes"][R7][name]["equivalence_classes"]
+            if not classes or any(not item["options"] or not item["member_actions"] for item in classes):
+                raise ValueError(f"missing selected class witness for primary R7 {name}")
+        if archive_commit is None and archive.get("partition") == "dev_criticality":
+            archive_commit = TURN12
+    for key, pin, name in (("source_archive_executable_commit", archive_commit, "archive"),
+                           ("analysis_executable_commit", analysis_commit, "analysis")):
         revision = recorded[key]
         if strict or revision is not None or pin is not None:
             if (not isinstance(revision, str) or not re.fullmatch("[0-9a-fA-F]{40}", revision)
+                    or len(set(revision.lower())) == 1
                     or pin is not None and revision != pin):
                 raise ValueError(f"invalid O2 {key}")
+            if strict and pin is None:
+                raise ValueError(f"publication requires expected_{name}_commit")
 
-    # An archived analysis can be verified at a different checkout of the
-    # same source blobs. Its revision is bound to the caller's pin above.
     expected = _v2_provenance(receipt["roots"], receipt["actions"], archive,
                               analysis_commit=recorded["analysis_executable_commit"])
     for key, value in expected.items():
@@ -2137,13 +2274,22 @@ def _verify_provenance(receipt, strict, archive_commit, analysis_commit, world_d
         raise ValueError("unexpected O2 input_world_digest")
     if bank_digest is not None and expected["action_bank_digest"] != bank_digest:
         raise ValueError("unexpected O2 action_bank_digest")
+    _verify_git_revisions(recorded, strict=strict, require_clean_commit_blob=require_clean_commit_blob)
     if strict:
         canonical_bank = canonical_digest([a.record() for a in action_bank()])
         if expected["action_bank_digest"] != canonical_bank:
             raise ValueError("publication requires the canonical 161-action R7 bank")
-        if (receipt["N"] != 84 or archive.get("roots", 84) != 84
-                or receipt["primary_regime"] != R7):
-            raise ValueError("publication requires the 84-root primary R7 panel")
+        if (archive.get("partition") != "dev_criticality" or archive_commit != TURN12
+                or archive.get("source_manifest_digest") != DEV_MANIFEST_DIGEST):
+            raise ValueError("unexpected DEV-Criticality-21 archive or source_manifest_digest")
+        identities = [(r["root_id"], r["family_uid"], r["variant_uid"], r["mechanism"],
+                       r["criticality_stratum"]) for r in receipt["roots"]]
+        if canonical_digest(identities) != PANEL_DIGEST:
+            raise ValueError("unexpected ordered DEV-Criticality-21 panel identities")
+        worlds = [{k: v for k, v in r.items() if k not in ("b0_emg_trace", "brake_samples")}
+                  for r in receipt["roots"]]
+        if canonical_digest(worlds) != DEV_WORLD_DIGEST:
+            raise ValueError("unexpected DEV-Criticality-21 root inputs or metadata")
 
 
 def _action_from_record(record):
@@ -2225,14 +2371,102 @@ def _bank_reports(regimes, historical):
     yield historical, RAY, WORST, MEASURED
 
 
+def _braking_sensitivity(roots, calibration):
+    return dict(
+        threshold_mps=LOW, nominal_low_mps2=BRAKE, strong_low_mps2=STRONG_LOW,
+        high_brake_by_gear=[GEAR_ZERO_BRAKE, BRAKE],
+        anonymous_legacy_samples_excluded=sum(
+            "arm" not in sample for r in roots for sample in r.brake_samples),
+        scope=("Fixed R7 pedal replay. Check extra front exposure at b_min and rear exposure "
+               "at b_max. Retain nominal completion, timing, burden and all R7 constraints."),
+        cell_axes=["speed_2mps_bin", "gear", "pedal_quartile", "previous_braking", "grade_deg"],
+        calibration=[dict(cell=k, min_decel_mps2=lo, max_decel_mps2=hi, samples=n)
+                     for k, (lo, hi, n) in calibration.items()])
+
+
+def _verify_measured_channels(root):
+    """Reconcile newly extracted state and command tapes with archived observations."""
+    trace = root.b0_emg_trace
+    speeds = trace.get("actual_speed_by_tick_mps")
+    response = trace["brake_response_by_tick_mps2"]
+    if not _valid_response(speeds) or len(speeds) != len(response):
+        raise ValueError("missing or misaligned measured speeds")
+    pedals = trace["actual_applied_brake_by_tick"]
+    samples = {s["interval_end_tick"]: s for s in root.brake_samples if s["arm"] == "B0_emg"}
+    for t, speed in enumerate(speeds):
+        x, y = trace["actual_ego_center_by_tick_m"][t]
+        ox, oy = trace["actual_hazard_center_by_tick_m"][t]
+        hx, hy = trace["actual_ego_half_extents_by_tick_m"][t]
+        rx, ry = trace["actual_hazard_half_extents_by_tick_m"][t]
+        lateral = abs(y - oy) - hy - ry
+        gap = max(abs(x - ox) - hx - rx, lateral)
+        # Centres have been translated into the launch frame.
+        if (abs(lateral - trace["lateral_clearance_by_tick_m"][t]) > EPS
+                or abs(gap - trace["actual_front_gap_by_tick_m"][t]) > EPS):
+            raise ValueError("measured boxes disagree with archived clearances")
+        if t:
+            pressed = pedals[t - 1] > .01
+            drop = max(0., (speeds[t - 1] - speed) / DT) if pressed else 0.
+            if abs(drop - response[t]) > EPS:
+                raise ValueError("measured pedal and speed disagree with archived braking")
+            # The producer calibrates only intervals between two decisions.
+            if t < len(pedals) and pressed and 0. < speeds[t - 1] <= LOW:
+                expected = dict(arm="B0_emg", root_uid=root.root_uid, interval_end_tick=t,
+                                speed_mps=speeds[t - 1], gear=trace["actual_applied_gear_by_tick"][t - 1],
+                                pedal=pedals[t - 1], previous_pedal=pedals[t - 2] if t > 1 else 0.,
+                                grade_deg=trace["actual_grade_by_tick"][0], decel_mps2=drop)
+                if samples.pop(t, None) != expected:
+                    raise ValueError("missing or mismatched B0_emg calibration interval")
+    if samples:
+        raise ValueError("unexpected B0_emg calibration intervals")
+
+
+def _verify_publication_evidence(receipt, roots, audit, calibration):
+    controllers = receipt["achieved_controller_points"]
+    for arm in ARMS:
+        k, cost = controllers[arm]["K"], controllers[arm]["c_n"]
+        if (type(k) is not int or not 0 <= k <= len(roots)
+                or type(cost) not in (float, int) or not 0. <= cost <= 10.):
+            raise ValueError(f"invalid controller K or c_n for {arm}")
+    if (controllers["B0_emg"]["K"] != sum(r.m_safe for r in roots)
+            or controllers["B0_emg"]["ER_safe"] != sum(r.m_er_safe for r in roots)
+            or controllers["B0"]["K"] != sum(r.b0_safe for r in roots)
+            or canonical_digest(controllers) != DEV_CONTROLLER_DIGEST):
+        raise ValueError("inconsistent DEV-Criticality-21 controller points")
+
+    # Use the new replay of every M_safe root, independent of the supplied counts.
+    count = audit["n_discrepancy_roots"]
+    if count == 0 or audit["n_measured_attribution_roots"] != count:
+        raise ValueError("publication requires complete measured factorial attribution")
+    braking = _braking_sensitivity(roots, calibration)
+    if not calibration or braking["anonymous_legacy_samples_excluded"]:
+        raise ValueError("publication requires nonempty, arm-tagged brake calibration")
+    if canonical_digest(receipt["braking_sensitivity"]) != canonical_digest(braking):
+        raise ValueError("inconsistent brake calibration report")
+    samples = [[{k: v for k, v in s.items() if k not in ("arm", "root_uid", "interval_end_tick")}
+                for s in r.brake_samples] for r in roots]
+    if canonical_digest(samples) != DEV_BRAKE_SAMPLES_DIGEST:
+        raise ValueError("brake calibration samples differ from the DEV archive")
+
+    by_id = {r.root_id: r for r in roots}
+    measurements = []
+    for row in audit["roots"]:
+        trace = by_id[row["root_id"]].b0_emg_trace
+        measurements.append((row["root_id"], trace["first_emergency_decision_tick"],
+                             trace["actuation_delay_ticks"], trace["brake_response_by_tick_mps2"],
+                             trace["lateral_clearance_by_tick_m"], trace["actual_front_gap_by_tick_m"]))
+    if canonical_digest(measurements) != DEV_DISCREPANCY_DIGEST:
+        raise ValueError("measured factorial inputs differ from the DEV archive")
+    for row in audit["roots"]:
+        _verify_measured_channels(by_id[row["root_id"]])
+
+
 def _verify_bank_replay(receipt, roots, bank, calibration):
     """Re-solve from the input tapes, never from declared options or statuses.
 
     Identical deterministic tie breaking also binds unselected class gains,
     infeasible points, and the full cross-plant optimization to the bank.
     """
-    if canonical_digest(receipt["m_safe_discrepancy_audit"]) != canonical_digest(m_safe_discrepancy_audit(roots)):
-        raise ValueError("inconsistent factorial discrepancy audit")
     regimes, historical, gear = _v2_regimes(roots, [relaxation(r) for r in roots], bank, calibration)
     reported = _bank_reports(receipt["regimes"],
                              receipt["follower_sensitivity"]["measured_launch_target_ray_bank"])
@@ -2251,29 +2485,36 @@ def _verify_bank_replay(receipt, roots, bank, calibration):
 def verify_o2_v2_receipt_consistency(
         receipt, *, strict_publication: bool = False, expected_archive_commit: str | None = None,
         expected_analysis_commit: str | None = None, expected_world_digest: str | None = None,
-        expected_bank_digest: str | None = None):
+        expected_bank_digest: str | None = None, require_clean_commit_blob: bool = False):
     """Replay serialized policies and independently check omitted feasible counts.
 
-    Publication binds the full DEV panel and canonical bank. Reduced synthetic
-    panels use the same witness and feasibility checks without that size contract.
+    Publication requires an independent analysis commit pin, the full DEV panel,
+    complete measured evidence and the canonical bank. Set require_clean_commit_blob
+    to disallow local edits against HEAD, as the publication CLI does.
     """
     if (receipt.get("schema") != "o2-causal-frontier/2"
             or receipt.get("version") != "o2-longitudinal/2"):
         raise ValueError("expected an O2 v2 receipt")
     try:
         _verify_provenance(receipt, strict_publication, expected_archive_commit,
-                           expected_analysis_commit, expected_world_digest, expected_bank_digest)
+                           expected_analysis_commit, expected_world_digest, expected_bank_digest,
+                           require_clean_commit_blob)
         worlds, actions = receipt["roots"], receipt["actions"]
         roots, bank = _validated_panel((root_from_receipt(w) for w in worlds),
                                        [_action_from_record(a) for a in actions])
         if receipt["N"] != len(roots):
             raise ValueError("wrong O2 panel size")
+        calibration = calibrate_braking(roots)
+        audit = m_safe_discrepancy_audit(roots)
+        if strict_publication:
+            _verify_publication_evidence(receipt, roots, audit, calibration)
+        if canonical_digest(receipt["m_safe_discrepancy_audit"]) != canonical_digest(audit):
+            raise ValueError("inconsistent factorial discrepancy audit")
         start = min((a.onset_tick for a in bank if a.dv), default=ONSET_TICKS[0])
         launches = {}
         for root in roots:
             launches.setdefault(pre_decision_info_key(root, (), 0), []).append(root)
         regimes = receipt["regimes"]
-        calibration = calibrate_braking(roots)
         historical = receipt["follower_sensitivity"]["measured_launch_target_ray_bank"]
         result = {}
         for report, model, age, target in _bank_reports(regimes, historical):
@@ -2363,14 +2604,5 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
                          "replay resets the target immediately to cruise as in the matrix runner. "
                          "All assume ideal tracking. Null indicates missing configuration."),
             roots=[_follower_sensitivity(r) for r in roots]),
-        braking_sensitivity=dict(
-            threshold_mps=LOW, nominal_low_mps2=BRAKE, strong_low_mps2=STRONG_LOW,
-            high_brake_by_gear=[GEAR_ZERO_BRAKE, BRAKE],
-            anonymous_legacy_samples_excluded=sum(
-                "arm" not in sample for r in roots for sample in r.brake_samples),
-            scope=("Fixed R7 pedal replay. Check extra front exposure at b_min and rear exposure "
-                   "at b_max. Retain nominal completion, timing, burden and all R7 constraints."),
-            cell_axes=["speed_2mps_bin", "gear", "pedal_quartile", "previous_braking", "grade_deg"],
-            calibration=[dict(cell=k, min_decel_mps2=lo, max_decel_mps2=hi, samples=n)
-                         for k, (lo, hi, n) in calibration.items()]),
+        braking_sensitivity=_braking_sensitivity(roots, calibration),
         regimes=regimes)

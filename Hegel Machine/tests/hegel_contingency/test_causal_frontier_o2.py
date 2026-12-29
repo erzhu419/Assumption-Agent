@@ -145,7 +145,7 @@ def _episode_run(regime, depth):
             if depth and 55 <= t < 125:
                 phase = "COMMITTED" if t < 105 else "RECOVERING"
             decisions.append(dict(frame=frame, applied_frame=frame + 1, observation=observation,
-                                  receipt=dict(u_applied=u, phase=phase)))
+                                  receipt=dict(u_applied=u, u_selected=u.copy(), phase=phase)))
 
         def actor(n, station, y, half_length, width, speed):
             return dict(frame=frame, actor_id=n, x=station, y=y, z=0., yaw=0., vx=speed,
@@ -298,7 +298,7 @@ def test_cli_raw_dev_archive(tmp_path):
             cli.main(["--shard", str(path), "--expected-roots", "1", "--output", str(outputs[0]),
                       "--ledger", str(outputs[1]), "--v2-output", str(outputs[2])])
         assert verify.call_args.kwargs == dict(strict_publication=True, expected_archive_commit=cli.TURN12,
-                                               expected_analysis_commit="d" * 40)
+                                               expected_analysis_commit="d" * 40, require_clean_commit_blob=True)
         assert verify.call_args.args[0]["provenance"]["analysis_executable_commit"] == "d" * 40
     assert not any(path.exists() for path in outputs)
 
@@ -579,10 +579,16 @@ def dev_receipt():
 
 
 @pytest.fixture(scope="module")
-def dev_v2():
+def archived_v2():
     path = PROJECT / "docs/hegel_contingency/turn15_receipts/t15_o2_v2_shared_frontier_dev_crit_receipt.json"
     original = json.loads(cli.validate_dev_path(path).read_bytes())
     assert original["archive"]["partition"] == "dev_criticality"
+    return original
+
+
+@pytest.fixture(scope="module")
+def dev_v2(archived_v2):
+    original = archived_v2
     roots = [o2.root_from_receipt(r) for r in original["roots"]]
     # Retain every published primary witness in the regression bank. Re-solve
     # all branches on all 84 worlds without depending on stale class digests.
@@ -625,47 +631,242 @@ def small_v2():
         archive=dict(partition="dev_criticality", code_commit=cli.TURN12))
 
 
+@pytest.fixture(scope="module")
+def archived_provenance(archived_v2):
+    return o2._v2_provenance(archived_v2["roots"], archived_v2["actions"], archived_v2["archive"],
+                             analysis_commit=o2._analysis_commit())
+
+
+@pytest.fixture
+def publication_input(archived_v2, archived_provenance):
+    """Full DEV inputs for testing publication gates before the stale bank witnesses."""
+    original = archived_v2
+    return dict(original, provenance=archived_provenance.copy(), archive=original["archive"].copy(),
+                roots=list(original["roots"]), achieved_controller_points={
+                    k: point.copy() for k, point in original["achieved_controller_points"].items()})
+
+
+def _publish(receipt, **pins):
+    pins.setdefault("expected_analysis_commit", o2._analysis_commit())
+    return o2.verify_o2_v2_receipt_consistency(receipt, strict_publication=True, **pins)
+
+
+def test_publication_needs_independent_commit_pins(publication_input):
+    with pytest.raises(ValueError, match="expected_analysis_commit"):
+        o2.verify_o2_v2_receipt_consistency(publication_input, strict_publication=True)
+    publication_input["archive"]["partition"] = "discover"
+    with pytest.raises(ValueError, match="expected_archive_commit"):
+        _publish(publication_input)
+    with pytest.raises(ValueError, match="DEV-Criticality-21"):
+        _publish(publication_input, expected_archive_commit=cli.TURN12)
+
+
 @pytest.mark.parametrize("strict", [False, True])
-@pytest.mark.parametrize("commit", ["not-a-commit", "a" * 39, "z" * 40, 1])
-def test_v2_rejects_malformed_analysis_revision(small_v2, strict, commit):
-    small_v2["provenance"]["analysis_executable_commit"] = commit
+def test_reject_placeholder_archive_even_when_pinned(publication_input, strict):
+    publication_input["archive"]["code_commit"] = "0" * 40
+    publication_input["provenance"]["source_archive_executable_commit"] = "0" * 40
+    with pytest.raises(ValueError, match="source_archive_executable_commit"):
+        o2.verify_o2_v2_receipt_consistency(publication_input, strict_publication=strict,
+                                            expected_analysis_commit=o2._analysis_commit(),
+                                            expected_archive_commit="0" * 40 if strict else None)
+
+
+@pytest.mark.parametrize("key,pin", [
+    ("analysis_executable_commit", "expected_analysis_commit"),
+    ("source_archive_executable_commit", "expected_archive_commit"),
+])
+def test_publication_checks_git_object_even_when_pinned(publication_input, key, pin):
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=PROJECT, text=True).strip()
+    for revision in ("0123456789abcdef" * 2 + "01234567", tree):
+        publication_input["provenance"][key] = revision
+        if pin == "expected_archive_commit":
+            publication_input["archive"]["code_commit"] = revision
+        with pytest.raises(ValueError, match="Git object|not a Git commit"):
+            _publish(publication_input, **{pin: revision})
+
+
+def test_publication_authenticates_both_committed_sources(publication_input):
+    recorded = publication_input["provenance"]
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT, text=True).strip()
+    hashes = {}
+    for module in (o2, cli):
+        path = Path(module.__file__).resolve()
+        blob = subprocess.check_output(["git", "show", f"{head}:{path.relative_to(PROJECT.parent)}"],
+                                       cwd=PROJECT)
+        hashes[path.name] = sha256(blob).hexdigest()
+    clean = dict(recorded, analysis_executable_commit=head, analysis_module_sha256=hashes)
+    o2._verify_git_revisions(clean, strict=True, require_clean_commit_blob=True)
+    for name in hashes:
+        forged = dict(clean, analysis_module_sha256={**hashes, name: "0" * 64})
+        with pytest.raises(ValueError, match=name):
+            o2._verify_git_revisions(forged, strict=True, require_clean_commit_blob=True)
+    # A different real commit cannot borrow the worktree's local-edit exception.
+    stale = "1b09a35e53b0768cf0d82ea09f813c6ec8095867"
+    recorded["analysis_executable_commit"] = stale
+    with pytest.raises(ValueError, match="analysis_module_sha256 differs"):
+        _publish(publication_input, expected_analysis_commit=stale)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("commit", ["not-a-commit", "a" * 39, "z" * 40, 1,
+                                    "0" * 40, "f" * 40, "b" * 40, "Aa" * 20])
+def test_v2_rejects_malformed_analysis_revision(publication_input, strict, commit):
+    publication_input["provenance"]["analysis_executable_commit"] = commit
     with pytest.raises(ValueError, match="analysis_executable_commit"):
-        o2.verify_o2_v2_receipt_consistency(small_v2, strict_publication=strict)
+        o2.verify_o2_v2_receipt_consistency(publication_input, strict_publication=strict,
+                                            expected_analysis_commit=commit if strict else None)
 
 
 @pytest.mark.parametrize("key", ["analysis_executable_commit", "source_archive_executable_commit"])
-def test_v2_publication_rejects_null_and_wrong_revision(small_v2, key):
-    for value in (None, "3" * 40):
-        small_v2["provenance"][key] = value
+def test_v2_publication_rejects_null_and_wrong_revision(publication_input, key):
+    for value in (None, "3" * 40, "12ab" * 10):
+        publication_input["provenance"][key] = value
         if key == "source_archive_executable_commit":
-            small_v2["archive"]["code_commit"] = value
+            publication_input["archive"]["code_commit"] = value
         with pytest.raises(ValueError, match=key):
-            o2.verify_o2_v2_receipt_consistency(
-                small_v2, strict_publication=True, expected_analysis_commit=o2._analysis_commit())
+            _publish(publication_input)
 
 
 @pytest.mark.parametrize("field", ["input_world_digest", "action_bank_digest",
                                    "information_clock_version", "analysis_module_sha256",
                                    "solver_configuration_digest"])
-def test_v2_publication_rejects_changed_provenance(small_v2, field):
-    small_v2["provenance"][field] = "0" * 64
+def test_v2_publication_rejects_changed_provenance(publication_input, field):
+    publication_input["provenance"][field] = "0" * 64
     with pytest.raises(ValueError, match=field):
-        o2.verify_o2_v2_receipt_consistency(small_v2, strict_publication=True)
+        _publish(publication_input)
 
 
-def test_v2_publication_binds_external_inputs_and_canonical_bank(small_v2):
+def test_v2_publication_binds_external_inputs_and_canonical_bank(publication_input, small_v2):
     verify = o2.verify_o2_v2_receipt_consistency
     for pin in ("expected_world_digest", "expected_bank_digest"):
         with pytest.raises(ValueError, match="unexpected O2"):
-            verify(small_v2, strict_publication=True, **{pin: "0" * 64})
+            _publish(publication_input, **{pin: "0" * 64})
+    publication_input["actions"] = small_v2["actions"]
+    publication_input["provenance"]["action_bank_digest"] = o2.canonical_digest(small_v2["actions"])
     with pytest.raises(ValueError, match="161-action"):
-        verify(small_v2, strict_publication=True, expected_world_digest=o2.canonical_digest(small_v2["roots"]),
-               expected_bank_digest=o2.canonical_digest(small_v2["actions"]))
+        _publish(publication_input, expected_world_digest=o2.canonical_digest(publication_input["roots"]),
+                 expected_bank_digest=o2.canonical_digest(small_v2["actions"]))
     with pytest.raises(ValueError, match="source_archive_executable_commit"):
-        verify(small_v2, strict_publication=True, expected_archive_commit="4" * 40)
+        _publish(publication_input, expected_archive_commit="4" * 40)
     small_v2["regimes"][o2.R7]["model"]["regime"] = o2.STRICT
     with pytest.raises(ValueError, match="solver model"):
         verify(small_v2)
+
+
+@pytest.mark.parametrize("digest", [None, "0" * 64, "0123456789abcdef" * 4])
+def test_publication_pins_dev_manifest(publication_input, digest):
+    publication_input["archive"]["source_manifest_digest"] = digest
+    with pytest.raises(ValueError, match="source_manifest_digest"):
+        _publish(publication_input)
+
+
+@pytest.mark.parametrize("field", ["root_id", "family_uid", "variant_uid", "mechanism",
+                                   "criticality_stratum", "order", "root_uid", "metadata"])
+def test_publication_rejects_world_changes_even_with_new_digest(publication_input, field):
+    roots = publication_input["roots"]
+    if field == "order":
+        roots[0], roots[1] = roots[1], roots[0]
+    else:
+        first = roots[0].copy()
+        first[field] = (dict(first[field], v5_gear_tick=999) if field == "metadata"
+                        else 1000 if field == "root_id" else "fabricated")
+        roots[0] = first
+    digest = o2.canonical_digest(roots)
+    publication_input["provenance"]["input_world_digest"] = digest
+    with pytest.raises(ValueError, match="panel identities|root inputs or metadata"):
+        _publish(publication_input, expected_world_digest=digest)
+
+
+@pytest.mark.parametrize("arm,field,value", [
+    ("B0", "K", -1), ("V5_full", "K", 85), ("V5_full", "K", True),
+    ("V4.2", "c_n", 10.1), ("V4.2", "c_n", -.1), ("B0_emg", "K", 50),
+    ("V5_full", "K", 80), ("V5_full", "c_n", .01),
+])
+def test_publication_rejects_fabricated_controller_points(publication_input, arm, field, value):
+    publication_input["achieved_controller_points"][arm][field] = value
+    with pytest.raises(ValueError, match="controller"):
+        _publish(publication_input)
+
+
+def test_publication_requires_real_replays_even_with_forged_counts(publication_input):
+    audit = o2.m_safe_discrepancy_audit(o2.root_from_receipt(r) for r in publication_input["roots"])
+    publication_input["m_safe_discrepancy_audit"] = audit
+    assert audit["n_discrepancy_roots"] == 20 and audit["n_measured_attribution_roots"] == 0
+    with pytest.raises(ValueError, match="complete measured factorial"):
+        _publish(publication_input)
+    audit["n_measured_attribution_roots"] = 20
+    audit["factorial_attribution_summary"].update(total_replays=320, missing_root_ids=[])
+    with pytest.raises(ValueError, match="complete measured factorial"):
+        _publish(publication_input)
+
+
+@pytest.fixture
+def controlled_publication_input(publication_input):
+    # Supply synthetic commands and boxes to exercise the remaining gates.
+    # No synthetic result is used as an archived CARLA measurement.
+    records = publication_input["roots"]
+    roots = [o2.root_from_receipt(r) for r in records]
+    ids = {r["root_id"] for r in o2.m_safe_discrepancy_audit(roots)["roots"]}
+    for i, root in enumerate(roots):
+        if root.root_id in ids:
+            root = _controlled_geometry(root)
+        records[i] = dict(records[i], b0_emg_trace=root.b0_emg_trace, brake_samples=[
+            dict(s, arm="V5_full", root_uid=root.root_uid, interval_end_tick=t)
+            for t, s in enumerate(root.brake_samples, 1)])
+    roots = [o2.root_from_receipt(r) for r in records]
+    publication_input["provenance"]["input_world_digest"] = o2.canonical_digest(records)
+    publication_input["m_safe_discrepancy_audit"] = o2.m_safe_discrepancy_audit(roots)
+    publication_input["braking_sensitivity"] = o2._braking_sensitivity(roots, o2.calibrate_braking(roots))
+    return publication_input
+
+
+@pytest.mark.parametrize("field", ["actual_applied_brake_by_tick", "actual_brake_cmd_by_tick"])
+def test_publication_rejects_one_missing_pedal_tape(controlled_publication_input, field):
+    receipt = controlled_publication_input
+    assert receipt["m_safe_discrepancy_audit"]["n_measured_attribution_roots"] == 20
+    record = next(r for r in receipt["roots"] if r["root_id"] == 3)
+    del record["b0_emg_trace"][field]
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match="complete measured factorial"):
+        _publish(receipt)
+
+
+@pytest.mark.parametrize("change", ["anonymous", "unknown_arm", "duplicate", "reported_count",
+                                    "cell", "recomputed"])
+def test_publication_recomputes_arm_tagged_calibration(controlled_publication_input, change):
+    receipt = controlled_publication_input
+    samples = receipt["roots"][0]["brake_samples"]
+    report = receipt["braking_sensitivity"]
+    if change == "anonymous":
+        for key in ("arm", "root_uid", "interval_end_tick"):
+            del samples[0][key]
+    elif change == "unknown_arm":
+        samples[0]["arm"] = "fabricated"
+    elif change == "duplicate":
+        samples.append(samples[0])
+    elif change == "reported_count":
+        report["anonymous_legacy_samples_excluded"] = 1
+    elif change == "recomputed":
+        samples[0]["decel_mps2"] = 1.
+        roots = [o2.root_from_receipt(r) for r in receipt["roots"]]
+        receipt["braking_sensitivity"] = o2._braking_sensitivity(roots, o2.calibrate_braking(roots))
+    else:
+        report["calibration"][0]["samples"] += 1
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match="calibration"):
+        _publish(receipt)
+
+
+def test_publication_rejects_synthetic_replays_and_changed_observations(controlled_publication_input):
+    receipt = controlled_publication_input
+    assert receipt["m_safe_discrepancy_audit"]["factorial_attribution_summary"]["total_replays"] == 320
+    with pytest.raises(ValueError, match="measured speeds"):
+        _publish(receipt)
+    trace = receipt["roots"][0]["b0_emg_trace"]
+    trace["actual_front_gap_by_tick_m"] = [0.] * len(trace["actual_front_gap_by_tick_m"])
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match="factorial inputs differ"):
+        _publish(receipt)
 
 
 @pytest.mark.parametrize("name", ["without_ER", "with_ER"])
@@ -753,6 +954,8 @@ def test_v2_legacy_traces_cannot_supply_unrecorded_geometry_or_speeds(dev_v2):
     assert audit["actual_min_prefix_speed_mps"] is None and audit["actual_prefix_speed_count"] == 0
     assert fresh["braking_sensitivity"]["anonymous_legacy_samples_excluded"] == 1559
     assert fresh["braking_sensitivity"]["calibration"] == []
+    assert audit["n_measured_attribution_roots"] == 0
+    assert audit["n_discrepancy_roots"] == 20
     assert summary["total_replays"] == 0
     assert summary["missing_root_ids"] == [r["root_id"] for r in audit["roots"]]
     for row in audit["roots"]:
@@ -764,15 +967,19 @@ def test_v2_legacy_traces_cannot_supply_unrecorded_geometry_or_speeds(dev_v2):
 
 
 def _controlled_geometry(root):
-    """Synthetic geometry on historical clocks, with known independent interventions."""
+    """Synthetic geometry and a held emergency pedal on historical clocks."""
     trace = root.b0_emg_trace.copy()
     size = len(trace["brake_response_by_tick_mps2"])
+    issued = trace["first_emergency_decision_tick"]
+    applied = issued + trace["actuation_delay_ticks"]
     y = [o2._at(root.hazard_y_m, t) for t in range(size)]
     if root.root_id == 0:
         y = [-5.] * size
     hx = trace["actual_ego_length_m"] / 2
     ox = trace["actual_hazard_length_m"] / 2
-    trace.update(actual_ego_center_by_tick_m=[(0., 0.)] * size,
+    trace.update(actual_brake_cmd_by_tick=[float(t >= issued) for t in range(size - 1)],
+                 actual_applied_brake_by_tick=[float(t >= applied) for t in range(size - 1)],
+                 actual_ego_center_by_tick_m=[(0., 0.)] * size,
                  actual_hazard_center_by_tick_m=[(50., v) for v in y],
                  actual_ego_half_extents_by_tick_m=[(hx, root.ego_width_m / 2)] * size,
                  actual_hazard_half_extents_by_tick_m=[(ox, root.hazard_radius_m)] * size)
@@ -786,13 +993,107 @@ def _reference_response(root, nominal, fifo, end):
     x, v, a = [0.], [nominal.v[0]], []
     for j, command in enumerate(nominal.a[:end]):
         elapsed = j - fifo - nominal.delivery
-        if elapsed >= 0 and j < (nominal.emergency_end_tick or end) and command < 0.:
+        if (elapsed >= 0 and j < (nominal.emergency_end_tick or end) and command < 0.
+                and trace["actual_applied_brake_by_tick"][first + elapsed - 1] > .01):
             command = -trace["brake_response_by_tick_mps2"][first + elapsed]
         speed = min(root.speed_limit, max(0., v[-1] + o2.DT * command))
         x.append(x[-1] + (speed + v[-1]) * o2.DT / 2)
         a.append((speed - v[-1]) / o2.DT)
         v.append(speed)
     return replace(nominal, x=x, v=v, a=a)
+
+
+@pytest.fixture
+def measured_r3(dev_v2):
+    original, _ = dev_v2
+    record = next(r for r in original["roots"] if r["root_id"] == 3)
+    root = _controlled_geometry(o2.root_from_receipt(record))
+    # Only three intervals of applied brake. The remaining zero drops are
+    # from released pedals, not measurements of failed brake commands.
+    trace = root.b0_emg_trace
+    release = trace["first_emergency_decision_tick"] + 3
+    trace["actual_brake_interval_end_ticks"] = (111, 112, 113)
+    pedals = trace["actual_applied_brake_by_tick"]
+    pedals[release:] = [0.] * (len(pedals) - release)
+    trace["actual_brake_cmd_by_tick"] = pedals.copy()  # r3 has zero physical delay.
+    response = trace["brake_response_by_tick_mps2"]
+    trace["brake_response_by_tick_mps2"] = list(response[:release + 1]) + [0.] * (len(pedals) - release)
+    return root
+
+
+def test_r3_missing_pedal_tape_is_never_treated_as_pressed(measured_r3):
+    root = measured_r3
+    nominal = o2._drive(root, o2.Action(), o2.R7, True, fifo=0, historical=True)
+    replay = o2._response_replay(root, nominal, 0, root.horizon - 1)
+    assert o2._front(root, replay) == pytest.approx(.038464, abs=1e-6)
+    row, = o2.m_safe_discrepancy_audit([root])["roots"]
+    assert row["measured_attribution_available"] is True
+    assert row["factorial_attribution"]["combinations_safe_mask"] == 41120
+
+    del root.b0_emg_trace["actual_applied_brake_by_tick"]
+    with pytest.raises(ValueError, match="measured brake tape"):
+        o2._response_replay(root, nominal, 0, root.horizon - 1)
+    with patch.object(o2, "_factorial_safe", side_effect=AssertionError("unexpected replay")):
+        audit = o2.m_safe_discrepancy_audit([root])
+    row, = audit["roots"]
+    assert row["measured_attribution_available"] is False
+    assert row["attribution_status"] == "missing_measured_tape"
+    assert row["factorial_attribution"] is None
+    assert audit["n_discrepancy_roots"] == audit["measured_trace_count"] == 1
+    assert audit["n_measured_attribution_roots"] == 0
+    assert audit["factorial_attribution_summary"]["total_replays"] == 0
+    assert audit["factorial_attribution_summary"]["missing_root_ids"] == [3]
+
+
+@pytest.mark.parametrize("field", [
+    "actual_applied_brake_by_tick", "actual_brake_cmd_by_tick", "brake_response_by_tick_mps2",
+    "actual_ego_center_by_tick_m", "actual_hazard_center_by_tick_m",
+    "actual_ego_half_extents_by_tick_m", "actual_hazard_half_extents_by_tick_m",
+])
+def test_incomplete_or_misaligned_tapes_exclude_the_entire_root(measured_r3, field):
+    trace = measured_r3.b0_emg_trace
+    tape = trace.pop(field)
+    for replacement in (None, tape[:-1], [*tape[:111], None, *tape[112:]]):
+        if replacement is not None:
+            trace[field] = replacement
+        audit = o2.m_safe_discrepancy_audit([measured_r3])
+        row, = audit["roots"]
+        assert row["measured_attribution_available"] is False
+        assert row["attribution_status"] == "missing_measured_tape"
+        assert audit["n_measured_attribution_roots"] == 0
+        assert audit["factorial_attribution_summary"]["total_replays"] == 0
+
+
+@pytest.mark.parametrize("field", ["actual_applied_brake_by_tick", "actual_brake_cmd_by_tick"])
+def test_r3_pedal_shift_must_agree_with_recorded_brake_intervals(measured_r3, field):
+    pedals = measured_r3.b0_emg_trace[field]
+    pedals[:] = [0., *pedals[:-1]]
+    row, = o2.m_safe_discrepancy_audit([measured_r3])["roots"]
+    assert row["attribution_status"] == "missing_measured_tape"
+
+
+@pytest.mark.parametrize("missing", ["u_applied", "u_selected", "all_commands", "extent", "x"])
+def test_incomplete_b0_emg_episode_cannot_produce_measured_attribution(missing):
+    rows = list(_episodes(2))
+    episode = next(r for r in rows if r["root_id"] == 1 and r["regime"] == "E" and r["arm"] == "B0_emg")
+    run = episode["run"] = dict(_episode_run("E", 0.), collisions=[])
+    for tick, step in enumerate(run["decisions"]):
+        receipt = step["receipt"]
+        receipt["u_applied"]["brake"] = float(100 <= tick < 121)
+        receipt.update(u_selected=receipt["u_applied"].copy(), emergency_active=tick >= 100)
+    if missing == "all_commands":
+        for step in run["decisions"]:
+            del step["receipt"]["u_selected"]
+    elif missing == "u_selected":
+        del run["decisions"][112]["receipt"][missing]
+    elif missing == "u_applied":
+        del run["decisions"][112]["receipt"][missing]["brake"]
+    else:
+        del run["snapshots"][112]["actors"][1][missing]
+    roots, _, _ = cli.analyze_episodes(rows, expected_roots=2)
+    row, = o2.m_safe_discrepancy_audit(roots)["roots"]
+    assert row["root_id"] == 1 and row["measured_attribution_available"] is False
+    assert row["attribution_status"] == "missing_measured_tape"
 
 
 def test_v2_all_320_masks_against_independent_interventions(dev_v2):
@@ -802,6 +1103,7 @@ def test_v2_all_320_masks_against_independent_interventions(dev_v2):
              for r in original["roots"] if r["root_id"] in ids}
     audit = o2.m_safe_discrepancy_audit(roots.values())
     summary = audit["factorial_attribution_summary"]
+    assert audit["n_measured_attribution_roots"] == audit["n_discrepancy_roots"] == 20
     assert summary["total_replays"] == 320 and not summary["missing_root_ids"]
     assert summary["factor_order"] == ("brake_response", "actor_dimensions", "actuation_delay",
                                         "lateral_trajectory")
@@ -857,7 +1159,8 @@ def test_factorial_all_off_and_delay_only_reproduce_swept_baseline_on_every_root
 
 def test_factorial_response_respects_nonbraking_and_trigger_offset(dev_v2):
     original, fresh = dev_v2
-    roots = {w["root_id"]: o2.root_from_receipt(w) for w in original["roots"] if w["root_id"] in (20, 48)}
+    roots = {w["root_id"]: _controlled_geometry(o2.root_from_receipt(w))
+             for w in original["roots"] if w["root_id"] in (20, 48)}
     row = next(r for r in fresh["m_safe_discrepancy_audit"]["roots"] if r["root_id"] == 20)
     assert row["measured_minus_model_trigger_ticks"] == 10
     for rid, root in roots.items():
@@ -949,7 +1252,8 @@ def test_v2_r60_preserves_recourse_and_exposes_gear_flips(dev_v2):
     assert weak == row["b0_decision_tick_plant"] and not weak["E_safe"]
     assert weak["front_margin_m"] == pytest.approx(-.47912384)
     assert row["fixed_from_launch_gear_0"]["front_margin_m"] == pytest.approx(-.47912384)
-    assert row["fixed_from_launch_gear_0"]["burden"] != weak["burden"]
+    # r60's B0 gear remains zero throughout the entire pre-onset prefix.
+    assert row["fixed_from_launch_gear_0"] == weak
     assert not row["gear_robust_admissible"]
     strong = rows[48]["adverse_gear_envelope"]["gear_1"]
     assert strong["E_safe"] and strong["er_gap_m"] < 0. and not strong["admissible"]
@@ -966,8 +1270,8 @@ def test_full_bank_gear_robust_witnesses(dev_v2):
     # gear endpoints bind under the common command law.
     stress = result["causal_gear_uncertainty_sensitivity"]
     assert not stress["transition_envelopes"][0]["maximum"]
-    for branch, independent, shared in (("without_ER", .054352072988, .075520264554),
-                                        ("with_ER", .066384071133, .088507899749)):
+    for branch, independent, shared in (("without_ER", .060203748783, .081833322235),
+                                        ("with_ER", .072697128815, .094820957430)):
         report = stress[branch]
         assert report["U_root_bank_gear_robust"] == pytest.approx(independent)
         assert report["U_shared_bank_gear_robust"] == pytest.approx(shared)
@@ -998,6 +1302,8 @@ def test_r4_gear_feedback_cannot_rewrite_issued_or_pending_commands(dev_v2, comm
     root = o2.root_from_receipt(next(w for w in original["roots"] if w["root_id"] == 4))
     action = o2.Action(60, 6.5)
     nominal = list(o2._continuations(root, action))
+    # In r4 the only binding pre-onset brake limit occurs before B0 shifts.
+    weak = list(o2._continuations(replace(root, gear=0), action))
     end = 60 + o2.FIFO
     histories = []
     for gear in (0, 1):
@@ -1007,15 +1313,18 @@ def test_r4_gear_feedback_cannot_rewrite_issued_or_pending_commands(dev_v2, comm
         histories.append(world)
         assert o2._decision_gear(world, action, 40) == (60, gear)
         variants = list(o2._gear_choices(world, action, nominal, 40, ({}, {}), common_envelope=common))
-        for ref, choice in zip(nominal, variants, strict=True):
+        for ref, choice in zip(weak, variants, strict=True):
             for trial in choice.variants:
                 for actual, expected in ((trial.benign, ref.benign), (trial.emergency, ref.emergency)):
-                    assert actual.a[45] == pytest.approx(-3.7194573497)
+                    assert actual.a[45] == -o2.GEAR_ZERO_BRAKE
                     assert actual.a[:end] == expected.a[:end]
                     assert actual.v[:end + 1] == expected.v[:end + 1]
                     assert actual.x[:end + 1] == expected.x[:end + 1]
             observed = choice.variants[2].benign
-            assert observed.high_by_tick[end - 1] == root.high_brake
+            # B0[45] is first available to decision 46, applied at 52.
+            shift = 46 + o2.FIFO
+            assert observed.high_by_tick[:shift] == [o2.GEAR_ZERO_BRAKE] * shift
+            assert observed.high_by_tick[shift:end] == [o2.BRAKE] * (end - shift)
             assert observed.high_by_tick[end] == (o2.BRAKE if gear else o2.GEAR_ZERO_BRAKE)
     assert o2._history_split(*histories) == 60
 
@@ -1390,12 +1699,23 @@ def test_b0_emg_archive_separates_delivery_decision_actuation_and_response():
     assert trace["actual_hazard_half_extents_by_tick_m"] == ((.4, .4),) * 162
     assert trace["actual_speed_by_tick_mps"][101:103] == (13., 12.5)
     assert trace["actual_applied_brake_by_tick"][99:101] == (0., 1.)
+    assert trace["actual_brake_cmd_by_tick"][97:99] == (0., 1.)
     assert trace["actual_applied_gear_by_tick"] == (1,) * 161
     assert trace["actual_grade_by_tick"] == (None,) * 162
     assert trace["actual_longitudinal_accel_by_tick"][100:102] == (0., -10.)
     assert trace["actual_brake_interval_end_ticks"] == tuple(range(101, 122))
     assert trace["actual_brake_interval_start_speed"] == trace["actual_speed_by_tick_mps"][100:121]
     assert trace["actual_brake_interval_end_speed"] == trace["actual_speed_by_tick_mps"][101:122]
+    o2._verify_measured_channels(roots[1])
+    retagged = [dict(sample, arm="V5_full") for sample in roots[1].brake_samples]
+    with pytest.raises(ValueError, match="B0_emg calibration"):
+        o2._verify_measured_channels(replace(roots[1], brake_samples=retagged))
+    with pytest.raises(ValueError, match="archived clearances"):
+        boxes = dict(trace, actual_hazard_center_by_tick_m=[(0., 0.)] * 162)
+        o2._verify_measured_channels(replace(roots[1], b0_emg_trace=boxes))
+    with pytest.raises(ValueError, match="archived braking"):
+        released = dict(trace, actual_applied_brake_by_tick=[0.] * 161)
+        o2._verify_measured_channels(replace(roots[1], b0_emg_trace=released))
     for sample in roots[1].brake_samples:
         assert sample["arm"] == "B0_emg" and sample["root_uid"] == roots[1].root_uid
         endpoint = sample["interval_end_tick"]
@@ -1436,6 +1756,7 @@ def test_actual_prefix_peak_includes_conflict_endpoint_and_excludes_later_spike(
         speed = 13. - .5 * max(0, t - 99) if t <= 116 else 3.15 if t == 117 else 1.5
         step["observation"]["ego"]["speed_mps"] = speed
         step["receipt"]["u_applied"]["brake"] = float(99 <= t <= 117)
+        step["receipt"]["u_selected"]["brake"] = float(99 <= t <= 117)
     trace = cli._emergency_trace(run, "occ_ped_dart")
     root = replace(_root(m_safe=True), b0_emg_trace=trace)
     row, = o2.m_safe_discrepancy_audit([root])["roots"]
@@ -1566,6 +1887,7 @@ def test_abs_calibration_conditions_on_speed_gear_pedal_history_and_grade():
     for t, speed in enumerate((13., 5.5, 5.4, 4.0)):
         step = run["decisions"][t]
         step["receipt"]["u_applied"]["brake"] = float(t < 3)
+        step["receipt"]["u_selected"]["brake"] = float(t < 3)
         step["observation"]["ego"]["speed_mps"] = speed
     samples = tuple(cli._brake_samples(run, arm="V5_full", root_uid="root-0"))
     assert [s["interval_end_tick"] for s in samples] == [2, 3]
@@ -1591,3 +1913,56 @@ def test_abs_sensitivity_strong_braking_stresses_rear_on_same_pedals():
     assert sensitivity.front_margin == primary.front_margin > 0.
     assert sensitivity.r_gap < 0. < primary.r_gap
     assert primary.admissible(root, True) and not sensitivity.admissible(root, False)
+
+
+def test_prospective_gear_witnesses_r4_to_r7_ignore_future_v5(dev_v2):
+    original, _ = dev_v2
+    roots = [o2.root_from_receipt(r) for r in original["roots"]]
+    # Solve both launch groups on the full bank with all other families
+    # available for training. No other launch can constrain their choices.
+    panel = [r for r in roots if 4 <= r.root_id <= 7]
+    assert [r.metadata["v5_gear_tick"] for r in panel] == [67, 67, 69, 67]
+    report = o2._GearReport(roots, 40)
+    primary = o2._BankReport(o2.R7, 40, None, o2.CONFIGURED)
+    groups = {}
+    for root in panel:
+        groups.setdefault(o2.pre_decision_info_key(root, (), 0), []).append(root)
+    for group in groups.values():
+        rows = [[t for a in o2.action_bank() for t in o2._continuations(r, a)] for r in group]
+        first_class = len(primary.classes[False])
+        for key, members, trials in o2._issue_groups(group, rows, 40):
+            primary.add(members, trials, key)
+        report.add(group, rows, primary, first_class)
+    sensitivity = report.finish(panel)
+    for branch in ("without_ER", "with_ER"):
+        witnesses = {w["root_id"]: w for w in sensitivity[branch]["shared_witnesses"]}
+        assert set(witnesses) == {4, 5, 6, 7}
+        for root in panel:
+            witness = witnesses[root.root_id]
+            action = o2._action_from_record(witness["action"])
+            training = report.training[root.family_uid]
+            trials = []
+            for world in (root, replace(root, gear=1 - root.gear)):
+                nominal = list(o2._continuations(world, action))
+                candidates = o2._gear_choices(world, action, nominal, 40, training)
+                choice = next(c for c in candidates if c.recourse == witness["E_recourse"])
+                assert choice.admissible(world, branch == "with_ER")
+                assert choice.legacy == witness["worst_burden"]
+                for trial in choice.variants:
+                    for path in (trial.benign, trial.emergency):
+                        assert path.a[39 + o2.FIFO] == -o2.GEAR_ZERO_BRAKE
+                trials.append(choice)
+            # Exact equality covers every command, including the pending FIFO.
+            assert trials[0] == trials[1]
+
+
+def test_prospective_gear_unknown_launch_and_delayed_update(dev_v2):
+    original, _ = dev_v2
+    root = o2.root_from_receipt(next(r for r in original["roots"] if r["root_id"] == 4))
+    action = o2.Action(60, 6.5)
+    for tape in ([], [None] * 60, [0] * 38 + [1], [0] * 39 + [1]):
+        world = replace(root, metadata=dict(root.metadata, b0_gears=tape))
+        trial = next(o2._continuations(world, action, gear_transition=(60, 1, {})))
+        # At issue 39, only B0[38] can supply strong brake authority.
+        expected = -3.7194573497 if len(tape) == 39 else -o2.GEAR_ZERO_BRAKE
+        assert trial.benign.a[45] == pytest.approx(expected)
