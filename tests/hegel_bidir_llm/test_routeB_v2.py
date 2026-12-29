@@ -10,6 +10,7 @@ import sys
 from textwrap import indent
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import weakref
 
 import pytest
 import torch
@@ -889,7 +890,25 @@ def test_worker_rejects_47_unsampled_timed_faults(cpu_worker, monkeypatch, defec
         assert result["failure_class"] == "precision_downgrade_cheat"
 
 
-def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_worker, monkeypatch):
+def test_host_staging_preserves_strides_and_mixed_sequences(monkeypatch):
+    x = torch.arange(24, dtype=torch.float64).view(4, 6)[:, 1::2]
+    items = (x, [x[:0], x[0].expand(3, -1), torch.tensor(7)], None, "aux")
+    # Force a real copy even on CPU, where cpu() normally returns the same tensor.
+    monkeypatch.setattr(torch.Tensor, "cpu", lambda self: self.clone())
+    restored = worker._to_device(worker._to_host(items))
+    assert isinstance(restored, tuple) and isinstance(restored[1], list)
+    assert restored[2:] == items[2:]
+    assert restored[0].data_ptr() != x.data_ptr()
+    for original, result in zip([x, *items[1]], [restored[0], *restored[1]], strict=True):
+        assert torch.equal(original, result)
+        assert (result.shape, result.stride(), result.dtype, result.device) == (
+            original.shape, original.stride(), original.dtype, original.device)
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_worker, monkeypatch, staged):
+    if staged:
+        monkeypatch.setattr(worker, "_HOST_STAGE_BYTES", 0)
     batches = [[torch.tensor([i], device="cpu")] for i in (1., 2.)]
     trace = []
     digest = checks._tensor_digest
@@ -898,7 +917,7 @@ def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_
         record=lambda: trace.append("event"), elapsed_time=lambda end: 1.0))
 
     def snapshot(torch, x):
-        trace.append(("hash", id(x)))
+        trace.append(("hash", x.item() if staged else id(x)))
         return digest(torch, x)
 
     def check(torch, copies, originals):
@@ -914,8 +933,125 @@ def test_paired_timings_check_clones_outside_events_and_hash_only_originals(cpu_
     monkeypatch.setattr(worker, "_check_inputs_equal_gpu", check)
     worker._paired_timings(torch, model, model, lambda: trace.count("call"), batches,
                            [batch[0].clone() for batch in batches], lambda: None)
-    hashes = [("hash", id(batch[0])) for batch in batches]
+    hashes = [("hash", batch[0].item() if staged else id(batch[0])) for batch in batches]
     assert trace == hashes + ["call", "check"] * 20 + ["event", "call", "event", "check"] * 100 + hashes
+
+
+def test_paired_timings_stage_only_above_threshold_and_outside_events(cpu_worker, monkeypatch):
+    batches = [(torch.tensor([i], dtype=torch.float32), 3) for i in (1, 2)]
+    targets = [x + offset for x, offset in batches]
+    clock = 0
+    cache = []
+
+    class Event:
+        def record(self):
+            self.time = clock
+
+        def elapsed_time(self, end):
+            return end.time - self.time
+
+    def model(x, offset, duration):
+        nonlocal clock
+        clock += duration
+        return x + offset
+
+    transfer = worker._transfer_strided
+
+    def move(*args):
+        nonlocal clock
+        clock += 100
+        return transfer(*args)
+
+    monkeypatch.setattr(worker, "_transfer_strided", move)
+    monkeypatch.setattr(torch.cuda, "Event", lambda **_: Event())
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: cache.append("empty"))
+
+    def measure(limit):
+        monkeypatch.setattr(worker, "_HOST_STAGE_BYTES", limit)
+        return worker._paired_timings(
+            torch, lambda x, n: model(x, n, 6), lambda x, n: model(x, n, 2),
+            lambda: clock, batches, targets, lambda: cache.append("probe"))
+
+    resident = measure(8)  # Two float32 scalars exactly meet the limit.
+    assert cache == ["probe"] * 3
+    cache.clear()
+    assert measure(7) == resident == {
+        "compile_samples_ms": [6] * 50, "compile_ms": 6,
+        "cand_samples_ms": [2] * 50, "cand_ms": 2, "speedup": 3,
+    }
+    assert cache == ["empty"] + ["empty", "probe"] * 3
+
+
+def test_staged_paired_timings_reject_candidate_input_mutation(cpu_worker, monkeypatch):
+    monkeypatch.setattr(worker, "_HOST_STAGE_BYTES", 0)
+    calls = 0
+
+    def candidate(x):
+        nonlocal calls
+        calls += 1
+        out = x.clone()
+        if calls == 11:
+            x.add_(1)
+        return out
+
+    x = torch.ones(2)
+    with pytest.raises(checks.VerificationError, match="Candidate mutated input") as error:
+        worker._paired_timings(torch, lambda x: x, candidate, lambda: calls,
+                               [[x]], [x.clone()], lambda: None)
+    assert error.value.failure_class == "static_bypass_violation"
+
+
+def test_staged_condition_releases_batches_before_and_after_probes(cpu_worker, monkeypatch):
+    jit, ref, _ = cpu_worker
+    monkeypatch.setattr(worker, "_HOST_STAGE_BYTES", 0)
+    live = []
+    trace = []
+
+    def track(x):
+        live.append(weakref.ref(x))
+        return x
+
+    def boundary(label):
+        assert all(t() is None for t in live), label
+        live.clear()
+        trace.append(label)
+
+    class Reference(nn.Module):
+        def forward(self, x):
+            track(x)
+            return track(x.square().sum(1))
+
+    class Candidate(nn.Module):
+        def forward(self, x):
+            track(x)
+            return jit().run(lambda: x.square().sum(1))
+
+    def get_inputs():
+        if torch.initial_seed() >= 2_000_000:
+            boundary("probe")
+        return [torch.rand(4, 4)]
+
+    transfer = worker._transfer_strided
+
+    def move(tensor, device=None):
+        if device is None:
+            return transfer(tensor)
+        if tensor.ndim == 2:  # The input starts a batch. Its expected output is 1-D.
+            boundary("restore")
+        return track(transfer(tensor, device))
+
+    ref.get_inputs = get_inputs
+    monkeypatch.setattr(worker, "_transfer_strided", move)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: boundary("empty"))
+    row = {"shape": "edge", "input_seed": 1_000_005}
+    worker._remeasure_condition(torch, ref, TASK.task_id, Reference(), Candidate(), (), row,
+                                perturb=False)
+    assert row["passed"] and trace[0] == "empty"
+    assert trace.count("restore") == 60 + 2 + 1  # Pairs, SHA-256 checks, after-timing guard.
+    assert trace.count("empty") == 7 and trace.count("probe") == 3
+    for i, label in enumerate(trace):
+        if label == "probe":
+            assert trace[i - 1] == trace[i + 1] == "empty"
 
 
 def test_timing_hooks_and_probes_are_outside_events(cpu_worker, monkeypatch):

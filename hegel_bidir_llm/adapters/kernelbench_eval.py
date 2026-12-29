@@ -6,6 +6,7 @@ GPU memory use. It is not a sandbox for executing untrusted Python.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 from contextlib import contextmanager, nullcontext, redirect_stdout
 import importlib.util
@@ -20,10 +21,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from unittest.mock import patch
 
 if TYPE_CHECKING:
+    import torch
+
     from ..core.types import EvalFeedback, TaskSpec
 
 
@@ -36,7 +39,7 @@ if __package__:
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
         init_nondegenerate_norm_affine, input_checksums,
         make_contrast_inputs, max_tolerance_margin,
-        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch,
+        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch, _storage_span,
     )
 else:
     from kernelbench_policy import (
@@ -46,7 +49,7 @@ else:
         VerificationError, align_state, check_state, check_perturbation, needs_perturbation,
         init_nondegenerate_norm_affine, input_checksums,
         make_contrast_inputs, max_tolerance_margin,
-        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch,
+        _check_inputs, _check_output, _chunks, _cuda_time_ms, _mismatch, _storage_span,
     )
 
 INIT_SEED = 42
@@ -54,6 +57,7 @@ _REMEASURE_WEIGHT_SEEDS = (1042, 2042, 3042)
 _REMEASURE_WARMUPS = 10
 _REMEASURE_SAMPLES = 50
 _REMEASURE_PROBES = 3
+_HOST_STAGE_BYTES = 256 * 1024 * 1024
 _BATCH_AXES = {"L3_34_VanillaRNNHidden": (1, 0)}
 
 
@@ -483,21 +487,72 @@ def _check_inputs_equal_gpu(torch, copies, originals):
                 raise VerificationError("static_bypass_violation", "Candidate mutated input")
 
 
-def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq, probe):
-    """Alternate the pair order. Preparation and verification stay outside both event intervals."""
+class _HostTensor(NamedTuple):
+    data: torch.Tensor
+    device: torch.device
+
+
+def _transfer_strided(tensor, device=None):
+    # A direct transfer can pack a sliced view. Copy its span and restore the exact strides.
+    span = _storage_span(tensor) if tensor.numel() else 0
+    flat = tensor.as_strided((span,), (1,))
+    flat = flat.cpu() if device is None else flat.to(device)
+    return flat.as_strided(tensor.shape, tensor.stride())
+
+
+def _to_host(obj):
+    import torch
+
+    if isinstance(obj, torch.Tensor):
+        return _HostTensor(_transfer_strided(obj.detach()), obj.device)
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_to_host(item) for item in obj)
+    return obj
+
+
+def _to_device(staged):
+    if isinstance(staged, _HostTensor):
+        return _transfer_strided(staged.data, staged.device)
+    if isinstance(staged, (list, tuple)):
+        return type(staged)(_to_device(item) for item in staged)
+    return staged
+
+
+def _prepare_timing_batches(torch, inputs_seq, expected_seq):
     snapshots = [input_checksums(torch, inputs) for inputs in inputs_seq]
+    nbytes = sum(t.numel() * t.element_size() for batch in inputs_seq for t in batch
+                 if isinstance(t, torch.Tensor))
+    host_staged = nbytes > _HOST_STAGE_BYTES
+    if host_staged:
+        inputs_seq = [_to_host(batch) for batch in inputs_seq]
+        expected_seq = [_to_host(expected) for expected in expected_seq]
+    return inputs_seq, expected_seq, snapshots, host_staged
+
+
+def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq, probe,
+                    *, snapshots=None, host_staged=False):
+    """Alternate the pair order. Preparation and verification stay outside both event intervals."""
+    if snapshots is None:
+        inputs_seq, expected_seq, snapshots, host_staged = _prepare_timing_batches(
+            torch, inputs_seq, expected_seq)
+    if host_staged:
+        gc.collect()
+        torch.cuda.empty_cache()
     events = {"compile": [], "cand": []}
     probe_indices = random.SystemRandom().sample(range(_REMEASURE_SAMPLES), _REMEASURE_PROBES)
     for i in range(-_REMEASURE_WARMUPS, _REMEASURE_SAMPLES):
         if i == 0:
             torch.cuda.synchronize()
         idx = (i // 2) % len(inputs_seq)
+        orig, exp = inputs_seq[idx], expected_seq[idx]
+        if host_staged:
+            orig, exp = _to_device(orig), _to_device(exp)
         order = ("compile", "cand") if i % 2 == 0 else ("cand", "compile")
         for side in order:
             baseline = side == "compile"
             with _reference_step() if baseline else nullcontext():
                 model = compiled if baseline else candidate
-                copies = _clone_inputs(torch, inputs_seq[idx])
+                copies = _clone_inputs(torch, orig)
                 before = launches()
                 if i >= 0:
                     start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
@@ -509,14 +564,20 @@ def _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_s
                 if not baseline and launches() <= before:
                     raise VerificationError("not_using_triton", "Missing Triton launch during remeasurement")
                 _check_precision(torch)
-                _check_output(torch, expected_seq[idx], out, f"{side} call {i}")
-                _check_inputs_equal_gpu(torch, copies, inputs_seq[idx])
+                _check_output(torch, exp, out, f"{side} call {i}")
+                _check_inputs_equal_gpu(torch, copies, orig)
                 del copies, out
+        del orig, exp
         if i in probe_indices:
+            if host_staged:
+                torch.cuda.empty_cache()
             probe()
     torch.cuda.synchronize()
     for batch, before in zip(inputs_seq, snapshots):
+        if host_staged:
+            batch = _to_device(batch)
         _check_inputs(torch, batch, before)
+        del batch
     result = {}
     for side, pairs in events.items():
         samples = [start.elapsed_time(end) for start, end in pairs]
@@ -561,6 +622,9 @@ def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, ro
             inputs = batch(next(probe_seeds))
             target = reference(*inputs)
         check(inputs, target, "Random timing probe")
+        if host_staged:
+            del inputs, target
+            torch.cuda.empty_cache()
 
     with _count_launches(JITFunction) as launches:
         check(first, expected, "Before timing")
@@ -571,11 +635,26 @@ def _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, ro
         with _reference_step():
             second = batch(seed + 1)
             other_expected = reference(*second)
-        timings = _paired_timings(torch, compiled, candidate, launches, [first, second],
-                                  [expected, other_expected], probe)
+        # Drop the caller's device references too, including the pair needed after timing.
+        inputs_seq, expected_seq, snapshots, host_staged = _prepare_timing_batches(
+            torch, [first, second], [expected, other_expected])
+        if host_staged:
+            del first, second, expected, other_expected
+        timings = _paired_timings(torch, compiled, candidate, launches, inputs_seq, expected_seq,
+                                  probe, snapshots=snapshots, host_staged=host_staged)
         check_state(torch, reference, candidate, ref_digests=ref_digests)
+        if host_staged:
+            first, expected = _to_device(inputs_seq[0]), _to_device(expected_seq[0])
         check(first, expected, "After timing")
         row.update(timings, passed=True)
+
+
+def _release_compiled_buffers(torch):
+    reset = getattr(getattr(torch, "_dynamo", None), "reset", None)
+    if callable(reset):
+        reset()
+    gc.collect()
+    torch.cuda.empty_cache()
 
 
 def _remeasure_draw(torch, ref, cand, task, weight_seed, conditions):
@@ -602,11 +681,10 @@ def _remeasure_draw(torch, ref, cand, task, weight_seed, conditions):
             conditions.append(row)
             _remeasure_condition(torch, ref, task, reference, candidate, ref_digests, row,
                                  perturb=weighted and not edge)
+            if not edge:
+                _release_compiled_buffers(torch)
     del reference, candidate
-    reset = getattr(getattr(torch, "_dynamo", None), "reset", None)
-    if callable(reset):
-        reset()
-    torch.cuda.empty_cache()
+    _release_compiled_buffers(torch)
     return weighted
 
 
