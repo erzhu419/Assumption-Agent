@@ -575,14 +575,16 @@ def test_historical_510_points_and_witnesses_and_s2_attribution(dev_receipt):
             assert extra not in o2.action_bank()
             root = roots[row["root_id"]]
             assert o2.evaluate_action(root, extra, o2.RAY, historical=True).admissible(root, True)
-    points = 0
+    points = witnesses = 0
     for regime in (result["regimes"][o2.R7], *result["regimes"][o2.R8].values()):
         assert len(regime.pop("rejection_attribution")) == 84
         for name in ("with_ER", "without_ER"):
             regime[name].pop("feasible_roots_count")
             regime[name].pop("feasible_roots_min_burden_sum_over_N")
             points += len(regime[name]["curve"])
-    assert points == 510
+            witnesses += sum(row[status] is not None for row in regime[name]["witnesses"]
+                             for status in ("safe", "timeout"))
+    assert (points, witnesses) == (510, 324)
     assert json.loads(json.dumps(result, allow_nan=False)) == {k: original[k] for k in result}
 
 
@@ -634,14 +636,8 @@ def test_pre_decision_key_uses_only_delivered_history(dev_receipt):
     assert key(short, prefix, 45) != key(long, prefix, 45)
     assert o2._history_split(short, long) == 45
     assert key(a, prefix, 45) != key(replace(a, v_ref=a.v_ref + 1.), prefix, 45)
-    gears = list(a.metadata["b0_gears"])
-    gears[40] = 1 - gears[40]
-    other = replace(a, metadata=dict(a.metadata, b0_gears=gears))
-    assert key(a, prefix, 39) == key(other, prefix, 39)
-    assert key(a, prefix, 40) != key(other, prefix, 40)
-    assert o2._history_split(a, other) == 40
     changed = dict(next(r for r in records["roots"] if r["root_id"] == 20))
-    for field in ("b0_brake", "b0_steer", "b0_speed_mps", "b0_accel_mps2", "occ_gaps_m"):
+    for field in ("b0_speed_mps", "b0_accel_mps2", "occ_gaps_m"):
         future = list(changed[field])
         future[45] += .01
         other = o2.root_from_receipt(dict(changed, **{field: future}))
@@ -650,6 +646,25 @@ def test_pre_decision_key_uses_only_delivered_history(dev_receipt):
         assert o2._history_split(a, other) == 45
     with pytest.raises(ValueError):
         key(a, [], -1)
+
+
+@pytest.mark.parametrize("tick", [0, 40, 80, 156])
+def test_applied_b0_feedback_arrives_at_next_decision(dev_receipt, tick):
+    records, roots = dev_receipt
+    a = roots[20]
+    record = next(r for r in records["roots"] if r["root_id"] == a.root_id)
+    gears = list(a.metadata["b0_gears"])
+    gears[tick] = 1 - gears[tick]
+    variants = [replace(a, metadata=dict(a.metadata, b0_gears=gears))]
+    for field in ("b0_brake", "b0_steer"):
+        values = list(record[field])
+        values[tick] += .01
+        variants.append(o2.root_from_receipt(dict(record, **{field: values})))
+    key = o2.pre_decision_info_key
+    for other in variants:
+        assert key(a, (), tick) == key(other, (), tick)
+        assert key(a, (), tick + 1) != key(other, (), tick + 1)
+        assert o2._history_split(a, other) == tick + 1
 
 
 def test_future_v5_gear_cannot_separate_otherwise_identical_histories():
@@ -717,11 +732,34 @@ def test_tied_threat_delivery_requires_common_brake_even_if_keep_is_safe():
         (80, "BRAKE_UNTIL_CLEAR"), (80, "BRAKE_UNTIL_CLEAR")]
 
 
+@pytest.mark.parametrize("gear_tick", [79, 80])
+def test_tied_threat_at_80_can_only_branch_on_prior_applied_gear(gear_tick):
+    # The early crossing requires BRAKE. At the later, persistent crossing
+    # only KEEP clears the lane in time. Both threats look identical at 80.
+    roots = []
+    for i, (entry, end) in enumerate(((116, 153), (126, 310))):
+        gears = [1] * 157
+        gears[gear_tick] = i
+        roots.append(replace(_root(i, entry=entry, end=end), sightline_m=0., hazard_onset_tick=80,
+                             follower_gap_m=60., metadata=dict(b0_gears=gears)))
+    arm = o2.compute_frontier_v2(roots)["regimes"][o2.R7]["with_ER"]
+    point = arm["curve"][-1]
+    assert point["K"] == 2 and point["U_root_bank"] == 0.
+    if gear_tick == 80:
+        assert point["U_shared_bank"] is None and point["status"] == "shared_bank_infeasible"
+    else:
+        assert point["U_shared_bank"] == 0.
+    plan, = arm["equivalence_classes"]
+    assert [(m["delivery_tick"], m["E_recourse"]) for m in plan["member_actions"]] == [
+        (80, "BRAKE_UNTIL_CLEAR"), (80, "BRAKE_UNTIL_CLEAR" if gear_tick == 80 else "KEEP")]
+    assert o2._history_split(*roots) == gear_tick + 1
+
+
 def test_later_b0_split_cannot_authorize_different_earlier_recourse():
     # The bank opens at 90. An observation at 85 cannot justify KEEP
     # versus BRAKE at a tied threat delivered five decisions earlier.
     roots = [replace(_root(i, entry=entry), sightline_m=0., hazard_onset_tick=80,
-                     follower_gap_m=60., metadata=dict(b0_gears=[1] * 85 + [i]))
+                     follower_gap_m=60., metadata=dict(b0_gears=[1] * 84 + [i]))
              for i, entry in enumerate((116, 126))]
     assert o2._history_split(*roots) == 85
     bank = [o2.Action(), o2.Action(90, 1.)]

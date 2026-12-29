@@ -19,7 +19,7 @@ from bisect import bisect_right
 from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from functools import lru_cache
-from itertools import combinations, islice, product, zip_longest
+from itertools import chain, combinations, islice, product, zip_longest
 from math import ceil, fsum, inf, isfinite, sqrt
 from typing import Any
 
@@ -1276,14 +1276,16 @@ def _follower_sensitivity(root):
 
 
 def _observations(root):
-    """Exogenous B0 samples. An exhausted tape differs from a blank return."""
+    """B0 samples by decision time. An exhausted tape differs from a blank return."""
     b = root.b0_motion
-    motion = zip(b.speed_mps, b.accel_mps2, b.brake, b.steer)
-    return zip_longest(motion, root.occ_gaps_m, root.metadata.get("b0_gears") or (), fillvalue=())
+    observed = zip_longest(b.speed_mps, b.accel_mps2, root.occ_gaps_m, fillvalue=())
+    applied = zip_longest(b.brake, b.steer, root.metadata.get("b0_gears") or (), fillvalue=())
+    # No feedback at launch. Interval [t, t+1] is first observable at decision t+1.
+    return zip_longest(observed, chain([()], applied), fillvalue=())
 
 
 def pre_decision_info_key(root, prefix_commands, upto_tick):
-    """Observations through t and prior commands strictly before issue t.
+    """Observations through t, applied feedback and issued commands strictly before t.
 
     V5 gear is a plant parameter for evaluating candidate tapes, never
     evidence that two policies may branch. Delivered signals are handled
@@ -1608,8 +1610,9 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None):
                    "C_shared*(K) <= U_shared_bank(K)"],
         objective="Minimum root-mean legacy burden for at least K completed collision-free E twins",
         information_model=(
-            "At issue t the policy observes v_ref, obs_delay_s and B0 motion, occluder returns "
-            "and available B0 gear through t. Cruise holds launch speed during FIFO fill, then "
+            "At issue t the policy observes v_ref, obs_delay_s, B0 speed, acceleration and "
+            "occluder returns through t, and applied B0 brake, steering and available gear "
+            "through t-1. Cruise holds launch speed during FIFO fill, then "
             "tracks B0[t] with a running maximum ceiling. V5 gear cannot distinguish histories. "
             "Commands agree until B0 histories or delivered threat/clear signals differ. "
             "Simultaneous clear signals remain indistinguishable. Tied threats use delivered "
