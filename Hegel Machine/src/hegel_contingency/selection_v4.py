@@ -30,7 +30,7 @@ from .selection_v3 import S2_EXTENSION_POINTS, validate_launch_geometry_v3
 
 SCHEMA_V4 = "selection-v4/1"
 CENSUS_SCHEMA = "selection-v4-offline-geometry-census/1"
-PROBE_SCHEMA = "selection-v4-carla-map-probe/1"
+PROBE_SCHEMA = "selection-v4-carla-map-probe/2"
 CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/1"
 STAGE_1B_FAMILIES = {"Town11": 7, "Town12": 2, "Town13": 6}
 _STAGE_1B_MAPS = {*(f"Town{i:02d}" for i in range(1, 8)), "Town10HD", "Town15", *STAGE_1B_FAMILIES}
@@ -960,7 +960,7 @@ def _sample_metrics(row, samples):
 
 
 def _adjacent_metrics(row, samples, failures):
-    offsets, widths, errors, successors, yaws, pitches = [], [], [], [], [], []
+    offsets, widths, errors, z_errors, successors, yaws, pitches = [], [], [], [], [], [], []
     for i in range(28, 33):
         wp = samples[i]["waypoint"]
         adj = samples[i]["adjacent"]
@@ -980,6 +980,7 @@ def _adjacent_metrics(row, samples, failures):
         offsets.append(row["sign"] * across)
         widths.append(adj["width_m"])
         errors.append(abs(along))
+        z_errors.append(abs(adj["xyz"][2] - wp["xyz"][2]))
         if i in (30, 31):
             errors.append(abs(across - row["adjacent_m" if i == 30 else "emergence_m"]))
         if 28 <= i + step <= 32:
@@ -995,6 +996,7 @@ def _adjacent_metrics(row, samples, failures):
         failures.add("adjacent_connectedness")
     return dict(adjacent_waypoints=len(offsets), matched_adjacent_successors=len(successors),
                 min_adjacent_width_m=min(widths, default=None), max_adjacent_error_m=max(errors, default=None),
+                max_adjacent_z_error_m=max(z_errors, default=None),
                 min_adjacent_offset_m=min(offsets, default=None), max_adjacent_offset_m=max(offsets, default=None),
                 max_adjacent_yaw_error_deg=max(yaws, default=None), max_adjacent_pitch_deg=max(pitches, default=None),
                 max_adjacent_next_residual_m=max(successors, default=None))
@@ -1018,27 +1020,201 @@ def _replay_lights(root):
             yield v3._xy((x, -y))
 
 
-def _official_roads(town, xml, routes, projections, root):
-    # Reconstruct the query count from the pinned XML, including every vertex
-    # and <= 1 m infill. Physical clearance uses the continuous segments.
+_PROJECTION_TOL = .5
+_PROJECTION_ERROR = "probe official projection contradicts OpenDRIVE geometry"
+
+
+def _driving_segments(road):
+    """Sample entire driving lanes, including bends, junctions and short lane sections.
+
+    The 5 m discovery mesh filters steep and narrow lanes and stops short of
+    fractional road ends. Official projections need the unfiltered geometry.
+    """
+    length, = _numbers(road, "length")
+    plan = sorted(road.iterfind("planView/geometry"), key=lambda g: float(g.attrib["s"]))
+    starts = [float(g.attrib["s"]) for g in plan]
+    elevations = _profile(road.iterfind("elevationProfile/elevation"))
+    offsets = _profile(road.iterfind("lanes/laneOffset"))
+    breaks = set(starts) | {r[0] for r in elevations + offsets}
+    sections = sorted(road.iterfind("lanes/laneSection"), key=lambda n: float(n.attrib["s"]))
+    ends = [float(n.attrib["s"]) for n in sections[1:]] + [length]
+    for section, end in zip(sections, ends):
+        start, = _numbers(section, "s")
+        lanes = _lanes(section)
+        stations = {start + i for i in range(math.ceil(end - start))}
+        stations.add(end)
+        stations.update(s for s in breaks if start < s < end)
+        stations.update(start + w[0] for _, widths in lanes.values() for w in widths if start + w[0] < end)
+        previous = {}
+        for s in sorted(stations):
+            index = bisect_right(starts, s + _TOL) - 1
+            if index < 0:
+                raise ValueError("missing planView at lane station")
+            x, y, h, _, _ = _reference(plan[index], s)
+            z, _ = _evaluate(elevations, s)
+            centres = _lane_centres(lanes, s - start, _evaluate(offsets, s))
+            current = {}
+            for number, (kind, width, t, _) in centres.items():
+                if kind != "driving":
+                    continue
+                point = (x - t*math.sin(h), -(y + t*math.cos(h)), z, width / 2)
+                current[number] = point
+                if number in previous and max(previous[number][3], point[3]) > 0:
+                    yield number, previous[number], point
+            previous = current
+
+
+class _DrivingRoad:
+    """Prune by road bounds, then by short blocks of each driving lane."""
+
+    def __init__(self, road):
+        lanes = defaultdict(list)
+        self.max_half_width = 0.
+        for number, a, b in _driving_segments(road):
+            lanes[number].append((a, b))
+            self.max_half_width = max(self.max_half_width, a[3], b[3])
+        if not lanes:
+            raise ValueError(_PROJECTION_ERROR)
+        self.blocks = defaultdict(list)
+        corners = []
+        for number, segments in lanes.items():
+            for i in range(0, len(segments), 8):
+                block = segments[i:i+8]
+                bounds = _bounds(p[:2] for pair in block for p in pair)
+                self.blocks[number].append((bounds, block))
+                left, right, bottom, top = bounds
+                corners.extend(((left, bottom), (right, top)))
+        self.bounds = _bounds(corners)
+
+    def _nearby(self, point, radius, lane_id=None):
+        """Yield the 3D distance and local half-width at each nearby segment's closest point."""
+        x, y, z = point
+        left, right, bottom, top = self.bounds
+        if x < left-radius or x > right+radius or y < bottom-radius or y > top+radius:
+            return
+        for number, blocks in self.blocks.items():
+            if lane_id is not None and number != lane_id:
+                continue
+            for (x0, x1, y0, y1), block in blocks:
+                if x < x0-radius or x > x1+radius or y < y0-radius or y > y1+radius:
+                    continue
+                for a, b in block:
+                    dx, dy, dz = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+                    u, v, w = x-a[0], y-a[1], z-a[2]
+                    span = dx*dx + dy*dy + dz*dz
+                    fraction = min(1., max(0., (u*dx + v*dy + w*dz)/span)) if span else 0.
+                    distance = math.hypot(u - fraction*dx, v - fraction*dy, w - fraction*dz)
+                    yield distance, a[3] + fraction*(b[3]-a[3])
+
+    def on_lane(self, point, lane_id):
+        return any(d <= _PROJECTION_TOL for d, _ in self._nearby(point, _PROJECTION_TOL, lane_id))
+
+    def footprint_distance(self, point, projected_m):
+        radius = max(self.max_half_width + _PROJECTION_TOL, projected_m)
+        best = None
+        for distance, half_width in self._nearby(point, radius):
+            # A rewritten XYZ and matching distance can still contradict
+            # a closer candidate, even just outside its footprint.
+            if distance + _PROJECTION_TOL < projected_m:
+                raise ValueError(_PROJECTION_ERROR)
+            if distance <= half_width + _PROJECTION_TOL and (best is None or distance < best):
+                best = distance
+        return best
+
+
+def _official_queries(nodes):
+    """Rebuild the probe's ordered XYZ queries and vertex flags from pinned XML."""
+    points = [(float(p.attrib["x"]), float(p.attrib["y"]), float(p.get("z", "0"))) for p in nodes]
+    if not all(math.isfinite(p[2]) for p in points):
+        raise ValueError("non-finite official route elevation")
+    yield points[0], True
+    for a, b in zip(points, points[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        steps = max(1, math.ceil(math.sqrt(dx*dx + dy*dy)))
+        for i in range(1, steps):
+            yield tuple(u + (v-u)*i/steps for u, v in zip(a, b)), False
+        yield b, True
+
+
+class _OfficialRoads(NamedTuple):
+    ids: set
+    vertices: set
+    infill: set
+    distances: dict
+
+
+def _projection_distance(obs, point, vertex, driving):
+    if (not isinstance(obs, dict) or set(obs) != {"road_id", "lane_id", "xyz", "dist_m", "is_vertex"}
+            or obs["is_vertex"] is not vertex):
+        raise ValueError("invalid official waypoint projection")
+    if obs["road_id"] is None and obs["lane_id"] is None and obs["xyz"] is None and obs["dist_m"] is None:
+        return None  # A recorded get_waypoint miss fails the whole town.
+    if (type(obs["road_id"]) is not int or type(obs["lane_id"]) is not int
+            or not v3._finite(obs["dist_m"]) or obs["dist_m"] < 0.
+            or not isinstance(obs["xyz"], list) or len(obs["xyz"]) != 3
+            or not all(map(v3._finite, obs["xyz"]))):
+        raise ValueError("invalid official waypoint projection")
+    distance = math.dist(point, obs["xyz"])
+    if (abs(distance - obs["dist_m"]) > 1e-3
+            or not driving(obs["road_id"]).on_lane(obs["xyz"], obs["lane_id"])):
+        raise ValueError(_PROJECTION_ERROR)
+    return distance
+
+
+def _official_roads(town, xml, projections, root, candidate_ids):
+    # Junctions can receive official projections even though discovery excludes them.
+    roads = {}
+    for road in root.iterfind("road"):
+        if "id" in road.attrib:
+            number = int(road.attrib["id"])
+            if number in roads:
+                raise ValueError("duplicate OpenDRIVE road ID")
+            roads[number] = road
+    geometry = {}
+
+    def driving(number):
+        if number not in roads:
+            raise ValueError(_PROJECTION_ERROR)
+        if number not in geometry:
+            geometry[number] = _DrivingRoad(roads[number])
+        return geometry[number]
+
+    candidates = {number: driving(number) for number in candidate_ids}
+    hits = _OfficialRoads(set(), set(), set(), {})
+
+    def record(number, vertex, distance):
+        hits.ids.add(number)
+        (hits.vertices if vertex else hits.infill).add(number)
+        hits.distances[number] = min(distance, hits.distances.get(number, math.inf))
+
+    routes = [r for doc in xml for r in ET.fromstring(doc) if _town(r.attrib["town"]) == town]
     if not isinstance(projections, list) or len(projections) != len(routes):
         raise ValueError("missing official route projections")
-    driving = {int(road.attrib["id"]) for road in root.findall("road")
-               if road.find("lanes/laneSection/*/lane[@type='driving']") is not None}
-    roads = set()
-    for points, ids in zip(routes, projections):
-        count = 1 + sum(max(1, math.ceil(math.sqrt((x-u)**2 + (y-v)**2)))
-                        for (x, y), (u, v) in zip(points, points[1:]))
-        if (not isinstance(ids, list) or len(ids) != count
-                or any(r is not None and (type(r) is not int or r not in driving) for r in ids)):
-            raise ValueError("invalid official waypoint road IDs")
-        roads.update(ids)
-    for doc in xml:
-        for route in ET.fromstring(doc):
-            if _town(route.attrib["town"]) == town:
-                for node in [route] + route.findall("waypoint") + route.findall("waypoints/position"):
-                    roads.update(int(node.attrib[k]) for k in ("road_id", "roadId") if k in node.attrib)
-    return roads
+    for route, observations in zip(routes, projections):
+        nodes = route.findall("waypoints/position") or route.findall("waypoint")
+        for node in [route] + nodes:
+            for key in ("road_id", "roadId"):
+                if key in node.attrib:
+                    number = int(node.attrib[key])
+                    hits.ids.add(number)
+                    if node is not route:
+                        hits.vertices.add(number)
+        if not isinstance(observations, list):
+            raise ValueError("missing official waypoint projections")
+        for (point, vertex), obs in zip(_official_queries(nodes), observations, strict=True):
+            projected = _projection_distance(obs, point, vertex, driving)
+            if projected is None:
+                hits.ids.add(None)
+                projected = 0.
+            else:
+                record(obs["road_id"], vertex, projected)
+            # The probe may have picked a different road at a junction. Check
+            # every candidate independently, including when projection failed.
+            for number, road in candidates.items():
+                distance = road.footprint_distance(point, projected)
+                if distance is not None:
+                    record(number, vertex, distance)
+    return hits
 
 
 def _polylines(row, samples):
@@ -1084,7 +1260,7 @@ _MINIMUMS = dict(min_lane_width_m=2.8, min_adjacent_width_m=2.8, min_adjacent_of
 _MAXIMUMS = dict(max_projection_residual_m=.45, max_lateral_drift_m=.45, max_station_error_m=.5,
                  max_yaw_error_deg=1.5, max_pitch_deg=2., max_next_residual_m=.45, max_adjacent_offset_m=4.5,
                  max_adjacent_yaw_error_deg=1.5, max_adjacent_pitch_deg=2.,
-                 max_adjacent_error_m=.45, max_adjacent_next_residual_m=.45)
+                 max_adjacent_error_m=.45, max_adjacent_z_error_m=.75, max_adjacent_next_residual_m=.45)
 
 
 def _observed_roads(row, samples):
@@ -1094,11 +1270,11 @@ def _observed_roads(row, samples):
 def _corridor_report(row, samples, paths, historical, official, official_roads, lights, peer_roads):
     town, uid = row["town"], row["corridor_uid"]
     metrics, failures = _sample_metrics(row, samples)
-    if None in official_roads:
+    if None in official_roads.ids:
         failures.add("missing_official_road")
     roads = _observed_roads(row, samples)
     shared = dict(excluded=sorted(roads & {road for p in historical for road in p.roads}),
-                  peers=sorted(roads & peer_roads), official=sorted(roads & official_roads))
+                  peers=sorted(roads & peer_roads), official=sorted(roads & official_roads.ids))
     if any(shared.values()):
         failures.add("shared_road_ids")
     centrelines = [points for points, _ in paths[uid]]
@@ -1121,6 +1297,10 @@ def _corridor_report(row, samples, paths, historical, official, official_roads, 
                 failures.add(key)
     report = dict(town=town, corridor_uid=uid, family_uid=row["family_uid"], stratum=row["criticality_stratum"],
                   metrics=metrics, margins=margins, shared_road_ids=shared, traffic_lights_checked=len(lights),
+                  official_shared_vertex_road_ids=sorted(roads & official_roads.vertices),
+                  official_shared_infill_road_ids=sorted(roads & official_roads.infill),
+                  official_min_projection_distance_m_by_road={
+                      str(r): official_roads.distances.get(r) for r in shared["official"]},
                   official_routes_checked=len(official), excluded_checked=len(historical), peers_checked=len(paths)-1,
                   failures=sorted(failures), passed=not failures)
     report["sha256"] = make_packet_digest(report)
@@ -1144,7 +1324,8 @@ def _crossval_reports(manifest, probe, maps, xml):
         root = _parse(maps[town])
         lights = list(_replay_lights(root))
         routes = official.get(town, ())
-        road_ids = _official_roads(town, xml, routes, probe["official_road_ids"][town], root)
+        candidate_ids = {n for row in manifest["corridors"] if row["town"] == town for n in v3._road_ids(row)}
+        road_ids = _official_roads(town, xml, probe["official_road_ids"][town], root, candidate_ids)
         root.clear()
         historical = [p for p in excluded if p.town == town]
         pairs = [(r, _probe_samples(r, obs)) for r, obs in zip(manifest["corridors"], probe["corridors"])

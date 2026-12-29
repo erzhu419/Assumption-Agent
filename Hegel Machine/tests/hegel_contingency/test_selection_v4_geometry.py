@@ -420,7 +420,7 @@ def test_cli_directory_pairs_byte_pins_and_unsigned_draft(tmp_path):
     assert subprocess.run(cmd, capture_output=True).returncode != 0
 
 
-def _offline_carla(maps):
+def _offline_carla(maps, *, shared_road=False):
     """A straight two-lane map with no Client or server API."""
     from types import SimpleNamespace
 
@@ -458,10 +458,13 @@ def _offline_carla(maps):
 
         def get_waypoint(self, location, project_to_road=True, lane_type="Driving"):
             assert project_to_road and lane_type == "Driving"
-            if location.y < 0:  # All official waypoints from history.xmls()
+            if location.y < 0:
                 assert self.town == "Town12"
+                if shared_road and location.x >= 400.:
+                    calls["project"] += 1
+                    return Waypoint(3000, -2, location.x, -49996.5)
                 calls["official"] += 1
-                return Waypoint(999, -1, location.x, -50000.)
+                return Waypoint(3000 if shared_road else 999, -1, location.x, -50000.)
             calls["project"] += 1
             y = 4950. if self.town == "Town12" else 5005.25
             index = round((location.y - y) / 150.)
@@ -547,6 +550,9 @@ def _verify_cli(stage, output, *, probe=None, common=None):
 
 def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
     manifest, probe = stage1b.manifest, stage1b.probe
+    assert probe["schema"] == v4.PROBE_SCHEMA == "selection-v4-carla-map-probe/2"
+    assert probe["official_road_ids"]["Town12"][-1] == [
+        dict(road_id=999, lane_id=-1, xyz=[3., -50000., 0.], dist_m=1., is_vertex=True)]
     assert manifest["candidate_source"] == "opendrive" and manifest["stage_mode"] == "stage_1b_15"
     assert Counter(r["town"] for r in manifest["corridors"]) == dict(Town11=7, Town12=2, Town13=6)
     assert Counter(r["criticality_stratum"] for r in manifest["corridors"]) == dict(S0=5, S1=5, S2=5)
@@ -646,6 +652,82 @@ def _crossval(stage, probe, manifest=None):
         census=stage.census, expected_census_sha256=stage.census["sha256"])
 
 
+def test_stage1b_resealed_official_road_substitution_on_600m_road(stage1b, sources, tmp_path):
+    from types import SimpleNamespace
+
+    # The official vertices at x=0..219 use lane -1. Lane -2 only exists
+    # at x=400..600, so the entire selected window clears the route by >150 m.
+    single = '<laneSection s="0"><right>' + lane(-1) + '</right></laneSection>'
+    double = '<laneSection s="0"><right>' + lane(-1) + lane(-2) + '</right></laneSection>'
+    maps = dict(stage1b.maps, Town12=tmp_path / "Town12.xodr")
+    maps["Town12"].write_bytes(xml(
+        road(998, -50001.75, length=220, lanes=single, junction=3),
+        road(999, -51001.75, length=220, lanes=single, signals='<signal type="F" x="2.5" y="-100"/>'),
+        road(3000, -50001.75, length=600, lanes=single + double.replace('s="0"', 's="400"')),
+        road(3001, 5094.75, lanes=double)))
+    inputs = dict(xodr_by_town=maps, official_xmls=stage1b.official, excluded_manifests=sources)
+    census = v4.compute_offline_geometry_census_v4(**inputs, allowed_unlisted_towns=["Town11", "Town13"])
+    manifest = v4.build_stage1b_manifest(**inputs, census=census, expected_census_sha256=census["sha256"])
+    stage = SimpleNamespace(manifest=manifest, maps=maps, official=stage1b.official, census=census)
+    with patch.dict(sys.modules, carla=_offline_carla(maps, shared_road=True), hegel_contingency=None):
+        probe = stage1b.cli._probe(manifest, census, maps, stage.official)
+    receipt = _crossval(stage, probe)
+    assert receipt["all_15_passed"] is False
+    assert sum(r["passed"] for r in receipt["corridors"]) == 14
+    failed, = [r for r in receipt["corridors"] if not r["passed"]]
+    assert failed["town"] == "Town12" and failed["failures"] == ["shared_road_ids"]
+    assert failed["metrics"]["official_clearance_m"] == pytest.approx(math.hypot(181., 2.5))
+    assert failed["shared_road_ids"]["official"] == [3000]
+    assert failed["official_shared_vertex_road_ids"] == [3000]
+    assert failed["official_shared_infill_road_ids"] == []
+    assert failed["official_min_projection_distance_m_by_road"] == {"3000": 0.}
+
+    for route in probe["official_road_ids"]["Town12"]:
+        for observation in route:
+            assert observation["road_id"] == 3000
+            observation["road_id"] = 999  # Valid driving lane, 1 km away.
+    with pytest.raises(ValueError, match="unsealed"):
+        _crossval(stage, probe)
+    with pytest.raises(ValueError, match="^probe official projection contradicts OpenDRIVE geometry$"):
+        _crossval(stage, history.reseal(probe))
+
+    # A coincident junction lane is a possible CARLA answer. Even without
+    # any observations naming 3000, its independently sampled footprint vetoes it.
+    for route in probe["official_road_ids"]["Town12"]:
+        for observation in route:
+            observation["road_id"] = 998
+    alternate = _crossval(stage, history.reseal(probe))
+    assert alternate["all_15_passed"] is False
+    assert [r for r in alternate["corridors"] if not r["passed"]] == [failed]
+
+
+def test_rewritten_official_xyz_and_distance_cannot_hide_a_closer_candidate():
+    # The query is 5 cm outside the expanded footprint. The nearest driving
+    # projection still counts, and rewriting all three fields must fail.
+    root = v4._parse(xml(road(269, -1.75), road(999, 998.25)))
+    doc = b'<routes><route town="Town11"><waypoint x="5" y="2.3"/></route></routes>'
+    obs = dict(road_id=269, lane_id=-1, xyz=[5., 0., 0.], dist_m=2.3, is_vertex=True)
+    assert v4._official_roads("Town11", [doc], [[obs]], root, {269}).vertices == {269}
+    obs.update(road_id=999, xyz=[5., 1000., 0.], dist_m=997.7)
+    with pytest.raises(ValueError, match="probe official projection contradicts OpenDRIVE geometry"):
+        v4._official_roads("Town11", [doc], [[obs]], root, {269})
+
+
+@pytest.mark.parametrize("height, passed", [(.75, True), (500., False)])
+def test_stage1b_adjacent_elevation_even_with_matching_successors(stage1b, height, passed):
+    probe = deepcopy(stage1b.probe)
+    for sample in probe["corridors"][0]["samples"][28:33]:
+        for wp in [sample["adjacent"], *sample["adjacent_next"]]:
+            wp["xyz"][2] += height
+    receipt = _crossval(stage1b, history.reseal(probe))
+    report = receipt["corridors"][0]
+    assert receipt["all_15_passed"] is passed
+    assert report["metrics"]["matched_adjacent_successors"] == 4
+    assert report["metrics"]["max_adjacent_z_error_m"] == height
+    assert report["margins"]["max_adjacent_z_error_m"] == .75 - height
+    assert report["failures"] == ([] if passed else ["max_adjacent_z_error_m"])
+
+
 def test_stage1b_rejects_each_bad_corridor_even_with_resealed_observations(stage1b):
     probe = deepcopy(stage1b.probe)
     paths = [r["samples"] for r in probe["corridors"]]
@@ -659,7 +741,7 @@ def test_stage1b_rejects_each_bad_corridor_even_with_resealed_observations(stage
     paths[5][31]["adjacent_next"].clear()
     paths[6][40]["waypoint"] = None
     paths[7][40]["waypoint"]["xyz"][1] -= .01  # 149.99 m from Fresh Selection-v3.
-    probe["official_road_ids"]["Town12"][-1][-1] = 3001
+    paths[8][40]["waypoint"]["road_id"] = 999  # An observed corridor road is also excluded.
     paths[9][3]["waypoint"]["xyz"][1] += .451
     paths[10][31]["adjacent"]["xyz"][1] += .61
     paths[11][9]["waypoint"]["xyz"][0] += .0001  # Less than 56 m from launch.
@@ -678,7 +760,7 @@ def test_stage1b_rejects_each_bad_corridor_even_with_resealed_observations(stage
         assert not report["passed"] and key in report["failures"]
     assert reports[0]["metrics"]["traffic_light_clearance_m"] == pytest.approx(39.99)
     assert reports[7]["metrics"]["excluded_clearance_m"] == pytest.approx(149.99)
-    assert reports[8]["shared_road_ids"]["official"] == [3001]
+    assert reports[8]["shared_road_ids"]["official"] == [999]
     assert reports[9]["metrics"]["peer_clearance_m"] == pytest.approx(149.549)
     assert "peer_clearance_m" in reports[10]["failures"]
     assert "max_projection_residual_m" in reports[9]["failures"]
@@ -693,6 +775,15 @@ def test_stage1b_rejects_missing_substituted_and_non_numeric_probe_data(stage1b)
         lambda p: p["opendrive_sha256_by_town"].pop("Town15"),
         lambda p: p["official_xml_sha256"].reverse(),
         lambda p: p["official_road_ids"]["Town12"].pop(),
+        lambda p: p["official_road_ids"]["Town12"][0].clear(),
+        lambda p: p["official_road_ids"]["Town12"][0].__setitem__(0, 999),
+        lambda p: p["official_road_ids"]["Town12"][0].__setitem__(0, None),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(road_id=None),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(lane_id=-2),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(is_vertex=False),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(is_vertex=1),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(dist_m=.0011),
+        lambda p: p["official_road_ids"]["Town12"][0][0].update(xyz=[0., -50000., .501], dist_m=.501),
         lambda p: p["corridors"].reverse(),
         lambda p: p["corridors"].pop(),
         lambda p: p["corridors"][0]["samples"].pop(),
@@ -711,6 +802,18 @@ def test_stage1b_rejects_missing_substituted_and_non_numeric_probe_data(stage1b)
         _crossval(stage1b, stage1b.probe, history.reseal(altered))
 
 
+def test_stage1b_missing_official_waypoint_fails_town(stage1b):
+    probe = deepcopy(stage1b.probe)
+    with patch.object(stage1b.cli, "_project", return_value=None):
+        miss = stage1b.cli._official_projection(None, None, (0., -50000., 0.), True)
+    assert miss == dict(road_id=None, lane_id=None, xyz=None, dist_m=None, is_vertex=True)
+    probe["official_road_ids"]["Town12"][0][0] = miss
+    receipt = _crossval(stage1b, history.reseal(probe))
+    assert receipt["all_15_passed"] is False
+    for report in receipt["corridors"]:
+        assert report["failures"] == (["missing_official_road"] if report["town"] == "Town12" else [])
+
+
 def test_crossval_distances_include_interiors_and_road_relative_signals():
     line = [(0., 0.), (5., 0.)]
     assert v4._continuous_minimum([line], [[(2.5, 149.99), (2.5, 200.)]]) == 149.99
@@ -726,19 +829,48 @@ def test_stage1b_checks_official_segment_interior_and_shared_roads(stage1b):
         </waypoints></route></routes>"""
     nodes = v4.ET.fromstring(doc).findall("route/waypoints/position")
     queries = list(stage1b.cli._road_queries(nodes))
-    assert queries == [(2.5, 4847.26, 0.), (2.5, 4848.26, 0.), (2.5, 4849.26, 0.)]
+    assert queries == [((2.5, 4847.26, 0.), True), ((2.5, 4848.26, 0.), False), ((2.5, 4849.26, 0.), True)]
     official = [[(2.5, 4847.26), (2.5, 4849.26)]]
     root = v4._parse(stage1b.maps["Town11"].read_bytes())
+    xyz = [2.5, 5001.75, 0.]
+    observations = [dict(road_id=3000, lane_id=-1, xyz=xyz, dist_m=math.dist(p, xyz), is_vertex=vertex)
+                    for p, vertex in queries]
     with pytest.raises(ValueError):
-        v4._official_roads("Town11", [doc], official, [[999, 999]], root)
-    ids = v4._official_roads("Town11", [doc], official, [[999, 3000, 999]], root)
+        v4._official_roads("Town11", [doc], [observations[::2]], root, {3000})
+    ids = v4._official_roads("Town11", [doc], [observations], root, {3000})
     row = stage1b.manifest["corridors"][0]
     samples = stage1b.probe["corridors"][0]["samples"]
     paths = {row["corridor_uid"]: v4._polylines(row, samples)}
     report = v4._corridor_report(row, samples, paths, [], official, ids, [(0., 0.)], set())
     assert report["shared_road_ids"]["official"] == [3000]
+    assert report["official_shared_vertex_road_ids"] == report["official_shared_infill_road_ids"] == [3000]
+    assert report["official_min_projection_distance_m_by_road"]["3000"] == pytest.approx(152.49)
     assert report["metrics"]["official_clearance_m"] == pytest.approx(149.99)
     assert "official_clearance_m" in report["failures"] and not report["passed"]
+
+
+def test_official_xodr_hits_survive_an_alternative_junction_projection(stage1b):
+    # Every observation legitimately belongs to the steep junction lane 999.
+    # Its chord crosses 269 between vertices and ends on 271. Road 270 is overhead.
+    root = v4._parse(xml(
+        road(999, 7., x=4.25, hdg=-math.pi/2, length=6., junction=3, pitch=cubic("elevation", 1., 1.)),
+        road(269, 8.5, length=5., pitch=cubic("elevation", 4.)),
+        road(270, 8.5, length=5., pitch=cubic("elevation", 30.)),
+        road(271, 11.25, length=5., pitch=cubic("elevation", 7.))))
+    doc = b"""<routes><route town="Town11">
+        <waypoint x="2.5" y="7" z="1"/><waypoint x="2.5" y="13" z="7"/>
+        </route></routes>"""
+    nodes = v4.ET.fromstring(doc).findall("route/waypoint")
+    observations = [dict(road_id=999, lane_id=-1, xyz=list(p), dist_m=0., is_vertex=vertex)
+                    for p, vertex in stage1b.cli._road_queries(nodes)]
+    hits = v4._official_roads("Town11", [doc], [observations], root, {269, 270, 271})
+    assert hits.ids == {269, 271, 999}
+    assert hits.vertices == {271, 999}
+    assert hits.infill == {269, 271, 999}
+    assert hits.distances == {269: .25, 271: 0., 999: 0.}
+    observations[3]["is_vertex"] = True
+    with pytest.raises(ValueError, match="invalid official waypoint projection"):
+        v4._official_roads("Town11", [doc], [observations], root, {269})
 
 
 def test_stage1b_checks_lane_identity_and_first_adjacent_heading(stage1b):

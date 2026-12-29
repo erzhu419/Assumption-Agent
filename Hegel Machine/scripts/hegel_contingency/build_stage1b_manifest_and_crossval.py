@@ -22,6 +22,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CENSUS = (_ROOT / "docs/hegel_contingency/turn14_receipts"
            / "t14_selection_v4_offline_geometry_census_receipt.json")
 _CENSUS_SHA256 = "f421f6b01b2cbf6592f79d17c027b507f1a26f689cd59cc374d907631205339b"
+_PROBE_SCHEMA = "selection-v4-carla-map-probe/2"
 _TOWNS = {"Town11": 7, "Town12": 2, "Town13": 6}
 _MAPS = {*_TOWNS, "Town10HD", "Town15", *("Town%02d" % i for i in range(1, 8))}
 
@@ -102,15 +103,15 @@ def _maps(args):
 
 
 def _road_queries(nodes):
-    """Project every official vertex and fill long XY segments at <= 1 m for road IDs."""
+    """Yield XYZ and vertex status in XML order, filling XY chords at <= 1 m."""
     points = [(float(p.attrib["x"]), float(p.attrib["y"]), float(p.get("z", "0"))) for p in nodes]
-    yield points[0]
+    yield points[0], True
     for a, b in zip(points, points[1:]):
         dx, dy = b[0] - a[0], b[1] - a[1]
         steps = max(1, math.ceil(math.sqrt(dx*dx + dy*dy)))
         for i in range(1, steps):
-            yield tuple(u + (v-u)*i/steps for u, v in zip(a, b))
-        yield b
+            yield tuple(u + (v-u)*i/steps for u, v in zip(a, b)), False
+        yield b, True
 
 
 def _official_points(paths, pins):
@@ -134,6 +135,16 @@ def _project(carla, road_map, point):
     x, y, z = point
     return road_map.get_waypoint(carla.Location(x=x, y=y, z=z), project_to_road=True,
                                  lane_type=carla.LaneType.Driving)
+
+
+def _official_projection(carla, road_map, point, is_vertex):
+    wp = _project(carla, road_map, point)
+    if wp is None:
+        return dict(road_id=None, lane_id=None, xyz=None, dist_m=None, is_vertex=is_vertex)
+    p = wp.transform.location
+    xyz = [p.x, p.y, p.z]
+    return dict(road_id=wp.road_id, lane_id=wp.lane_id, xyz=xyz,
+                dist_m=math.dist(point, xyz), is_vertex=is_vertex)
 
 
 def _sample(carla, wp, index, sign):
@@ -176,7 +187,7 @@ def _probe(manifest, census, maps, official_xmls):
     points = _official_points(official_xmls, census["official_xml_sha256"])
     import carla
 
-    road_ids, corridors = {}, []
+    projections, corridors = {}, []
     for town, path in sorted(maps.items()):
         raw = path.read_bytes()
         if sha256(raw).hexdigest() != census["opendrive_sha256_by_town"][town]:
@@ -184,8 +195,8 @@ def _probe(manifest, census, maps, official_xmls):
         if town not in _TOWNS:
             continue
         road_map = carla.Map(town, raw.decode("utf-8"))
-        road_ids[town] = [[getattr(_project(carla, road_map, p), "road_id", None) for p in route]
-                          for route in points[town]]
+        projections[town] = [[_official_projection(carla, road_map, p, vertex) for p, vertex in route]
+                             for route in points[town]]
         for row in rows:
             if row["town"] != town:
                 continue
@@ -197,9 +208,9 @@ def _probe(manifest, census, maps, official_xmls):
                        for i, p in enumerate(extension + route)]
             corridors.append(dict(town=town, corridor_uid=row["corridor_uid"], samples=samples))
         del road_map
-    data = dict(schema="selection-v4-carla-map-probe/1", simulator_rollouts_executed=0,
+    data = dict(schema=_PROBE_SCHEMA, simulator_rollouts_executed=0,
                 manifest_sha256=manifest["sha256"], opendrive_sha256_by_town=census["opendrive_sha256_by_town"],
-                official_xml_sha256=census["official_xml_sha256"], official_road_ids=road_ids, corridors=corridors)
+                official_xml_sha256=census["official_xml_sha256"], official_road_ids=projections, corridors=corridors)
     data["sha256"] = _digest(data)
     return data
 
@@ -227,7 +238,7 @@ def _run(args):
     options = dict(official_xmls=args.official_xml, xodr_by_town=maps, census=census,
                    expected_census_sha256=args.expected_census_sha256)
     if args.command == "verify-crossval":
-        probe = _read_sealed(args.carla_probe_json, "selection-v4-carla-map-probe/1")
+        probe = _read_sealed(args.carla_probe_json, _PROBE_SCHEMA)
         return design.cross_validate_selection_v4_corridors(manifest, lambda _: probe, **options)
     fixtures = args.town11_noncert
     if len(fixtures) not in (1, 2):
