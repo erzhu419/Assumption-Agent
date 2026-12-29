@@ -109,6 +109,23 @@ class ContactProfile:
         return profile
 
 
+def contact_censoring_metadata(profile: ContactProfile, *, last_applied_frame: int,
+                               observation_start_frame: int = 0) -> dict:
+    """Measure the 2 s follow-up on the applied clock, outside the legacy profile."""
+    if (type(last_applied_frame) is not int or type(observation_start_frame) is not int
+            or last_applied_frame < observation_start_frame):
+        raise ValueError("invalid applied observation horizon")
+    last = last_applied_frame - observation_start_frame
+    if (any(tick > last for _, tick in profile.first_tick_by_role)
+            or any(event[0] > last for event in profile.raw_events or ())):
+        raise ValueError("contact exceeds last applied frame")
+    first = profile.first_tick
+    observed = 0 if first is None else last - first
+    return dict(observed_post_contact_frames=observed,
+                right_censored=first is not None and observed < 40,
+                terminal_frame_contact=first == last)
+
+
 def contact_signature(profile: Optional[ContactProfile]) -> tuple:
     """Protected endpoints ignore duplicate callbacks, actor IDs and severity."""
     if profile is None or not profile.all_roles:

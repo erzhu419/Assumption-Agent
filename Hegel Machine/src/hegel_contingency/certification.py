@@ -19,7 +19,7 @@ from .canonical import canonical_digest
 from .contact_adjudication import HarmAtom, deserialize_harm_atoms, serialize_harm_atoms
 from .contracts import _digest
 from .dev_criticality_v1 import MECHANISMS, STRATA
-from .receipts import EpisodeCouplingOutcome, verified_rescue
+from .receipts import DirectEdgeEvidenceV4, EpisodeCouplingOutcome, verified_rescue
 from .seal import PARTS, PolicySeal
 
 if TYPE_CHECKING:
@@ -977,6 +977,216 @@ def certify_incremental_overlay_policy(
         four_edges_verified=not missing_edge and not uncoupled,
         causal_clocks_verified=not missing_clock and not missing_eligibility and not late_divergence,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalOverlayCertificationVerdictV4(CertificationVerdict):
+    """Keep observed harms separate from the evidence admitted for inheritance."""
+
+    protocol_digest: str
+    assignment_map_digest: str | None
+    direct_edge_digest: str
+    retention_report: RetentionReport
+    incremental_harm_atoms: frozenset[HarmAtom]
+    native_harm_atoms: frozenset[HarmAtom]
+    m_native_harm_atoms: frozenset[HarmAtom]
+    extra_native_harm_atoms: frozenset[HarmAtom]
+    common_primary_only_edges: tuple[tuple[str, str], ...]
+    unresolved_edges: tuple[tuple[str, str], ...]
+
+    @property
+    def status(self) -> str:
+        if self.unresolved_edges or "unresolved_harm_containment" in self.failed_gates:
+            return "UNRESOLVED"
+        return "APPROVED" if self.approved else "REJECTED"
+
+    def to_dict(self) -> dict:
+        result = serialize_cert_verdict(CertificationVerdict(
+            self.approved, self.policy_digest, self.failed_gates, self.regime_reports,
+            self.exposure_bound, self.b5_retention))
+        for name in (*_ATOM_FIELDS, "extra_native_harm_atoms"):
+            result[name] = serialize_harm_atoms(getattr(self, name))
+        return dict(result, status=self.status, protocol_digest=self.protocol_digest,
+                    assignment_map_digest=self.assignment_map_digest,
+                    direct_edge_digest=self.direct_edge_digest,
+                    retention_report=self.retention_report.to_dict(),
+                    common_primary_only_edges=[list(k) for k in self.common_primary_only_edges],
+                    unresolved_edges=[list(k) for k in self.unresolved_edges])
+
+
+_CERT_EDGES_V4 = {
+    "native_to_candidate": "native_pair",
+    "emergency_to_candidate": "emergency_pair",
+    "native_to_b5": "b5_native_pair",
+    "native_to_emergency": "emergency_native_pair",
+}
+
+
+def certify_incremental_overlay_policy_v4(
+    seal: PolicySeal, episodes: Iterable[DualReferenceEpisodeOutcome], *,
+    direct_edges: Mapping[str, Mapping[str, DirectEdgeEvidenceV4 | Mapping]],
+    delta_by_regime: Mapping[str, float], discovery_roots: Collection[str] = (),
+    expected_episode_ids: Collection[str] | None = None,
+    expected_assignment_map: Mapping[str, tuple | Mapping] | None = None,
+    harm_confidence: float = .995, efficacy_confidence: float = .975,
+    exposure_confidence: float = .95, max_exposure_harm: float | None = None,
+) -> IncrementalOverlayCertificationVerdictV4:
+    """Apply Option B to four direct evidence maps keyed by comparator then episode.
+
+    The emergency edge controls superiority and exposure. The three native
+    edges control B5 retention. An observed common collision cannot be a
+    rescue on either arm, and its suffix cannot establish inherited harm.
+    """
+    from .tree_promotion import (
+        OVERLAY_PROTOCOL_V4_DIGEST, compute_overlay_retention_report,
+        evaluate_inherited_harm_containment_v4,
+    )
+
+    if type(seal) is not PolicySeal:
+        raise TypeError("confirmation requires a complete policy seal")
+    if dict(harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+            exposure_confidence=exposure_confidence) != JOINT_95_CERT_ALLOCATION:
+        raise ValueError("v4 requires the registered joint-95 certification allocation")
+    digest = seal.digest()
+    assignments = _checked_assignments(expected_assignment_map) if expected_assignment_map is not None else None
+    if assignments is not None and expected_episode_ids is None:
+        expected_episode_ids = assignments.keys()
+    if (not expected_episode_ids or isinstance(expected_episode_ids, str)
+            or any(type(k) is not str or not k.strip() for k in expected_episode_ids)):
+        raise ValueError("a nonempty expected episode panel is required")
+    expected = frozenset(expected_episode_ids)
+    if (len(expected) != len(expected_episode_ids)
+            or assignments is not None and expected != assignments.keys()):
+        raise ValueError("duplicate or inconsistent expected episode IDs")
+    if (not isinstance(direct_edges, Mapping) or direct_edges.keys() - _CERT_EDGES_V4.keys()
+            or any(not isinstance(group, Mapping) or group.keys() - expected
+                   for group in direct_edges.values())):
+        raise ValueError("invalid comparator or episode in v4 direct evidence")
+
+    emergency_rows, rescues, families = [], {}, {}
+    family_counts = Counter()
+    evidence = {name: {} for name in _CERT_EDGES_V4}
+    common, unresolved = set(), set()
+    incremental, native, inherited, inherited_lower = set(), set(), set(), set()
+    denominator, retained, emergency_wins = ({"E": set(), "E_R": set()} for _ in range(3))
+    vetoes = set()
+    for row in episodes:
+        if type(row) is not DualReferenceEpisodeOutcome or row.policy_seal_digest != digest:
+            raise ValueError("dual-reference episode does not match the policy seal")
+        base, emergency = row.native_pair, row.emergency_pair
+        episode, regime, family = base.episode_id, base.regime, row.family_uid
+        if episode not in expected or episode in rescues:
+            raise ValueError("unexpected or duplicate paired episode")
+        if assignments is not None:
+            entry = assignments[episode]
+            if row.assignment_identity != entry or (entry[0], entry[2], entry[4]) != (family, base.root_id, regime):
+                raise ValueError("episode identity does not match the expected assignment")
+        if families.setdefault(base.root_id, family) != family:
+            raise ValueError("one confirmation root cannot represent multiple families")
+        family_counts[family, regime] += 1
+
+        strict, wins = set(), set()
+        observed_harms = {"native_to_candidate": row.native_harm_atoms,
+                          "emergency_to_candidate": row.incremental_harm_atoms,
+                          "native_to_emergency": row.m_native_harm_atoms}
+        for name, field_name in _CERT_EDGES_V4.items():
+            pair = getattr(row, field_name)
+            edge = direct_edges.get(name, {}).get(episode)
+            if isinstance(edge, Mapping):
+                edge = DirectEdgeEvidenceV4.from_dict(edge)
+            if edge is not None and type(edge) is not DirectEdgeEvidenceV4:
+                raise ValueError("expected direct v4 edge evidence")
+            evidence[name][episode] = edge.evidence_digest if edge else None
+            if (edge is None or pair is None or edge.classification == "UNRESOLVED"
+                    or edge.coupling != pair.coupling
+                    or edge.strict_receipt.get("ref_first_contact_tick") != pair.ref_first_contact_tick
+                    or _missing_causal_clock(pair) or _late_divergence(pair)
+                    or pair.parent_safe and pair.ref_first_contact_tick is not None
+                    or not pair.parent_safe and pair.rescue_eligible is None):
+                unresolved.add((name, episode))
+                continue
+            if edge.classification == "COMMON_PRIMARY_ONLY":
+                if pair.parent_safe or pair.candidate_safe or edge.common_primary_tick != pair.ref_first_contact_tick:
+                    unresolved.add((name, episode))
+                else:
+                    common.add((name, episode))
+                continue
+            if (name == "emergency_to_candidate" and not edge.exposure_verified
+                    or not pair.coupling.diverged and observed_harms.get(name)):
+                unresolved.add((name, episode))
+                continue
+            strict.add(name)
+            if _verified_win(pair) and not observed_harms.get(name):
+                if edge.rescue_credit_allowed and (name == "emergency_to_candidate" or edge.retention_credit_allowed):
+                    wins.add(name)
+                else:
+                    # A forbidden native win must never silently shrink a denominator.
+                    unresolved.add((name, episode))
+
+        incremental.update(row.incremental_harm_atoms)
+        native.update(row.native_harm_atoms)
+        inherited.update(row.m_native_harm_atoms)
+        if "native_to_emergency" in strict:
+            inherited_lower.update(row.m_native_harm_atoms)
+        if base.harm and not row.native_harm_atoms:
+            vetoes.add("missing_native_harm_atoms")
+
+        # Count unverified exposure as a coupling failure for the entire family.
+        # The projection is local to the bound. Raw receipts remain untouched.
+        coupling = emergency.coupling
+        if "emergency_to_candidate" not in strict and _direct_coupled(coupling):
+            coupling = EpisodeCouplingOutcome(False, False, None, 0, "unverified_v4_exposure")
+        emergency_rows.append(replace(
+            emergency, root_id=family, coupling=coupling, b5_rescued=False,
+            rescue_eligible="emergency_to_candidate" in wins,
+            protected_harm=emergency.protected_harm or bool(row.incremental_harm_atoms)))
+        b5 = regime in denominator and "native_to_b5" in wins
+        candidate = row.candidate_native_rescue and "native_to_candidate" in wins
+        rescues[episode] = b5, candidate
+        if regime in denominator:
+            if b5:
+                denominator[regime].add(episode)
+            if candidate:
+                retained[regime].add(episode)
+            if "native_to_emergency" in wins:
+                emergency_wins[regime].add(episode)
+
+    if expected != rescues.keys():
+        raise ValueError("dual-reference records do not cover the expected episode panel")
+    if set(discovery_roots).intersection(families):
+        raise ValueError("confirmation and discovery roots must be disjoint")
+    family_ids = set(families.values())
+    if any(len({family_counts[f, r] for r in REGIMES}) != 1 for f in family_ids):
+        vetoes.add("panel_incomplete")
+    if len(expected) == _COHORT_CELLS and assignments is None:
+        vetoes.add("missing_assignment_map")
+    if unresolved:
+        vetoes.add("unresolved_direct_edge")
+    uncertain = common | unresolved
+    containment = evaluate_inherited_harm_containment_v4(
+        h_upper_candidate=frozenset(native), h_lower_reference=frozenset(inherited_lower),
+        incremental_harm_verified=not any(name == "emergency_to_candidate" for name, _ in uncertain),
+        secondary_uncertainty_can_flip=(any(name == "native_to_candidate" for name, _ in uncertain)
+                                        or bool(native & (inherited - inherited_lower))))
+    if containment["status"] == "UNRESOLVED":
+        vetoes.add("unresolved_harm_containment")
+    elif containment["status"] != "CONTAINED":
+        vetoes.add("native_harm_containment")
+    retention = compute_overlay_retention_report(
+        denominator_ids_by_regime=denominator, candidate_ids_by_regime=retained,
+        emergency_ids_by_regime=emergency_wins)
+    stats = _certify(
+        seal, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
+        discovery_roots=discovery_roots, min_b5_retention=.70, native_rescues=rescues,
+        harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
+        coupling_guaranteed_by_design=False)
+    failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
+    return IncrementalOverlayCertificationVerdictV4(
+        not failed, digest, failed, stats.regime_reports, stats.exposure_bound, stats.b5_retention,
+        OVERLAY_PROTOCOL_V4_DIGEST, canonical_digest(assignments) if assignments is not None else None,
+        canonical_digest(evidence), retention, frozenset(incremental), frozenset(native), frozenset(inherited),
+        containment["extra_atoms"], tuple(sorted(common)), tuple(sorted(unresolved)))
 
 
 class PolicyRegistry:

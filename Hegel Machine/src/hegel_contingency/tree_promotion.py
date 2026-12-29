@@ -1251,3 +1251,143 @@ OVERLAY_PROTOCOL_V3_SPEC = {
     "certification_min_net_E": 120,
 }
 OVERLAY_PROTOCOL_V3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V3_SPEC)
+
+
+OVERLAY_PROTOCOL_V4_VERSION = "overlay-protocol-v4/1"
+OVERLAY_PROTOCOL_V4_SPEC = {
+    "version": OVERLAY_PROTOCOL_V4_VERSION,
+    "predecessor_digest": OVERLAY_PROTOCOL_V3_DIGEST,
+    "selection": {
+        "roster": ("B0", "B0_emg", "B5", "empty_v3_T1", "V5.2"),
+        "optional_matched_comparators": ("V4.2", "V5_full"),
+        "strata": {"1A": {"S0": 8, "S1": 8, "S2": 8}, "1B": {"S0": 5, "S1": 5, "S2": 5}},
+        "regimes": DISCOVER_REGIMES,
+        "mechanisms_per_family": 4,
+        "headroom": "E families with an eligible parent contact failure",
+        "gain": "E families with a strict rescue of both parent and M on the same episode",
+        "minimum_families": 2,
+        "max_lost_parent_episodes": 0,
+        "verdict_order": ("invalid_panel", "protection_and_burden", "headroom", "dual_rescue", "pass"),
+    },
+    "edges": ("STRICT_CAUSAL", "COMMON_PRIMARY_ONLY", "UNRESOLVED"),
+    "chronology": "decision < contact and applied <= contact, gear included in feedback",
+    "credit": "strict direct edges only for rescue, retention and exposure",
+    "harm": "full observed horizon, verified incremental harm and upper(V) subset lower(M) vs B0",
+    "followup_ticks": 40,
+    "burden": {"eps_n": .050, "eps_r": .050, "horizon_ticks": 87,
+               "gate": "equal-family legacy profile vs B0", "completion": "finalized metrics"},
+    "certification": {"allocation": "joint_95", "retention": "option_b"},
+    "signature": "Ed25519 over canonical digest",
+}
+OVERLAY_PROTOCOL_V4_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_SPEC)
+
+
+def evaluate_inherited_harm_containment_v4(
+    *, h_upper_candidate: frozenset, h_lower_reference: frozenset,
+    incremental_harm_verified: bool, secondary_uncertainty_can_flip: bool,
+) -> dict:
+    """Never use uncertain reference harm to excuse an observed candidate harm."""
+    extra = h_upper_candidate - h_lower_reference
+    if incremental_harm_verified is not True or secondary_uncertainty_can_flip is not False:
+        status = "UNRESOLVED"
+    else:
+        status = "VIOLATED" if extra else "CONTAINED"
+    return dict(status=status, extra_atoms=extra)
+
+
+def _rescue_endpoint_v4(arm):
+    """Return the observed onset and eligibility separately from the safety label."""
+    profile = arm.get("contact_profile")
+    if isinstance(profile, Mapping):
+        profile = ContactProfile.from_dict(profile)
+    tick = profile.first_tick if profile is not None else arm.get("first_contact_tick")
+    if tick is not None and (type(tick) is not int or tick < 0 or arm["safe"]):
+        raise ValueError("invalid rescue contact clock")
+    timeout = arm.get("zero_contact_timeout", tick is None and arm.get("timeout") is True)
+    if type(timeout) is not bool or timeout and tick is not None:
+        raise ValueError("invalid zero-contact timeout")
+    eligible = (not arm["safe"] and tick is not None and not timeout
+                and arm.get("rescue_eligible", True) is True)
+    return tick, timeout, eligible
+
+
+def _edge_exclusion_v4(raw, tick):
+    from .receipts import DirectEdgeEvidenceV4
+    if raw is None:
+        return "missing_direct_edge"
+    if isinstance(raw, Mapping):
+        raw = DirectEdgeEvidenceV4.from_dict(raw)
+    if type(raw) is not DirectEdgeEvidenceV4:
+        raise ValueError("expected v4 direct edge evidence")
+    outcome = raw.coupling
+    if tick is not None and (outcome.first_divergence_applied_frame is not None
+                             and outcome.first_divergence_applied_frame > tick
+                             or raw.first_mismatch_tick is not None and raw.first_mismatch_tick >= tick):
+        return "post_contact_divergence"
+    if raw.classification != "STRICT_CAUSAL":
+        return "non_strict_coupling"
+    if raw.rescue_credit_allowed is not True or not outcome.precedes_contact(tick):
+        return "rescue_credit_disallowed"
+    if raw.strict_receipt["ref_first_contact_tick"] != tick:
+        return "reference_contact_mismatch"
+    return None
+
+
+def classify_family_rescue_decomposition_v4(episodes, *, parent_arm, candidate_arm, m_arm="B0_emg") -> dict:
+    """Decompose one regime's ledger without joining wins across episodes.
+
+    Accept an episode-ID mapping or rows carrying episode_id. Each row has a
+    family_uid, arms keyed by policy, and edges named as in the panel reader.
+    An excluded episode stays in the audit even if a sibling qualifies.
+    """
+    if len({parent_arm, candidate_arm, m_arm}) != 3:
+        raise ValueError("expected three distinct arm identities")
+    improved, restored, verified, headroom = set(), set(), set(), set()
+    details, exclusions = {}, {}
+    rows = episodes.items() if isinstance(episodes, Mapping) else ((r["episode_id"], r) for r in episodes)
+    for episode, row in rows:
+        family, arms, edges = row["family_uid"], row["arms"], row.get("edges", {})
+        if (any(type(k) is not str or not k.strip() for k in (family, episode))
+                or episode in details or row.get("episode_id", episode) != episode):
+            raise ValueError("missing or duplicate rescue episode identity")
+        p, v, m = (arms[name] for name in (parent_arm, candidate_arm, m_arm))
+        if any(type(a["safe"]) is not bool for a in (p, v, m)):
+            raise ValueError("expected explicit Boolean arm safety")
+        p_tick, p_timeout, p_eligible = _rescue_endpoint_v4(p)
+        m_tick, m_timeout, m_eligible = _rescue_endpoint_v4(m)
+        _rescue_endpoint_v4(v)
+        if p_eligible:
+            headroom.add(family)
+        improvement = v["safe"] and not p["safe"]
+        restoration = improvement and m["safe"]
+        reasons, by_edge = [], {}
+        if improvement:
+            improved.add(family)
+            if restoration:
+                restored.add(family)
+                reasons.append("m_already_safe_restoration_only")
+            if not p_eligible:
+                reasons.append("parent_zero_contact_timeout" if p_timeout else "parent_ineligible_contact")
+            if not m["safe"] and not m_eligible:
+                reasons.append("m_zero_contact_timeout" if m_timeout else "m_ineligible_contact")
+            if not restoration:
+                for name, tick in (("parent_to_candidate", p_tick), ("emergency_to_candidate", m_tick)):
+                    # A zero-contact failure has no causal clock to compare.
+                    reason = _edge_exclusion_v4(edges.get(name), tick) if tick is not None else None
+                    if reason:
+                        by_edge[name] = reason
+                        if reason not in reasons:
+                            reasons.append(reason)
+            if reasons:
+                exclusions[episode] = reasons
+            else:
+                verified.add(family)
+        details[episode] = dict(family_uid=family, Y_V=v["safe"], Y_P=p["safe"], Y_M=m["safe"],
+                                parent_improvement=improvement, restored_emergency_safe=restoration,
+                                verified_dual_reference_rescue=improvement and not reasons,
+                                exclusion_reasons=reasons, edge_exclusions=by_edge)
+    return dict(parent_improvement_families=sorted(improved),
+                restored_emergency_safe_families=sorted(restored),
+                verified_dual_reference_rescue_families=sorted(verified),
+                parent_headroom_families=sorted(headroom),
+                episode_details=details, set_difference_exclusions=exclusions)

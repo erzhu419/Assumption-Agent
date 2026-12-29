@@ -438,6 +438,13 @@ def _couple(base, trial):
     return EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
 
 
+def _couple_v4(ref_row, cand_row):
+    """Reconstruct prospective evidence from finalized rows in the offline worker."""
+    from hegel_contingency.overlay_screen import reconstruct_direct_edge_v4
+
+    return reconstruct_direct_edge_v4(ref_row, cand_row)
+
+
 def _recorded_seal(arm, run, manifest):
     from hegel_contingency.contingency_arms import (
         TreeAuthority, UnifiedContingencyExecutor, bind_comparator_policy_seal,
@@ -527,6 +534,14 @@ def _recorded_seal(arm, run, manifest):
 
 def _benign_burden(base, trial):
     return telemetry.compute_fixed_horizon_burden(base, trial, horizon_ticks=87)
+
+
+def _motion_for_burden(row):
+    """Older diagnostic rows predate the geometric completion flag."""
+    metrics = row.get("metrics", {})
+    if "geometric_completed" in metrics or row.get("protocol_version") == "v4":
+        return telemetry.reference_motion_from_final_row(row)
+    return telemetry.reference_motion(dict(row["run"], metrics=metrics))
 
 
 def _contact_profile(run):
@@ -879,7 +894,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
 
                 trial["normalized_contacts"] = asdict(extract_normalized_contact_episodes(clocked))
             if regime in ("N", "R"):
-                trial["motion"] = telemetry.reference_motion(dict(run, metrics=metrics))
+                trial["motion"] = _motion_for_burden(row)
             if arm == "Bforward":
                 for tick in decisions:
                     parity["ticks"] += 1
@@ -1255,6 +1270,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                                 and _paired_outcome(k, p, "B5").b5_rescued]
                         for timing in timings}
     summary = dict(scope="Certification cohort, native B0 comparisons only" if certification else "DEV engineering only",
+                   git_shas={arm: seal.code_commit for arm, seal in seals.items()},
                    failed_runs=failed, all_attempt_records=attempts,
                    prior_contact_attempts=[a for a in attempts if a["prior_contact"]],
                    raw_contact_harms=raw_harms, raw_contact_count=len(raw_harms),
@@ -2883,8 +2899,8 @@ def _csv(value, choices):
     return names
 
 
-def _baseline(run):
-    return dict(motion=telemetry.reference_motion(run),
+def _baseline(run, *, final_row=None):
+    return dict(motion=_motion_for_burden(final_row) if final_row is not None else telemetry.reference_motion(run),
                 controls={d["observation"]["decision_ns"]: d["receipt"]["u_applied"]
                           for d in run["decisions"]})
 
@@ -3002,7 +3018,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 if t0_ref is not None:
                     _freeze_b0_t0(t0_ref, row)
                 if baselines is not None:
-                    baselines[key[:3]] = _baseline(row["run"])
+                    baselines[key[:3]] = _baseline(row["run"], final_row=row)
             done.add(key)
     return done, roots
 
@@ -3172,7 +3188,8 @@ def _write_telemetry(directory, manifest, row, baseline, worker_python):
     directory.mkdir(parents=True, exist_ok=True)
     episode_path, decision_path, outcome_path = (directory / name for name in SIDECARS)
     outcome = telemetry.build_outcome_sidecar(
-        manifest, row, base_motion=baseline["motion"] if baseline else None)
+        manifest, row, base_motion=baseline["motion"] if baseline else None,
+        trial_motion=_motion_for_burden(row) if baseline and row.get("status") == "PASS" else None)
     tags = {"probe": row["probe"]} if "probe" in row else {}
     # Publish the attempt and every raw contact even if a diagnostic fails.
     for path, record in ((episode_path, manifest), (outcome_path, outcome)):
@@ -4106,8 +4123,12 @@ def _check_cert_geometry(root):
 
 def _observation_only_b0(row):
     """A bare initial observation can freeze t=0 but cannot authorize reuse or a later retry."""
+    return row["arm"] == "B0" and _observation_only(row)
+
+
+def _observation_only(row):
     decisions = row["run"].get("decisions", ())
-    return (row["arm"] == "B0" and len(decisions) == 1 and set(decisions[0]) == {"observation"}
+    return (len(decisions) == 1 and set(decisions[0]) == {"observation"}
             and "ticks" not in row.get("metrics", {}))
 
 
@@ -4566,12 +4587,15 @@ def _collect_matrix(args, shards, *, batch=False):
                     run["discarded_retry_attempts"] = discarded_attempts
                 for ref_plan, completed in references:
                     if plan is ref_plan and row["status"] == "PASS" and not _observation_only_b0(row):
+                        # A bare DEV12 tree sample has no applied trace to replay.
+                        if not crossed and plan is parent_tree_plan and _observation_only(row):
+                            continue
                         completed[key] = row
                 attempt = telemetry.build_episode_manifest(row)
                 row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
                 _append_jsonl_row(streams[entry.out_jsonl], row, entry.out_jsonl.suffix == ".gz")
                 if baselines is not None and arm == "B0" and row["status"] == "PASS":
-                    baselines[key] = _baseline(run)
+                    baselines[key] = _baseline(run, final_row=row)
                 if entry.telemetry_dir:
                     _write_telemetry(entry.telemetry_dir, attempt, row, baselines.get(key), entry.worker_python)
                 shared = run.get("shared_prefix_execution")

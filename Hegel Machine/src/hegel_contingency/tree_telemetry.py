@@ -9,6 +9,7 @@ from math import ceil, fsum, inf, isclose, isfinite
 from typing import Any, Mapping
 from uuid import uuid4
 
+from .canonical import canonical_digest
 from .ipc_protocol import make_packet_digest
 from .tree_identity import canonical_leaf_uid
 
@@ -116,6 +117,91 @@ def control_diverged(applied, base):
     return (any(not isclose(applied[k], base[k], rel_tol=5e-7, abs_tol=1e-8)
                 for k in ("throttle", "brake", "steer"))
             or any(applied.get(k, False) != base.get(k, False) for k in ("hand_brake", "reverse")))
+
+
+def control_diverged_v4(applied, base) -> dict:
+    """Compare raw decisions, receipts or bare controls with a separate gear channel.
+
+    A bare command represents both selection and actuation. With feedback receipts,
+    only an explicit selection can establish a policy change.
+    """
+    left, right = (d.get("receipt", d) for d in (applied, base))
+    a, b = (r.get("u_applied", r) for r in (left, right))
+    sa, sb = (r.get("u_selected") if "u_applied" in r else r for r in (left, right))
+    if (sa is None) != (sb is None):
+        raise ValueError("unpaired selected commands")
+    if any("gear" in u and type(u["gear"]) is not int for u in (a, b)):
+        raise ValueError("invalid applied gear")
+    return dict(policy_command_diverged=sa is not None and control_diverged(sa, sb),
+                physical_applied_diverged=control_diverged(a, b),
+                transmission_gear_diverged=a.get("gear") != b.get("gear"))
+
+
+def _feedback_matches_v4(left, right):
+    """Match PID state across the two memory encodings in UnifiedPolicyWorkerServer."""
+    if left.get("controller_memory_digest") == right.get("controller_memory_digest"):
+        return left.get("front_history_digest") == right.get("front_history_digest")
+    # B0 and non-predictive B0_emg log the PID digest directly. Other arms
+    # bind that same PID digest together with their own front history.
+    for plain, extended in ((left, right), (right, left)):
+        if (plain.get("arm") in ("B0", "B0_emg") and plain.get("controller_memory_digest")
+                and extended.get("front_history_digest") and extended.get("controller_memory_digest")
+                == canonical_digest(dict(planner=plain["controller_memory_digest"],
+                                         front_history_digest=extended["front_history_digest"]))):
+            return True
+    return False
+
+
+def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_primary_tick=None) -> dict:
+    """Compare aligned 20 Hz decisions on their relative observation clocks.
+
+    Decision d generates applied frame d+1. Observation differences precede
+    command changes on that decision. PID feedback follows actuation and can
+    itself be a consequence of a command or gear change.
+    """
+    if common_primary_tick is not None and (type(common_primary_tick) is not int or common_primary_tick < 0):
+        raise ValueError("invalid common primary tick")
+    paired = min(len(base_decisions), len(cand_decisions))
+    if not paired and len(base_decisions) == len(cand_decisions):
+        raise ValueError("empty decision traces")
+    policy = physical = gear = observation = None
+    for tick, (a, b) in enumerate(zip(base_decisions, cand_decisions)):
+        left, right = a.get("receipt", a), b.get("receipt", b)
+        delta = control_diverged_v4(left, right)
+        if policy is None and delta["policy_command_diverged"]:
+            policy = tick
+        if physical is None and delta["physical_applied_diverged"]:
+            physical = tick
+        if gear is None and delta["transmission_gear_diverged"]:
+            gear = tick
+        same_applied = not (delta["physical_applied_diverged"] or delta["transmission_gear_diverged"])
+        if observation is None and (
+                a.get("observation") != b.get("observation")
+                or _first("observation_digest", left, a) != _first("observation_digest", right, b)
+                or _first("feedback_state", left, a) != _first("feedback_state", right, b)
+                or same_applied and not _feedback_matches_v4(left, right)):
+            observation = tick
+
+    end = paired if len(base_decisions) != len(cand_decisions) else None
+    first = min((t for t in (observation, policy, physical, gear, end) if t is not None), default=None)
+    prefix = min(t for t in (paired, physical, gear) if t is not None)
+    if first is None:
+        classification = "none"
+    elif (first == observation and common_primary_tick is not None
+          and first >= common_primary_tick and prefix >= common_primary_tick):
+        classification = "post_contact_numerical_divergence"
+    elif first == observation or first == end:
+        classification = "observation_divergence"
+    elif first == policy:
+        classification = "policy_command_divergence"
+    elif first == physical:
+        classification = "physical_applied_command_divergence"
+    else:
+        classification = "autonomous_transmission_state_divergence"
+    return dict(classification=classification, first_mismatch_tick=first,
+                prefix_end_applied_frame=prefix, first_policy_divergence_tick=policy,
+                first_physical_divergence_tick=physical, first_gear_divergence_tick=gear,
+                first_observation_divergence_tick=observation)
 
 
 class DiagnosticAnchorTracker:
@@ -314,6 +400,32 @@ def reference_motion(run):
     return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9), completed)
 
 
+def validate_duplicate_completion_fields(row) -> None:
+    """Reject stale or non-Boolean copies of finalized completion outcomes."""
+    if (not isinstance(row, Mapping) or not isinstance(row.get("run"), Mapping)
+            or not isinstance(row.get("metrics"), Mapping)):
+        raise ValueError("expected a finalized row with run and metrics")
+    metrics = row["metrics"]
+    for field in ("completed", "geometric_completed", "follower_tracking_ok", "timeout"):
+        if type(metrics.get(field)) is not bool:
+            raise ValueError("missing or non-Boolean metrics." + field)
+        for source in (row, row["run"]):
+            if field in source and source[field] is not metrics[field]:
+                raise ValueError("conflicting duplicate completion field " + field)
+
+
+def reference_motion_from_final_row(row):
+    """Use the metrics finalized after contact drain and rear tracking cutoff."""
+    validate_duplicate_completion_fields(row)
+    run, metrics = row["run"], row["metrics"]
+    completed = metrics["completed"]
+    if completed != (metrics["geometric_completed"] and metrics["follower_tracking_ok"]):
+        raise ValueError("completed disagrees with geometry or follower tracking")
+    if completed and metrics["timeout"]:
+        raise ValueError("completed trajectory cannot time out")
+    return reference_motion(dict(run, completed=completed, metrics=metrics))
+
+
 def compute_full_horizon_burden(base_motion, trial_motion, *, v_ref=13.0):
     """Compare all paired 20 Hz ticks. Only an explicit completion earns credit.
 
@@ -431,6 +543,28 @@ def compute_legacy_profile_burden(
     fixed = compute_fixed_horizon_burden(base_motion, trial_motion, horizon_ticks=horizon_ticks)
     effort = (fixed["prehistory_extra_brake_s"] or 0.) + (fixed["prehistory_steer_delta_s"] or 0.)
     return (fixed["speed_deficit_m"] / float(v_ref) + effort) / fixed["horizon_seconds"]
+
+
+def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_ticks=87) -> dict:
+    """Keep matched observations distinct from the fixed-window admission score."""
+    base, trial = map(reference_motion_from_final_row, (base_row, trial_row))
+    speeds = [source["criticality_profile"]["ego_speed_mps"]
+              for row in (base_row, trial_row) for source in (row["run"], row.get("root", {}))
+              if "criticality_profile" in source]
+    speed = speeds[0] if speeds else 13.
+    if any(v != speed for v in speeds):
+        raise ValueError("mismatched reference speeds")
+    paired = min(base.ticks, trial.ticks)
+    costs = compute_full_horizon_burden(base, trial, v_ref=speed)
+    costs["paired_observed_horizon_burden"] = costs.pop("full_horizon_scalar")
+    metrics = trial_row["metrics"]
+    return dict(base_ticks=base.ticks, candidate_ticks=trial.ticks, paired_ticks=paired,
+                unmatched_base_ticks=base.ticks - paired, unmatched_candidate_ticks=trial.ticks - paired,
+                geometric_completed=metrics["geometric_completed"],
+                follower_tracking_ok=metrics["follower_tracking_ok"],
+                completed=metrics["completed"], timeout=metrics["timeout"],
+                legacy_profile_burden=compute_legacy_profile_burden(
+                    base, trial, v_ref=speed, horizon_ticks=horizon_ticks), **costs)
 
 
 def build_outcome_sidecar(manifest, row=None, *, base_motion=None, trial_motion=None,

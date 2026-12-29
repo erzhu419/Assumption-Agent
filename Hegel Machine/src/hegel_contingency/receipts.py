@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from copy import deepcopy
+from dataclasses import asdict, dataclass, fields
 from typing import Protocol, runtime_checkable
 
 from .canonical import _canonical, canonical_digest
@@ -169,3 +170,176 @@ class EvaluationRecorder(Protocol):
 
     def record_world_snapshot(self, frame: int, snapshot: Mapping) -> None: ...
     def record_collision(self, event: object) -> None: ...
+
+
+_COUPLING_FIELDS = tuple(f.name for f in fields(EpisodeCouplingOutcome))
+_GEAR_ONLY = "autonomous_transmission_state_divergence"
+_INTERVENTIONS = ("policy_command_divergence", "physical_applied_command_divergence")
+
+
+def _strict_kind(outcome, kind):
+    return kind is None or (kind in _INTERVENTIONS if outcome.diverged else kind == "none")
+
+
+def _coupling_from_metadata(data):
+    try:
+        return EpisodeCouplingOutcome(**{k: data[k] for k in _COUPLING_FIELDS if k in data})
+    except TypeError as exc:
+        raise ValueError("incomplete direct coupling receipt") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class DirectEdgeEvidenceV4:
+    """Endpoint permissions on one direct comparison, on relative frame clocks."""
+
+    classification: str
+    strict_receipt: dict
+    prefix_end_applied_frame: int | None
+    first_mismatch_tick: int | None
+    common_primary_tick: int | None
+    common_primary_roles: tuple[str, ...]
+    primary_verified: bool
+    suffix_verified: bool
+    rescue_credit_allowed: bool
+    retention_credit_allowed: bool
+    exposure_verified: bool
+    evidence_digest: str
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        # Keep the ordinary dict wire format, including any nested metadata.
+        return deepcopy(value) if name == "strict_receipt" else value
+
+    @property
+    def coupling(self) -> EpisodeCouplingOutcome:
+        return _coupling_from_metadata(self.strict_receipt)
+
+    def __post_init__(self):
+        receipt = self.strict_receipt
+        if type(receipt) is not dict:
+            raise ValueError("expected serialized direct coupling metadata")
+        object.__setattr__(self, "strict_receipt", receipt)
+        outcome = self.coupling
+        c, mismatch, end = self.common_primary_tick, self.first_mismatch_tick, self.prefix_end_applied_frame
+        roles = self.common_primary_roles
+        if (any(t is not None and (type(t) is not int or t < 0)
+                for t in (c, mismatch, end, receipt.get("ref_first_contact_tick")))
+                or type(roles) is not tuple or any(type(r) is not str or not r.strip() for r in roles)
+                or roles != tuple(sorted(set(roles)))):
+            raise ValueError("invalid direct edge clocks or primary roles")
+        flags = (self.primary_verified, self.suffix_verified, self.rescue_credit_allowed,
+                 self.retention_credit_allowed, self.exposure_verified)
+        if any(type(v) is not bool for v in flags):
+            raise ValueError("expected explicit Boolean endpoint permissions")
+        if self.classification == "COMMON_PRIMARY_ONLY":
+            # No suffix or inheritance assertion is available on this edge.
+            if (flags != (True, False, False, False, False) or outcome.reason == "no_divergence"
+                    or c is None or not roles or end is None or end < c or mismatch is None or mismatch < c
+                    or receipt.get("ref_first_contact_tick", c) != c
+                    or any(t is not None and t < c for t in
+                           (outcome.first_divergence_tick, outcome.coupling_failure_tick))):
+                raise ValueError("invalid common-primary evidence")
+        elif self.classification == "STRICT_CAUSAL":
+            if (c is not None or roles or not self.primary_verified or not self.suffix_verified
+                    or not outcome.coupled_through_divergence
+                    or outcome.reason != ("applied_divergence" if outcome.diverged else "no_divergence")
+                    or not _strict_kind(outcome, receipt.get("divergence_kind")) or end is None
+                    or outcome.diverged and (outcome.first_divergence_applied_frame is None
+                                             or end < outcome.first_divergence_applied_frame - 1
+                                             or mismatch != outcome.first_divergence_tick)
+                    or not outcome.diverged and mismatch is not None
+                    or (self.rescue_credit_allowed or self.retention_credit_allowed)
+                    and not outcome.precedes_contact(receipt.get("ref_first_contact_tick"))):
+                raise ValueError("invalid strict causal evidence or credit chronology")
+        elif self.classification == "UNRESOLVED":
+            if any(flags) or roles or c is not None:
+                raise ValueError("unresolved edge cannot attest to an endpoint")
+        else:
+            raise ValueError("unknown v4 evidence classification")
+        if self.classification != "UNRESOLVED" and receipt.get("divergence_kind") == _GEAR_ONLY:
+            raise ValueError("autonomous transmission change cannot establish coupling")
+        _digest(self.evidence_digest)
+        payload = self.to_dict()
+        payload.pop("evidence_digest")
+        if canonical_digest(payload) != self.evidence_digest:
+            raise ValueError("direct edge evidence digest mismatch")
+
+    def to_dict(self) -> dict:
+        return dict(asdict(self), common_primary_roles=list(self.common_primary_roles))
+
+    @classmethod
+    def from_dict(cls, data: Mapping) -> DirectEdgeEvidenceV4:
+        if (not isinstance(data, Mapping) or set(data) != {f.name for f in fields(cls)}
+                or not isinstance(data["common_primary_roles"], (tuple, list))):
+            raise ValueError("invalid direct edge evidence fields")
+        return cls(**dict(data, common_primary_roles=tuple(data["common_primary_roles"])))
+
+
+def build_direct_edge_evidence_v4(
+    *, strict_receipt, ref_contact=None, cand_contact=None, ref_safe=None, cand_safe=None,
+    scenario_identity_match=False, observations_match=False, earlier_scene_contact_mismatch=None,
+    prefix_end_applied_frame=None, first_mismatch_tick=None, divergence_kind=None,
+    ref_first_contact_tick=None,
+) -> DirectEdgeEvidenceV4:
+    """Authorize only endpoints supported by the measured prefix and both contact logs.
+
+    observations_match covers feedback as well as sensor packets through the
+    decision generating the relevant application or common contact frame.
+    """
+    from .contact_adjudication import ContactProfile, contact_prefix_before, contact_signature
+
+    def profile(value):
+        return ContactProfile.from_dict(value) if isinstance(value, Mapping) else value
+
+    ref, cand = profile(ref_contact), profile(cand_contact)
+    if any(p is not None and type(p) is not ContactProfile for p in (ref, cand)):
+        raise ValueError("invalid direct edge contact profile")
+    if any(s is not None and type(s) is not bool for s in (ref_safe, cand_safe)):
+        raise ValueError("invalid direct edge safety label")
+    c = ref.first_tick if ref is not None else ref_first_contact_tick
+    if ref_first_contact_tick is not None and c != ref_first_contact_tick:
+        raise ValueError("conflicting reference contact clocks")
+    data = (asdict(strict_receipt) if type(strict_receipt) is EpisodeCouplingOutcome
+            else dict(strict_receipt))
+    outcome = _coupling_from_metadata(data)
+    kind = data.get("divergence_kind") if divergence_kind is None else divergence_kind
+    if data.get("divergence_kind", kind) != kind or data.get("ref_first_contact_tick", c) != c:
+        raise ValueError("conflicting direct edge metadata")
+    data.update(ref_first_contact_tick=c, divergence_kind=kind)
+    end, mismatch = prefix_end_applied_frame, first_mismatch_tick
+    applied = outcome.first_divergence_applied_frame
+    prefix_ok = (scenario_identity_match is True and observations_match is True
+                 and earlier_scene_contact_mismatch is False and kind != _GEAR_ONLY
+                 and not (ref_safe is True and c is not None)
+                 and not (cand_safe is True and cand is not None and cand.first_tick is not None))
+    same_primary = (ref is not None and cand is not None and c is not None
+                    and c == cand.first_tick and bool(ref.primary_roles)
+                    and ref.primary_roles == cand.primary_roles)
+    strict = (prefix_ok and outcome.coupled_through_divergence and end is not None
+              and _strict_kind(outcome, kind))
+    if outcome.diverged:
+        strict = (strict and outcome.reason == "applied_divergence" and applied is not None
+                  and mismatch == outcome.first_divergence_tick
+                  and end >= applied - 1
+                  and contact_prefix_before(ref, applied) == contact_prefix_before(cand, applied)
+                  and (c is None or outcome.precedes_contact(c))
+                  and not (same_primary and applied == c and outcome.first_divergence_tick == c - 1))
+    else:
+        strict = (strict and outcome.reason == "no_divergence" and mismatch is None
+                  and ref is not None and cand is not None and contact_signature(ref) == contact_signature(cand)
+                  and ref_safe == cand_safe)
+    common = (not strict and prefix_ok and same_primary and outcome.reason != "no_divergence"
+              and ref.raw_events is not None and cand.raw_events is not None
+              and end is not None and end >= c and mismatch is not None and mismatch >= c
+              and all(t is None or t >= c for t in
+                      (outcome.first_divergence_tick, outcome.coupling_failure_tick)))
+    credit = (strict and outcome.precedes_contact(c) and cand_safe is not False
+              and (cand is None or cand.first_tick is None))
+    payload = dict(
+        classification="STRICT_CAUSAL" if strict else "COMMON_PRIMARY_ONLY" if common else "UNRESOLVED",
+        strict_receipt=data, prefix_end_applied_frame=end, first_mismatch_tick=mismatch,
+        common_primary_tick=c if common else None,
+        common_primary_roles=tuple(sorted(ref.primary_roles)) if common else (),
+        primary_verified=bool(strict or common), suffix_verified=strict,
+        rescue_credit_allowed=credit, retention_credit_allowed=credit, exposure_verified=strict)
+    return DirectEdgeEvidenceV4(**payload, evidence_digest=canonical_digest(payload))

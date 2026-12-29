@@ -479,6 +479,166 @@ def _direct_pairs(panels, expected, arms):
     return pairs
 
 
+def count_evidence_classes_v4(edges):
+    """Count direct evidence, including zeroes for classes absent in a panel."""
+    from .receipts import DirectEdgeEvidenceV4
+
+    counts = dict.fromkeys(("STRICT_CAUSAL", "COMMON_PRIMARY_ONLY", "UNRESOLVED"), 0)
+    for edge in edges.values() if isinstance(edges, Mapping) else edges:
+        if isinstance(edge, Mapping):
+            edge = DirectEdgeEvidenceV4.from_dict(edge)
+        if type(edge) is not DirectEdgeEvidenceV4:
+            raise ValueError("missing v4 direct edge evidence")
+        counts[edge.classification] += 1
+    return counts
+
+
+def _scenario_identity_v4(row):
+    """Match acquisition conditions across arms, ignoring simulator actor IDs."""
+    run = row["run"]
+    if (type(row.get("root_id")) not in (int, str) or not str(row["root_id"]).strip()
+            or row.get("regime") not in REGIMES or row.get("timing") != "exogenous"
+            or type(run.get("seed")) is not int
+            or any(source.get("scenario_identity_match", True) is not True for source in (row, run))):
+        return None
+    fields = ("root_id", "root", "family_uid", "variant_uid", "mechanism", "regime", "timing", "partition",
+              "seed", "versions", "models", "source_manifest_digest", "criticality_profile", "criticality_stratum",
+              "follower_cohort", "follower_control", "follower_response_delay_s", "prehistory_s",
+              "origin_m", "start_m", "reference_m", "verified_transparent_triggers",
+              "initial_condition_digest", "initial_state_digest", "scenario_digest", "exogenous_world_digest",
+              "actuation_delay_ticks", "obs_delay_ticks", "rear_response_delay_s")
+    timeline = run["timeline"]
+    launch = timeline.get("launch_frame")
+    return canonical_digest(dict(
+        sources=[{k: source[k] for k in fields if k in source} for source in (row, run, timeline)],
+        roles=sorted(run["actors"]),
+        launch_tick=None if launch is None else launch - timeline["observation_start_frame"]))
+
+
+def _clocked_row_v4(row):
+    """Validate both clocks and preserve every occupied contact role-frame."""
+    from .contact_adjudication import extract_contact_profile, validate_trajectory_frames
+    from .contracts import Command
+    from .tree_telemetry import reference_motion_from_final_row
+
+    run, metrics = row["run"], row["metrics"]
+    motion = reference_motion_from_final_row(row)
+    start = run["timeline"]["observation_start_frame"]
+    if (row.get("status", "PASS") != "PASS" or type(row.get("safe")) is not bool
+            or type(start) is not int or start < 0 or not motion
+            or run.get("origin_frame", start) != start
+            or type(metrics.get("ticks", motion.ticks)) is not int
+            or metrics.get("ticks", motion.ticks) != motion.ticks
+            or any(type(run.get(k)) is not list for k in ("collisions", "scene_contacts"))):
+        raise ValueError("incomplete v4 trajectory or contact log")
+    validate_trajectory_frames(run, start, require_decision_frames=True)
+    profile = extract_contact_profile(run)
+    checks = ("legal", "script_executed")
+    if (any(type(metrics.get(k, True)) is not bool for k in checks)
+            or row["safe"] != (profile.first_tick is None and motion.completed
+                               and all(metrics.get(k, True) for k in checks))):
+        raise ValueError("inconsistent v4 safety label")
+    roles = {actor: role for role, actor in run["actors"].items()}
+    occupied = {(tick, "ego", role) for tick, role, _, _ in profile.raw_events}
+    for event in run["scene_contacts"]:
+        actor = event.get("actor_id", run["actors"].get(event.get("actor_role")))
+        other = event.get("other_actor_id")
+        if (type(actor) is not int or actor not in roles or roles[actor] == "ego" or type(other) is not int
+                or event.get("actor_role", roles[actor]) != roles[actor]
+                or event.get("other_role", roles.get(other, "external")) != roles.get(other, "external")):
+            raise ValueError("unbound v4 scene contact")
+        occupied.add((event["frame"] - start, roles[actor], roles.get(other, "external")))
+
+    missing_gear = None
+    for tick, step in enumerate(run["decisions"]):
+        receipt = step["receipt"]
+        if "gear" not in receipt["u_applied"] and missing_gear is None:
+            missing_gear = tick
+        # Command defaults must never silently turn absent feedback into gear 0.
+        Command(**receipt["u_applied"])
+        Command(**receipt["u_selected"])
+        if "decision_ns" in step["observation"]:
+            ns = step["observation"]["decision_ns"]
+            if type(ns) is not int or ns != tick * 50_000_000:
+                raise ValueError("inconsistent v4 decision clock")
+    return profile, occupied, missing_gear
+
+
+def reconstruct_direct_edge_v4(ref_row, cand_row):
+    """Recompute direct prefix evidence on the arms' relative observation clocks."""
+    return _reconstruct_validated_edge_v4(ref_row, cand_row, _clocked_row_v4(ref_row), _clocked_row_v4(cand_row))
+
+
+def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidence):
+    """Reuse one validated contact log per arm across direct comparisons."""
+    from .receipts import EpisodeCouplingOutcome, build_direct_edge_evidence_v4
+    from .tree_telemetry import classify_trace_divergence_v4
+
+    ref, ref_events, ref_missing = ref_evidence
+    cand, cand_events, cand_missing = cand_evidence
+    identity = _scenario_identity_v4(ref_row)
+    matched = identity is not None and identity == _scenario_identity_v4(cand_row)
+    left, right = ref_row["run"]["decisions"], cand_row["run"]["decisions"]
+    common = (ref.first_tick if ref.first_tick == cand.first_tick
+              and ref.primary_roles == cand.primary_roles else None)
+    delta = classify_trace_divergence_v4(left, right, common_primary_tick=common)
+    kind = delta["classification"]
+    observed = delta["first_observation_divergence_tick"]
+    physical = delta["first_physical_divergence_tick"]
+    policy = delta["first_policy_divergence_tick"]
+    gear = delta["first_gear_divergence_tick"]
+    applied = None if physical is None else left[physical]["applied_frame"] - left[0]["frame"]
+    contact = min((event[0] for event in ref_events ^ cand_events), default=None)
+    missing = min((t for t in (ref_missing, cand_missing) if t is not None), default=None)
+    end = min(t for t in (delta["prefix_end_applied_frame"], missing) if t is not None)
+    first = min((t for t in (delta["first_mismatch_tick"], contact, missing) if t is not None), default=None)
+    outcomes = ("completed", "geometric_completed", "follower_tracking_ok", "timeout", "legal", "script_executed")
+    if first is None and (ref_row["safe"] != cand_row["safe"] or any(
+            ref_row["metrics"].get(k) != cand_row["metrics"].get(k) for k in outcomes)):
+        first = len(left)
+
+    # A change in the selected command can precede actual actuation by several
+    # ticks. The coupled observation and contact prefix must cover that lag.
+    failures = []
+    if observed is not None and (physical is None or observed <= physical):
+        failures.append((observed, "observation_mismatch"))
+    if gear is not None and (physical is None or gear < physical):
+        failures.append((gear, "transmission_state_mismatch"))
+    if contact is not None and (applied is None or contact < applied):
+        failures.append((contact, "pre_divergence_contact_mismatch"))
+    if not matched:
+        reason = "scenario_identity_mismatch"
+    elif missing is not None:
+        reason = "missing_applied_gear"
+    elif failures:
+        reason = min(failures)[1]
+    elif common is not None and physical is not None and (physical >= common or first >= common - 1):
+        reason = "common_contact_boundary"
+    elif physical is not None:
+        reason = "applied_divergence"
+    elif first is not None:
+        reason = "unmatched_end" if len(left) != len(right) else "outcome_mismatch"
+    else:
+        reason = "no_divergence"
+
+    if reason == "applied_divergence":
+        decision = min(t for t in (physical, policy) if t is not None)
+        receipt = EpisodeCouplingOutcome(True, True, decision, None, reason, applied)
+        boundary = applied
+    elif reason == "no_divergence":
+        receipt = EpisodeCouplingOutcome(True, False, None, None, reason)
+        boundary = len(left) + 1
+    else:
+        receipt = EpisodeCouplingOutcome(False, False, None, first if matched else 0, reason)
+        boundary = common if common is not None else len(left) + 1
+    return build_direct_edge_evidence_v4(
+        strict_receipt=receipt, ref_contact=ref, cand_contact=cand,
+        ref_safe=ref_row["safe"], cand_safe=cand_row["safe"], scenario_identity_match=matched,
+        observations_match=missing is None and (observed is None or observed >= boundary),
+        earlier_scene_contact_mismatch=contact is not None and contact < boundary,
+        prefix_end_applied_frame=end, first_mismatch_tick=first, divergence_kind=kind)
+
+
 def _pair_report(partitions):
     summaries = {}
     missing = uncoupled = 0
