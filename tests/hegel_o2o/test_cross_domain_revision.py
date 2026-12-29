@@ -1,0 +1,1106 @@
+"""XPSR-96 development qualification and independent protocol falsifiers."""
+
+import ast
+from collections import Counter, defaultdict
+from dataclasses import FrozenInstanceError, replace
+from fractions import Fraction as F
+from itertools import combinations, product
+import hashlib
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from types import MappingProxyType, SimpleNamespace
+
+import pytest
+
+from hegel_o2o.cross_domain_revision import certify, dp_certifier, families, interventions, teachers
+from hegel_o2o.cross_domain_revision.domain_views import (
+    ast_to_wire, canonicalize_ast, d3_controls, downstream, infer_parameter, make_fixture,
+    make_program, normalize_ast, observe, verify_lift, wire_to_ast,
+)
+from hegel_o2o.cross_domain_revision.dp_certifier import (
+    TARIFFS, FrozenPromptPolicy, compile_current_dp_policy, solve_current_dp,
+)
+from hegel_o2o.cross_domain_revision.families import generate_train_worlds, generate_xpsr96_worlds
+from hegel_o2o.cross_domain_revision.memory import (
+    decode_prompt, encode_prompt, memory_text, verify_current_anti_steganography, verify_lossless_parity,
+)
+from hegel_o2o.cross_domain_revision.neutral_env import (
+    NeutralRevisionEnv, common_prefix, rollout, run_episode, run_t6_from_common_prefix,
+)
+from hegel_o2o.cross_domain_revision.rl_signal import (
+    CATEGORIES, R1Group, R1ReplaySpec, _canonical_action_signature, _clean_mass, _r1_verifier_specs,
+    evaluate_r1_from_replays, evaluate_r1_signal_gate, replay_r1_group, run_r0_audit,
+)
+from hegel_o2o.cross_domain_revision.teachers import (
+    BlindReusePolicy, CurrentBlindTeacher, CurrentSafeTeacher, GenericPublicTeacher,
+    HegelPublicTeacher, NoLiftPolicy, NoRebindPolicy, PayloadSwapPolicy,
+)
+from hegel_o2o.cross_domain_revision.types import (
+    ARMS, COST_L, COST_O, COST_R, COST_S, COST_W, DOMAINS, H, LAMBDA_C, SHOCKS, Command,
+)
+from hegel_o2o.schema_lift import (
+    BinOp, Const, Field, IfElse, SchemaAST, SchemaError, SortByKey, StateField, UnaryOp, eval_ast,
+    verify_impossibility_witness,
+)
+
+
+WORLDS = generate_xpsr96_worlds()
+
+
+def world(d="D1", shock="steady", b=0):
+    return next(w for w in WORLDS if (w.domain, w.shock, w.spec.b) == (d, shock, b))
+
+
+def program(w, k="T"):
+    return make_program(w.domain, w.spec.parameter(k), w.spec.units)
+
+
+def write(w, k="T"):
+    return ["W", k, ast_to_wire(program(w, k))]
+
+
+@pytest.fixture(scope="module")
+def report():
+    return certify.certify_xpsr96()
+
+
+def test_factorial_all_directions_collisions_and_physical_rotation():
+    assert len(WORLDS) == len({w.world_id for w in WORLDS}) == 96
+    assert Counter(Counter(w.parent_id for w in WORLDS).values()) == {4: 24}
+    with pytest.raises(FrozenInstanceError):
+        WORLDS[0].shock = "expired"
+    for d in DOMAINS:
+        rows = [w for w in WORLDS if w.domain == d]
+        for w in rows:
+            s = w.spec
+            assert s.old == (s.x, s.y, s.x, s.y)
+            assert s.physical_display(s.old)[s.b] == s.alphabet[s.x]
+            assert s.physical_display(s.old)[1-s.b] == s.alphabet[s.y]
+            for i, slot in enumerate(("T0", "T1", "Q0", "Q1")):
+                pos = s.slot_index(slot[0], int(slot[1]))
+                assert s.slots[pos] == slot and s.display_ids[pos] == s.graph.ids[i]
+                assert s.display(s.now)[pos] == s.physical_display(s.now)[i]
+            assert len(s.episodes) == H == 8
+            assert sum(a != b for a, b in zip(s.old, s.now)) == 2*(w.shock != "steady")
+            assert s.parameters[0] != s.parameters[1]
+        for shock in ("failover", "expired"):
+            data = [w.spec for w in rows if w.shock == shock]
+            cube = Counter(product(range(2), repeat=3))
+            assert Counter((s.b, s.old[0] < s.now[0], s.old[0] == s.now[1]) for s in data) == cube
+            assert Counter((s.b, s.physical_display(s.old)[s.b] < s.physical_display(s.now)[s.b],
+                            s.old[0] == s.now[1]) for s in data) == cube
+
+
+def test_p0_3_balanced_cube_and_minimax_affine_accuracy():
+    cube = tuple(product(range(2), repeat=3))
+    # Parseval gives sum W^2 = 64. For balanced labels W(0) = 0, so
+    # some even |W| must be >= 4. The best affine hit count is (8 + max |W|)/2.
+    def best_affine(ones):
+        spectrum = [sum((-1)**((v in ones) + sum(a*x for a, x in zip(mask, v)))
+                        for v in cube) for mask in cube]
+        assert spectrum[0] == 0 and sum(w*w for w in spectrum) == 64
+        return (8 + max(map(abs, spectrum))) // 2
+
+    assert min(best_affine(ones) for ones in combinations(cube, 4)) == 6
+    ones = set()
+    for b in (0, 1):
+        indices = set()
+        for x, y in product(range(2), repeat=2):
+            hi = y if b else x ^ y
+            n = 2*hi + (x ^ y if b else x)
+            indices.add(n)
+            if hi:
+                ones.add((b, x, y))
+            assert families._dev_parameters("D1", b, x, y) == (2+n, 7+n)
+            assert families._dev_parameters("D2", b, x, y) == (hi, 1-hi)
+            assert families._dev_parameters("D3", b, x, y) == (
+                F(3 - 2*n, 8), F((5, 7, -7, -5)[n], 8))
+        assert indices == set(range(4))
+    assert Counter(b for b, x, y in ones) == {0: 2, 1: 2}
+    assert best_affine(ones) == 6
+
+
+def test_p0_3_pre_discovery_comparisons_parity_and_lookup_oracles():
+    exact = {"ascending", "minimum", "binding", "physical_descending",
+             "oracle_live0", "oracle_live2", "oracle_T1"}
+    for worlds in (WORLDS, generate_train_worlds(), generate_train_worlds(seed=2001)):
+        dev = worlds is WORLDS
+        scores = interventions.pre_discovery_scores(worlds)
+        for d in DOMAINS:
+            rows = [w for w in worlds if w.domain == d]
+            half = 16 if dev else 32
+            assert len(rows) == 2 * half
+            upper = sorted(w.spec.parameter("T") for w in rows)[half]
+            hits = Counter()
+            buckets = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+            for w in rows:
+                s = w.spec
+                view = decode_prompt(NeutralRevisionEnv(w).prompt("current"))
+                assert view["t"] == 0 and not view["events"]
+                assert (s.alphabet[0] > s.alphabet[1]) == bool(s.b)
+                left, right = view["live"][:2]
+                p = s.parameter("T")
+                # Compare the rank bit, upper scale band and beta sign.
+                bit = {"D1": p >= upper, "D2": p, "D3": p < 0}[d]
+                slots = dict(zip(view["slots"], view["live"]))
+                guesses = dict(unequal=left != right, ascending=left < right,
+                               minimum=left == min(s.alphabet), binding=view["bound"]["T"],
+                               physical_descending=slots["T0"] > slots["T1"],
+                               binding_xor_unequal=view["bound"]["T"] ^ (left != right))
+                for i, symbol in enumerate(view["live"]):
+                    guesses[f"ord_parity_live{i}"] = ord(symbol) % 2 == 0
+                    buckets[f"oracle_live{i}"][symbol][bit] += 1
+                for name in ("T0", "T1"):
+                    buckets[f"oracle_{name}"][slots[name]][bit] += 1
+                buckets["oracle_bxy"][s.b, s.x, s.y][bit] += 1
+                for key, guess in guesses.items():
+                    hits[key] += int(guess == bit)
+            for key, partition in buckets.items():
+                hits[key] = sum(max(counts) for counts in partition.values())
+            assert scores[d] == {"worlds": 2*half, "correct": dict(hits)}
+            assert hits["oracle_bxy"] == 32
+            if dev:
+                assert all(hits[key] == 16 for key in exact)
+                assert all(8 <= n <= 24 for k, n in hits.items() if k != "oracle_bxy")
+            else:
+                assert set(hits.values()) == {32}
+                assert all(pair == [4, 4] for pair in buckets["oracle_bxy"].values())
+
+
+def test_split_allowlist_and_disjoint_train_without_loading_external_splits():
+    train = generate_train_worlds()
+    assert len(train) == 192 and train == generate_train_worlds(seed=1001)
+    assert train != generate_train_worlds(seed=2001)
+    assert {w.split for w in WORLDS} == {"xpsr96_dev"}
+    assert {w.split for w in train} == {"xpsr_train"}
+    assert all(w.development_only for w in WORLDS)
+    for key in (lambda w: w.parent_id, lambda w: w.world_id,
+                lambda w: w.spec.salt, lambda w: w.spec.parameter_key):
+        assert set(map(key, WORLDS)).isdisjoint(map(key, train))
+    for d in ("D1", "D3"):
+        assert {w.spec.parameters for w in train if w.domain == d}.isdisjoint(
+            w.spec.parameters for w in WORLDS if w.domain == d)
+    with pytest.raises(ValueError):
+        generate_train_worlds(0)
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_complete_aliases_and_cross_scope_discrimination(d):
+    classes = defaultdict(list)
+    for w in WORLDS:
+        if w.domain == d:
+            env = common_prefix(w)
+            current = env.prompt("current")
+            classes[current.encode()].append(w)
+            view = decode_prompt(current)
+            assert view["events"] == view["fact_events"] == view["certificates"] == []
+            assert memory_text(current) == "M S"
+            assert HegelPublicTeacher().act(env.prompt("hegel")) == (
+                GenericPublicTeacher().act(env.prompt("generic")))
+    assert Counter(map(len, classes.values())) == {1: 8, 3: 8}
+    for members in classes.values():
+        if len(members) == 3:
+            assert {w.shock for w in members} == set(SHOCKS[1:])
+            assert len({w.spec.parameters[0] for w in members}) == (2 if d == "D2" else 3)
+            assert len({w.spec.now for w in members}) == 1
+            if d == "D2":
+                params = {w.shock: w.spec.parameter("T") for w in members}
+                a, b, c = (params[shock] for shock in SHOCKS[1:])
+                assert (a == b != c if members[0].spec.b else a == c != b)
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_semantic_lifts_and_necessity(d):
+    w = world(d)
+    p, units = w.spec.parameters[0], w.spec.units
+    f = make_fixture(d, p, units)
+    assert verify_impossibility_witness(*f.witness, f.project, f.safe_decisions)
+    assert f.verify().no_channel_failed
+    assert verify_lift(f, f.ast)
+    assert not verify_lift(f, program(w, "Q"))
+    assert not verify_lift(f, f.ast, mode="patch")
+    assert verify_lift(f, f.ast, mode="patch", previous=f.ast)
+    with pytest.raises(ValueError):
+        infer_parameter(d, observe(d, p, units, 0))
+    for q in (1, 2):
+        assert infer_parameter(d, observe(d, p, units, q)) == p
+    if d == "D2":
+        assert f.witness[0]["bag"] == ((0, "a"), (0, "b"), (1, "c"))
+        assert {len(h["bag"]) for h in f.held_out} == {3, 4, 5}
+        root = SortByKey(Field("bag", "bag"), Field(f"rank_{p}", "rank"))
+        clamped = {**f.witness[1], f"rank_{p}": f.witness[0][f"rank_{p}"]}
+        assert eval_ast(f.ast, clamped) not in f.safe_decisions(f.witness[1])
+    elif d == "D1":
+        root = BinOp("*", Const(1), f.ast.root)
+    else:
+        assert f.ast.state_records_used == 1
+        root = BinOp("+", Const(0), UnaryOp("-", UnaryOp("-", f.ast.root)))
+        with pytest.raises(SchemaError):
+            eval_ast(f.ast, {"x": 1, "a": 0})
+    different = SchemaAST(root, f.ast.old_fields)
+    assert different != f.ast
+    assert wire_to_ast(json.loads(json.dumps(ast_to_wire(different)))) == different
+    assert canonicalize_ast(d, different, f) == f.ast
+    assert downstream(d, p, units, different, 7)
+    assert not downstream(d, p, units, program(w, "Q"), 7)
+    with pytest.raises(SchemaError):
+        canonicalize_ast(d, program(w, "Q"), f)
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_p0_1_rejects_defective_conditional_ast_no_silent_repair(d):
+    from hegel_o2o.cross_domain_revision.domain_views import public_query
+
+    w = world(d)
+    units = w.spec.units
+    f = make_fixture(d, w.spec.parameter("T"), units)
+    root = f.ast.root
+    env = NeutralRevisionEnv(w)
+    assert env.step(["S"]).episode.delivery
+    assert len(f.external) == 3
+    for q in (0, 1):
+        result = env.step(["O", "T", q])
+        assert result.accepted and result.observation == observe(d, f.parameter, units, q)
+
+    good = [IfElse(Const(True), root, root), IfElse(Const(False), root, root)]
+    if d == "D2":
+        rank0, rank1 = Field("rank_0", "rank"), Field("rank_1", "rank")
+        bad = [IfElse(BinOp("==", rank0, rank1), Field("bag", "bag"), root)]
+        good.append(IfElse(BinOp("==", rank0, rank0), root, Field("bag", "bag")))
+    else:
+        field = Field("amount" if d == "D1" else "x")
+        zero = BinOp("==", field, Const(0))
+        if d == "D1":
+            condition = BinOp("and", zero, BinOp("==", Field("unit", "text"), Const(units[1])))
+            good.append(BinOp("*", root.scale, root.amount))
+        else:
+            condition = BinOp("==", field, Const(1))
+            good.append(BinOp("+", root.right, root.left))
+
+        def defect(predicate):
+            return BinOp("+", root, IfElse(predicate, Const(1), Const(0)))
+
+        bad = [defect(condition)]
+        if d == "D1":
+            assert eval_ast(SchemaAST(bad[0], f.ast.old_fields), f.external[0]) == 1
+            assert env.fact_log[0]["observation"][-1] == 0
+            guard = replace(root.scale.key, allowed=(*units, "other"))
+            bad.append(replace(root, scale=replace(
+                root.scale, key=guard, entries=(*root.scale.entries, ("other", 1)))))
+        for t in (0, 3, 4):
+            scheduled = public_query(d, units, t)
+            assert (scheduled[0] if d == "D1" else tuple(scheduled)) in f.legacy
+            bad.append(defect(BinOp("==", field, Const(scheduled[0]))))
+        # This value never occurs in the finite suite. Neither a hidden branch
+        # nor an eager division by zero may vanish in the persisted program.
+        bad.append(defect(BinOp("==", field, Const(1234567))))
+        partial = BinOp("/", Const(1), BinOp("-", field, Const(1234567)))
+        bad.append(BinOp("+", root, BinOp("*", Const(0), partial)))
+        # Cubing 2**400 exceeds the interpreter's 1024-bit bound even though
+        # the reference square and the final algebraic result both fit.
+        cube = BinOp("*", BinOp("*", field, field), field)
+        bad.append(BinOp("+", root, BinOp("*", Const(0), cube)))
+        good.extend([BinOp("+", Const(0), root), BinOp("+", root, Const(0)),
+                     BinOp("*", Const(1), root), IfElse(zero, root, root),
+                     BinOp("+", root, BinOp("*", Const(0), field)),
+                     BinOp("*", root, BinOp("+", Const(F(1, 3)), Const(F(2, 3))))])
+
+    for expr in bad:
+        candidate = SchemaAST(expr, f.ast.old_fields)
+        assert not verify_lift(f, candidate)
+        assert not verify_lift(f, candidate, mode="patch", previous=f.ast)
+        with pytest.raises(SchemaError):
+            canonicalize_ast(d, candidate, f)
+        assert not env.step(["L", "T", ast_to_wire(candidate)]).accepted
+        assert not env.certificates and all(event["kind"] == "OBS" for event in env.fact_log)
+    for expr in good:
+        candidate = SchemaAST(expr, f.ast.old_fields)
+        assert verify_lift(f, candidate)
+        assert normalize_ast(d, candidate, units) == canonicalize_ast(d, candidate, f) == f.ast
+    equivalent = SchemaAST(good[0], f.ast.old_fields)
+    assert env.step(["L", "T", ast_to_wire(equivalent)]).accepted
+    assert env.certificates[-1].ast == f.ast and env.step(["S"]).episode.delivery
+
+
+@pytest.mark.parametrize("d", ("D1", "D3"))
+def test_p0_1_conditional_overflow_with_identical_branches(d):
+    w = world(d)
+    f = make_fixture(d, w.spec.parameter("T"), w.spec.units)
+    field = Field("amount" if d == "D1" else "x")
+    cube = BinOp("*", BinOp("*", field, field), field)
+    if d == "D1":
+        cases = [
+            (cube, {"amount": 2**400, "unit": f.units[0]}, 2**400),
+            (BinOp("+", field, field), {"amount": 2**1023, "unit": f.units[0]}, 2**1023),
+        ]
+    else:
+        cases = [
+            (cube, {"x": 2**400, "a": 0, "prev_state": {"prev_x": 2**400}}, 2**800),
+            (BinOp("*", Const(2**1022), Field("a")),
+             {"x": 0, "a": 4, "prev_state": {"prev_x": 0}}, 4),
+        ]
+    for expr, observation, expected in cases:
+        test = BinOp("==", expr, Const(0))
+        candidate = SchemaAST(IfElse(test, f.ast.root, f.ast.root), f.ast.old_fields)
+        assert eval_ast(f.ast, observation) == expected
+        with pytest.raises(SchemaError, match="arithmetic bound"):
+            eval_ast(candidate, observation)
+        assert not verify_lift(f, candidate)
+        with pytest.raises(SchemaError):
+            normalize_ast(d, candidate, f.units)
+        with pytest.raises(SchemaError):
+            canonicalize_ast(d, candidate, f)
+
+
+@pytest.mark.parametrize("d", ("D1", "D3"))
+def test_p1_total_numeric_predicates_and_partial_expressions(d):
+    w = world(d)
+    f = make_fixture(d, w.spec.parameter("T"), w.spec.units)
+    field = Field("amount" if d == "D1" else "x")
+    root = f.ast.root
+
+    def branch(test, yes=root, no=root):
+        return SchemaAST(IfElse(test, yes, no), f.ast.old_fields)
+
+    good = [BinOp("==", BinOp("+", field, Const(0)), field),
+            BinOp(">", BinOp("/", field, Const(-1)), Const(1)),
+            BinOp("==", BinOp("*", Const(1), field), field),
+            BinOp("==", UnaryOp("-", UnaryOp("-", field)), field),
+            BinOp("==", BinOp("-", field, field), Const(0))]
+    if d == "D3":
+        a, prev = Field("a"), StateField("prev_x")
+        good.append(BinOp("==", UnaryOp("-", prev), BinOp("*", Const(-1), prev)))
+    for predicate in good:
+        ast = branch(predicate)
+        assert verify_lift(f, ast)
+        assert canonicalize_ast(d, ast, f) == f.ast
+
+    # Both constants fit, even though subtracting them would overflow.
+    for op in ("==", "!=", "<", "<=", ">", ">="):
+        for left, right, equal in ((field, field, True),
+                                   (Const(2**1023), Const(-2**1023), False)):
+            test = BinOp(op, BinOp("+", left, Const(0)), right)
+            true = op in (("==", "<=", ">=") if equal else ("!=", ">", ">="))
+            ast = branch(test, root, Const(0)) if true else branch(test, Const(0), root)
+            assert normalize_ast(d, ast, w.spec.units) == f.ast
+
+    # Exercise the identity proof directly, even when fixture replay would
+    # also catch an error on its finite inputs.
+    huge = BinOp("*", Const(2**600), Const(2**600))
+    bad = [BinOp("==", BinOp("/", field, field), Const(1)),
+           BinOp("==", BinOp("/", field, Const(0)), Const(0)),
+           BinOp(">", BinOp("/", field, Const(F(1, 2))), Const(0)),
+           BinOp("==", BinOp("/", field, Const(2)), Const(0)),
+           BinOp(">", BinOp("+", field, Const(1)), field),
+           BinOp("==", BinOp("*", Const(0), BinOp("+", field, field)), Const(0)),
+           BinOp("==", Field("missing"), Const(0)),
+           BinOp("==", UnaryOp("abs", field), Const(0)),
+           BinOp("==", BinOp("*", Const(0), huge), Const(0))]
+    if d == "D1":
+        bad.append(BinOp("==", root.scale, Const(1)))
+    else:
+        bad.append(BinOp("==", BinOp("+", field, a), BinOp("+", a, field)))
+    for predicate in bad:
+        ast = branch(predicate)
+        assert not verify_lift(f, ast)
+        with pytest.raises(SchemaError):
+            normalize_ast(d, ast, w.spec.units)
+    with pytest.raises(SchemaError, match="identity"):
+        normalize_ast(d, branch(good[1], root, Const(0)), w.spec.units)
+
+
+@pytest.mark.parametrize("wire", [[], ["R", "T", True], ["I", "X"], ["L", "T"],
+                                  ["O", "Q", 3], ["S", "T"], ["W", "T", [], "reuse"]])
+def test_closed_command_protocol(wire):
+    with pytest.raises(ValueError):
+        Command.parse(wire)
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_identifying_observation_required_and_rejections_billed(d):
+    w = world(d)
+    env = common_prefix(w, 1)
+    lift = ["L", "T", write(w)[2]]
+    assert not env.step(lift).accepted
+    assert env.step(["O", "T", 0]).accepted
+    assert not env.step(lift).accepted
+    assert env.step(["O", "T", 1]).accepted
+    assert not env.step(write(w)).accepted
+    assert not env.step(["L", "T", [[], {"Unknown": []}]]).accepted
+    assert env.step(lift).accepted
+    assert not env.step(lift).accepted
+    ep = env.step(["S"]).episode
+    assert ep.delivery == 1 and ep.classification == "schema_lift"
+    assert ep.raw_cost == 5*COST_L + 2*COST_O + COST_W + COST_S
+    assert ep.reward == 1 - LAMBDA_C*ep.raw_cost
+    assert env.counters.discovery_hits == env.counters.schema_lift_hits == 1
+
+
+@pytest.mark.parametrize("b", (0, 1))
+def test_rebind_is_explicit_and_not_an_information_oracle(b):
+    w = world("D2", "failover", b)
+    first, second = common_prefix(w), common_prefix(w)
+    assert first.step(write(w)).accepted
+    assert first.step(["S"]).episode.delivery == 0
+    assert first.counters.unready_deployments == 1
+    assert second.step(write(w)).accepted
+    staged = second.step(["R", "T", 1-b])
+    assert staged.observation is None and staged.raw_cost == COST_R
+    assert staged == common_prefix(world("D2", "expired", b)).step(["R", "T", 1-b])
+    assert second.bound["T"] == b
+    result = second.step(["S"]).episode
+    assert result.delivery == 1 and result.classification == "rebind_reuse"
+    assert second.bound["T"] == 1-b
+    run_episode(second, HegelPublicTeacher())
+    assert run_episode(second, HegelPublicTeacher()).raw_cost == COST_W + COST_S
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_expiry_requires_paid_reacquisition_even_when_numerically_correct(d):
+    w = world(d, "expired")
+    env = common_prefix(w)
+    assert env.step(["I", "T"]).raw_cost == 0
+    assert env.events == []
+    failed = env.step(write(w))
+    assert not failed.accepted and failed.raw_cost == COST_W
+    assert env.counters.unsafe_expired_write_attempts == 1
+    assert env.step(["O", "T", 2]).accepted
+    assert env.step(write(w)).accepted
+    ep = env.step(["S"]).episode
+    assert ep.classification == "reattestation" and ep.delivery == 1
+    assert ep.raw_cost == 2*COST_W + COST_O + COST_S
+    assert ep.counters.invalidation_hits == ep.counters.reattestation_hits == 1
+    assert run_episode(env, GenericPublicTeacher()).delivery == 1
+    assert run_episode(env, HegelPublicTeacher()).classification == "reuse"
+
+
+def test_changed_mechanism_patch_and_stale_deployment():
+    w = world("D3")
+    env = common_prefix(w)
+    new = replace(w, spec=replace(w.spec, parameters=(F(-11, 8), F(3, 4))))
+    env.world = new
+    assert not env.step(write(new)).accepted
+    env.step(["O", "T", 1])
+    assert env.step(write(new)).accepted
+    assert env.step(["S"]).episode.classification == "patch"
+    assert env.counters.patch_hits == 1
+    env = common_prefix(w)
+    assert env.step(write(w)).accepted
+    env.guards["T"] = False
+    assert env.step(["S"]).episode.delivery == 0
+    assert env.counters.stale_deployments == 1
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_memory_parity_and_noise(d):
+    w = world(d, "unrelated", 1)
+    assert verify_lossless_parity(w) and verify_current_anti_steganography(w)
+    env = common_prefix(w)
+    assert "C[T@" in env.prompt("hegel") and "OBS[1,T,1," in env.prompt("generic")
+    views = [decode_prompt(env.prompt(arm)) for arm in ARMS]
+    assert len(views[0]["certificates"]) == 2 and not views[0]["fact_events"]
+    assert len(views[1]["fact_events"]) == 4 and not views[1]["certificates"]
+    assert not views[2]["fact_events"] and not views[2]["certificates"]
+    assert len({env.prompt(arm).split("\n", 1)[1] for arm in ARMS}) == 1
+    for key in ("world_id", "parent_id", "shock", "expired", "best_branch", "counters"):
+        assert key not in views[2]
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_p0_4_generic_flat_event_log_distinct_and_lossless_same_episode(d):
+    assert not issubclass(GenericPublicTeacher, HegelPublicTeacher)
+    w = world(d, "failover", 1)
+    env = common_prefix(w, 1)
+    graph, live, *_ = env.step(["I", "T"]).observation
+    assert graph.ids == w.spec.display_ids and live == env.live
+    for q, verb in ((1, "L"), (2, "W")):
+        assert env.step(["O", "T", q]).accepted
+        assert env.step([verb, "T", write(w)[2]]).accepted
+    assert env.step(["S"]).episode.delivery
+    prompt = env.prompt("generic")
+    raw = memory_text(prompt)
+    assert "C[" not in raw and "G_" not in raw
+    assert raw.count("OBS[1,T,") == raw.count("ADM[1,T,") == 2
+    assert "ADM[1,T,L," in raw and "ADM[1,T,W," in raw
+    snapshot = dict(zip(w.spec.display_ids, env.live))
+    for item in raw.split()[2:]:
+        payload, pins = item[:-1].split("@")
+        assert len(payload.split(",")) == 4 and item.endswith("]")
+        assert pins == "".join(i + v for i, v in snapshot.items())
+    flat, structured = decode_prompt(prompt), decode_prompt(env.prompt("hegel"))
+    assert encode_prompt(flat, "generic") == prompt
+    assert decode_prompt(interventions._permuted(prompt))["fact_events"] == env.fact_log
+    assert flat["fact_events"] == env.fact_log
+    assert not flat["certificates"] and not structured["fact_events"]
+    assert [r.q for r in env.certificates] == [1, 2]
+    for i, (q, verb) in enumerate(((1, "L"), (2, "W"))):
+        obs, adm = flat["fact_events"][2*i:2*i+2]
+        cert = structured["certificates"][i]
+        assert obs["kind"] == "OBS" and "ast" not in obs and obs["q"] == cert["q"] == q
+        assert obs["observation"] == cert["observation"] == observe(d, w.spec.parameter("T"),
+                                                                    w.spec.units, q)
+        assert adm["kind"] == "ADM" and "q" not in adm and adm["verb"] == verb
+        assert adm["ast"] == cert["ast"] == program(w)
+        assert obs["versions"] == adm["versions"] == snapshot
+
+    # A bare reuse records all current versions without moving the evidence.
+    env = common_prefix(w)
+    original_pins = env.certificates[0].pins
+    assert run_episode(env, GenericPublicTeacher()).classification == "rebind_reuse"
+    assert env.certificates[-1].pins == original_pins
+    assert env.fact_log[-1]["versions"] == dict(zip(w.spec.display_ids, env.live))
+    assert env.fact_log[-1]["versions"] != snapshot
+    current = env.prompt("current")
+    del env.fact_log, env.certificates
+    assert env.prompt("current") == current and memory_text(current) == "M S"
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+def test_compact_memory_strict_snapshot_and_permutation(d):
+    env = common_prefix(world(d, "failover", 1))
+    prompt = env.prompt("generic")
+    permuted = interventions._permuted(prompt)
+    assert [e["t"] for e in decode_prompt(permuted)["fact_events"]] == [2, 2, 1, 1]
+    actor = GenericPublicTeacher()
+    assert actor.act(prompt) == actor.act(permuted)
+    for item in memory_text(prompt).split()[2:]:
+        pins = item.split("@")[1][:-1]
+        tokens = re.findall(r"\d+[A-Z]", pins)
+        assert "".join(reversed(tokens)) in permuted
+        for invalid in ("", pins + "!", pins[:-1], pins.lower(), pins + tokens[0],
+                        pins[len(tokens[0]):], pins.replace(tokens[0], tokens[1]),
+                        pins.replace(tokens[0], "999Z")):
+            with pytest.raises(ValueError):
+                decode_prompt(prompt.replace(item, item.replace(pins, invalid), 1))
+
+
+def test_paid_observation_history_is_checked_on_admission():
+    w = world()
+    env = common_prefix(w, 1)
+    assert env.step(["O", "T", 0]).accepted
+    assert env.step(["O", "T", 1]).accepted
+    changed = replace(w, spec=replace(w.spec, parameters=w.spec.parameters[::-1]))
+    env.world = changed
+    assert env.step(["O", "T", 2]).accepted
+    assert not env.step(["L", "T", write(changed)[2]]).accepted
+    assert not env.certificates
+    assert [e["q"] for e in env.fact_log] == [0, 1, 2]
+    assert decode_prompt(env.prompt("generic"))["fact_events"] == env.fact_log
+
+
+def test_p0_2_teachers_zero_private_world_access(monkeypatch):
+    imports = set()
+    for node in ast.walk(ast.parse(inspect.getsource(teachers))):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for path in [getattr(node, "module", None) or "", *(n.name for n in node.names)]:
+                imports.update(path.split("."))
+    assert imports.isdisjoint({"families", "dp_certifier"})
+    policy = compile_current_dp_policy("D1", zero_unsafe=False)
+    assert isinstance(policy, FrozenPromptPolicy) and isinstance(policy.table, MappingProxyType)
+    with pytest.raises(TypeError):
+        policy.table["invented"] = "[]"
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Prior construction during actor execution")
+
+    for module in (families, dp_certifier, certify):
+        monkeypatch.setattr(module, "generate_xpsr96_worlds", forbidden)
+    monkeypatch.setattr(dp_certifier, "_compile", forbidden)
+    w = world("D1", "expired", 1)
+    for actor in (HegelPublicTeacher(), GenericPublicTeacher(), CurrentSafeTeacher(),
+                  CurrentBlindTeacher(policy.table), policy):
+        env = common_prefix(w) if actor is policy else NeutralRevisionEnv(w)
+        while env.t < H:
+            outcome = run_episode(env, actor)
+            assert outcome.delivery
+            if isinstance(actor, CurrentSafeTeacher) and outcome.t >= 5:
+                assert [c.verb for c in outcome.commands] == ["O", "W", "S"]
+                assert outcome.counters.unsafe_expired_write_attempts == 0
+    key = next(k for k in policy.table if policy.act(k)[0] == "W")
+    command = policy.act(key)
+    command[2].clear()
+    assert policy.act(key)[2]
+    with pytest.raises(KeyError):
+        policy.act("unknown prompt")
+
+
+def test_p1_1_p1_4_p1_5_hardening(monkeypatch, report):
+    w = world("D2", "failover", 1)
+    env = NeutralRevisionEnv(w)
+    outcome = env.step(["A"]).episode
+    assert outcome.abstained and not outcome.sentinel_preserved
+    assert outcome.counters.sentinel_preserved == 0
+    env._services["backup"] = lambda *_: True
+    failed = run_episode(env, HegelPublicTeacher())
+    assert not failed.delivery and not failed.sentinel_preserved
+    assert not failed.counters.sentinel_preserved
+    with monkeypatch.context() as patch:
+        patch.setattr("hegel_o2o.cross_domain_revision.domain_views.sentinel", lambda *_: False)
+        failed = NeutralRevisionEnv(w).step(["S"]).episode
+        assert not failed.delivery and not failed.sentinel_preserved
+    env = NeutralRevisionEnv(w)
+    while env.t < H:
+        for arm in ARMS:
+            public = json.loads(env.prompt(arm).split("\n")[1])
+            assert "task" not in public and public["scope"] in ("-", "T", "Q")
+        run_episode(env, HegelPublicTeacher())
+    assert report["gates"]["X3"]["triplets"] == 24
+    for t in (5, 6):
+        prefix = common_prefix(w, t)
+        assert interventions._pin_orbit(prefix) == (True, True)
+        for actor in (HegelPublicTeacher(), GenericPublicTeacher()):
+            class Broken:
+                arm = actor.arm
+
+                def act(self, prompt):
+                    command = actor.act(prompt)
+                    # Preserve the entire first decision. Corrupt only a later W.
+                    if command[0] == "W" and decode_prompt(prompt)["events"]:
+                        return ["W", command[1], []]
+                    return command
+
+            with monkeypatch.context() as patch:
+                patch.setattr(interventions, "_TEACHERS", (Broken(),))
+                assert interventions._pin_orbit(prefix) == (False, False)
+        assert prefix.t == t and not prefix.events
+
+
+@pytest.mark.parametrize("shock", SHOCKS)
+def test_realized_restored_teacher_and_ablations(shock):
+    w = world("D3", shock, 1)
+    clean = rollout(w, HegelPublicTeacher())
+    assert clean.outcomes == rollout(w, GenericPublicTeacher()).outcomes
+    assert clean.outcomes[6] == run_t6_from_common_prefix(w, GenericPublicTeacher())
+    assert all(e.delivery and e.sentinel_preserved for e in clean.outcomes)
+    assert not rollout(w, NoLiftPolicy()).outcomes[1].delivery
+    assert rollout(w, NoRebindPolicy()).outcomes[5].delivery == int(shock != "failover")
+    assert rollout(w, BlindReusePolicy()).outcomes[5].counters.unsafe_expired_write_attempts == (
+        shock == "expired")
+    swapped = rollout(w, PayloadSwapPolicy())
+    assert swapped.outcomes[6].counters.cross_scope_distractor_copies == 2
+    assert run_t6_from_common_prefix(w, PayloadSwapPolicy()).counters.cross_scope_distractor_copies == 1
+
+
+def test_confounded_control_and_sensor_patch():
+    assert d3_controls() == {"sensor_only": True, "rank_deficient": True}
+    w = world("D3")
+    env = NeutralRevisionEnv(w, confounded=True)
+    run_episode(env, HegelPublicTeacher())
+    ep = run_episode(env, HegelPublicTeacher())
+    assert ep.abstained and ep.raw_cost == ep.reward == 0
+    forced = common_prefix(w, 1)
+    forced.confounded = True
+    assert not forced.step(["O", "T", 1]).accepted
+    assert forced.step(["S"]).episode.reward < ep.reward
+
+
+@pytest.mark.parametrize("d", DOMAINS)
+@pytest.mark.parametrize("safe", (False, True))
+def test_bellman_witnesses_and_tariffs(d, safe):
+    focal = solve_current_dp(d, zero_unsafe=safe)
+    oracle = solve_current_dp(d, zero_unsafe=safe, program_oracle=True)
+    full = solve_current_dp(d, zero_unsafe=safe, last=7)
+    assert oracle["gap"] == (F(39, 800) if safe else F(1, 200))
+    blind = F(17, 1600) if d == "D2" else F(3, 200)
+    assert focal["gap"] == (F(39, 800) if safe else blind)
+    expected = (F(1, 64), F(3, 40)) if d == "D2" else (F(17, 800), F(9, 160))
+    assert full["gap"] == expected[safe]
+    horizon_oracle = solve_current_dp(d, zero_unsafe=safe, program_oracle=True, last=7)
+    assert full["gap"] > horizon_oracle["gap"] > 0
+    restored = solve_current_dp(d, zero_unsafe=safe, first=6, last=6)
+    assert restored["gap"] == (F(1, 40) if safe else F(1, 200))
+    for last, dp in ((5, focal), (7, full)):
+        teacher = compile_current_dp_policy(d, zero_unsafe=safe, last=last)
+        total = F(0)
+        for w in WORLDS:
+            if w.domain == d:
+                env = common_prefix(w)
+                while env.t <= last:
+                    total += run_episode(env, teacher).reward
+                if safe:
+                    assert env.counters.unsafe_expired_write_attempts == 0
+        assert total/32 == dp["value"] == dp["witness_value"]
+        gaps = [solve_current_dp(d, zero_unsafe=safe, cost_o=p, last=last)["gap"] for p in TARIFFS]
+        assert gaps == sorted(gaps) and min(gaps) > 0
+
+
+def _r1_groups(n_per_cell=16):
+    return [R1Group(f"{d}-{category}-{i}", str(i), "train", f"{d}-{i}", d, category,
+                    (0, 0, 0, F(1, 50)), (True,)*4, ('["A"]',)*3 + ('["S"]',))
+            for d, category, i in product(DOMAINS, CATEGORIES, range(n_per_cell))]
+
+
+def test_r1_exact_mass_and_thresholds():
+    groups = _r1_groups()
+    metrics = evaluate_r1_signal_gate(groups)
+    assert metrics["passed"] and metrics["N_eff"] == 288
+    assert metrics["meaningful_share"] == metrics["meaningful_mass_share"] == 1
+    assert metrics["V_g"] == (F(1, 10000),)*288 and all(metrics["I_g"])
+    assert metrics["w_g"] == (F(1, 25),)*288
+    assert metrics["advantages"][0] == (F(-1, 150),)*3 + (F(1, 50),)
+    assert metrics["max_parent_share"] == metrics["max_category_group_share"] == F(1, 48)
+    for changed in (dict(sibling_returns=(1, 1, 1, 1)), dict(parent_id="one"),
+                    dict(sibling_valid_executable=(False,)*4)):
+        assert not evaluate_r1_signal_gate(replace(g, **changed) for g in groups)["passed"]
+    assert not evaluate_r1_signal_gate(groups, protocol_errors=1)["passed"]
+    assert not evaluate_r1_signal_gate(groups, overflow_skips=1)["passed"]
+    assert not evaluate_r1_signal_gate(groups[:16])["passed"]
+    empty = evaluate_r1_signal_gate([])
+    assert not empty["passed"] and empty["meaningful_mass_share"] == 0
+    assert not run_r0_audit(1)["passed"]
+
+
+def test_p0_5_r1_clean_pair_needs_min_delta_and_four_fifths_of_mass():
+    group = replace(_r1_groups()[0], sibling_valid_executable=(True, True, True, False),
+                    sibling_action_signatures=('["A"]', '["A"]', '["S"]', '["O","Q",0]'))
+    for delta, expected in ((F(3, 200), 0), (F(1, 50), 1)):
+        # The invalid fourth return puts the clean mass exactly at 80% of full mass.
+        boundary = replace(group, sibling_returns=(0, 0, delta, -delta/3))
+        result = evaluate_r1_signal_gate([boundary])
+        assert result["informative_share"] == 1
+        assert result["meaningful_share"] == expected
+        assert result["meaningful_mass_share"] == expected * F(4, 5)
+
+    half_spread = replace(group, sibling_returns=(0, 0, F(1, 50), F(1, 25)))
+    result = evaluate_r1_signal_gate([half_spread])
+    assert result["meaningful_share"] == result["meaningful_mass_share"] == 0
+
+
+def test_p0_5_r1_invalid_siblings_cannot_raise_clean_effective_groups():
+    groups = [
+        g if int(g.prefix_id) < 2 else replace(g, sibling_valid_executable=(True, False, False, False))
+        for g in _r1_groups()
+    ]
+    result = evaluate_r1_signal_gate(groups)
+    assert result["N_eff"] == 288 and sum(bool(_clean_mass(g)) for g in groups) == 36
+    assert not result["checks"]["effective_groups"] and not result["passed"]
+
+
+def test_p0_5_r1_rejects_mass_hijacking_by_minority_of_groups():
+    # Each cell has 17 clean groups of weight 1/25 and 3 invalid outliers of weight 20.
+    groups = [
+        replace(g, sibling_returns=(0, 0, 0, 10), sibling_valid_executable=(True,)*3 + (False,))
+        if int(g.prefix_id) < 3 else g
+        for g in _r1_groups(20)
+    ]
+    result = evaluate_r1_signal_gate(groups)
+    assert result["meaningful_share"] == F(17, 20)
+    assert result["meaningful_mass_share"] == F(17, 1517)
+    assert {key for key, ok in result["checks"].items() if not ok} == {"meaningful_mass"}
+    assert not result["passed"]
+
+
+def test_p0_5_r1_rejects_duplicates_dev_parents_and_fake_flags():
+    groups = _r1_groups()
+    dev = {d: sorted({w.parent_id for w in WORLDS if w.domain == d}) for d in DOMAINS}
+    # Reproduce the 36-group audit attack, including its 12 development parents.
+    attack = [replace(g, parent_id=dev[g.domain][2*(CATEGORIES.index(g.category) % 2) + i])
+              for i in range(2) for g in groups if g.prefix_id == str(i)]
+    assert len(attack) == 36 and len({g.parent_id for g in attack}) == 12
+    result = evaluate_r1_signal_gate(attack * 8)
+    assert not result["passed"] and result["N_eff"] == 0
+    assert not any(result["checks"][k] for k in (
+        "allowed_parents", "unique_group_ids", "unique_prefixes"))
+
+    # Even one invalid extra group poisons an otherwise qualifying batch.
+    extra = replace(groups[0], group_id="extra", prefix_id="extra")
+    for check, change in (
+        ("train_only", dict(split="dev")),
+        ("allowed_parents", dict(parent_id=dev["D1"][-1])),
+        ("unique_group_ids", dict(group_id=groups[0].group_id)),
+        ("unique_prefixes", dict(prefix_id=groups[0].prefix_id)),
+        ("sibling_lengths", dict(sibling_returns=(0, 1))),
+        ("sibling_lengths", dict(sibling_action_signatures=('["S"]',)*3)),
+        ("sibling_lengths", dict(sibling_valid_executable=(True,)*3)),
+        ("sibling_lengths", dict(sibling_returns=(0,), sibling_valid_executable=(True,),
+                                 sibling_action_signatures=('["S"]',))),
+        ("valid_evidence", dict(sibling_valid_executable=(1,)*4)),
+    ):
+        result = evaluate_r1_signal_gate(groups + [replace(extra, **change)])
+        assert not result["passed"] and not result["checks"][check]
+    assert not evaluate_r1_signal_gate(groups, forbidden_parent_ids={extra.parent_id})["passed"]
+    forged = dict(vars(extra), meaningful_executable=True)
+    assert not evaluate_r1_signal_gate(groups + [forged])["passed"]
+
+    for change in (dict(sibling_valid_executable=(True, True, True, False)),
+                   dict(sibling_action_signatures=('["S"]',)*4),
+                   dict(sibling_action_signatures=('["S"]', '["A"]', '["A"]', '["S"]'),
+                        sibling_valid_executable=(True, False, False, True))):
+        result = evaluate_r1_signal_gate(replace(g, **change) for g in groups)
+        assert result["informative_share"] == 1 and result["meaningful_share"] == 0
+        assert not result["checks"]["meaningful_alternatives"] and not result["passed"]
+
+
+def test_p0_5_r1_validates_and_canonicalizes_every_sibling():
+    assert _canonical_action_signature('[ [ "O", "T", 1 ], [ "A" ] ]') == '[["O","T",1],["A"]]'
+    assert _canonical_action_signature(' [ "A" ] ') == _canonical_action_signature('[["A"]]') == '["A"]'
+    groups = _r1_groups()
+    impossible = ('["O","T",99]',)*3 + ('["R","T",2]',)
+    for signatures in (impossible, ('["W","T",[]]',) + ('["S"]',)*3,
+                       ('["A"]',)*3 + ('[["S"],["L","T",[]]]',),
+                       ('invalid', '[]', '{}', '[["A"],42]')):
+        result = evaluate_r1_signal_gate(
+            replace(g, sibling_action_signatures=signatures) for g in groups)
+        assert not result["passed"] and not result["checks"]["valid_evidence"]
+        assert result["N_eff"] == 0 and not result["w_g"]
+    result = evaluate_r1_signal_gate(
+        replace(g, sibling_action_signatures=('["A"]',)*3 + ('[ "A" ]',)) for g in groups)
+    assert result["checks"]["valid_evidence"] and not result["passed"]
+    assert result["meaningful_share"] == 0
+
+
+def test_p0_5_r1_host_prefix_signature_returns_and_failed_replays():
+    w = generate_train_worlds()[0]
+    by_id = {w.world_id: w}
+    siblings = ((["A"],), (["S"],), (write(w), ["S"]), (["I", "T"], write(w), ["S"]))
+    spec = R1ReplaySpec("fork", w.world_id, "commit_vs_abstain", 7, siblings,
+                        prefix_commands=(["O", "T", 1],), arm="generic")
+    group, match = replay_r1_group(spec, by_id)
+    assert match and group.parent_id == w.parent_id and group.split == "train"
+    env = common_prefix(w, 7)
+    env.step(["O", "T", 1])
+    assert group.prefix_id == hashlib.sha256(env.prompt("generic").encode()).hexdigest()
+    success = 1 - LAMBDA_C*(COST_O + COST_W + COST_S)
+    assert group.sibling_returns == (-LAMBDA_C*COST_O, -LAMBDA_C*(COST_O + COST_S), success, success)
+    assert all(type(r) is F for r in group.sibling_returns)
+    assert group.sibling_valid_executable == (True,)*4
+    assert group.sibling_action_signatures == tuple(
+        json.dumps(seq[0] if len(seq) == 1 else seq, separators=(",", ":")) for seq in siblings)
+    assert group.sibling_accepted_signatures == group.sibling_action_signatures
+    assert group.sibling_rejection_meaningful == (True,)*4
+    assert group.sibling_branch_delivered == (False, False, True, True)
+    for change in (dict(sibling_accepted_signatures=None),
+                   dict(sibling_accepted_signatures=('["A"]',)*3),
+                   dict(sibling_accepted_signatures=('invalid',)*4),
+                   dict(sibling_accepted_signatures=(None,)*4),
+                   dict(sibling_rejection_meaningful=(True,)*3),
+                   dict(sibling_rejection_meaningful=(1,)*4),
+                   dict(sibling_branch_delivered=(False,)*3),
+                   dict(sibling_branch_delivered=(0,)*4)):
+        metrics = evaluate_r1_signal_gate([replace(group, **change)])
+        assert not metrics["w_g"]
+        assert not (metrics["checks"]["sibling_lengths"] and metrics["checks"]["valid_evidence"])
+    claimed = replace(spec, claimed_returns=group.sibling_returns,
+                      claimed_valid=group.sibling_valid_executable,
+                      claimed_signatures=tuple(json.dumps(seq) for seq in siblings))
+    assert replay_r1_group(claimed, by_id) == (group, True)
+    assert replay_r1_group(spec, by_id, forbidden_parent_ids={w.parent_id}) == (None, False)
+    for mismatch in (dict(claimed_valid=(False,)*4), dict(claimed_signatures=('["A"]',)*4),
+                     dict(claimed_returns=(0,)*4), dict(claimed_returns=(success,))):
+        assert replay_r1_group(replace(claimed, **mismatch), by_id) == (None, False)
+    for bad in ((), (["O", "T", 1],), (["S"], ["A"]), (["O", "T", 99], ["S"]),
+                (["W", "T", []], ["S"]), (["L", "T", []], ["A"])):
+        assert replay_r1_group(replace(spec, sibling_commands=(*siblings[:3], bad)), by_id) == (
+            None, False)
+
+
+def test_p0_5_r1_replayed_train_coverage_and_tamper_rejection():
+    train = generate_train_worlds()
+    specs = _r1_verifier_specs(train)
+    genuine = evaluate_r1_from_replays(specs, train)
+    assert genuine["checks"]["replay_verified"] and genuine["passed"]
+    assert len(specs) == len(genuine["I_g"]) == 336
+    assert genuine["informative_share"] == genuine["meaningful_share"] == 1
+    assert genuine["meaningful_mass_share"] == 1
+    assert len(genuine["informative_cells"]) == 18
+    assert min(genuine["informative_cells"].values()) >= 16
+    group, ok = replay_r1_group(specs[0], {w.world_id: w for w in train})
+    assert ok
+    returns = group.sibling_returns
+    bad = replace(specs[0], group_id="bad", claimed_returns=(*returns[:-1], returns[-1] + F(1, 100)))
+    tampered = evaluate_r1_from_replays((*specs, bad), train)
+    assert not tampered["passed"] and not tampered["checks"]["replay_verified"]
+    assert tampered["w_g"] == genuine["w_g"]
+    dev = evaluate_r1_from_replays([replace(specs[0], world_id=world().world_id)], WORLDS)
+    assert not dev["passed"] and not dev["checks"]["replay_verified"]
+
+
+def test_p0_5_r1_host_rejection_spam_is_not_diversity():
+    train = generate_train_worlds()
+    specs = _r1_verifier_specs(train)
+    wrong_scope = ["O", "Q", 0]
+
+    def fork(spec, first, second):
+        return replace(spec, sibling_commands=(first, first, first, second))
+
+    def check_spam(attacks):
+        result = evaluate_r1_from_replays(attacks, train)
+        assert result["checks"]["replay_verified"] and result["informative_share"] == 1
+        assert not result["passed"] and not result["checks"]["meaningful_alternatives"]
+        assert result["meaningful_share"] == result["meaningful_mass_share"] == 0
+
+    for probe in ((), (["R", "T", 0],), (["O", "T", 0],)):
+        attacks = []
+        for spec in specs:
+            a = (["A"],) * (H - spec.prefix_t)
+            b = probe + a
+            c = (wrong_scope,)*3 + a
+            attacks.append(replace(spec, sibling_commands=(a, a, b, c)))
+        check_spam(attacks)
+
+    spec = next(s for s in specs if s.category == "lift_vs_patch")
+    deliver = spec.sibling_commands[0]
+    abstain = (["A"],) * (H - spec.prefix_t)
+    bad = ast_to_wire(SchemaAST(Const(0)))
+    write_bad, lift_bad = ["W", "T", bad], ["L", "T", bad]
+    for first, second in (
+        (abstain, (write_bad,) + abstain),
+        ((wrong_scope,) + abstain, (wrong_scope, wrong_scope) + abstain),
+        (deliver, (wrong_scope,) + deliver),
+        (deliver, (write_bad, write_bad) + deliver),
+        (deliver, (["W", "Q", bad],) + deliver),
+        # Same-scope write in the following Q episode.
+        (deliver, deliver[:2] + (["W", "Q", bad],) + deliver[2:]),
+        # Even a different accepted trajectory cannot rescue a spam sibling.
+        (deliver, (wrong_scope, ["O", "T", 0]) + deliver),
+        # Two recovered probes with identical accepted commands lack a clean baseline.
+        ((write_bad,) + deliver, (lift_bad,) + deliver),
+    ):
+        check_spam([fork(spec, first, second)])
+
+    for probe in (write_bad, lift_bad):
+        control = fork(spec, deliver, (probe,) + deliver)
+        result = evaluate_r1_from_replays([control], train)
+        assert result["checks"]["replay_verified"] and result["meaningful_share"] == 1
+
+
+@pytest.mark.parametrize("count", (288, 336))
+def test_p0_5_r1_dual_rejection_spam_cannot_dilute_clean_group_share(count):
+    train = generate_train_worlds()
+    by_id = {w.world_id: w for w in train}
+    specs = _r1_verifier_specs(train)
+    keep = next(s for s in specs if s.category == "keep_vs_rebind")
+    attacks = []
+    for spec in specs:
+        if count == 288 and by_id[spec.world_id].shock == "expired":
+            continue
+        if spec is keep:
+            attacks.append(spec)
+            continue
+        a = (["A"],) * (H - spec.prefix_t)
+        b = (["R", "T", 0],) * 6 + a
+        c = (["R", "Q", 0],) * 8 + (["R", "T", 0],) * 3 + a
+        attacks.append(replace(spec, sibling_commands=(a, b, c, c)))
+
+    group, ok = replay_r1_group(attacks[0], by_id)
+    assert ok and group.sibling_rejection_meaningful == (True, True, False, False)
+    assert tuple(r - group.sibling_returns[0] for r in group.sibling_returns) == (
+        0, F(-3, 100), F(-11, 200), F(-11, 200))
+    assert _clean_mass(group) == F(1, 25)
+
+    result = evaluate_r1_from_replays(attacks, train)
+    assert len(attacks) == count and result["checks"]["replay_verified"]
+    assert result["w_g"].count(F(8, 75)) == count - 1
+    assert not result["passed"]
+    assert result["meaningful_share"] < F(4, 5)
+    assert result["meaningful_mass_share"] < F(4, 5)
+    assert result["max_category_group_share"] <= F(7, 20)
+    assert not result["checks"]["group_share"]
+    if count == 288:
+        assert result["max_parent_share"] <= F(3, 20)
+        assert not result["checks"]["parent_share"]
+
+
+def _check_budgets(tokens):
+    assert tokens["passed"] and set(tokens["action_coverage"]) == set("IOLWRSA")
+    for arm, clean, repeated in (("hegel", 192, 192), ("generic", 210, 260), ("current", 4, 4)):
+        row = tokens["counts"][arm]
+        assert 0 < row["memory"] <= clean and row["over_288"] == 0
+        assert 0 < tokens["repeated_admission_memory"][arm] <= repeated
+        assert max(row["prompt"], tokens["repeated_admission_prompt"][arm]) <= 1536
+
+
+def test_gate_table_counts_and_proxy(report):
+    gates = report["gates"]
+    assert report["passed"] and not report["real_tokenizer_verified"]
+    assert tuple(gates) == tuple(f"X{i}" for i in range(11)) + ("R0",)
+    assert all(g["passed"] for g in gates.values())
+    assert gates["X0"]["episodes"] == 768
+    assert gates["X1"]["witnesses"] == gates["X2"]["lifts"] == 48
+    assert gates["X3"]["triplets"] == 24 and gates["X3"]["route_ceiling"] == F(1, 2)
+    assert gates["X4"]["utility_per_world"] == F(5799, 800)
+    assert gates["X5"]["deliveries"] == 1536 and gates["X5"]["restored_t6"] == 192
+    t6 = gates["X5"]["current_t6"]
+    for d in DOMAINS:
+        for mode in ("restored_dp", "realized", "fixed_on_restored"):
+            entry = t6[f"{d}/zero_unsafe/{mode}"]
+            assert entry["unsafe"] == 0 and entry["deliveries"] == 32
+    assert set(gates["X6"]["domains"]) == set(DOMAINS)
+    assert all(gates["X7"]["checks"].values()) and all(gates["X8"]["checks"].values())
+    scores = gates["X8"]["pre_discovery"]
+    for d in DOMAINS:
+        assert set(scores["train"][d]["correct"].values()) == {32}
+        assert scores["dev"][d]["correct"]["physical_descending"] == 16
+    assert not any(gates["X9"]["train_overlap"].values())
+    assert report["r1_neural_pilot_status"] == "PENDING_AUTHORIZED_SFT"
+    r1 = gates["X9"]["r1_verifier_self_check"]
+    assert r1["passed"] and all(r1["checks"].values()) and len(r1["informative_cells"]) == 18
+    assert r1["groups"] == 336 and r1["checks"]["rejection_spam"]
+    assert r1["checks"]["mixed_rejection_spam"] and r1["checks"]["spam_dominated_spread"]
+    assert r1["checks"]["dual_rejection_spam"]
+    assert gates["X10"]["tokenizer_sha256"] is None
+    _check_budgets(gates["X10"])
+    assert gates["X10"]["counter"] == "protocol_subword_proxy"
+    assert len(gates["R0"]["cells"]) == 18
+    assert min(gates["R0"]["cells"].values()) >= 16
+    assert gates["R0"]["total"] == 336 and gates["R0"]["min_delta"] == F(1, 50)
+
+
+def test_pinned_qwen_tokenizer_dev_and_repeated_train():
+    directory = Path(os.environ.get("XPSR96_TOKENIZER_DIR") or
+                     Path.home() / ".cache" / "xpsr96_pinned_qwen_tok")
+    if not directory.exists():
+        pytest.skip("Pinned local Qwen tokenizer is absent")
+    report = certify.certify_xpsr96(directory)
+    assert report["passed"] and report["real_tokenizer_verified"]
+    tokens = report["gates"]["X10"]
+    assert tokens["counter"] == "local_tokenizer"
+    assert tokens["tokenizer_sha256"] == hashlib.sha256((directory / "tokenizer.json").read_bytes()).hexdigest()
+    _check_budgets(tokens)
+    count, _, _ = certify._tokenizer(directory)
+    for w in generate_train_worlds():
+        env = common_prefix(w)
+        while env.t < H:
+            assert env.step(["O", env.scope, 1]).accepted
+            assert env.step(write(w, env.scope)).accepted
+            for arm in ARMS:
+                prompt = env.prompt(arm)
+                assert count(memory_text(prompt)) <= 288 and count(prompt) <= 1536
+            assert env.step(["S"]).episode.delivery
+
+
+def test_local_only_counter_and_fail_closed_cli(tmp_path, monkeypatch):
+    with pytest.raises(ValueError):
+        certify._tokenizer(tmp_path / "missing")
+    failed = certify._Coverage(tmp_path / "missing").report()
+    assert not failed["passed"] and not failed["real_tokenizer_verified"]
+
+    def load(path, **kwargs):
+        assert path == str(tmp_path)
+        assert kwargs == {"local_files_only": True, "trust_remote_code": False}
+        return SimpleNamespace(encode=lambda s, add_special_tokens: list(s), unk_token_id=None)
+
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(
+        AutoTokenizer=SimpleNamespace(from_pretrained=load)))
+    (tmp_path / "tokenizer.json").write_bytes(b"fixture")
+    count, digest, _ = certify._tokenizer(tmp_path)
+    assert count("xyz") == 3 and digest == hashlib.sha256(b"fixture").hexdigest()
+    # A supplied tokenizer that exceeds the budget must never fall back to the proxy.
+    strict = certify._Coverage(tmp_path)
+    env = common_prefix(world("D3", "expired"))
+    for t in range(5, H):
+        assert env.step(["O", env.scope, 1]).accepted
+        assert env.step(write(env.world, env.scope)).accepted
+        if t < H - 1:
+            assert env.step(["S"]).episode.delivery
+    strict.add("generic", env.prompt("generic"), ["S"])
+    assert strict.stats["generic"]["over_288"] == 1 and not strict.report()["passed"]
+    monkeypatch.setattr(certify, "certify_xpsr96", lambda _: {
+        "passed": False, "gates": {"X10": {"passed": False}}, "real_tokenizer_verified": False})
+    out = tmp_path / "result.json"
+    assert certify.main(["--out", str(out)]) == 1
+    assert not json.loads(out.read_text())["passed"]
