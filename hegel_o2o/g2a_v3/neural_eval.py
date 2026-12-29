@@ -33,7 +33,7 @@ from .memory import GraphGenericHistMemory, HegelScopeMemory, _pins, decode_dema
 from .neural_data import (
     LOCKED_G0_DIGESTS, advance_teacher_episode, arm_teacher, dev_worlds_v3, lineage_flip_worlds_v3,
     lineage_flip_v2_worlds_v3, lineage_stress_worlds_v3, lineage_stress_v2_worlds_v3, teacher_prefix,
-    TRANCHE_B_SCOPES, train_diag_worlds_v3,
+    TRANCHE_B1_SCOPES, TRANCHE_B_SCOPES, train_diag_worlds_v3,
 )
 from .neural_protocol import (
     DEFAULT_ROLLOUT_MAX_NEW_TOKENS, MAX_GEN_TOKENS,
@@ -62,7 +62,7 @@ CROSSED_FAMILIES = LINEAGE_FAMILIES[:2]
 TRANCHE_D_DIAGNOSTICS = {"lineage-stress-v2": "include_lineage_v2",
                          "lineage-flip-v2": "include_lineage_flip_v2"}
 _SPLIT_STAGES = {
-    "tranche_b1_early_stop": ("stage3-prefix", 4 * 64 * H),
+    **{scope: ("stage3-prefix", 4 * 64 * H) for scope in TRANCHE_B1_SCOPES},
     "tranche_b2_stage3": ("stage3-complete", 4 * 64 * H + 2 * 128 * H + 2 * 64 * 3),
     "tranche_b3_dev": ("dev-128", 9 * 128 * H + 2 * 128 * 3),
 }
@@ -1009,11 +1009,16 @@ def _split_b1(b0):
 def _stamp_ok(stamp, arm, step, b0):
     split_b = b0.get("budget_scope") in TRANCHE_B_SCOPES
     if split_b:
-        if step == 8 and b0["budget_scope"] != "tranche_b1_early_stop":
+        if step == 8 and b0["budget_scope"] not in TRANCHE_B1_SCOPES:
             b2 = b0.get("tranche_b2_report", b0)
             if _checkpoint(stamp) != b2["prefix_checkpoints"][arm]:
                 return False
         b0 = _split_b1(b0)
+        if b0["budget_scope"] == "tranche_b1_eval":
+            if (b0["b1_eval_of"] != b0["tranche_b1_report"]["b0_sha256"]
+                    or _checkpoint(stamp) != b0["b1_checkpoints"].get(f"{arm}_step_{step}")):
+                return False
+            b0 = b0["tranche_b1_report"]
         if (b0.get("budget_scope") != "tranche_b1_early_stop" or b0["sft_epochs"] != 2
                 or b0["tranche_b1_of"] != b0["tranche_a_report"]["b0_sha256"]):
             return False
@@ -1146,7 +1151,9 @@ def _tranche_authorized(report, root):
                 and isinstance(report.get("authorization_signature"), str)
                 and re.fullmatch("[a-f0-9]{64}", report["authorization_signature"]) is not None
                 and hmac.compare_digest(report["authorization_signature"],
-                                        _sign_tranche_authorization(report, _signing_key(root))))
+                                        _sign_tranche_authorization(report, _signing_key(root)))
+                and (report["budget_scope"] != "tranche_b1_eval"
+                     or _tranche_authorized(report["tranche_b1_report"], root)))
     except (AttributeError, KeyError, TypeError, ValueError, OSError):
         return False
 
@@ -1281,7 +1288,7 @@ class Evaluation:
                 expected = ([(a, 8) for a in NEURAL_ARMS] + [(HEGEL, 0)] if scope == "tranche_b3_dev"
                             else [(a, s) for a in NEURAL_ARMS for s in (0, 8)])
                 if ((stage_kind, episodes) != _SPLIT_STAGES[scope] or list(steps) != expected
-                        or (scope == "tranche_b3_dev" and self.synthetic)):
+                        or (scope in ("tranche_b1_eval", "tranche_b3_dev") and self.synthetic)):
                     raise SplitCustodyError(f"{scope} authorizes only the frozen {_SPLIT_STAGES[scope][0]} plan")
             elif stage_kind in ("stage3-prefix", "stage3-complete") and (self.b0 or not self.synthetic):
                 raise SplitCustodyError("Split Stage 3 requires the corresponding Tranche B authorization")
@@ -1314,7 +1321,7 @@ class Evaluation:
                     raise SplitCustodyError("Split Tranche B requires an authenticated B0 authorization")
                 if "tranche_b_of" in self.b0 and not _stage2_authorized(self.b0["passing_stage2"], self.root):
                     raise ValueError("Tranche B requires an authenticated passing Stage 2 report")
-                if scope in ("tranche_b1_early_stop", "tranche_b2_stage3") and not _stage2_authorized_failed(
+                if scope in (*TRANCHE_B1_SCOPES, "tranche_b2_stage3") and not _stage2_authorized_failed(
                         _split_b1(self.b0)["amended_failed_stage2"], self.root):
                     raise SplitCustodyError("Split Stage 3 requires the authenticated 512-update exception")
                 if scope == "tranche_b3_dev" and not _authorized(self.b0["stage3_report"], self.root):
@@ -1326,7 +1333,7 @@ class Evaluation:
                     episodes = 2 * len(diagnostic) * H
                     contingency = self.b0["contingency_factor"]
                 _check_budget(self.prior, self.b0, 4 * episodes / rate / 3600 * contingency)
-                if scope == "tranche_b1_early_stop" and (self.out / "stage3_prefix_receipt.json").exists():
+                if scope in TRANCHE_B1_SCOPES and (self.out / "stage3_prefix_receipt.json").exists():
                     raise FileExistsError("A Stage 3 prefix receipt already exists in this output directory")
             plan = (self.synthetic, self.bundle is None, self.prior, self.batch_size, stage_kind, steps, episodes,
                     None if self.synthetic else _digest(self.b0))
@@ -1372,7 +1379,7 @@ class Evaluation:
         scope = self.b0["budget_scope"]
         if scope != self._prepared_scope or type(step) is not int:
             return False
-        if scope == "tranche_b1_early_stop":
+        if scope in TRANCHE_B1_SCOPES:
             return (not matched and tuple(records) == train_diag_worlds_v3()
                     and ((name == HEGEL and step in (0, 8) and self._prefix_selected is None)
                          or (name in (GRAPH, GENERIC) and step == self._prefix_selected)))
@@ -1684,8 +1691,8 @@ def _sign_prefix_receipt(receipt, key):
 
 
 def _prefix_authorization(stage2, root, b1, records, stamps):
-    """Bind the disclosed failure and both steps of every adapter to the original B1 price."""
-    if (b1["budget_scope"] != "tranche_b1_early_stop"
+    """Bind the disclosed failure and both steps of every adapter to the price funding the prefix."""
+    if (b1["budget_scope"] not in TRANCHE_B1_SCOPES
             or _digest(stage2) != _digest(b1["amended_failed_stage2"])
             or not _stage2_authorized_failed(stage2, root)
             or not validate_amended_stage2_exception(stage2, b1["tranche_a_report"])
@@ -1800,9 +1807,13 @@ def _authenticate_stage3_prefix(receipt, root, *, stage2_report, b0_report, reco
                     or not hmac.compare_digest(receipt["signature"], _sign_prefix_receipt(receipt, _signing_key(root)))):
                 raise SplitCustodyError("Stage 3 prefix signature or B2 authorization mismatch")
             b1 = b0_report["tranche_b1_report"]
+            if receipt["b1_authorization_sha256"] != b1["b0_sha256"]:
+                raise SplitCustodyError("Stage 3 prefix belongs to a different B1 authorization")
             if (revision is None or revision != b1["code_revision"] or prior is None
                     or not b1["prior_gpu_hours"] <= prior <= b0_report["prior_gpu_hours"]):
                 raise SplitCustodyError("Stage 3 prefix revision or starting GPU-hours disagree with B1 and B2")
+            if b1["budget_scope"] == "tranche_b1_eval" and prior == b0_report["prior_gpu_hours"]:
+                raise SplitCustodyError("B1 evaluation ledger must include spend after the prefix started")
             b1_sha256 = _prefix_authorization(stage2_report, root, b1, records, stamps)
         checkpoints = {f"{a}_step_{s}": (dict(arm=a, step=s, synthetic=True) if synthetic
                                            else _checkpoint(stamps[a, s]))

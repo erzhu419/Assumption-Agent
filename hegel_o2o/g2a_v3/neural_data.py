@@ -35,7 +35,8 @@ TRAIN_BLOCKS = 8
 CUMULATIVE_GPU_HOUR_CAP = 88.0
 V3_INCREMENTAL_GPU_HOUR_CAP = 30.0
 DEFAULT_PRIOR_GPU_HOURS = 54.7633
-TRANCHE_B_SCOPES = ("tranche_b1_early_stop", "tranche_b2_stage3", "tranche_b3_dev")
+TRANCHE_B1_SCOPES = ("tranche_b1_early_stop", "tranche_b1_eval")
+TRANCHE_B_SCOPES = (*TRANCHE_B1_SCOPES, "tranche_b2_stage3", "tranche_b3_dev")
 BUDGET_SCOPES = ("full_campaign", "tranche_a_stage2", "tranche_a2_stage2", "tranche_d_diag", *TRANCHE_B_SCOPES)
 AMENDED_TRANCHE_A_CAPS = (90.0, 35.0)
 AMENDED_TRANCHE_A2_CAPS = (100.0, 45.0)
@@ -59,6 +60,7 @@ def _budget_ok(prior, pending, *, v3_origin_gpu_hours, gpu_hour_cap, v3_incremen
     if budget_scope in TRANCHE_B_SCOPES:
         verified, (max_cum, max_v3) = {
             "tranche_b1_early_stop": (allow_tranche_b1_caps, AMENDED_TRANCHE_B1_CAPS),
+            "tranche_b1_eval": (allow_tranche_b1_caps, AMENDED_TRANCHE_B1_CAPS),
             "tranche_b2_stage3": (allow_tranche_b2_caps, AMENDED_TRANCHE_B2_CAPS),
             "tranche_b3_dev": (allow_tranche_b3_caps, AMENDED_TRANCHE_B3_CAPS),
         }[budget_scope]
@@ -147,6 +149,7 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
         # One full world and three individual episodes, each with four siblings.
         rollout = 3 * rloo_updates * (H + 3) * 4
         calibration = 3 * 2 * 8 * 4
+    if budget_scope in ("full_campaign", *TRANCHE_B1_SCOPES):
         stage3, contrast = 3 * 64 * H, 64 * H
     if budget_scope in ("full_campaign", "tranche_b2_stage3"):
         # Stage 3 completion adds four controls, legacy lineage stress and matched prefixes.
@@ -169,7 +172,7 @@ def project_v3_gpu_hours(b0_elapsed_seconds, sft_rows_per_sec, rloo_eps_per_sec,
     within_budget = _budget_ok(
         prior_gpu_hours, incremental, allow_tranche_b_caps=tranche_b_post_stage2,
         allow_tranche_a2_caps=tranche_a2, allow_tranche_d_caps=tranche_d,
-        allow_tranche_b1_caps=budget_scope == "tranche_b1_early_stop",
+        allow_tranche_b1_caps=budget_scope in TRANCHE_B1_SCOPES,
         allow_tranche_b2_caps=budget_scope == "tranche_b2_stage3",
         allow_tranche_b3_caps=budget_scope == "tranche_b3_dev", **limits)
     cumulative = prior_gpu_hours + incremental
