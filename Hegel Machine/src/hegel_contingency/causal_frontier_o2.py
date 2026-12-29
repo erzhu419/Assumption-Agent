@@ -24,8 +24,10 @@ from itertools import chain, combinations, islice, product, zip_longest
 from math import ceil, fsum, inf, isfinite, sqrt
 import os
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
+from urllib.parse import unquote
 
 from .braking_profile import (
     V52_LOW_SPEED_BRAKE_THRESHOLD_MPS as LOW,
@@ -33,6 +35,7 @@ from .braking_profile import (
     stop_distance, trapezoid_drop, trapezoid_times,
 )
 from .canonical import canonical_digest
+from .firewall import assert_no_forbidden_eval_path
 from .tree_telemetry import (
     DT, HZ, compute_fixed_horizon_burden, compute_full_horizon_burden,
     compute_legacy_profile_burden, reference_motion,
@@ -57,7 +60,36 @@ GEAR_ZERO_BRAKE = 3.65
 SLEW = JERK * DT
 BUDGET = .050000
 EPS = 1.e-10
-INFORMATION_CLOCK = "exogenous_obs_t_applied_feedback_t_minus_1/1"
+INFORMATION_CLOCK_VERSION = "obs_current_applied_feedback_1tick_delayed/1"
+TURN12 = "a7c6ba678401ce7281c5eb985a811c9f35a2db5b"
+
+_FORBIDDEN_DEV = re.compile(
+    r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
+    r"(?:^|[\W_])(?:selection|certification(?=$|[\W_]))|"
+    r"fresh[\W_]*selection|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
+    r"track[\W_]*n(?![a-z0-9])|bench[\W_]*2[\W_]*drive[\W_]*(?:220|0\.0\.4[\W_]*val)|"
+    r"halos", re.I)
+
+
+@lru_cache(maxsize=4096)
+def _check_dev_text(value, *, path=False):
+    while True:
+        if (_FORBIDDEN_DEV.search(value)
+                or path and re.search("selection|certification", value, re.I)):
+            raise ValueError("FIREWALL_VIOLATION: non-DEV path or content")
+        decoded = unquote(value)
+        if decoded == value:
+            return
+        value = decoded
+
+
+def validate_dev_path(path):
+    """Preflight both the supplied DEV name and its resolved destination."""
+    path = Path(path)
+    _check_dev_text(str(path), path=True)
+    assert_no_forbidden_eval_path(path)
+    _check_dev_text(str(path.resolve()), path=True)
+    return path
 
 
 @dataclass(frozen=True)
@@ -445,6 +477,7 @@ class Trajectory:
     pulses: list[int]
     age_shift: float
     high_by_tick: list[float] | None = None
+    emergency_end_tick: int | None = None  # first application interval after clearance
 
 
 class _StationaryLag:
@@ -529,21 +562,23 @@ class _GearSlewViolation(ValueError):
 
 
 def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
-           historical=False, gear_transition=None):
+           historical=False, gear_transition=None, common_envelope=False):
     """Issue command t at interval j=t+FIFO. The first FIFO is preloaded.
 
     V2 holds launch speed during FIFO fill. At issue t it tracks B0[t]
     under the running B0 speed ceiling through t. Only historical v1
     replay tracks the application-time target with a whole-tape ceiling.
     Lookahead through the command FIFO uses already committed actions.
-    Hazard observation access stops at t-lag.
+    Hazard observation access stops at t-lag. A gear scenario starts at
+    its issue tick, after the pending FIFO. In a shared policy the issued
+    acceleration must be feasible even in the weak plant. The actual
+    plant gain still determines normalized brake effort.
     """
     reference = root.b0_motion.speed_mps
     high = root.high_brake
     high_by_tick = None
     if gear_transition is not None:
-        onset, successors = gear_transition
-        gear = root.gear
+        onset, gear, successors = gear_transition
         high_by_tick = []
     ceiling = root.speed_limit if historical else reference[0]
     profile = _yield_commands(action.dv, high)
@@ -562,18 +597,24 @@ def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
     x, v, a = [0.], [reference[0]], []
     pulses = []
     previous = 0.
-    delivered = released = reserve = None
+    delivered = released = reserve = emergency_end_tick = None
     max_shift = 0.
     cleared = owned = False
     for j in range(root.deadline):
         t = j - fifo
         if gear_transition is not None:
-            # At issue t0 start with feedback from t0-1. Later estimates
-            # use the simulated state at the preceding issue, never V5.
+            # No change to any command issued before onset, including
+            # the ones yet to be applied when the feedback arrives.
             if t > onset:
                 gear = successors.get((gear, ceil(v[t - 1] / 2.)), gear)
-                high = GEAR_ZERO_BRAKE if gear == 0 else BRAKE
-            high_by_tick.append(high)
+            if t >= onset:
+                plant_high = GEAR_ZERO_BRAKE if gear == 0 else BRAKE
+                high = GEAR_ZERO_BRAKE if common_envelope else plant_high
+                if t == onset:
+                    profile = _yield_commands(action.dv, high)
+                high_by_tick.append(plant_high)
+            else:
+                high_by_tick.append(high)
         target = _at(reference, j + 1 if historical else max(0, t))
         if not historical:
             ceiling = max(ceiling, target)
@@ -593,6 +634,8 @@ def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
                            or root.hazard_near_m + _offset(root, q) >
                            root.completion_m + root.half + root.margin_m
                            or x[q] - root.half > root.hazard_far_m + _offset(root, q))
+                if cleared:
+                    emergency_end_tick = j
         speed, station = v[-1], x[-1]
         floor = _brake(speed, previous, high)
         if gear_transition is not None and floor > previous + SLEW + EPS:
@@ -643,10 +686,22 @@ def _drive(root, action, model, emergency, *, fifo=FIFO, measurement_age=WORST,
         if j + 1 >= root.horizon and x[-1] >= root.completion_m:
             break
     return Trajectory(x, v, a, delivered, released, x[-1] >= root.completion_m,
-                      reserve, pulses, max_shift, high_by_tick)
+                      reserve, pulses, max_shift, high_by_tick, emergency_end_tick)
 
 
-def _lateral_interval(a, b, width):
+def _lateral_interval(a, b, width, next_width=None):
+    if next_width is not None and next_width != width:
+        # Clip both signed faces. Interpolating absolute separation misses
+        # a crossing that starts and ends outside on opposite sides.
+        start, stop = 0., 1.
+        for left, right in ((a - width, b - next_width), (-a - width, -b - next_width)):
+            if min(left, right) > 0.:
+                return None
+            if left > 0.:
+                start = max(start, left / (left - right))
+            elif right > 0.:
+                stop = min(stop, left / (left - right))
+        return (start, stop) if start <= stop else None
     if min(a, b) > width or max(a, b) < -width:
         return None
     if a == b:
@@ -668,13 +723,54 @@ def _range(x, speed, accel, start=0., end=1.):
     return lo, hi
 
 
-def _front(root, trajectory, *, benign=False):
+def _swept_margin(trajectory, y, offsets, low, high, width, extents=None):
+    """Intersect lateral occupancy with both longitudinal faces on each tick."""
+    worst = inf
+    half = growth = 0.
+    next_width = None
+    for t, accel in enumerate(trajectory.a):
+        if extents is not None:
+            half, width = extents[t]
+            next_half, next_width = extents[t + 1]
+            growth = (next_half - half) / DT
+        window = _lateral_interval(_at(y, t), _at(y, t + 1), width, next_width)
+        if window is None:
+            continue
+        dx = _at(offsets, t)
+        x = trajectory.x[t] - dx
+        speed = trajectory.v[t] - (_at(offsets, t + 1) - dx) / DT
+        # Linear extent change moves the near and far faces in opposite
+        # directions. With fixed dimensions the two extrema share a range.
+        left, right = _range(x, speed + growth, accel, *window)
+        if growth:
+            left, _ = _range(x, speed - growth, accel, *window)
+        worst = min(worst, max(low - right, left - high) - half)
+    return worst
+
+
+def _front(root, trajectory, *, benign=False, actor_dimensions=False, lateral_trajectory=False):
     """Continuous swept-box test, including crossings between samples."""
     worst = inf
-    if (root.occ_near_m is not None
-            and abs(root.occ_y_m) <= root.ego_width_m / 2 + root.occ_half_width_m):
-        worst = max(root.occ_near_m - root.half - trajectory.x[-1],
-                    -root.occ_near_m - root.occ_length_m - root.half) - root.margin_m
+    trace = root.b0_emg_trace
+    if lateral_trajectory:
+        ego = trace["actual_ego_center_by_tick_m"]
+        hazard = trace["actual_hazard_center_by_tick_m"]
+    if actor_dimensions:
+        ego_sizes = trace["actual_ego_half_extents_by_tick_m"]
+        hazard_sizes = trace["actual_hazard_half_extents_by_tick_m"]
+    if root.occ_near_m is not None:
+        if actor_dimensions or lateral_trajectory:
+            y = ([root.occ_y_m - p[1] for p in ego] if lateral_trajectory else (root.occ_y_m,))
+            sizes = ([(hx + root.margin_m, hy + root.occ_half_width_m) for hx, hy in ego_sizes]
+                     if actor_dimensions else None)
+            half = 0. if actor_dimensions else root.half + root.margin_m
+            worst = _swept_margin(trajectory, y, (0.,), root.occ_near_m - half,
+                                  root.occ_near_m + root.occ_length_m + half,
+                                  root.ego_width_m / 2 + root.occ_half_width_m, sizes)
+        elif abs(root.occ_y_m) <= root.ego_width_m / 2 + root.occ_half_width_m:
+            # Fixed lateral position and nonnegative speed.
+            worst = max(root.occ_near_m - root.half - trajectory.x[-1],
+                        -root.occ_near_m - root.occ_length_m - root.half) - root.margin_m
     geometry = root.benign_geometry if benign else vars(root)
     if geometry is None:
         return None if worst == inf else worst
@@ -682,14 +778,15 @@ def _front(root, trajectory, *, benign=False):
     high = geometry["hazard_far_m"] + root.half + root.margin_m
     width = root.ego_width_m / 2 + geometry["hazard_radius_m"]
     y, offsets = geometry["hazard_y_m"], geometry["hazard_dx_m"] or (0.,)
-    for t, accel in enumerate(trajectory.a):
-        window = _lateral_interval(_at(y, t), _at(y, t + 1), width)
-        if window is None:
-            continue
-        dx = _at(offsets, t)
-        left, right = _range(trajectory.x[t] - dx, trajectory.v[t] -
-                             (_at(offsets, t + 1) - dx) / DT, accel, *window)
-        worst = min(worst, max(low - right, left - high))
+    if lateral_trajectory:
+        y = [p[1] - q[1] for p, q in zip(hazard, ego)]
+    sizes = None
+    if actor_dimensions:
+        # Swap projected half extents at the same modeled longitudinal centre.
+        low = high = .5 * (geometry["hazard_near_m"] + geometry["hazard_far_m"])
+        sizes = [(hx + ox + root.margin_m, hy + oy)
+                 for (hx, hy), (ox, oy) in zip(ego_sizes, hazard_sizes)]
+    worst = min(worst, _swept_margin(trajectory, y, offsets, low, high, width, sizes))
     return None if worst == inf else worst
 
 
@@ -889,12 +986,13 @@ class Trial:
 
 
 def _continuations(root, action, model=R7, *, fifo=FIFO, measurement_age=WORST,
-                   follower_target=CONFIGURED, historical=False, gear_transition=None):
+                   follower_target=CONFIGURED, historical=False, gear_transition=None,
+                   common_envelope=False):
     """Enumerate KEEP and, on delivery, BRAKE with the same N/R prefix."""
     if model not in (R7, RAY, STRICT, ABS):
         raise ValueError("unknown information model")
     n = _drive(root, action, model, False, fifo=fifo, measurement_age=measurement_age,
-               historical=historical, gear_transition=gear_transition)
+               historical=historical, gear_transition=gear_transition, common_envelope=common_envelope)
     r_gap = _rear(root, n, follower_target=follower_target)
     keep = Trial(action, n, n, _front(root, n), _front(root, n, benign=True),
                  r_gap, r_gap, *_bank_burdens(root, n))
@@ -902,7 +1000,7 @@ def _continuations(root, action, model=R7, *, fifo=FIFO, measurement_age=WORST,
     if n.delivery is None:
         return
     e = _drive(root, action, model, True, fifo=fifo, measurement_age=measurement_age,
-               historical=historical, gear_transition=gear_transition)
+               historical=historical, gear_transition=gear_transition, common_envelope=common_envelope)
     common = n.delivery + fifo
     if n.delivery != e.delivery or n.a[:common] != e.a[:common]:
         raise AssertionError("pre-delivery commands or pending FIFO diverged")
@@ -1235,69 +1333,78 @@ _DISCREPANCY_FACTORS = ("brake_response", "actor_dimensions", "actuation_delay",
                         "lateral_trajectory")
 
 
-def _factorial_safe(root, trajectory, fifo, end, factors):
-    """Fixed emergency recourse, varying only the four specified interventions."""
+def _response_intervals(trace, trajectory, fifo, end):
+    """Pair modeled and measured application intervals at equal trigger age."""
+    if trajectory.delivery is None:
+        return
+    start = trajectory.delivery + fifo
+    if trajectory.emergency_end_tick is not None:
+        end = min(end, trajectory.emergency_end_tick)
+    measured = trace["first_emergency_decision_tick"] + trace["actuation_delay_ticks"]
+    for j in range(start, end):
+        if trajectory.a[j] < 0.:
+            yield j, measured + (j - start)
+
+
+def _response_replay(root, trajectory, fifo, end):
+    """Replay measured deceleration at the same age of emergency recourse.
+
+    The intervention changes the plant response only. Keep the issued tape,
+    including pending cruise commands and the modeled clearance decision.
+    The measured response clock is indexed by interval end.
+    """
     trace = root.b0_emg_trace
-    half = root.half
-    radius = (root.hazard_far_m - root.hazard_near_m) / 2
-    centre = root.hazard_near_m + radius
-    if "actor_dimensions" in factors:
-        half = trace["actual_ego_length_m"] / 2
-        radius = trace["actual_hazard_length_m"] / 2
-    reach = half + radius + root.margin_m
-    lateral = trace["lateral_clearance_by_tick_m"]
     response = trace["brake_response_by_tick_mps2"]
-    shift = fifo - trace["actuation_delay_ticks"]
+    pedals = trace.get("actual_applied_brake_by_tick")
+    commands = trajectory.a[:end]
+    for j, k in _response_intervals(trace, trajectory, fifo, end):
+        # A zero drop under an applied pedal is a measured response.
+        # A released pedal supplies no response to a braking command.
+        if pedals is None or pedals[k] > .01:
+            commands[j] = -response[k + 1]
+    x, v, a = [trajectory.x[0]], [trajectory.v[0]], []
     ceiling = root.speed_limit
-    x, v = 0., trajectory.v[0]
-    for t, a in enumerate(trajectory.a[:end]):
-        # Response is indexed by applied interval end. Undo its original
-        # delay before applying the chosen FIFO, including any zero response.
-        if "brake_response" in factors and t >= fifo:
-            decel = response[t + 1 - shift]
-            if decel > 0. or (a < 0. and trajectory.delivery is not None
-                              and t >= trajectory.delivery + fifo):
-                a = -decel
-        after = min(ceiling, max(0., v + a * DT))
-        a = (after - v) / DT
-        start, stop = 0., 1.
-        if "lateral_trajectory" in factors:
-            left, right = lateral[t:t + 2]
-            if min(left, right) > 0.:
-                stop = -1.
-            elif left > 0.:
-                start = left / (left - right)
-            elif right > 0.:
-                stop = left / (left - right)
-        if start <= stop:
-            dx = _offset(root, t)
-            lo, hi = _range(x - dx, v - (_offset(root, t + 1) - dx) / DT, a, start, stop)
-            if lo <= centre + reach and hi >= centre - reach:
-                return False
-        x += .5 * DT * (v + after)
-        v = after
-        if (root.occ_near_m is not None
-                and abs(root.occ_y_m) <= root.ego_width_m / 2 + root.occ_half_width_m
-                and x + half + root.margin_m >= root.occ_near_m
-                and root.occ_near_m + root.occ_length_m + half + root.margin_m >= 0.):
-            return False
-    return True
+    for command in commands:
+        target = v[-1] + command * DT
+        after = min(ceiling, max(0., target))
+        a.append(command if after == target else (after - v[-1]) / DT)
+        x.append(x[-1] + .5 * DT * (v[-1] + after))
+        v.append(after)
+    return replace(trajectory, x=x, v=v, a=a, complete=x[-1] >= root.completion_m)
+
+
+def _factorial_safe(root, trajectory, fifo, end, factors):
+    """Use the same swept-contact test for all sixteen interventions."""
+    if "brake_response" in factors:
+        prefix = _response_replay(root, trajectory, fifo, end)
+    else:
+        prefix = replace(trajectory, x=trajectory.x[:end + 1],
+                         v=trajectory.v[:end + 1], a=trajectory.a[:end])
+    gap = _front(root, prefix, actor_dimensions="actor_dimensions" in factors,
+                 lateral_trajectory="lateral_trajectory" in factors)
+    return gap is None or gap > 0.
 
 
 def _factorial_attribution(root, baseline, conflict):
     trace = root.b0_emg_trace or {}
-    if any(trace.get(k) is None for k in (
-            "brake_response_by_tick_mps2", "lateral_clearance_by_tick_m",
-            "actual_ego_length_m", "actual_hazard_length_m", "actuation_delay_ticks")):
-        return None
-    delay = trace["actuation_delay_ticks"]
     end = max(root.horizon - 1, conflict)
-    if (len(trace["brake_response_by_tick_mps2"]) <= end + max(0, delay - FIFO)
-            or len(trace["lateral_clearance_by_tick_m"]) <= end):
-        return None  # No extrapolation of missing measurements.
-    measured_delay = _drive(root, Action(), R7, True, fifo=delay, historical=True)
-    if min(len(baseline.a), len(measured_delay.a)) < end:
+    delay = trace.get("actuation_delay_ticks")
+    trigger = trace.get("first_emergency_decision_tick")
+    response = trace.get("brake_response_by_tick_mps2")
+    pedals = trace.get("actual_applied_brake_by_tick")
+    if delay is None or trigger is None or not response or any(len(trace.get(k) or ()) <= end for k in (
+            "actual_ego_center_by_tick_m", "actual_hazard_center_by_tick_m",
+            "actual_ego_half_extents_by_tick_m", "actual_hazard_half_extents_by_tick_m")):
+        # Older receipts store only an unsigned separation minus both widths.
+        # That scalar cannot identify the two interventions independently.
         return None
+    measured_delay = _drive(root, Action(), R7, True, fifo=delay, historical=True)
+    for trajectory, fifo in ((baseline, FIFO), (measured_delay, delay)):
+        if len(trajectory.a) < end:
+            return None
+        if any(k < 0 or k + 1 >= len(response) or (pedals is not None and k >= len(pedals))
+               for _, k in _response_intervals(trace, trajectory, fifo, end)):
+            return None  # Never extrapolate a measured response.
     safe = []
     for mask in range(16):
         factors = [f for i, f in enumerate(_DISCREPANCY_FACTORS) if mask & (1 << i)]
@@ -1314,7 +1421,8 @@ def _factorial_attribution(root, baseline, conflict):
         necessary_factors=[f for f in _DISCREPANCY_FACTORS if safe and all(f in s for _, s in safe)],
         minimal_sufficient_sets=[s for m, s in safe if not any(
             k != m and k & m == k for k, _ in safe)],
-        interaction_required=not singles)
+        attribution_status=("singleton_sufficient" if singles else
+                            "interaction_only" if safe else "unresolved_attribution"))
 
 
 def _factorial_summary(rows):
@@ -1332,17 +1440,17 @@ def _factorial_summary(rows):
         necessary_factor_counts={f: sum(f in r["necessary_factors"] for r in results)
                                  for f in _DISCREPANCY_FACTORS},
         minimal_sufficient_set_counts=minimal,
-        interaction_required_count=sum(r["interaction_required"] for r in results),
-        no_sufficient_combination_count=sum(not r["combinations_safe_mask"] for r in results),
+        attribution_status_counts={
+            status: sum(r["attribution_status"] == status for r in results)
+            for status in ("singleton_sufficient", "interaction_only", "unresolved_attribution")},
         mask_encoding=("Bit m is set when intervention mask m avoids conflict. "
                        "Bit i of m enables factor_order[i]."),
         scope=("Swept contact through the legacy horizon or first conflict, whichever is later. "
-               "Use historical R7 emergency recourse with the selected FIFO. Replace the gear-based "
-               "braking law with measured response shifted by selected FIFO minus measured delay. "
-               "Retain cruise and recovery commands outside braking. "
-               "Change lengths at fixed projected centres. Test 1D overlap or require simultaneous "
-               "linearly interpolated nonpositive measured lateral clearance. Interaction required "
-               "means no singleton suffices, including when no combination clears the conflict."))
+               "Align measured response to the modeled emergency trigger and selected FIFO. "
+               "Substitute only on negative emergency commands, retaining modeled response "
+               "when a recorded pedal is released. Vary signed lateral centres independently "
+               "of time-indexed projected half extents at fixed longitudinal centres. "
+               "Missing measurements exclude a root from the factorial counts."))
 
 
 def _discrepancy(root, trial):
@@ -1383,6 +1491,8 @@ def _discrepancy(root, trial):
         evidence.append("smaller_measured_hazard_box")
     return dict(root_id=root.root_id, **actual, trace_available=bool(trace),
                 model_delivery_tick=e.delivery, model_first_changed_applied_tick=model_applied,
+                measured_minus_model_trigger_ticks=(
+                    None if trigger is None or e.delivery is None else trigger - e.delivery),
                 first_conflict_interval_end_tick=end, model_min_prefix_speed_mps=speed,
                 actual_min_prefix_speed_mps=actual_speed,
                 model_at_or_below_low_speed=speed <= LOW,
@@ -1504,7 +1614,7 @@ def _compatible(left, right, a, b, split):
 
     if not match(a.benign, b.benign, split):
         return False
-    if da == db and da is not None and da < split:
+    if left is not right and da == db and da is not None and da < split:
         for t in range(da, min(split, len(a.emergency.a), len(b.emergency.a))):
             q = t - left.lag
             if (_at(left.hazard_y_m, q) != _at(right.hazard_y_m, q)
@@ -1762,7 +1872,11 @@ class _GearChoice:
         return all(t.e_safe for t in self.variants)
 
     def admissible(self, root, bind):
-        return all(t is not None and t.admissible(root, bind) for t in self.variants)
+        # A singleton launch class can still contain several unobservable
+        # plants. The solver never calls its pair predicate on a singleton.
+        return (all(t is not None and t.admissible(root, bind) for t in self.variants)
+                and all(_compatible(root, root, x, y, inf)
+                        for x, y in combinations(self.variants, 2)))
 
 
 def _decision_gear(root, action, start):
@@ -1772,56 +1886,71 @@ def _decision_gear(root, action, start):
     return tick, None if gear is None else int(gear >= 1)
 
 
-def _gear_choices(root, action, nominal, start, training):
-    # An undelivered BRAKE policy necessarily continues KEEP in that plant.
-    other = replace(root, gear=1 - root.gear)
-    fixed = [nominal, nominal]
-    fixed[other.gear] = tuple(_continuations(other, action))
+def _gear_choices(root, action, nominal, start, training, *, common_envelope=True):
+    """Vary brake authority only on commands issued from the decision on.
+
+    Both hidden fixed endpoints remain possible. The shared acceleration
+    law therefore takes their intersection at every issue. Separate
+    single-plant replays are diagnostics only, never shared witnesses.
+    """
     tick, gear = _decision_gear(root, action, start)
-    scenarios = fixed.copy()
+
+    def plant(initial, transitions):
+        trials = []
+        try:
+            trials.extend(_continuations(root, action, gear_transition=(tick, initial, transitions),
+                                          common_envelope=common_envelope))
+        except _GearSlewViolation:
+            trials.append(None)  # Reject the affected recourse, preserving a valid KEEP.
+        return trials
+
+    scenarios = [plant(initial, {}) for initial in (0, 1)]
     if gear is not None:
-        scenarios.append(fixed[gear])
-        observed = replace(root, gear=gear)
+        scenarios.append(scenarios[gear])
         for transitions in training:
-            if not any(old == gear for old, _ in transitions):
-                scenarios.append(fixed[gear])
-                continue
-            trials = []
-            try:
-                trials.extend(_continuations(observed, action, gear_transition=(tick, transitions)))
-            except _GearSlewViolation:
-                trials.append(None)  # Reject the affected recourse, preserving a valid KEEP.
-            scenarios.append(trials)
-    for i in range(max(map(len, scenarios))):
+            scenarios.append(plant(gear, transitions) if any(old == gear for old, _ in transitions)
+                             else scenarios[gear])
+    # An undelivered BRAKE policy necessarily continues KEEP in that plant.
+    for i in range(max(len(nominal), *map(len, scenarios))):
         yield _GearChoice(action, ("KEEP", "BRAKE_UNTIL_CLEAR")[i],
                           tuple(row[min(i, len(row) - 1)] for row in scenarios))
 
 
 def _gear_compatible(left, right, a, b, split):
-    # Hold the plant scenario common across roots. Missing B0 feedback
-    # still requires both fixed endpoints, with no V5-based substitution.
-    return all(_compatible(left, right, x, y, split) for x, y in zip(a.variants, b.variants))
+    # The plant index is never an observation, even across different
+    # families with different transition tables or missing gear feedback.
+    return all(_compatible(left, right, x, y, split) for x, y in product(a.variants, b.variants))
 
 
-def _gear_replay(root, choice, start, bind):
+def _gear_replay(root, choice, start, bind, training):
     def outcome(t):
         if t is None:
             return dict(admissible=False, reason="infeasible_gear_slew")
         return dict(E_safe=t.e_safe, front_margin_m=t.front_margin, r_gap_m=t.r_gap,
                     er_gap_m=t.er_gap, admissible=t.admissible(root, bind), burden=t.legacy)
 
+    def envelope(variants):
+        return dict(gear_0=outcome(variants[0]), gear_1=outcome(variants[1]),
+                    transition_min=outcome(variants[3]) if gear is not None else None,
+                    transition_max=outcome(variants[4]) if gear is not None else None)
+
     tick, gear = _decision_gear(root, choice.action, start)
-    fixed = choice.variants[:2]
+    nominal = list(_continuations(root, choice.action))
+    index = int(choice.recourse != "KEEP")
+    historical = nominal[index]
+    weak = list(_continuations(replace(root, gear=0), choice.action))
+    fixed_zero = weak[min(index, len(weak) - 1)]
+    plants = _gear_choices(root, choice.action, nominal, start, training, common_envelope=False)
+    diagnostic = next(c.variants for c in plants if c.recourse == choice.recourse)
     return dict(root_id=root.root_id, action=choice.action.record(), E_recourse=choice.recourse,
                 decision_tick=tick, b0_feedback_tick=tick - 1 if gear is not None else None,
-                nominal_gear=root.gear, nominal_historical_plant=outcome(fixed[root.gear]),
+                nominal_gear=root.gear, nominal_historical_plant=outcome(historical),
+                fixed_from_launch_gear_0=outcome(fixed_zero),
                 b0_decision_tick_gear=gear,
-                b0_decision_tick_plant=outcome(fixed[gear]) if gear is not None else None,
-                adverse_gear_envelope=dict(
-                    gear_0=outcome(fixed[0]), gear_1=outcome(fixed[1]),
-                    transition_min=outcome(choice.variants[3]) if gear is not None else None,
-                    transition_max=outcome(choice.variants[4]) if gear is not None else None),
-                gear_0_safety_flip=fixed[0].e_safe != fixed[root.gear].e_safe,
+                b0_decision_tick_plant=outcome(diagnostic[2]) if gear is not None else None,
+                adverse_gear_envelope=envelope(diagnostic),
+                shared_command_envelope=envelope(choice.variants),
+                gear_0_safety_flip=fixed_zero.e_safe != historical.e_safe,
                 gear_robust_admissible=choice.admissible(root, bind))
 
 
@@ -1852,7 +1981,8 @@ class _GearReport:
                     m = selected[root.root_id]
                     action = _action_from_record(m["action"])
                     choice = next(c for c in row if c.action == action and c.recourse == m["E_recourse"])
-                    self.replays[bind].append(_gear_replay(root, choice, self.start, bind))
+                    self.replays[bind].append(_gear_replay(
+                        root, choice, self.start, bind, self.training[root.family_uid]))
                 rows.append([c for c in row if c.admissible(root, bind)])
             independent = _independent_choices(rows)
             shared = (_shared_choices(group, rows, _gear_compatible)
@@ -1869,16 +1999,19 @@ class _GearReport:
     def finish(self, roots):
         n = len(roots)
         report = dict(
-            scope=("Finite R7 scenario sensitivity. Fix action and conditional recourse across plants. "
-                   "Require admissibility, completion for counted E twins and pairwise shared commands "
-                   "in each scenario. Minimize mean per-root worst burden. No guarantee for arbitrary "
-                   "gear switching or CARLA."),
+            scope=("Finite R7 scenario sensitivity. Require equal acceleration commands across all "
+                   "indistinguishable root and plant histories, including within a root. Use the "
+                   "weakest available acceleration envelope from the decision onward. Each plant "
+                   "determines normalized brake effort. Minimize mean per-root worst burden. "
+                   "No guarantee for arbitrary gear switching or CARLA."),
             b0_decision_tick_gear=("Last applied B0 gear before action onset, or before the first "
                                    "bank issue for NO_INTERVENTION. Missing feedback is null."),
             adverse_gear_envelope=(
-                "Test both fixed gears for front and rear, including weak gear 0 and strong gear >= 1. "
-                "Also follow minimum and maximum observed successors from the decision gear through "
-                "recovery. Keep the initial yield profile and update brake authority at each issue."),
+                "Single-plant diagnostics on the nominal action and recourse. Preserve the launch "
+                "prefix and pending FIFO, then test either fixed gear or follow the minimum and "
+                "maximum observed successors of the decision gear through recovery. Only "
+                "shared_command_envelope uses the common acceleration law. The historical gear_0 "
+                "safety flip compares fixed_from_launch_gear_0 against the nominal historical plant."),
             transition_training=(
                 "DEV B0 N only, excluding the evaluated family. Map (previous gear, ceil(speed/2)) "
                 "to next gear, pooling gears >= 1. Hold on unseen cells. Only changes listed."),
@@ -1951,15 +2084,17 @@ def _v2_regimes(roots, bounds, bank, calibration):
 
 
 def _analysis_commit():
+    if os.environ.get("HEGEL_CODE_COMMIT"):
+        return os.environ["HEGEL_CODE_COMMIT"]
     try:
         return subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
             stderr=subprocess.DEVNULL, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
-        return os.environ.get("HEGEL_CODE_COMMIT") or None
+        return None
 
 
-def _v2_provenance(worlds, actions, archive):
+def _v2_provenance(worlds, actions, archive, *, analysis_commit):
     module = Path(__file__).resolve()
     producer = module.parents[2] / "scripts/hegel_contingency/compute_o2_causal_frontier.py"
     solver = dict(DT=DT, HZ=HZ, FIFO=FIFO, BRAKE=BRAKE, GEAR_ZERO_BRAKE=GEAR_ZERO_BRAKE,
@@ -1969,13 +2104,46 @@ def _v2_provenance(worlds, actions, archive):
                   measurement_age_variants=[EXACT, UNKNOWN, WORST],
                   discrepancy_factors=_DISCREPANCY_FACTORS)
     return dict(source_archive_executable_commit=archive.get("code_commit"),
-                analysis_executable_commit=_analysis_commit(),
+                analysis_executable_commit=analysis_commit,
                 analysis_module_sha256={p.name: sha256(p.read_bytes()).hexdigest()
                                         for p in (module, producer)},
                 input_world_digest=canonical_digest(worlds),
-                information_clock_version=INFORMATION_CLOCK,
+                information_clock_version=INFORMATION_CLOCK_VERSION,
                 action_bank_digest=canonical_digest(actions),
                 solver_configuration=solver, solver_configuration_digest=canonical_digest(solver))
+
+
+def _verify_provenance(receipt, strict, archive_commit, analysis_commit, world_digest, bank_digest):
+    archive = receipt.get("archive", {})
+    recorded = receipt["provenance"]
+    if strict and archive_commit is None and archive.get("partition") == "dev_criticality":
+        archive_commit = TURN12
+    for key, pin in (("source_archive_executable_commit", archive_commit),
+                     ("analysis_executable_commit", analysis_commit)):
+        revision = recorded[key]
+        if strict or revision is not None or pin is not None:
+            if (not isinstance(revision, str) or not re.fullmatch("[0-9a-fA-F]{40}", revision)
+                    or pin is not None and revision != pin):
+                raise ValueError(f"invalid O2 {key}")
+
+    # An archived analysis can be verified at a different checkout of the
+    # same source blobs. Its revision is bound to the caller's pin above.
+    expected = _v2_provenance(receipt["roots"], receipt["actions"], archive,
+                              analysis_commit=recorded["analysis_executable_commit"])
+    for key, value in expected.items():
+        if canonical_digest(recorded[key]) != canonical_digest(value):
+            raise ValueError(f"O2 provenance mismatch for {key}")
+    if world_digest is not None and expected["input_world_digest"] != world_digest:
+        raise ValueError("unexpected O2 input_world_digest")
+    if bank_digest is not None and expected["action_bank_digest"] != bank_digest:
+        raise ValueError("unexpected O2 action_bank_digest")
+    if strict:
+        canonical_bank = canonical_digest([a.record() for a in action_bank()])
+        if expected["action_bank_digest"] != canonical_bank:
+            raise ValueError("publication requires the canonical 161-action R7 bank")
+        if (receipt["N"] != 84 or archive.get("roots", 84) != 84
+                or receipt["primary_regime"] != R7):
+            raise ValueError("publication requires the 84-root primary R7 panel")
 
 
 def _action_from_record(record):
@@ -1986,6 +2154,7 @@ def _action_from_record(record):
 
 
 def _verify_shared_branch(branch, groups, bank, bind, continuations):
+    """Check supplied witnesses. Full-bank replay separately checks completeness."""
     classes = branch["equivalence_classes"]
     if len(classes) != len(groups):
         raise ValueError("incomplete equivalence classes")
@@ -2012,6 +2181,9 @@ def _verify_shared_branch(branch, groups, bank, bind, continuations):
             gain = sum(t.e_safe for _, t in trials)
             if gain != option["achieved_K"] or gain in plans:
                 raise ValueError("inconsistent shared plan count")
+            for (left, a), (right, b) in combinations(trials, 2):
+                if not _compatible(left, right, a, b, _history_split(left, right)):
+                    raise ValueError("incompatible class option")
             plans[gain] = trials
         if (bool(plans) != bool(item.get("member_actions"))
                 or plans and any(item.get(k) != v for k, v in item["options"][-1].items())):
@@ -2028,9 +2200,7 @@ def _verify_shared_branch(branch, groups, bank, bind, continuations):
         raise ValueError("incomplete shared curve")
     for point in branch["curve"]:
         if point["U_shared_bank"] is None:
-            if all(options) and sum(max(table) for table in options) >= point["K"]:
-                raise ValueError("missing feasible shared witness")
-            continue
+            continue  # No witness to check here. _verify_bank_replay checks every K.
         path = tuple(point["shared_class_gains"])
         if path not in checked:
             plan = [pair for table, k in zip(options, path, strict=True) for pair in table[k]]
@@ -2046,12 +2216,53 @@ def _verify_shared_branch(branch, groups, bank, bind, continuations):
                 distinct_shared_plans=len(checked), compatible_pairs=pairs)
 
 
-def verify_o2_v2_receipt_consistency(receipt):
-    """Reconstruct causal partitions and replay stored policies from serialized inputs."""
+def _bank_reports(regimes, historical):
+    yield regimes[R7], R7, None, CONFIGURED
+    yield regimes[ABS], ABS, None, CONFIGURED
+    for age in (EXACT, UNKNOWN, WORST):
+        yield regimes[R8][RAY][age], RAY, age, CONFIGURED
+    yield regimes[R8][STRICT], STRICT, WORST, CONFIGURED
+    yield historical, RAY, WORST, MEASURED
+
+
+def _verify_bank_replay(receipt, roots, bank, calibration):
+    """Re-solve from the input tapes, never from declared options or statuses.
+
+    Identical deterministic tie breaking also binds unselected class gains,
+    infeasible points, and the full cross-plant optimization to the bank.
+    """
+    if canonical_digest(receipt["m_safe_discrepancy_audit"]) != canonical_digest(m_safe_discrepancy_audit(roots)):
+        raise ValueError("inconsistent factorial discrepancy audit")
+    regimes, historical, gear = _v2_regimes(roots, [relaxation(r) for r in roots], bank, calibration)
+    reported = _bank_reports(receipt["regimes"],
+                             receipt["follower_sensitivity"]["measured_launch_target_ray_bank"])
+    for (actual, *_), (expected, *_) in zip(reported, _bank_reports(regimes, historical), strict=True):
+        for name in ("without_ER", "with_ER"):
+            branch, reference = actual[name], expected[name]
+            if (canonical_digest(branch["equivalence_classes"])
+                    != canonical_digest(reference["equivalence_classes"])):
+                raise ValueError(f"missing or invalid feasible class plan in {name}")
+            if canonical_digest(branch["curve"]) != canonical_digest(reference["curve"]):
+                raise ValueError(f"incorrect feasibility or bank curve in {name}")
+    if canonical_digest(receipt["causal_gear_uncertainty_sensitivity"]) != canonical_digest(gear):
+        raise ValueError("inconsistent cross-plant gear witnesses or curve")
+
+
+def verify_o2_v2_receipt_consistency(
+        receipt, *, strict_publication: bool = False, expected_archive_commit: str | None = None,
+        expected_analysis_commit: str | None = None, expected_world_digest: str | None = None,
+        expected_bank_digest: str | None = None):
+    """Replay serialized policies and independently check omitted feasible counts.
+
+    Publication binds the full DEV panel and canonical bank. Reduced synthetic
+    panels use the same witness and feasibility checks without that size contract.
+    """
     if (receipt.get("schema") != "o2-causal-frontier/2"
             or receipt.get("version") != "o2-longitudinal/2"):
         raise ValueError("expected an O2 v2 receipt")
     try:
+        _verify_provenance(receipt, strict_publication, expected_archive_commit,
+                           expected_analysis_commit, expected_world_digest, expected_bank_digest)
         worlds, actions = receipt["roots"], receipt["actions"]
         roots, bank = _validated_panel((root_from_receipt(w) for w in worlds),
                                        [_action_from_record(a) for a in actions])
@@ -2063,20 +2274,16 @@ def verify_o2_v2_receipt_consistency(receipt):
             launches.setdefault(pre_decision_info_key(root, (), 0), []).append(root)
         regimes = receipt["regimes"]
         calibration = calibrate_braking(roots)
-        reports = [regimes[R7], regimes[ABS], *(regimes[R8][RAY][age] for age in (EXACT, UNKNOWN, WORST)),
-                   regimes[R8][STRICT], receipt["follower_sensitivity"]["measured_launch_target_ray_bank"]]
+        historical = receipt["follower_sensitivity"]["measured_launch_target_ray_bank"]
         result = {}
-        for report in reports:
-            config = report["model"]
-            if config["first_bank_issue_tick"] != start:
-                raise ValueError("wrong first discretionary issue tick")
+        for report, model, age, target in _bank_reports(regimes, historical):
+            if report["model"] != _BankReport(model, start, age, target).config:
+                raise ValueError("incorrect O2 solver model")
 
             def continuations(root, action):
-                target = config["follower_target"]
-                for trial in _continuations(root, action, config["regime"], follower_target=target,
-                                            measurement_age=config["measurement_age"] or WORST):
-                    yield (_abs_sensitivity(root, trial, calibration, target)
-                           if config["regime"] == ABS else trial)
+                for trial in _continuations(root, action, model, follower_target=target,
+                                            measurement_age=age or WORST):
+                    yield _abs_sensitivity(root, trial, calibration, target) if model == ABS else trial
 
             groups = []
             for launch in launches.values():
@@ -2085,21 +2292,23 @@ def verify_o2_v2_receipt_consistency(receipt):
                 for key, group, _ in _issue_groups(launch, rows, start):
                     tick = start if key == pre_decision_info_key(group[0], (), start) else 0
                     groups.append((tick, group))
+
             for name in ("without_ER", "with_ER"):
                 checks = _verify_shared_branch(report[name], groups, bank, name == "with_ER", continuations)
-                if report is regimes[R7]:
+                if model == R7:
                     result[name] = checks
-        expected = _v2_provenance(worlds, actions, receipt.get("archive", {}))
-        # The same source files can be checked out at another HEAD.
-        commit = receipt["provenance"]["analysis_executable_commit"]
-        if commit is None and expected["analysis_executable_commit"] is not None:
-            raise ValueError("missing O2 analysis commit")
-        for key, value in expected.items():
-            if (key != "analysis_executable_commit"
-                    and canonical_digest(receipt["provenance"][key]) != canonical_digest(value)):
-                raise ValueError(f"O2 provenance mismatch for {key}")
+
+        _verify_bank_replay(receipt, roots, bank, calibration)
+        if strict_publication:
+            for name, checks in result.items():
+                count = checks["distinct_shared_plans"]
+                if (checks["checked_classes"] != 43 or checks["checked_members"] != 84
+                        or count < 1 or checks["compatible_pairs"] != 3486 * count):
+                    raise ValueError(f"incomplete primary R7 publication evidence for {name}")
+        if receipt.get("consistency_verification", result) != result:
+            raise ValueError("stored primary verification disagrees with replay")
         return result
-    except (KeyError, TypeError, IndexError) as error:
+    except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError(f"malformed O2 v2 receipt: {error}") from error
 
 
@@ -2109,7 +2318,7 @@ def compute_frontier_v2(roots, *, controllers=None, bank=None, archive=None):
     bounds = [relaxation(r) for r in roots]
     worlds = [dict(_inputs(r, v2=True), relaxation=lb) for r, lb in zip(roots, bounds)]
     actions = [a.record() for a in bank]
-    provenance = _v2_provenance(worlds, actions, archive or {})
+    provenance = _v2_provenance(worlds, actions, archive or {}, analysis_commit=_analysis_commit())
     calibration = calibrate_braking(roots)
     regimes, historical, gear = _v2_regimes(roots, bounds, bank, calibration)
     flatness = ("Under the universal E-contact veto only permitted noncompletion can change K. "

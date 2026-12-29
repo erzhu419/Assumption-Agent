@@ -13,26 +13,23 @@ scenario and source manifest digest. An optional --manifest pins them to a
 DEV-only export containing sha256 and scenarios. Never pass a mixed manifest.
 """
 import argparse
-from functools import lru_cache
 import gzip
 import json
 import math
 from pathlib import Path
 import re
 import sys
-from urllib.parse import unquote
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from hegel_contingency import causal_frontier_o2 as o2, tree_telemetry as telemetry
 from hegel_contingency.canonical import canonical_digest
-from hegel_contingency.firewall import assert_no_forbidden_eval_path
+from hegel_contingency.causal_frontier_o2 import TURN12, validate_dev_path
 from hegel_contingency.ipc_protocol import decode_msg
 
 
 PARTITIONS = ("dev_criticality", "discover", "dev_stress")
-TURN12 = "a7c6ba678401ce7281c5eb985a811c9f35a2db5b"
 # policy_seal() inventories the whole package, including modules named
 # after sealed partitions. Pin only the matching source entries at TURN12.
 TURN12_SOURCE_HASHES = {
@@ -46,31 +43,6 @@ WORLDS = ("E", "E_R", "N", "R")
 ARMS = ("B0", "B0_emg", "empty_v3_T1", "V4.2", "V5_full")
 HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
-FORBIDDEN = re.compile(
-    r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
-    r"(?:^|[\W_])(?:selection|certification(?=$|[\W_]))|"
-    r"fresh[\W_]*selection|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
-    r"track[\W_]*n(?![a-z0-9])|"
-    r"bench2drive[\W_]*220|bench2drive[\W_]*0\.0\.4[\W_]*val|halos", re.I)
-
-
-@lru_cache(maxsize=4096)
-def _check_text(value):
-    while "%" in value:
-        decoded = unquote(value)
-        if decoded == value:
-            break
-        value = decoded
-    if FORBIDDEN.search(value):
-        raise ValueError("FIREWALL_VIOLATION: non-DEV path or content")
-
-
-def validate_dev_path(path):
-    path = Path(path)
-    assert_no_forbidden_eval_path(path)
-    _check_text(str(path))
-    _check_text(str(path.resolve()))
-    return path
 
 
 def _check_document(doc, partition, *, episode=False):
@@ -96,7 +68,7 @@ def _check_document(doc, partition, *, episode=False):
                 if (item is sources and key in TURN12_SOURCE_HASHES
                         and value == TURN12_SOURCE_HASHES[key]):
                     continue
-                _check_text(key)
+                o2._check_dev_text(key)
                 if key.endswith("_path") and isinstance(value, str):
                     validate_dev_path(value)
                 if isinstance(value, (str, list, dict)):
@@ -104,7 +76,7 @@ def _check_document(doc, partition, *, episode=False):
         elif isinstance(item, list):
             pending.extend(item)
         elif isinstance(item, str):
-            _check_text(item)
+            o2._check_dev_text(item)
 
 
 def _decoded_rows(paths):
@@ -267,14 +239,20 @@ def _emergency_trace(run, mechanism):
     if start + len(speeds) in snapshots:
         last = snapshots[start + len(speeds)][ids["ego"]]
         speeds.append(math.hypot(last["vx"], last["vy"], last["vz"]))
-    # Signed separation of the two projected boxes at each snapshot. A
-    # lateral pass can be safe even when longitudinal projections overlap.
+    # Express both centres in the launch frame. Retain projected dimensions
+    # separately so a lateral intervention cannot silently change box widths.
+    x0, y0, _, _ = _box(snapshots[start][ids["ego"]], yaw)
+    ego_centres, hazard_centres, ego_extents, hazard_extents = [], [], [], []
     lateral, gaps, grades = [], [], []
     for tick in range(len(speeds)):
         actors = snapshots[start + tick]
         grades.append(actors[ids["ego"]].get("pitch"))
         x, y, hx, hy = _box(actors[ids["ego"]], yaw)
         other_x, other_y, ox, oy = _box(actors[hazard], yaw)
+        ego_centres.append((x - x0, y - y0))
+        hazard_centres.append((other_x - x0, other_y - y0))
+        ego_extents.append((hx, hy))
+        hazard_extents.append((ox, oy))
         lateral.append(abs(y - other_y) - hy - oy)
         gaps.append(max(abs(x - other_x) - hx - ox, lateral[-1]))
     nearest = snapshots[start + gaps.index(min(gaps))]
@@ -314,6 +292,10 @@ def _emergency_trace(run, mechanism):
         first_measured_brake_response_tick=response, actual_min_front_gap_m=min(gaps),
         actual_min_speed_mps=min(speeds), actual_peak_decel_mps2=max(decel),
         actual_speed_by_tick_mps=tuple(speeds), actual_grade_by_tick=tuple(grades),
+        actual_ego_center_by_tick_m=tuple(ego_centres),
+        actual_hazard_center_by_tick_m=tuple(hazard_centres),
+        actual_ego_half_extents_by_tick_m=tuple(ego_extents),
+        actual_hazard_half_extents_by_tick_m=tuple(hazard_extents),
         actual_applied_brake_by_tick=brakes, actual_applied_gear_by_tick=gears,
         actual_longitudinal_accel_by_tick=accel,
         actual_brake_interval_end_ticks=tuple(brake_ends),
@@ -652,7 +634,7 @@ def main(argv=None):
     parser.add_argument("--expected-roots", type=int, help="default 84 criticality, 48 discover, 72 stress")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, required=True)
-    parser.add_argument("--v2-output", type=Path, help="also write the corrected shared-policy frontier")
+    parser.add_argument("--v2-output", type=Path, help="also publish the verified 84-root shared frontier")
     args = parser.parse_args(argv)
     expected = args.expected_roots
     if expected is None:
@@ -679,7 +661,9 @@ def main(argv=None):
     payloads = [receipt, ledger]
     if args.v2_output:
         v2 = o2.compute_frontier_v2(roots, controllers=controllers, archive=audit)
-        v2["consistency_verification"] = o2.verify_o2_v2_receipt_consistency(v2)
+        v2["consistency_verification"] = o2.verify_o2_v2_receipt_consistency(
+            v2, strict_publication=True, expected_archive_commit=TURN12,
+            expected_analysis_commit=o2._analysis_commit())
         payloads.append(v2)
     for path, payload in zip(outputs, payloads, strict=True):
         with path.open("x", encoding="utf-8") as stream:
