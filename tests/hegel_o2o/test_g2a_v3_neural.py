@@ -3964,3 +3964,408 @@ def test_tranche_b1_eval_rejects_forgery_ledger_drift_and_checkpoint_mismatch(b1
         train._read_checkpoint(path, ev.GRAPH, "rloo")
         with pytest.raises(ValueError):
             train.reprice_tranche_b1_eval(b1, **terms)
+
+
+def test_tranche_c1_prices_only_the_two_controls_and_two_matched_cells():
+    limits = dict(budget_scope="tranche_c1_attr", budget_amendment="C1", gpu_hour_cap=107.2743,
+                  v3_incremental_cap=52.5110, v3_origin_gpu_hours=54.7633)
+    assert limits["budget_scope"] in data.BUDGET_SCOPES and limits["budget_scope"] not in data.TRANCHE_B_SCOPES
+
+    def project(**changes):
+        terms = dict(limits, eval_rate_cap=2048 / 1734, contingency_factor=1.15, sft_epochs=2)
+        return data.project_v3_gpu_hours(900, 8, .47, 2, prior_gpu_hours=105.2743, **dict(terms, **changes))
+
+    price = project()
+    assert (price["stage3_diag_episodes"], price["matched_prefix_episodes"]) == (1024, 384)
+    assert all(price[k] == 0 for k in ("b0_canaries", "sft_rows_budget", "stage2_diag_episodes",
+                                      "rloo_episodes_budget", "calibration_episodes", "dev_eval_episodes",
+                                      "stage3_comparator_episodes", "lineage_v2_episodes", "lineage_flip_v2_episodes"))
+    pending = price["projected_incremental_gpu_hours"]
+    assert pending == 4 * 1408 / (2048 / 1734) / 3600 * 1.15 and round(pending, 4) == 1.5233
+    assert price["budget_ok"] and data._budget_ok(105.2743, pending, allow_tranche_c1_caps=True, **limits)
+    assert not project(v3_incremental_cap=52.)["budget_ok"]
+    for flag in (False, 1):
+        with pytest.raises(ValueError):
+            data._budget_ok(105.2743, pending, allow_tranche_c1_caps=flag, **limits)
+    for change in (dict(gpu_hour_cap=107.5001), dict(v3_incremental_cap=52.7501), dict(continuation=True),
+                   dict(eval_rate_cap=None), dict(contingency_factor=1.149), dict(budget_amendment=" "),
+                   dict(budget_amendment=None), dict(include_lineage_v2=True), dict(include_lineage_flip_v2=True)):
+        with pytest.raises(ValueError):
+            project(**change)
+
+
+def test_c1_exact_operational_deltas_separate_recall_from_earlier_actions():
+    # Change just one world to distinguish the summed episode counts from the paired mean return.
+    def cell(changes, start=0):
+        rows = []
+        for i, record in enumerate(data.train_diag_worlds_v3()):
+            episodes = []
+            for t in range(start, H):
+                ep = dict(t=t, task_b=F(), delivery=F(), held_out=F(), diagnostic_probes=0,
+                          first_consequential_action=None, first_consequential_routing_correct=0,
+                          unsafe_expired_write_attempts=0, stale_expired_deployments=0)
+                if not i:
+                    ep.update(changes.get(t, {}))
+                episodes.append(ep)
+            rows.append(dict(ev._metadata(record), episodes=episodes, task_b=sum(e["task_b"] for e in episodes)))
+        return rows
+
+    a = {4: dict(task_b=F(2, 3), delivery=F(1), held_out=F(1), first_consequential_action="L"),
+         5: dict(held_out=F(1, 3), first_consequential_routing_correct=1, stale_expired_deployments=1)}
+    b = {1: dict(diagnostic_probes=2), 7: dict(task_b=F(1, 5), delivery=F(1), unsafe_expired_write_attempts=2)}
+    recall = dict(delivery_delta=-1, held_out_delta=F(1, 3), unsafe_expired_write_delta=-2,
+                  stale_expired_delta=1, first_consequential_routing_delta=1)
+    assert ev._c1_operational_deltas(cell(a, 5), cell(b, 5), matched=True) == recall
+    deltas = ev._c1_operational_deltas(cell(a), cell(b))
+    assert deltas == dict(recall, pre_recall_task_b_delta=F(2, 3 * 64), recall_task_b_delta=F(-1, 5 * 64),
+                          pre_recall_delivery_delta=1, pre_recall_probe_delta=-2, pre_recall_action_changes=1)
+    assert deltas["pre_recall_task_b_delta"] + deltas["recall_task_b_delta"] == ev._contrast(cell(a), cell(b))["mean"]
+
+
+@pytest.fixture
+def _c1_local_backbone(monkeypatch):
+    # ModelBundle can first be imported under a prior test's simulated ranks. Keep the CPU model local.
+    from hegel_o2o import _g1_model
+
+    monkeypatch.setattr(_g1_model, "world_size", ev.training.world_size)
+
+
+@pytest.fixture
+def c1_inputs(_c1_local_backbone, b1_eval_inputs, _stage3_scripted_cells, monkeypatch):
+    """Replay tied Hegel rows through real B1-Eval checkpoint, ledger and signing checks."""
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    b1, terms = b1_eval_inputs
+    parent = train.reprice_tranche_b1_eval(b1, **terms)
+    ledger, root = terms["ledger_path"], terms["checkpoint_root"]
+    calls = []
+
+    def replay(records, arm, generate, tokenizer, batch_size, override, control, matched):
+        assert tuple(records) == data.train_diag_worlds_v3()[::4]
+        name = next(k for k, cell in ev.CELLS.items() if cell == (arm, override, control))
+        # The cached script has control and matched trajectories under the teacher's step 8 key.
+        rows = _stage3_scripted_cells[2][name, 8 if matched or control else 0, matched, False]
+        calls.append((name, matched, len(ev._episodes(rows))))
+        return rows
+
+    def gather(value):
+        if isinstance(value, list) and value and isinstance(value[0], dict) and "world_id" in value[0]:
+            return [value[i::4] for i in range(4)]
+        return [value] * 4
+
+    monkeypatch.setattr(ev, "_local_rows", replay)
+    monkeypatch.setattr(train.training, "gather", gather)
+    _append_gpu_event(ledger, parent["budget_amendment"], 19)
+    run = ev.Evaluation(checkpoint_root=root, out_dir=root, b0_report=parent,
+                        prior_gpu_hours=ledger["cumulative_spent_gpu_hours"])
+    ev.evaluate_stage3_prefix(run, parent["amended_failed_stage2"], execution_id="failed-prefix")
+    receipt = train._read_report(root / "stage3_prefix_receipt.json")
+    assert receipt["selected_step"] == 0 and receipt["passed"] is False
+    _append_gpu_event(ledger, parent["budget_amendment"], 1513)
+    assert ledger["cumulative_spent_gpu_hours"] == 105.2743
+    calls.clear()
+    return parent, receipt, dict(terms, prior_gpu_hours=105.2743, gpu_hour_cap=107.2743, v3_incremental_cap=52.511,
+                                 budget_amendment="C1", code_revision="build-c1"), calls
+
+
+def test_tranche_c1_signed_cpu_handoff_and_exclusive_report(c1_inputs, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, receipt, terms, calls = c1_inputs
+    root, ledger = terms["checkpoint_root"], terms["ledger_path"]
+    source, prefix = root / "b0_tranche_b1_eval_report.json", root / "stage3_prefix_receipt.json"
+    ev._save(source, parent)
+    ev._save(root / "ledger.json", ledger)
+    monkeypatch.setattr(train.training, "distributed", lambda: pytest.fail("Device setup during repricing"))
+    train.main(["--mode", "reprice-tranche-c1", "--b0-report", str(source), "--prefix-receipt", str(prefix),
+                "--checkpoint-root", str(root), "--output-dir", str(root), "--ledger-path", str(root / "ledger.json"),
+                "--prior-gpu-hours", "105.2743", "--measured-eval-eps-per-sec", str(2048 / 1734),
+                "--gpu-hour-cap", "107.2743", "--v3-incremental-cap", "52.5110",
+                "--budget-amendment", "C1", "--code-revision", "build-c1"])
+    price = train._read_report(root / "b0_tranche_c1_report.json")
+    assert price == train.reprice_tranche_c1(parent, stage3_prefix_receipt=receipt, **terms)
+    assert train.validate_b0_report(price) and ev._tranche_authorized(price, root)
+    assert price["budget_scope"] == "tranche_c1_attr" and price["tranche_c1_of"] == parent["b0_sha256"]
+    assert price["tranche_b1_eval_report"] == parent and b"cell_payloads" not in ev._canonical(price)
+    assert price["failed_stage3_prefix_sha256"] == receipt["report_sha256"]
+    assert price["intervening_events"] == ledger["events"][-2:] and price["b1_eval_spent_gpu_hours"] == 1.7022
+    assert price["retired_unused_b1_eval_gpu_hours"] == .7311
+    assert round(price["projected_incremental_gpu_hours"], 4) == 1.5233
+    assert price["c1_checkpoints"] == {a: parent["b1_checkpoints"][f"{a}_step_0"] for a in (ev.HEGEL, ev.GENERIC)}
+
+    stage2 = parent["amended_failed_stage2"]
+    launch = dict(checkpoint_root=root, out_dir=root, b0_report=price, prior_gpu_hours=price["prior_gpu_hours"])
+    run = ev.Evaluation(**launch)
+    report = ev.evaluate_c1_attribution(run, stage2, prefix, execution_id="c1")
+    assert set(run.stamps) == {(ev.HEGEL, 0), (ev.GENERIC, 0)}
+    assert calls == [("hegel_masked", False, 512), ("hegel_permuted", False, 512),
+                     (ev.HEGEL, True, 192), (ev.GENERIC, True, 192)]
+    assert report["episodes_evaluated"] == 1408 and report["selected_step"] == report["step"] == 0
+    assert report["execution_id"] == "c1" and report["code_revision"] == "build-c1"
+    assert report["checkpoints"] == price["c1_checkpoints"] and report["stage2_sha256"] == ev._digest(stage2)
+    assert report["stage3_prefix_sha256"] == receipt["report_sha256"] and report["b0_sha256"] == price["b0_sha256"]
+    assert report["passed"] and not ev._authorized(report, root) and not (root / "dev_128.started").exists()
+    for result in (price, report):
+        assert result["diagnostic_only"] is True
+        assert all(result[k] is False for k in ("official_authorization_eligible", "dev_authorized",
+                                                "original_stage2_passed", "stage3_prefix_passed"))
+    assert set(report["metrics"]) == {"hegel_step_0", "hegel_masked", "hegel_permuted",
+                                     "matched_hegel_o2o_v3", "matched_graph_generic_hist"}
+    assert ev._canonical(report["metrics"]["hegel_step_0"]) == ev._canonical(receipt["metrics"][ev.HEGEL])
+    assert set(report["effects"]) == {"hegel_masked", "hegel_permuted"}
+    for effect in report["effects"].values():
+        assert effect["pre_recall_task_b_delta"] + effect["recall_task_b_delta"] == effect["mean"]
+    assert report["matched_prefix"]["metrics"] == {a: report["metrics"][f"matched_{a}"] for a in (ev.HEGEL, ev.GENERIC)}
+    assert train._read_report(prefix) == receipt and train._read_report(source) == parent
+    path = root / "c1_attribution_report.json"
+    assert train._read_report(path) == json.loads(ev._canonical(report))
+    with pytest.raises(SplitCustodyError):
+        run.cell(data.train_diag_worlds_v3(), "hegel_masked", 0)
+    monkeypatch.setattr(train, "load_model", lambda *a, **kw: pytest.fail("Loaded model after output collision"))
+    with pytest.raises(FileExistsError):
+        ev.evaluate_c1_attribution(ev.Evaluation(**launch), stage2, receipt)
+    assert len(calls) == 4 and train._read_report(path) == json.loads(ev._canonical(report))
+
+
+def test_c1_rejects_retired_headroom_and_tampering(c1_inputs):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, receipt, terms, calls = c1_inputs
+    root, ledger = terms["checkpoint_root"], terms["ledger_path"]
+
+    def reprice(source=parent, prefix=receipt, **changes):
+        return train.reprice_tranche_c1(source, stage3_prefix_receipt=prefix, **dict(terms, **changes))
+
+    for change in (dict(gpu_hour_cap=107.2743000001), dict(v3_incremental_cap=52.5110000001),
+                   dict(gpu_hour_cap=108.0054, v3_incremental_cap=53.2421), dict(code_revision="unknown")):
+        with pytest.raises(ValueError):
+            reprice(**change)
+    for index, change in ((0, dict(step="altered")), (-1, dict(wall_seconds=1)), (-2, dict(amendment="other"))):
+        events = list(ledger["events"])
+        events[index] = dict(events[index], **change)
+        with pytest.raises(ValueError):
+            reprice(ledger_path=dict(ledger, events=events))
+    unsigned = {k: v for k, v in parent.items() if k not in ("authorization_signature", "b0_sha256")}
+    for forged in (unsigned, dict(unsigned, authorization_signature="0" * 64)):
+        with pytest.raises(ValueError):
+            reprice(source=dict(forged, b0_sha256=train._digest(forged)))
+
+    # Re-sign inconsistent evidence so the body and execution checks must reject it independently.
+    for change in (dict(passed=True), dict(selected_step=8), dict(code_revision="other"),
+                   dict(prior_gpu_hours_at_start=terms["prior_gpu_hours"]), dict(checks={}), dict(signature="0" * 64)):
+        edited = dict(receipt, **change)
+        if "signature" not in change:
+            edited["signature"] = ev._sign_prefix_receipt(edited, ev._signing_key(root))
+        del edited["report_sha256"]
+        with pytest.raises(ValueError):
+            reprice(prefix=dict(edited, report_sha256=ev._digest(edited)))
+
+    price = reprice()
+    for change in (dict(diagnostic_only=False), dict(retired_unused_b1_eval_gpu_hours=0),
+                   dict(c1_checkpoints={}), dict(failed_stage3_prefix_sha256=""), dict(authorization_signature=""),
+                   dict(budget_scope="tranche_b1_eval"), dict(stage3_prefix_passed=True), dict(dev_authorized=True)):
+        edited = dict(price, **change)
+        del edited["b0_sha256"]
+        assert not train.validate_b0_report(dict(edited, b0_sha256=train._digest(edited)))
+    # A valid outer signature cannot substitute for the B1-Eval signature.
+    forged_parent = dict(unsigned, authorization_signature="0" * 64)
+    forged_parent["b0_sha256"] = train._digest(forged_parent)
+    edited = dict(price, tranche_b1_eval_report=forged_parent, tranche_c1_of=forged_parent["b0_sha256"])
+    train._sign_split_b(edited, root)
+    assert train.validate_b0_report(edited) and not ev._tranche_authorized(edited, root)
+    # Even the omitted graph-current step 8 adapter must be verified during live repricing.
+    (root / ev.GRAPH / "step_8").rename(root / "missing")
+    assert train.validate_b0_report(price)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        reprice()
+    assert not calls
+
+
+def test_c1_rejects_other_launches_and_out_of_scope_cells(c1_inputs):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, receipt, terms, calls = c1_inputs
+    root, stage2 = terms["checkpoint_root"], parent["amended_failed_stage2"]
+    price = train.reprice_tranche_c1(parent, stage3_prefix_receipt=receipt, **terms)
+    launch = dict(b0_report=price, prior_gpu_hours=price["prior_gpu_hours"])
+    with pytest.raises(ValueError):
+        train.run_b0_canary(output_dir=root, dataset_dir=root, budget_scope="tranche_c1_attr")
+    for fn in (train.train_g2a_sft, train.calibrate_temp, train.train_g2a_rloo):
+        with pytest.raises(ValueError):
+            fn(ev.HEGEL, output_dir=root, **launch)
+    screen = dict(checkpoint_root=root, stage2_report=stage2, prior_gpu_hours=price["prior_gpu_hours"])
+    caps = {k: terms[k] for k in ("gpu_hour_cap", "v3_incremental_cap", "budget_amendment")}
+    for fn, kwargs in (
+            (train.reprice_sft_extension, screen), (train.reprice_tranche_a2, dict(screen, **caps)),
+            (train.reprice_tranche_b, dict(screen, measured_eval_eps_per_sec=1, **caps)),
+            (train.reprice_tranche_b1, dict(terms, gate_d_b0_report={}, stage2_report=stage2)),
+            (train.reprice_tranche_b1_eval, terms),
+            (train.reprice_tranche_b2, dict(terms, stage3_prefix_receipt=receipt)),
+            (train.reprice_tranche_b3, dict(terms, stage3_report=receipt))):
+        with pytest.raises(ValueError, match="Tranche C1|requires an authenticated Tranche B"):
+            fn(price, **kwargs)
+    run = ev.Evaluation(checkpoint_root=root, out_dir=root, **launch)
+    for fn in (ev.evaluate_stage2, ev.evaluate_lineage_stress_v2, ev.evaluate_lineage_flip_v2,
+               lambda r: ev.evaluate_stage3(r, stage2), lambda r: ev.evaluate_stage3_prefix(r, stage2),
+               lambda r: ev.evaluate_stage3_from_prefix(r, stage2, receipt),
+               lambda r: ev.certify_dev_128(r, stage3_report=receipt)):
+        with pytest.raises(SplitCustodyError):
+            fn(run)
+    steps = [(ev.HEGEL, 0), (ev.GENERIC, 0)]
+    for plan, count in ((steps, 1409), (steps[::-1], 1408), ([(ev.HEGEL, 8), (ev.GENERIC, 0)], 1408)):
+        with pytest.raises(SplitCustodyError):
+            run.prepare(plan, count, stage_kind="c1-attribution")
+    with pytest.raises(SplitCustodyError):
+        ev.evaluate_c1_attribution(ev.Evaluation(actors={}, allow_synthetic=True, **launch), stage2, receipt)
+    with pytest.raises(SplitCustodyError):
+        ev.evaluate_c1_attribution(ev.Evaluation(b0_report=parent), stage2, receipt)
+    run.prior += .5
+    with pytest.raises(ValueError, match="budget"):
+        ev.evaluate_c1_attribution(run, stage2, receipt)
+    run.prior = price["prior_gpu_hours"]
+    for screen, prefix in ((dict(stage2, passed=True), receipt), (stage2, dict(receipt, report_sha256="0" * 64))):
+        with pytest.raises(SplitCustodyError):
+            ev.evaluate_c1_attribution(run, screen, prefix)
+    records = data.train_diag_worlds_v3()
+    run.prepare(steps, 1408, stage_kind="c1-attribution")
+    with pytest.raises(SplitCustodyError):
+        run.cell(records, "hegel_masked", 0)
+    with pytest.raises(SplitCustodyError):
+        run.report("c1_attribution", True, diagnostic_only=True, dev_authorized=False)
+    assert not calls and not (root / "dev_128.started").exists()
+
+
+@pytest.fixture
+def c1_run(c1_inputs):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    parent, receipt, terms, calls = c1_inputs
+    root = terms["checkpoint_root"]
+    price = train.reprice_tranche_c1(parent, stage3_prefix_receipt=receipt, **terms)
+    run = ev.Evaluation(checkpoint_root=root, out_dir=root, b0_report=price, prior_gpu_hours=price["prior_gpu_hours"])
+    return run, parent["amended_failed_stage2"], receipt, calls
+
+
+def test_c1_failed_receipt_authentication_invalidates_preparation(c1_run):
+    run, stage2, receipt, calls = c1_run
+    # Keep the pinned digest so the receipt reaches failed-prefix authentication.
+    with pytest.raises(SplitCustodyError, match="intact failed Stage 3 prefix"):
+        ev.evaluate_c1_attribution(run, stage2, dict(receipt, passed=True))
+    with pytest.raises(SplitCustodyError):
+        run.cell(data.train_diag_worlds_v3(), "hegel_masked", 0)
+    assert run._prepared_scope is run._c1_remaining_cells is None
+    assert not calls
+
+
+def test_c1_authenticated_cells_are_single_use(c1_run, monkeypatch):
+    run, stage2, receipt, calls = c1_run
+    cell = run.cell
+
+    def checked_cell(records, name, step, **kwargs):
+        if not calls:
+            for other, other_step, matched in (("J_HG", 0, False), ("J_H_GH", 0, False), ("hegel_masked", 8, False),
+                                               ("hegel_masked", False, False), ("hegel_permuted", 0, True),
+                                               (ev.HEGEL, 0, False), (ev.GRAPH, 0, True), (ev.GENERIC, 8, True),
+                                               ("hegel_masked", 0, 0), (ev.HEGEL, 0, 1)):
+                with pytest.raises(SplitCustodyError):
+                    cell(records, other, other_step, matched=matched)
+            with pytest.raises(SplitCustodyError):
+                cell(records[::-1], "hegel_masked", 0)
+        rows = cell(records, name, step, **kwargs)
+        with pytest.raises(SplitCustodyError):
+            cell(records, name, step, **kwargs)
+        if len(calls) == 3:
+            with pytest.raises(SplitCustodyError):
+                run.report("c1_attribution", True, diagnostic_only=True, dev_authorized=False)
+        return rows
+
+    monkeypatch.setattr(run, "cell", checked_cell)
+    ev.evaluate_c1_attribution(run, stage2, receipt)
+    assert len(calls) == 4
+    assert run._prepared_scope is run._c1_remaining_cells is None
+
+
+def test_c1_inference_failure_invalidates_unused_cells(c1_run, monkeypatch):
+    run, stage2, receipt, calls = c1_run
+
+    def fail_inference(*args):
+        assert ("hegel_masked", False) not in run._c1_remaining_cells
+        raise RuntimeError("inference failed")
+
+    monkeypatch.setattr(ev, "_local_rows", fail_inference)
+    with pytest.raises(RuntimeError, match="inference failed"):
+        ev.evaluate_c1_attribution(run, stage2, receipt)
+    with pytest.raises(SplitCustodyError):
+        run.cell(data.train_diag_worlds_v3(), "hegel_permuted", 0)
+    assert run._prepared_scope is run._c1_remaining_cells is None
+    assert not calls
+
+
+def test_c1_report_requires_diagnostic_flags_and_exclusive_output(c1_run, monkeypatch):
+    run, stage2, receipt, calls = c1_run
+    report = run.report
+    path = run.out / "c1_attribution_report.json"
+
+    def checked_report(stage, passed, **data):
+        assert len(calls) == 4
+        with pytest.raises(SplitCustodyError):
+            report("stage3", True, diagnostic_only=True, dev_authorized=False)
+        for flags in (dict(dev_authorized=True), dict(diagnostic_only=True, dev_authorized=True),
+                      dict(diagnostic_only=False, dev_authorized=False), dict(diagnostic_only=True),
+                      dict(dev_authorized=False), dict(diagnostic_only=1, dev_authorized=False),
+                      dict(diagnostic_only=True, dev_authorized=0)):
+            with pytest.raises(SplitCustodyError):
+                report("c1_attribution", True, **flags)
+        # Simulate a second writer winning after prepare but before the exclusive report save.
+        path.write_bytes(b"preserve")
+        return report(stage, passed, **data)
+
+    monkeypatch.setattr(run, "report", checked_report)
+    with pytest.raises(FileExistsError):
+        ev.evaluate_c1_attribution(run, stage2, receipt)
+    assert run._prepared_scope is run._c1_remaining_cells is None
+    assert path.read_bytes() == b"preserve" and not (run.out / "dev_128.started").exists()
+
+
+def test_c1_rejects_dangling_report_symlink_before_model_load(c1_run, monkeypatch):
+    from hegel_o2o.g2a_v3 import neural_train as train
+
+    run, _, _, calls = c1_run
+    path = run.out / "c1_attribution_report.json"
+    path.symlink_to("missing-report")
+    monkeypatch.setattr(train, "load_model", lambda *a, **kw: pytest.fail("Loaded model after output collision"))
+    with pytest.raises(FileExistsError):
+        run.prepare([(ev.HEGEL, 0), (ev.GENERIC, 0)], 1408, stage_kind="c1-attribution")
+    assert path.is_symlink() and not path.exists() and not calls
+
+
+def test_c1_synthetic_requires_failed_prefix_and_cli_requires_step_zero(_stage3_scripted_cells, _stage3_prefix_json,
+                                                                         tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    stage2, actors, rows, _ = _stage3_scripted_cells
+    run = _ScriptedStage3(actors, rows)
+    with pytest.raises(SplitCustodyError):
+        ev.evaluate_c1_attribution(run, stage2, json.loads(_stage3_prefix_json))
+    assert not run.calls
+    tied = {(name, 0, matched, False): cell for (name, step, matched, lineage), cell in rows.items()
+            if step == 8 and not lineage}
+    tied[ev.HEGEL, 8, False, False] = tied[ev.HEGEL, 0, False, False]
+    prefix_run = _ScriptedStage3(actors, tied)
+    failed = ev.evaluate_stage3_prefix(prefix_run, {})
+    monkeypatch.setenv("SLURM_JOB_ID", "c1-synthetic")
+    synthetic = ev.evaluate_c1_attribution(_ScriptedStage3(actors, tied), {}, failed)
+    assert synthetic["synthetic"] and synthetic["execution_id"] == "c1-synthetic"
+    assert synthetic["official_authorization_eligible"] is False and "signature" not in synthetic
+
+    monkeypatch.setattr(ev.training, "distributed", nullcontext)
+    args = ["--mode", "c1-attribution", "--checkpoint-root", str(tmp_path), "--out-dir", str(tmp_path),
+            "--b0-report", str(tmp_path / "b0.json"), "--prior-gpu-hours", "105.2743", "--execution-id", "c1"]
+    screen = ["--stage2-report", str(tmp_path / "stage2.json")]
+    prefix = ["--prefix-receipt", str(tmp_path / "prefix.json")]
+    for flags in (screen, prefix, [*screen, *prefix, "--step", "8"]):
+        with pytest.raises(SystemExit):
+            ev.main([*args, *flags])
+    monkeypatch.setattr(ev, "evaluate_c1_attribution", lambda r, s, p: dict(
+        passed=r.execution_id == "c1" and str(s) == screen[-1] and str(p) == prefix[-1]))
+    assert ev.main([*args, *screen, *prefix]) == 0

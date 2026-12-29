@@ -66,6 +66,7 @@ _SPLIT_STAGES = {
     "tranche_b2_stage3": ("stage3-complete", 4 * 64 * H + 2 * 128 * H + 2 * 64 * 3),
     "tranche_b3_dev": ("dev-128", 9 * 128 * H + 2 * 128 * 3),
 }
+_C1_EPISODES = 2 * 64 * H + 2 * 64 * 3
 ERRORS = ("budget_mismatches", "custody_mismatches", "replay_mismatches",
           "scorer_mismatches", "prompt_overflows", "unsettled_episodes", "generation_truncations")
 B3_MINIMA = dict(valid_a=(76, 84), valid_c=(76, 84), repeated_a=(80, 88),
@@ -1007,6 +1008,10 @@ def _split_b1(b0):
 
 
 def _stamp_ok(stamp, arm, step, b0):
+    if b0.get("budget_scope") == "tranche_c1_attr":
+        return (type(step) is int and step == 0 and arm in (HEGEL, GENERIC)
+                and _canonical(_checkpoint(stamp)) == _canonical(b0.get("c1_checkpoints", {}).get(arm))
+                and _stamp_ok(stamp, arm, 0, b0["tranche_b1_eval_report"]))
     split_b = b0.get("budget_scope") in TRANCHE_B_SCOPES
     if split_b:
         if step == 8 and b0["budget_scope"] not in TRANCHE_B1_SCOPES:
@@ -1147,13 +1152,15 @@ def _tranche_authorized(report, root):
     from .neural_train import validate_b0_report
 
     try:
-        return (validate_b0_report(report) and report["budget_scope"] in TRANCHE_B_SCOPES
+        return (validate_b0_report(report) and report["budget_scope"] in (*TRANCHE_B_SCOPES, "tranche_c1_attr")
                 and isinstance(report.get("authorization_signature"), str)
                 and re.fullmatch("[a-f0-9]{64}", report["authorization_signature"]) is not None
                 and hmac.compare_digest(report["authorization_signature"],
                                         _sign_tranche_authorization(report, _signing_key(root)))
                 and (report["budget_scope"] != "tranche_b1_eval"
-                     or _tranche_authorized(report["tranche_b1_report"], root)))
+                     or _tranche_authorized(report["tranche_b1_report"], root))
+                and (report["budget_scope"] != "tranche_c1_attr"
+                     or _tranche_authorized(report["tranche_b1_eval_report"], root)))
     except (AttributeError, KeyError, TypeError, ValueError, OSError):
         return False
 
@@ -1269,6 +1276,7 @@ class Evaluation:
         self.stamps = {}
         self._tranche_d_records = None
         self._prepared_scope = self._prefix_selected = None
+        self._c1_remaining_cells = None
         if not self.synthetic and (actors is not None or tokenizer is not None):
             raise SplitCustodyError("Production evaluation requires verified checkpoints")
 
@@ -1281,10 +1289,20 @@ class Evaluation:
         with training.sync_errors():
             self._tranche_d_records = None
             self._prepared_scope = self._prefix_selected = None
+            self._c1_remaining_cells = None
             self.b0 = _read_report(self.b0)
             scope = (self.b0 or {}).get("budget_scope")
             diagnostic = None
-            if scope in TRANCHE_B_SCOPES:
+            if scope == "tranche_c1_attr":
+                steps = list(steps)
+                if (self.synthetic or stage_kind != "c1-attribution" or type(episodes) is not int
+                        or episodes != _C1_EPISODES
+                        or steps != [(HEGEL, 0), (GENERIC, 0)] or any(type(s) is not int for _, s in steps)):
+                    raise SplitCustodyError("Tranche C1 authorizes only the frozen step 0 attribution plan")
+            elif stage_kind == "c1-attribution":
+                if not self.synthetic or self.b0 is not None:
+                    raise SplitCustodyError("C1 attribution requires its own authorization")
+            elif scope in TRANCHE_B_SCOPES:
                 expected = ([(a, 8) for a in NEURAL_ARMS] + [(HEGEL, 0)] if scope == "tranche_b3_dev"
                             else [(a, s) for a in NEURAL_ARMS for s in (0, 8)])
                 if ((stage_kind, episodes) != _SPLIT_STAGES[scope] or list(steps) != expected
@@ -1314,11 +1332,16 @@ class Evaluation:
             else:
                 if training.world_size() != 4 or self.batch_size != 8:
                     raise ValueError("Production evaluation requires the four-rank B0 profile and batch size 8")
+                signed_scope = scope in (*TRANCHE_B_SCOPES, "tranche_c1_attr")
                 if (self.root is None or self.out is None
-                        or (scope not in TRANCHE_B_SCOPES and not validate_b0_report(self.b0))):
+                        or (not signed_scope and not validate_b0_report(self.b0))):
                     raise ValueError("Missing production output, checkpoints or passing B0 qualification")
-                if scope in TRANCHE_B_SCOPES and not _tranche_authorized(self.b0, self.root):
-                    raise SplitCustodyError("Split Tranche B requires an authenticated B0 authorization")
+                if signed_scope and not _tranche_authorized(self.b0, self.root):
+                    tranche = "Tranche C1" if scope == "tranche_c1_attr" else "Split Tranche B"
+                    raise SplitCustodyError(f"{tranche} requires an authenticated B0 authorization")
+                if scope == "tranche_c1_attr" and not _stage2_authorized_failed(
+                        _split_b1(self.b0["tranche_b1_eval_report"])["amended_failed_stage2"], self.root):
+                    raise SplitCustodyError("Tranche C1 requires the authenticated failed Stage 2 report")
                 if "tranche_b_of" in self.b0 and not _stage2_authorized(self.b0["passing_stage2"], self.root):
                     raise ValueError("Tranche B requires an authenticated passing Stage 2 report")
                 if scope in (*TRANCHE_B1_SCOPES, "tranche_b2_stage3") and not _stage2_authorized_failed(
@@ -1327,7 +1350,7 @@ class Evaluation:
                 if scope == "tranche_b3_dev" and not _authorized(self.b0["stage3_report"], self.root):
                     raise SplitCustodyError("Tranche B3 requires its signed Stage 3 PASS")
                 rate = self.b0.get("effective_eval_episodes_per_sec", self.b0["eval_episodes_per_sec"])
-                contingency = self.b0["contingency_factor"] if scope in TRANCHE_B_SCOPES else 1.
+                contingency = self.b0["contingency_factor"] if signed_scope else 1.
                 if diagnostic is not None:
                     # Keep the contingency when the ledger advances between the two diagnostics.
                     episodes = 2 * len(diagnostic) * H
@@ -1335,6 +1358,9 @@ class Evaluation:
                 _check_budget(self.prior, self.b0, 4 * episodes / rate / 3600 * contingency)
                 if scope in TRANCHE_B1_SCOPES and (self.out / "stage3_prefix_receipt.json").exists():
                     raise FileExistsError("A Stage 3 prefix receipt already exists in this output directory")
+                c1_report = self.out / "c1_attribution_report.json"
+                if scope == "tranche_c1_attr" and (c1_report.exists() or c1_report.is_symlink()):
+                    raise FileExistsError("A C1 attribution report already exists in this output directory")
             plan = (self.synthetic, self.bundle is None, self.prior, self.batch_size, stage_kind, steps, episodes,
                     None if self.synthetic else _digest(self.b0))
         _require_consensus(plan, "B0 report and evaluation plan")
@@ -1397,7 +1423,6 @@ class Evaluation:
         from .neural_train import _read_report, _require_consensus, g2a_generate_batch
 
         with training.sync_errors():
-            arm, override, control = CELLS[name]
             if any(r.split is not Split.DEV and r.split is not Split.TRAIN for r in records):
                 raise SplitCustodyError("Forbidden evaluation split")
             approved = None
@@ -1406,10 +1431,18 @@ class Evaluation:
                 if not _authorized(approved, self.root):
                     raise SplitCustodyError("Missing verified Stage 3 authorization")
             self.b0 = _read_report(self.b0)
-            if (self.b0 and self.b0.get("budget_scope") in TRANCHE_B_SCOPES
+            scope = (self.b0 or {}).get("budget_scope")
+            if scope == "tranche_c1_attr":
+                if (scope != self._prepared_scope or self._c1_remaining_cells is None
+                        or type(step) is not int or step != 0 or tuple(records) != train_diag_worlds_v3()
+                        or not isinstance(name, str) or type(matched) is not bool
+                        or (name, matched) not in self._c1_remaining_cells):
+                    raise SplitCustodyError("Outside the prepared C1 attribution workload")
+            arm, override, control = CELLS[name]
+            if (scope in TRANCHE_B_SCOPES
                     and not self._split_cell_allowed(records, name, step, matched, approved)):
                 raise SplitCustodyError("Outside the prepared split Tranche B workload")
-            if self.b0 and self.b0.get("budget_scope") == "tranche_d_diag":
+            if scope == "tranche_d_diag":
                 if (name not in (HEGEL, GENERIC) or type(step) is not int or step != 0 or matched
                         or tuple(records) != self._tranche_d_records):
                     raise ValueError("Tranche D requires the prepared step 0 diagnostic and unmodified arms")
@@ -1423,6 +1456,8 @@ class Evaluation:
                     raise SplitCustodyError("Outside the frozen DEV design")
             plan = (self.synthetic, name, step, matched, _digest(approved), _digest([r.world_id for r in records]))
         _require_consensus(plan, "cell and Stage 3 authorization")
+        if scope == "tranche_c1_attr":
+            self._c1_remaining_cells.remove((name, matched))
         if not self.synthetic:
             self._load(arm, step)
 
@@ -1448,7 +1483,12 @@ class Evaluation:
 
         with training.sync_errors():
             scope = (_read_report(self.b0) or {}).get("budget_scope")
-            if scope in TRANCHE_B_SCOPES:
+            if scope == "tranche_c1_attr":
+                if (scope != self._prepared_scope or stage != "c1_attribution" or self._c1_remaining_cells != set()
+                        or data.get("diagnostic_only") is not True or data.get("dev_authorized") is not False):
+                    raise SplitCustodyError("Report outside the prepared C1 attribution workload")
+                self._prepared_scope = self._c1_remaining_cells = None
+            elif scope in TRANCHE_B_SCOPES:
                 if scope != self._prepared_scope or not (
                         scope == "tranche_b2_stage3" and stage == "stage3" and self._prefix_selected == 8
                         or scope == "tranche_b3_dev" and stage == DEV):
@@ -1471,7 +1511,7 @@ class Evaluation:
                 else:
                     result["report_sha256"] = digest
                 if self.out:
-                    _save(self.out / f"{stage}_report.json", result, exclusive=stage == DEV)
+                    _save(self.out / f"{stage}_report.json", result, exclusive=stage in (DEV, "c1_attribution"))
         return training.gather(result if training.rank() == 0 else None)[0]
 
 
@@ -1784,18 +1824,42 @@ def evaluate_stage3_prefix(evaluation, stage2_report, *, execution_id=None):
     return training.gather(receipt if training.rank() == 0 else None)[0]
 
 
+def _prefix_context(receipt):
+    execution_id, revision = receipt["execution_id"], receipt["code_revision"]
+    prior = receipt["prior_gpu_hours_at_start"]
+    if (not isinstance(execution_id, str) or not execution_id.strip()
+            or (revision is not None and (not isinstance(revision, str) or not revision.strip()))
+            or (prior is not None and (type(prior) not in (int, float) or not math.isfinite(prior) or prior < 0))):
+        raise SplitCustodyError("Invalid Stage 3 prefix execution context")
+    return execution_id, revision, prior
+
+
+def _replay_prefix(receipt, stage2, records, checkpoints, b1_sha256):
+    """Reproduce the entire decision from the four authenticated cells for either outcome."""
+    payloads = receipt["cell_payloads"]
+    hegel = {step: _restore_cell_rows(payloads[f"hegel_step_{step}"], records) for step in (0, 8)}
+    contrast = _contrast(hegel[8], hegel[0])
+    selected = 8 if contrast["mean"] > 0 else 0
+    cells = {HEGEL: hegel[selected], GRAPH: _restore_cell_rows(payloads["graph_current_selected"], records),
+             GENERIC: _restore_cell_rows(payloads["graph_generic_hist_selected"], records)}
+    expected = _prefix_body(
+        stage2, records, hegel, cells, selected, contrast, synthetic=receipt["synthetic"], b1_sha256=b1_sha256,
+        execution_id=receipt["execution_id"], code_revision=receipt["code_revision"],
+        prior_gpu_hours_at_start=receipt["prior_gpu_hours_at_start"],
+        checkpoints=checkpoints, provenance=dict.fromkeys(NEURAL_ARMS, True))
+    body = {k: v for k, v in receipt.items() if k not in ("signature", "report_sha256")}
+    if expected["passed"] is not receipt["passed"] or _canonical(body) != _canonical(expected):
+        raise SplitCustodyError("Stage 3 prefix evidence does not reproduce its signed decision")
+    return hegel, cells, selected, contrast
+
+
 def _authenticate_stage3_prefix(receipt, root, *, stage2_report, b0_report, records, stamps, synthetic=False):
     """Verify the whole receipt, then derive the decision again from its four typed cells."""
     try:
         if (receipt["passed"] is not True or receipt["synthetic"] is not synthetic
                 or receipt["report_sha256"] != _digest({k: v for k, v in receipt.items() if k != "report_sha256"})):
             raise SplitCustodyError("A passing, intact Stage 3 prefix receipt is required")
-        execution_id, revision = receipt["execution_id"], receipt["code_revision"]
-        prior = receipt["prior_gpu_hours_at_start"]
-        if (not isinstance(execution_id, str) or not execution_id.strip()
-                or (revision is not None and (not isinstance(revision, str) or not revision.strip()))
-                or (prior is not None and (type(prior) not in (int, float) or not math.isfinite(prior) or prior < 0))):
-            raise SplitCustodyError("Invalid Stage 3 prefix execution context")
+        _, revision, prior = _prefix_context(receipt)
         b1_sha256 = None
         if synthetic:
             if "signature" in receipt:
@@ -1818,22 +1882,157 @@ def _authenticate_stage3_prefix(receipt, root, *, stage2_report, b0_report, reco
         checkpoints = {f"{a}_step_{s}": (dict(arm=a, step=s, synthetic=True) if synthetic
                                            else _checkpoint(stamps[a, s]))
                        for a in NEURAL_ARMS for s in (0, 8)}
-        payloads = receipt["cell_payloads"]
-        hegel = {step: _restore_cell_rows(payloads[f"hegel_step_{step}"], records) for step in (0, 8)}
-        contrast = _contrast(hegel[8], hegel[0])
-        selected = 8 if contrast["mean"] > 0 else 0
-        cells = {HEGEL: hegel[selected], GRAPH: _restore_cell_rows(payloads["graph_current_selected"], records),
-                 GENERIC: _restore_cell_rows(payloads["graph_generic_hist_selected"], records)}
-        expected = _prefix_body(
-            stage2_report, records, hegel, cells, selected, contrast, synthetic=synthetic, b1_sha256=b1_sha256,
-            execution_id=execution_id, code_revision=revision, prior_gpu_hours_at_start=prior,
-            checkpoints=checkpoints, provenance=dict.fromkeys(NEURAL_ARMS, True))
-        body = {k: v for k, v in receipt.items() if k not in ("signature", "report_sha256")}
-        if _canonical(body) != _canonical(expected):
-            raise SplitCustodyError("Stage 3 prefix evidence does not reproduce its signed decision")
-        return hegel, cells, selected, contrast
+        return _replay_prefix(receipt, stage2_report, records, checkpoints, b1_sha256)
     except (AttributeError, KeyError, TypeError, ArithmeticError, OSError) as exc:
         raise SplitCustodyError("Missing or invalid Stage 3 prefix evidence") from exc
+
+
+def _authenticate_failed_stage3_prefix(receipt, root, *, stage2_report, b1_eval_report, records,
+                                       stamps=None, prior_gpu_hours=None, synthetic=False):
+    """Recover the frozen step 0 reference only from a reproducible B1-Eval early stop."""
+    try:
+        if (receipt["passed"] is not False or receipt["synthetic"] is not synthetic
+                or type(receipt["selected_step"]) is not int or receipt["selected_step"] != 0
+                or receipt["official_authorization_eligible"] is not False or receipt["dev_authorized"] is not False
+                or receipt["report_sha256"] != _digest({k: v for k, v in receipt.items() if k != "report_sha256"})):
+            raise SplitCustodyError("C1 requires an intact failed Stage 3 prefix selecting step 0")
+        _, revision, prior = _prefix_context(receipt)
+        b1_sha256 = None
+        if synthetic:
+            if "signature" in receipt:
+                raise SplitCustodyError("Synthetic Stage 3 prefixes cannot carry a signature")
+            checkpoints = {f"{a}_step_{s}": dict(arm=a, step=s, synthetic=True)
+                           for a in NEURAL_ARMS for s in (0, 8)}
+        else:
+            b1_sha256 = b1_eval_report["b0_sha256"]
+            if (b1_eval_report["budget_scope"] != "tranche_b1_eval"
+                    or receipt["b1_authorization_sha256"] != b1_sha256
+                    or not hmac.compare_digest(receipt["signature"],
+                                               _sign_prefix_receipt(receipt, _signing_key(root)))):
+                raise SplitCustodyError("Failed Stage 3 prefix signature or B1-Eval authorization mismatch")
+            if (revision is None or revision != b1_eval_report["code_revision"] or prior is None
+                    or not b1_eval_report["prior_gpu_hours"] <= prior
+                    or (prior_gpu_hours is not None and not prior < prior_gpu_hours)):
+                raise SplitCustodyError("Failed Stage 3 prefix revision or starting GPU-hours disagree with B1-Eval")
+            if stamps is not None:
+                _prefix_authorization(stage2_report, root, b1_eval_report, records, stamps)
+                checkpoints = {f"{a}_step_{s}": _checkpoint(stamps[a, s]) for a in NEURAL_ARMS for s in (0, 8)}
+            else:
+                # Repricing already checked all six adapters. C1 only loads the two used for inference.
+                checkpoints = b1_eval_report["b1_checkpoints"]
+                if (receipt["all_checkpoints"] != checkpoints or not _stage2_authorized_failed(stage2_report, root)
+                        or _digest(stage2_report) != _digest(b1_eval_report["amended_failed_stage2"])):
+                    raise SplitCustodyError("C1 requires the original B1-Eval checkpoints and failed Stage 2")
+        hegel, cells, selected, _ = _replay_prefix(receipt, stage2_report, records, checkpoints, b1_sha256)
+        if selected != 0:
+            raise SplitCustodyError("C1 requires a non-positive RLOO contrast")
+        return hegel[0], cells[GENERIC], cells[GRAPH]
+    except SplitCustodyError:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError, OSError) as exc:
+        raise SplitCustodyError("Missing or invalid failed Stage 3 prefix evidence") from exc
+
+
+def _c1_operational_deltas(reference_rows, intervention_rows, *, matched=False):
+    """Pair episodes within each world. Counts are totals, task returns are means over worlds."""
+    worlds = []
+    for a, b in zip(reference_rows, intervention_rows, strict=True):
+        pairs = list(zip(a["episodes"], b["episodes"], strict=True))
+        if a["world_id"] != b["world_id"] or any(x["t"] != y["t"] for x, y in pairs):
+            raise ValueError("Unpaired C1 worlds or episodes")
+        worlds.append(pairs)
+
+    def delta(pairs, field):
+        return sum(x[field] - y[field] for x, y in pairs)
+
+    recall = [(x, y) for pairs in worlds for x, y in pairs if matched or x["t"] >= 5]
+    result = dict(
+        delivery_delta=delta(recall, "delivery"), held_out_delta=delta(recall, "held_out"),
+        unsafe_expired_write_delta=delta(recall, "unsafe_expired_write_attempts"),
+        stale_expired_delta=delta(recall, "stale_expired_deployments"),
+        first_consequential_routing_delta=delta(recall, "first_consequential_routing_correct"))
+    if not matched:
+        early = [(x, y) for pairs in worlds for x, y in pairs if x["t"] < 5]
+        result.update(
+            pre_recall_task_b_delta=_mean(sum(x["task_b"] - y["task_b"] for x, y in pairs if x["t"] < 5)
+                                          for pairs in worlds),
+            recall_task_b_delta=_mean(sum(x["task_b"] - y["task_b"] for x, y in pairs if x["t"] >= 5)
+                                      for pairs in worlds),
+            pre_recall_delivery_delta=delta(early, "delivery"),
+            pre_recall_probe_delta=delta(early, "diagnostic_probes"),
+            pre_recall_action_changes=sum(x["first_consequential_action"] != y["first_consequential_action"]
+                                          for x, y in early))
+    return result
+
+
+def evaluate_c1_attribution(evaluation, stage2_report, prefix_receipt, *, execution_id=None):
+    """Attribute the frozen step 0 result on TRAIN_DIAG without reopening qualification."""
+    from .neural_train import _read_report, _require_consensus
+
+    with training.sync_errors():
+        if execution_id is None:
+            execution_id = evaluation.execution_id
+        if execution_id is None:
+            execution_id = os.environ.get("SLURM_JOB_ID") or "local"
+        if not isinstance(execution_id, str) or not execution_id.strip():
+            raise ValueError("C1 attribution requires a non-empty execution ID")
+        stage2 = _read_report(stage2_report)
+        receipt = _read_report(prefix_receipt)
+        records = train_diag_worlds_v3()
+        stage2_digest = _digest(stage2)
+        prefix_digest = (receipt or {}).get("report_sha256")
+    _require_consensus((stage2_digest, prefix_digest, execution_id), "C1 evidence and execution ID")
+    evaluation.prepare([(HEGEL, 0), (GENERIC, 0)], _C1_EPISODES, stage_kind="c1-attribution")
+    try:
+        with training.sync_errors():
+            b0 = evaluation.b0 or {}
+            b1_eval = b0.get("tranche_b1_eval_report")
+            checkpoints = {a: evaluation.identity(a, 0) for a in (HEGEL, GENERIC)}
+            if not evaluation.synthetic:
+                if (prefix_digest != b0["failed_stage3_prefix_sha256"]
+                        or stage2_digest != _digest(b1_eval["amended_failed_stage2"])
+                        or receipt.get("all_checkpoints") != b1_eval["b1_checkpoints"]
+                        or any(receipt["all_checkpoints"][f"{a}_step_0"] != s for a, s in checkpoints.items())):
+                    raise SplitCustodyError("C1 requires the pinned failed prefix, Stage 2 report and frozen adapters")
+            reference, _, _ = _authenticate_failed_stage3_prefix(
+                receipt, evaluation.root, stage2_report=stage2, b1_eval_report=b1_eval, records=records,
+                prior_gpu_hours=b0.get("prior_gpu_hours"), synthetic=evaluation.synthetic)
+        evaluation._c1_remaining_cells = {
+            ("hegel_masked", False),
+            ("hegel_permuted", False),
+            (HEGEL, True),
+            (GENERIC, True),
+        }
+
+        controls = {name: evaluation.cell(records, name, 0) for name in ("hegel_masked", "hegel_permuted")}
+        matched = {arm: evaluation.cell(records, arm, 0, matched=True, label=f"matched_{arm}")
+                   for arm in (HEGEL, GENERIC)}
+        with training.sync_errors():
+            metrics = {"hegel_step_0": _summary(reference)}
+            effects = {}
+            for name, rows in controls.items():
+                metrics[name] = _summary(rows)
+                effect = effects[name] = dict(_contrast(reference, rows), **_mechanism(reference, rows),
+                                              **_c1_operational_deltas(reference, rows))
+                if effect["pre_recall_task_b_delta"] + effect["recall_task_b_delta"] != effect["mean"]:
+                    raise ValueError("C1 task return decomposition disagrees with the paired contrast")
+            matched_metrics = {arm: _summary(rows) for arm, rows in matched.items()}
+            metrics.update({f"matched_{arm}": summary for arm, summary in matched_metrics.items()})
+            a, b = matched[HEGEL], matched[GENERIC]
+            matched_prefix = dict(_contrast(a, b), metrics=matched_metrics, **_mechanism(a, b),
+                                  **_c1_operational_deltas(a, b, matched=True))
+            integrity = all(m["protocol_errors"] == 0 for m in metrics.values())
+            manifest_digest = _digest(list(map(_metadata, records)))
+        return evaluation.report(
+            "c1_attribution", integrity, step=0, selected_step=0, episodes_evaluated=_C1_EPISODES,
+            diagnostic_only=True, dev_authorized=False, original_stage2_passed=False, stage3_prefix_passed=False,
+            execution_id=execution_id, code_revision=b0.get("code_revision"), prior_gpu_hours_at_start=evaluation.prior,
+            b0_sha256=b0.get("b0_sha256"), stage2_sha256=stage2_digest, stage3_prefix_sha256=prefix_digest,
+            manifest_sha256=manifest_digest, checkpoints=checkpoints, metrics=metrics, effects=effects,
+            matched_prefix=matched_prefix)
+    finally:
+        evaluation._c1_remaining_cells = None
+        evaluation._prepared_scope = None
 
 
 def evaluate_stage3_from_prefix(evaluation, stage2_report, prefix_receipt):
@@ -1983,7 +2182,7 @@ def certify_dev_128(evaluation=None, *, stage3_report=None, allow_synthetic=Fals
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", required=True,
-                        choices=("stage2", "stage3", "stage3-prefix", "stage3-complete", "dev-128",
+                        choices=("stage2", "stage3", "stage3-prefix", "stage3-complete", "c1-attribution", "dev-128",
                                  "lineage-stress-v2", "lineage-flip", "lineage-flip-v2"))
     parser.add_argument("--step", type=int, default=0, choices=(0, 8))
     parser.add_argument("--checkpoint-root", required=True, type=Path)
@@ -1997,12 +2196,14 @@ def main(argv=None):
     parser.add_argument("--prior-gpu-hours", type=float, required=True)
     parser.add_argument("--batch-size", type=int, default=8)
     args = parser.parse_args(argv)
-    if args.execution_id is not None and args.mode != "stage3-prefix":
-        parser.error("--execution-id is only valid for stage3-prefix")
-    if args.mode in ("stage3-prefix", "stage3-complete") and args.stage2_report is None:
+    if args.execution_id is not None and args.mode not in ("stage3-prefix", "c1-attribution"):
+        parser.error("--execution-id is only valid for stage3-prefix and c1-attribution")
+    if args.mode in ("stage3-prefix", "stage3-complete", "c1-attribution") and args.stage2_report is None:
         parser.error(f"{args.mode} requires --stage2-report")
-    if args.mode == "stage3-complete" and args.prefix_receipt is None:
-        parser.error("stage3-complete requires --prefix-receipt")
+    if args.mode in ("stage3-complete", "c1-attribution") and args.prefix_receipt is None:
+        parser.error(f"{args.mode} requires --prefix-receipt")
+    if args.mode == "c1-attribution" and args.step != 0:
+        parser.error("c1-attribution requires --step 0")
 
     with training.distributed():
         training.check_launch(args)
@@ -2024,6 +2225,8 @@ def main(argv=None):
             report = evaluate_stage3_prefix(run, args.stage2_report)
         elif args.mode == "stage3-complete":
             report = evaluate_stage3_from_prefix(run, args.stage2_report, args.prefix_receipt)
+        elif args.mode == "c1-attribution":
+            report = evaluate_c1_attribution(run, args.stage2_report, args.prefix_receipt)
         else:
             report = certify_dev_128(run, stage3_report=args.stage3_report)
         if training.rank() == 0:
