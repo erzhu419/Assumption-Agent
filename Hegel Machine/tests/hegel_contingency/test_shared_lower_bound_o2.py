@@ -19,6 +19,7 @@ DEV = (PROJECT / "docs/hegel_contingency/turn15_receipts"
 PIN = "e5b2500855c2648b65e378353e9ebf77bffe105e58808ca328531f9bedecc8ee"
 with patch.object(sys, "path", [str(PROJECT / "src"), str(SCRIPT.parent), *sys.path]):
     import compute_o2_shared_lp as cli
+    from hegel_contingency import causal_frontier_o2 as o2
     from hegel_contingency import shared_lower_bound_o2 as lp
     from hegel_contingency.canonical import canonical_digest
     from hegel_contingency.causal_frontier_o2 import (
@@ -55,9 +56,9 @@ def test_shared_constraints_and_gear_sensitivity(count):
     for name, check in row["dual_verification"].items():
         primal = row[name + "_sum"]
         dual = Fraction(check["dual_fraction_str"])
-        # The numerical objective can undershoot by a few ulps.
-        assert dual <= primal + 1e-8
-        assert check["absolute_duality_gap"] == abs(primal - float(dual)) < 1e-12
+        delta = dual - Fraction.from_float(primal)
+        assert check["absolute_duality_gap"] == float(abs(delta)) < 1e-13
+        assert check["dual_minus_solver_primal_excess"] == float(max(0, delta))
 
     # Full braking in every gear must reproduce the gear-free sensitivity.
     full = root_from_receipt(dict(_record(0), gear=1))
@@ -116,23 +117,56 @@ def test_dual_sign_projection_and_exact_reduced_costs():
     assert dual == -tenth * Fraction.from_float(0.3) - 2 * residual + 4 * (2 * tenth**2 - tenth)
 
 
+def test_solver_rounding_can_hide_a_positive_dual_excess():
+    # The exact product of two adjacent-to-one binary64 numbers rounds down.
+    number = 1.0 + 2**-52
+    problem = lp._LP()
+    problem.variables(1, (number, number), cost=number)
+    with patch.object(lp, "linprog", wraps=lp.linprog) as solver:
+        primal, check = problem.solve()
+    options = solver.call_args.kwargs["options"]
+    assert options["primal_feasibility_tolerance"] == lp.SOLVER_PRIMAL_TOLERANCE
+    dual = Fraction(check["dual_fraction_str"])
+    assert dual == Fraction.from_float(number) ** 2
+    assert float(dual) == primal < dual
+    assert check["absolute_duality_gap"] == check["dual_minus_solver_primal_excess"] == 2**-104
+
+
 @pytest.mark.parametrize("marker", [
     "replication_sealed", "unopened_confirmation", "cert_cohort", "fresh_selection",
     "selection", "selection_v3", "selection_v4", "certification", "town11",
     "sealed_T", "Track N", "Bench2Drive 220", "Halos", "town%2531%2531",
-    "CERT-COHORT", "track%2520N", "Bench2Drive_0.0.4_val",
+    "CERT-COHORT", "track%2520N", "Bench2Drive_0.0.4_val", "selectionHoldout",
 ], ids=lambda _: "blocked")
 def test_firewall_precedes_open(tmp_path, marker):
-    target = tmp_path / marker / "input.json"
+    target = tmp_path / marker / "example.jsonl"
     alias = tmp_path / "dev.json"
+    assert lp.validate_dev_path is cli.validate_dev_path is o2.validate_dev_path
     assert lp.validate_dev_path(alias) == alias
     alias.symlink_to(target)
     with patch.object(Path, "open") as opened, patch("builtins.open") as builtin:
         for source in (target, alias):
             with pytest.raises(ValueError, match="FIREWALL"):
-                cli.main(["--input-receipt", str(source), "--output", str(tmp_path / "new.json")])
+                lp.compute_shared_lp(source, expected_input_sha256=PIN)
+            with pytest.raises(ValueError, match="FIREWALL"):
+                cli.main(["--input-receipt", str(source), "--expected-input-sha256", PIN,
+                          "--output", str(tmp_path / "new.json")])
         opened.assert_not_called()
         builtin.assert_not_called()
+
+
+@pytest.mark.parametrize("args,missing", [
+    ([], "--expected-input-sha256"),
+    (["--historical-reproduction"], "--expected-input-sha256"),
+    (["--expected-input-sha256", PIN, "--allow-synthetic"], "--allow-synthetic"),
+])
+def test_cli_requires_pin_and_excludes_synthetic_mode(tmp_path, capsys, args, missing):
+    output = tmp_path / "bound.json"
+    with pytest.raises(SystemExit) as error:
+        cli.main(["--input-receipt", str(DEV), "--output", str(output), *args])
+    assert error.value.code == 2
+    assert missing in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_cli_refuses_overwrite_and_checks_pin_before_decode(tmp_path):
@@ -143,6 +177,7 @@ def test_cli_refuses_overwrite_and_checks_pin_before_decode(tmp_path):
         cli.main([*args, "--expected-input-sha256", PIN])
     assert not out.exists()
     source.write_text('{"N": 2, "N": 2}', encoding="utf-8")
+    args.extend(["--expected-input-sha256", sha256(source.read_bytes()).hexdigest()])
     with pytest.raises(ValueError, match="duplicate JSON key"):
         cli.main(args)
     assert not out.exists()
@@ -152,21 +187,123 @@ def test_cli_refuses_overwrite_and_checks_pin_before_decode(tmp_path):
     assert out.read_bytes() == b"original"
 
 
-def test_unpinned_v2_must_match_current_classes_and_dev_partition(tmp_path):
+@pytest.fixture
+def reduced_panel():
     records = [_record(0), _record(1)]
     info = canonical_digest(pre_decision_info_key(root_from_receipt(records[0]), (), 40))
     group = dict(root_ids=[0, 1], pre_decision_info_digest=info)
     primary = {b: dict(equivalence_classes=[dict(group)]) for b in ("with_ER", "without_ER")}
-    panel = dict(schema="o2-causal-frontier/2", version="o2-longitudinal/2", N=2,
-                 roots=records, archive=dict(partition="dev_criticality", roots=2),
-                 primary_regime="r7_a_honest_physics", regimes={"r7_a_honest_physics": primary})
+    return dict(schema="o2-causal-frontier/2", version="o2-longitudinal/2", N=2,
+                roots=records, archive=dict(partition="dev_criticality", roots=2),
+                primary_regime=o2.R7, regimes={o2.R7: primary})
+
+
+def _write_panel(path, panel):
+    raw = json.dumps(panel, allow_nan=False).encode()
+    path.write_bytes(raw)
+    return sha256(raw).hexdigest()
+
+
+def test_publication_requires_byte_pin_and_rejects_reduced_panel(tmp_path, reduced_panel):
     path = tmp_path / "dev.json"
+    pin = _write_panel(path, reduced_panel)
+    with patch.object(lp, "solve_class") as solve:
+        with pytest.raises(ValueError, match="expected_input_sha256"):
+            lp.compute_shared_lp(path)
+        with pytest.raises(ValueError, match="SHA-256 mismatch"):
+            lp.compute_shared_lp(path, expected_input_sha256="0" * 64)
+        with pytest.raises(ValueError, match="provenance"):
+            lp.compute_shared_lp(path, expected_input_sha256=pin)
+
+        # Even correct provenance and the complete action bank cannot certify two roots.
+        reduced_panel["actions"] = [a.record() for a in o2.action_bank()]
+        reduced_panel["archive"]["code_commit"] = o2.TURN12
+        reduced_panel["provenance"] = o2._v2_provenance(
+            reduced_panel["roots"], reduced_panel["actions"], reduced_panel["archive"],
+            analysis_commit="a" * 40)
+        with pytest.raises(ValueError, match="84-root"):
+            lp.compute_shared_lp(path, expected_input_sha256=_write_panel(path, reduced_panel))
+        solve.assert_not_called()
+
+
+@pytest.mark.parametrize("problem,reason", [
+    ("wrong_archive", "source_archive_executable_commit"),
+    ("bad_analysis", "analysis_executable_commit"),
+    ("empty_plans", "selected class witness"),
+])
+def test_publication_replays_provenance_and_witnesses_before_solving(tmp_path, problem, reason):
+    panel = json.loads(DEV.read_bytes())
+    if problem == "wrong_archive":
+        panel["archive"]["code_commit"] = "b" * 40
+    panel["provenance"] = o2._v2_provenance(
+        panel["roots"], panel["actions"], panel["archive"],
+        analysis_commit="invalid" if problem == "bad_analysis" else "a" * 40)
+    if problem == "empty_plans":
+        # Reach the real witness check with current class digests on the archived worlds.
+        roots = {r["root_id"]: root_from_receipt(r) for r in panel["roots"]}
+        primary = panel["regimes"][o2.R7]
+        for branch in ("without_ER", "with_ER"):
+            for item in primary[branch]["equivalence_classes"]:
+                key = pre_decision_info_key(roots[item["root_ids"][0]], (), 40)
+                item["pre_decision_info_digest"] = canonical_digest(key)
+        primary["without_ER"]["equivalence_classes"][0]["options"].clear()
+    path = tmp_path / "dev.json"
+    pin = _write_panel(path, panel)
+    with patch.object(lp, "solve_class") as solve, pytest.raises(ValueError, match=reason):
+        lp.compute_shared_lp(path, expected_input_sha256=pin)
+    solve.assert_not_called()
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_cli_forwards_publication_commit_pins(tmp_path, monkeypatch, override):
+    monkeypatch.setenv("HEGEL_CODE_COMMIT", "f" * 40)
+    output = tmp_path / "bound.json"
+    args = ["--input-receipt", str(DEV), "--expected-input-sha256", PIN, "--output", str(output)]
+    if override:
+        args.extend(["--expected-archive-commit", o2.TURN12,
+                     "--expected-analysis-commit", "a" * 40])
+    # A correct byte pin on the stale export alone cannot authorize publication.
+    with patch.object(lp, "verify_o2_v2_receipt_consistency",
+                      wraps=o2.verify_o2_v2_receipt_consistency) as verify:
+        with pytest.raises(ValueError, match="provenance"):
+            cli.main(args)
+    verify.assert_called_once()
+    assert verify.call_args.kwargs == dict(
+        strict_publication=True, expected_archive_commit=o2.TURN12 if override else "f" * 40,
+        expected_analysis_commit="a" * 40 if override else "f" * 40)
+    assert not output.exists()
+
+
+def test_historical_exception_is_exclusive_and_byte_exact(tmp_path):
+    path = tmp_path / "modified.json"
+    path.write_bytes(DEV.read_bytes() + b"\n")
+    with patch.object(lp, "solve_class") as solve:
+        with pytest.raises(ValueError, match="Turn-15"):
+            lp.compute_shared_lp(path, historical_reproduction=True,
+                                 expected_input_sha256=sha256(path.read_bytes()).hexdigest())
+        with pytest.raises(ValueError, match="SHA-256 mismatch"):
+            lp.compute_shared_lp(DEV, historical_reproduction=True, expected_input_sha256="0" * 64)
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            lp.compute_shared_lp(DEV, historical_reproduction=True, allow_synthetic=True)
+        with pytest.raises(ValueError, match="digest mismatch"):
+            lp.compute_shared_lp(DEV, allow_synthetic=True)
+        solve.assert_not_called()
+
+
+def test_synthetic_mode_requires_current_classes_and_dev_partition(tmp_path, reduced_panel):
+    path = tmp_path / "dev.json"
+    panel = reduced_panel
+    records = panel["roots"]
+    primary = panel["regimes"][o2.R7]
 
     def run():
-        path.write_text(json.dumps(panel), encoding="utf-8")
-        return lp.compute_shared_lp(path)
+        _write_panel(path, panel)
+        return lp.compute_shared_lp(path, allow_synthetic=True)
 
-    assert run()["input_class_audit"]["matching_input_digests"] == {"with_ER": 1, "without_ER": 1}
+    result = run()
+    assert result["mode"] == "synthetic_non_publication"
+    assert result["input_consistency_verification"] is None
+    assert result["input_class_audit"]["matching_input_digests"] == {"with_ER": 1, "without_ER": 1}
     panel["N"] = 2.0
     with pytest.raises(ValueError, match="DEV roots"):
         run()
@@ -190,12 +327,16 @@ def test_unpinned_v2_must_match_current_classes_and_dev_partition(tmp_path):
 def dev_result(tmp_path_factory):
     output = tmp_path_factory.mktemp("o2_shared_lp") / "bound.json"
     run = subprocess.run([sys.executable, str(SCRIPT), "--input-receipt", str(DEV),
-                          "--expected-input-sha256", PIN, "--output", str(output)],
+                          "--historical-reproduction", "--expected-input-sha256", PIN,
+                          "--output", str(output)],
                          text=True, stdout=subprocess.PIPE, check=True)
     text = output.read_text(encoding="utf-8")
     receipt = json.loads(text)
     assert text == json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False) + "\n"
     assert receipt["sha256"] in run.stdout
+    assert receipt["mode"] == "historical_stale_clock_reproduction"
+    assert receipt["mode"] in run.stdout
+    assert "primal feasibility tolerance" in run.stdout
     assert all(name in run.stdout for name in receipt["variants"])
     return receipt
 
@@ -207,7 +348,10 @@ def test_seal_and_corrected_class_digests(dev_result):
     assert result["input_receipt_sha256"] == PIN
     assert result["module_sha256"] == sha256(Path(lp.__file__).read_bytes()).hexdigest()
     assert result["input_world_digest"] == "5dcfe50e694174a5c527a66020b3d406a746554da17f436c357b43e6e7132ea7"
-    assert result["information_clock_version"] == "o2-pre-decision-applied-feedback-lag-1/1"
+    assert lp.INFORMATION_CLOCK_VERSION == o2.INFORMATION_CLOCK_VERSION
+    assert result["information_clock_version"] == o2.INFORMATION_CLOCK_VERSION
+    assert result["input_consistency_verification"] is None
+    assert result["input_class_audit"]["legacy_clock"] is True
     assert result["input_class_audit"]["matching_input_digests"] == {"with_ER": 0, "without_ER": 0}
     assert result["model_embedding_assumptions"]["scope"] == (
         "Model-specific longitudinal lower bound only; does not transfer automatically "
@@ -215,6 +359,14 @@ def test_seal_and_corrected_class_digests(dev_result):
     assert result["N"] == 84
     assert result["class_count"] == len(result["per_class"]) == 43
     worlds = json.loads(DEV.read_bytes())["roots"]
+    normalized = [{k: v for k, v in record.items() if k != "relaxation"}
+                  for record in sorted(worlds, key=lambda r: r["root_id"])]
+    producer_digest, lp_digest = canonical_digest(worlds), canonical_digest(normalized)
+    assert result["world_digest_mapping"] == dict(
+        producer_input_world_digest=producer_digest,
+        producer_digest_source="canonical_digest(roots)",
+        normalized_lp_input_world_digest=lp_digest)
+    assert result["input_world_digest"] == lp_digest != producer_digest
     roots = {r["root_id"]: root_from_receipt(r) for r in worlds}
     assert sorted(i for row in result["per_class"] for i in row["root_ids"]) == sorted(roots)
     for row in result["per_class"]:
@@ -229,23 +381,36 @@ def test_turn15_all_class_duals_and_root_weighted_means(dev_result):
                     shared_tight_gear_free=0.040456644990)
     variants, rows = dev_result["variants"], dev_result["per_class"]
     assert variants.keys() == expected.keys()
+    assumptions = dev_result["model_embedding_assumptions"]
+    assert "fractions.Fraction" in assumptions["arithmetic"]
+    assert "binary64" in assumptions["arithmetic"]
+    assert "HiGHS" in assumptions["solver_objective"]
+    assert "solver_primal_mean" in assumptions["solver_objective"]
     for name, target in expected.items():
         summary = variants[name]
         primals = [row[name + "_sum"] for row in rows]
         checks = [row["dual_verification"][name] for row in rows]
         duals = [Fraction(c["dual_fraction_str"]) for c in checks]
-        gaps = [abs(p - float(d)) for p, d in zip(primals, duals, strict=True)]
+        deltas = [d - Fraction.from_float(p) for p, d in zip(primals, duals, strict=True)]
+        gaps = [float(abs(delta)) for delta in deltas]
+        excesses = [float(max(0, delta)) for delta in deltas]
         assert gaps == [c["absolute_duality_gap"] for c in checks]
         assert max(gaps) == summary["max_class_duality_gap"] < 1e-13
-        assert fsum(primals) / 84 == summary["primal_mean"]
+        assert excesses == [c["dual_minus_solver_primal_excess"] for c in checks]
+        assert max(excesses) == summary["dual_minus_solver_primal_max_excess"]
+        assert fsum(primals) / 84 == summary["solver_primal_mean"]
+        assert summary["solver_primal_tolerance"] == lp.SOLVER_PRIMAL_TOLERANCE == 1e-8
         assert sum(duals) / 84 == Fraction(summary["dual_fraction_str"])
-        assert float(sum(duals) / 84) == summary["dual_mean"]
-        assert abs(summary["primal_mean"] - target) < 1e-12
-        assert abs(summary["dual_mean"] - target) < 1e-12
+        assert float(sum(duals) / 84) == summary["rational_dual_lower_bound_mean"]
+        assert round(summary["solver_primal_mean"], 12) == target
+        assert round(summary["rational_dual_lower_bound_mean"], 12) == target
+    assert dev_result["dual_minus_solver_primal_max_excess"] == max(
+        v["dual_minus_solver_primal_max_excess"] for v in variants.values()) < 1e-13
     assert dev_result["max_class_duality_gap"] == max(
         v["max_class_duality_gap"] for v in variants.values()) < 1e-13
     assert variants["shared_tight_gear_free"]["role"] == "sensitivity"
-    assert variants["shared_tight_gear_free"]["dual_mean"] < variants["shared_tight"]["dual_mean"]
+    bound = "rational_dual_lower_bound_mean"
+    assert variants["shared_tight_gear_free"][bound] < variants["shared_tight"][bound]
 
 
 def test_turn15_pass_before_and_shared_class_totals(dev_result):
@@ -258,4 +423,5 @@ def test_turn15_pass_before_and_shared_class_totals(dev_result):
                 0.150626, 0.314594, 0.308803, 0.414170]
     assert group["shared_tight_dual_sum"] == float(Fraction(
         group["dual_verification"]["shared_tight"]["dual_fraction_str"]))
-    assert abs(group["shared_tight_dual_sum"] - 0.41417026583641525) < 1e-12
+    assert round(group["shared_tight_sum"], 12) == 0.414170265836
+    assert round(group["shared_tight_dual_sum"], 12) == 0.414170265836

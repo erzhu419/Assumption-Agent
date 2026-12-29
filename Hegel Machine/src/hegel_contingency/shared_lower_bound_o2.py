@@ -12,8 +12,6 @@ from itertools import accumulate, combinations
 import json
 from math import ceil, fsum, isfinite
 from pathlib import Path
-import re
-from urllib.parse import unquote
 
 import numpy as np
 import scipy
@@ -22,16 +20,18 @@ from scipy.sparse import csr_matrix
 
 from .canonical import canonical_digest
 from .causal_frontier_o2 import (
-    ACCEL, BRAKE, DT, EPS, FIFO, SLEW, _history_split, _occupation, _offset,
-    pre_decision_info_key, root_from_receipt,
+    ACCEL, BRAKE, DT, EPS, FIFO, INFORMATION_CLOCK_VERSION, R7, SLEW,
+    _history_split, _occupation, _offset, pre_decision_info_key, root_from_receipt,
+    validate_dev_path, verify_o2_v2_receipt_consistency,
 )
 
 SCHEMA = "o2-shared-lp-lower-bound/1"
-CLOCK_VERSION = "o2-pre-decision-applied-feedback-lag-1/1"
 HORIZON, PREHISTORY, DECISION_TICK = 157, 70, 40
 GEAR_THRESHOLD = 6.0
 STATION_TOL = 1e-8
 FRONT_TOL = 1e-9
+SOLVER_PRIMAL_TOLERANCE = 1e-8
+CLASS_GAP_LIMIT = 1e-13
 # Accept pre-repair class digests only in this immutable historical export.
 _LEGACY_SHA256 = "e5b2500855c2648b65e378353e9ebf77bffe105e58808ca328531f9bedecc8ee"
 _DEV_PARTITIONS = ("dev_criticality", "discover", "dev_stress")
@@ -42,25 +42,6 @@ _VARIANTS = {
     "shared_tight": dict(shared=True, tight=True, gear_hull=True),
     "shared_tight_gear_free": dict(shared=True, tight=True, gear_hull=False),
 }
-
-_FORBIDDEN = re.compile(
-    r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
-    r"selection|certification|town[\W_]*0*11|(?:sealed|regime)[\W_]*t(?![a-z0-9])|"
-    r"track[\W_]*n(?![a-z0-9])|bench2drive[\W_]*(?:220|0\.0\.4[\W_]*val)|halos", re.I)
-
-
-def validate_dev_path(path):
-    """Check both the supplied path and symlink destination before any open."""
-    path = Path(path)
-    for name in (str(path), str(path.resolve())):
-        while True:
-            if _FORBIDDEN.search(name):
-                raise ValueError("FIREWALL_VIOLATION: non-DEV path")
-            decoded = unquote(name)
-            if decoded == name:
-                break
-            name = decoded
-    return path
 
 
 def _receipt_object(pairs):
@@ -157,15 +138,20 @@ class _LP:
         matrix.sum_duplicates()
         rhs, costs, bounds = (np.asarray(x, dtype=np.float64)
                               for x in (self.rhs, self.costs, self.bounds))
-        ans = linprog(costs, A_ub=matrix, b_ub=rhs, bounds=bounds, method="highs")
+        ans = linprog(costs, A_ub=matrix, b_ub=rhs, bounds=bounds, method="highs",
+                      options={"primal_feasibility_tolerance": SOLVER_PRIMAL_TOLERANCE})
         if not ans.success:
             raise RuntimeError(f"HiGHS failed to solve the O2 class LP: {ans.message}")
         primal = float(ans.fun)
+        if not isfinite(primal):
+            raise AssertionError("nonfinite HiGHS primal objective")
         dual = _exact_dual(matrix, rhs, costs, bounds, ans.ineqlin.marginals)
-        gap = abs(primal - float(dual))
-        if not isfinite(primal) or float(dual) > primal + 1e-8 or gap >= 1e-13:
-            raise AssertionError(f"failed dual check: primal={primal}, dual={dual}, gap={gap}")
-        return primal, dict(dual_fraction_str=str(dual), absolute_duality_gap=gap)
+        # Compare before rounding the dual, including differences smaller than one ulp.
+        delta = dual - Fraction.from_float(primal)
+        if abs(delta) >= CLASS_GAP_LIMIT:
+            raise AssertionError(f"solver objective disagrees with dual: primal={primal}, dual={dual}")
+        return primal, dict(dual_fraction_str=str(dual), absolute_duality_gap=float(abs(delta)),
+                            dual_minus_solver_primal_excess=float(max(0, delta)))
 
 
 def _ceiling_and_delivery(root, tight):
@@ -258,13 +244,16 @@ def _summarize(rows, n):
         dual = sum(Fraction(c["dual_fraction_str"]) for c in checks) / n
         variants[name] = dict(
             **settings, role="sensitivity" if name == "shared_tight_gear_free" else "canonical",
-            primal_mean=fsum(row[name + "_sum"] for row in rows) / n,
-            dual_mean=float(dual), dual_fraction_str=str(dual),
+            solver_primal_mean=fsum(row[name + "_sum"] for row in rows) / n,
+            solver_primal_tolerance=SOLVER_PRIMAL_TOLERANCE,
+            rational_dual_lower_bound_mean=float(dual), dual_fraction_str=str(dual),
+            dual_minus_solver_primal_max_excess=max(
+                c["dual_minus_solver_primal_excess"] for c in checks),
             max_class_duality_gap=max(c["absolute_duality_gap"] for c in checks))
     return variants
 
 
-def _dev_classes(panel, input_sha):
+def _dev_classes(panel, *, historical_reproduction):
     """Reconstruct classes from worlds alone, then audit both archived R7 partitions."""
     if (not isinstance(panel, dict) or panel.get("schema") != "o2-causal-frontier/2"
             or panel.get("version") != "o2-longitudinal/2"):
@@ -288,7 +277,7 @@ def _dev_classes(panel, input_sha):
         groups.setdefault(key, []).append(root)
     current = {tuple(r.root_id for r in group): canonical_digest(key)
                for key, group in groups.items()}
-    if panel["primary_regime"] != "r7_a_honest_physics":
+    if panel["primary_regime"] != R7:
         raise ValueError("expected primary R7 regime")
     primary = panel["regimes"][panel["primary_regime"]]
     matches = {}
@@ -299,10 +288,10 @@ def _dev_classes(panel, input_sha):
                 or any(type(i) is not int for c in classes for i in c["root_ids"])):
             raise ValueError(f"input {branch} class membership mismatch")
         matches[branch] = sum(stored[ids] == digest for ids, digest in current.items())
-        expected = 0 if input_sha == _LEGACY_SHA256 else len(current)
+        expected = 0 if historical_reproduction else len(current)
         if matches[branch] != expected:
             raise ValueError(f"input {branch} class digest mismatch")
-    audit = dict(legacy_clock=input_sha == _LEGACY_SHA256, matching_input_digests=matches,
+    audit = dict(legacy_clock=historical_reproduction, matching_input_digests=matches,
                  membership_verified=True, digest_source="recomputed from every member at tick 40")
     return groups.values(), canonical_digest(worlds), audit
 
@@ -349,36 +338,82 @@ def model_embedding_assumptions():
         dropped=["rear R and ER constraints", "completion and deadline", "later occupancy",
                  "between-sample collision constraints", "other obstacles", "steering costs"],
         tolerances=dict(loose_sight_m=EPS, tight_sight_and_pass_m=STATION_TOL,
-                        gear_hull_mps2=EPS, front_m=FRONT_TOL),
-        arithmetic=("Exact rational dual for the represented binary64 LP. Embedding assumes "
-                    "the projected dynamics, bounds and cost inequalities hold with these "
-                    "coefficients. Floating-point simulation rounding and clipping are outside "
-                    "the dual certificate."))
+                        gear_hull_mps2=EPS, front_m=FRONT_TOL, class_gap_limit=CLASS_GAP_LIMIT),
+        arithmetic=("The exact fractions.Fraction dual in dual_fraction_str proves a rigorous "
+                    "lower bound for the represented binary64 LP constraints and costs. "
+                    "rational_dual_lower_bound_mean displays the rounded value. Embedding assumes "
+                    "the projected dynamics, bounds and costs hold with these coefficients. "
+                    "Simulation rounding and clipping are outside the certificate."),
+        solver_objective=("solver_primal_mean sums HiGHS's floating-point primal objectives "
+                          "across classes and divides by the root count. "
+                          "solver_primal_tolerance controls primal "
+                          "feasibility. It gives no exact objective enclosure. A tiny excess of "
+                          "the rational dual over the reported primal (about 3.4e-15 on Turn-15) "
+                          "is consistent with solver tolerance and leaves the lower bound valid."))
 
 
-def compute_shared_lp(input_receipt, *, expected_input_sha256=None):
-    """Read one DEV v2 export, verify its classes and return a sealed /1 receipt."""
-    raw = validate_dev_path(input_receipt).read_bytes()
+def compute_shared_lp(source, *, expected_input_sha256=None, historical_reproduction=False,
+                      allow_synthetic=False, expected_archive_commit=None,
+                      expected_analysis_commit=None):
+    """Publish only after a byte pin and strict Stream A replay.
+
+    The immutable Turn-15 export and reduced test fixtures have separate,
+    mutually exclusive modes. Neither mode issues a publication receipt.
+    """
+    source = validate_dev_path(source)
+    if type(historical_reproduction) is not bool or type(allow_synthetic) is not bool:
+        raise ValueError("O2 mode flags must be boolean")
+    if historical_reproduction and allow_synthetic:
+        raise ValueError("historical and synthetic modes are mutually exclusive")
+    strict_publication = not (historical_reproduction or allow_synthetic)
+    if strict_publication and expected_input_sha256 is None:
+        raise ValueError("expected_input_sha256 is required for publication")
+    raw = source.read_bytes()
     input_sha = sha256(raw).hexdigest()
-    if expected_input_sha256 is not None and input_sha != expected_input_sha256.lower():
+    if expected_input_sha256 is not None and (not isinstance(expected_input_sha256, str)
+                                              or input_sha != expected_input_sha256.lower()):
         raise ValueError("input receipt SHA-256 mismatch")
+    if historical_reproduction and input_sha != _LEGACY_SHA256:
+        raise ValueError("historical reproduction requires the immutable Turn-15 SHA-256")
     panel = json.loads(raw, object_pairs_hook=_receipt_object)
-    groups, world_digest, audit = _dev_classes(panel, input_sha)
+    if not isinstance(panel, dict):
+        raise ValueError("expected an O2 v2 frontier receipt")
+    verification = None
+    if strict_publication:
+        mode = "strict_publication"
+        verification = verify_o2_v2_receipt_consistency(
+            panel, strict_publication=True, expected_archive_commit=expected_archive_commit,
+            expected_analysis_commit=expected_analysis_commit)
+        producer_digest = panel["provenance"]["input_world_digest"]
+    else:
+        mode = ("historical_stale_clock_reproduction" if historical_reproduction
+                else "synthetic_non_publication")
+        producer_digest = canonical_digest(panel["roots"])
+    groups, world_digest, audit = _dev_classes(panel, historical_reproduction=historical_reproduction)
     rows = [solve_class(group) for group in groups]
     variants = _summarize(rows, panel["N"])
     receipt = dict(
-        schema=SCHEMA, N=panel["N"], class_count=len(rows), partition=panel["archive"]["partition"],
+        schema=SCHEMA, mode=mode, N=panel["N"], class_count=len(rows),
+        partition=panel["archive"]["partition"],
+        input_consistency_verification=verification,
         input_receipt_sha256=input_sha, input_world_digest=world_digest,
         input_world_digest_basis="canonical_digest of roots sorted by root_id, excluding relaxation",
+        world_digest_mapping=dict(
+            producer_input_world_digest=producer_digest,
+            producer_digest_source=("provenance.input_world_digest" if strict_publication
+                                    else "canonical_digest(roots)"),
+            normalized_lp_input_world_digest=world_digest),
         module_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
         scipy_version=scipy.__version__, numpy_version=np.__version__,
         solver="scipy.optimize.linprog/highs",
         dual_method=("For A z <= b use y=min(inequality marginals,0). Evaluate "
                      "y^T b + min_box (c-A^T y)^T z exactly over binary64 coefficients. "
                      "Class fractions are sums and variant fractions are root means."),
-        information_clock_version=CLOCK_VERSION, input_class_audit=audit,
+        information_clock_version=INFORMATION_CLOCK_VERSION, input_class_audit=audit,
         model_embedding_assumptions=model_embedding_assumptions(),
         variants=variants,
+        dual_minus_solver_primal_max_excess=max(
+            v["dual_minus_solver_primal_max_excess"] for v in variants.values()),
         max_class_duality_gap=max(v["max_class_duality_gap"] for v in variants.values()),
         shared_tight_with_rear_r_slack_note=(
             "The per_class sums relax all rear constraints. Rear R slack is unrestricted "
