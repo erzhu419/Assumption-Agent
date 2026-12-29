@@ -336,6 +336,13 @@ def _validate_episode(row, arm):
 
     matrix = _scripts().matrix
     regime = row.get("regime")
+    if regime is not None or "criticality_stratum" in root:
+        stratum = root.get("criticality_stratum")
+        if not stratum or "criticality_profile" not in root:
+            raise ValueError("unbound archive criticality stratum or profile")
+        phys = matrix._root_physics(root)
+        if not all(root["criticality_profile"].get(k) == v for k, v in phys.items() if k != "is_criticality"):
+            raise ValueError("unbound archive criticality stratum or profile")
     if regime is not None:
         expected_rear_delay = matrix._response_delay(regime, run["follower_cohort"])
         if (run.get("follower_response_delay_s") != expected_rear_delay
@@ -803,6 +810,7 @@ def _front_margin(boxes, tick, stations, swept=None):
 
 def _follower(run):
     """Replay the R gap follower at its measured launch separation and configured cruise."""
+    from .dev_criticality_v1 import validate_criticality_profile
     from .overlay_screen import _scripts
 
     first = run["decisions"][0]["observation"]
@@ -812,9 +820,12 @@ def _follower(run):
             or run["timeline"].get("rear_response_delay_s") != expected
             or run.get("follower_response_delay_s") != expected):
         raise ValueError("missing or inconsistent R follower")
+    profile = run["criticality_profile"]
+    if "criticality_stratum" in run:
+        validate_criticality_profile(profile, run["criticality_stratum"])
     return SimpleNamespace(follower_gap_m=rear[0]["gap_m"], follower_speed_mps=rear[0]["speed_mps"],
                            follower_delay_s=expected,
-                           follower_cruise_speed_mps=run["criticality_profile"]["rear_speed_mps"])
+                           follower_cruise_speed_mps=profile["rear_speed_mps"])
 
 
 def _rear_margin(follower, speeds):
@@ -1369,8 +1380,11 @@ def _episode_front_limit(run, boxes, t, sweeps):
     if delay is None:
         delay = round(run["criticality_profile"]["obs_delay_s"] / DT)
     headings = _capture_headings(run, steps)
-    x0, y0, _, _ = poses[t]
-    y0 -= steps[t]["observation"]["ego"]["lateral_offset_m"]
+    first = steps[t]["observation"]["ego"]
+    psi0 = first.get("relative_heading_rad", 0.)
+    dx0, dy0 = first.get("ego_box_offset_x_m", 0.), first.get("ego_box_offset_y_m", 0.)
+    x0 = poses[t][0]
+    y0 = poses[t][1] - (first["lateral_offset_m"] + dx0 * math.sin(psi0) + dy0 * math.cos(psi0))
     lo = min(b[2] for sweep in sweeps for b in sweep.intervals)
     hi = max(b[3] for sweep in sweeps for b in sweep.intervals)
     limit = math.inf
@@ -1423,13 +1437,27 @@ def _episode_front_limit(run, boxes, t, sweeps):
                               else (0., gap, gap + ego_half + obs_half_max))
                     for theta in headings[k]:
                         c, s = math.cos(theta), math.sin(theta)
-                        ego_y = poses[k][1] - (s * ox_off + c * oy_off) - y0
+                        ego_x = poses[k][0] - (c * ox_off - s * oy_off)
+                        ego_y = poses[k][1] - (s * ox_off + c * oy_off)
+                        ego_y_lane = ego_y - y0
                         for x_loc in x_locs:
-                            y_obs = ego_y + s * x_loc + c * lateral
+                            y_obs = ego_y_lane + s * x_loc + c * lateral
                             if y_obs < y_min:
                                 y_min = y_obs
                             if y_obs > y_max:
                                 y_max = y_obs
+                        for role, tape in boxes.items():
+                            if role in ("ego", "rear") or k >= len(tape):
+                                continue
+                            ax, ay, ahx, ahy = tape[k]
+                            if k > 0 and math.hypot(ax - tape[k - 1][0], ay - tape[k - 1][1]) > .1 * DT + 1e-6:
+                                continue
+                            dx_w, dy_w = ax - ego_x, ay - ego_y
+                            lat_snap = c * dy_w - s * dx_w
+                            gap_snap = abs(c * dx_w + s * dy_w) - ego_half - ahx
+                            if abs(lat_snap - lateral) <= .75 and abs(gap_snap - gap) <= max(ahx, ahy) + .75:
+                                if ahy > radius:
+                                    radius = ahy
                         if k == capture:
                             dx_rot = c * gap - s * lateral - (1. - c) * (ego_half + obs_half_max)
                             if dx_rot < min_gap:
@@ -2041,6 +2069,10 @@ def _join_panel(episodes):
                    scenarios[rid]["mechanism"], scenarios[rid]["criticality_stratum"]) for rid in sorted(panel)]
     if canonical_digest(identities) != PANEL_DIGEST:
         raise ValueError("unexpected DEV-Criticality-21 panel identities")
+    from .dev_criticality_v1 import validate_criticality_profile
+
+    for rid in sorted(panel):
+        validate_criticality_profile(scenarios[rid]["criticality_profile"], scenarios[rid]["criticality_stratum"])
     banned = _exclude_unsafe_rules(e for _, e in panel.values())
     ledgers = {MATCHED: [], CONSERVATIVE: []}
     for rid in sorted(panel):

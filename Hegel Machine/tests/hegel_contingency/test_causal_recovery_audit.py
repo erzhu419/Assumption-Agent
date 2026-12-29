@@ -1584,6 +1584,7 @@ def test_r5_capture_heading_excursion_preserves_delayed_stationary_obligation(la
 
 def test_r5_mutated_r_follower_response_delay_is_rejected(r4_conflict_episode):
     from copy import deepcopy
+    from hegel_contingency.dev_criticality_v1 import STRATA, validate_criticality_profile
 
     # Direct _follower check rejects 1.30 -> 1.25 mutation even when both copies agree.
     run = _run(rear=True)
@@ -1592,9 +1593,20 @@ def test_r5_mutated_r_follower_response_delay_is_rejected(r4_conflict_episode):
     with pytest.raises(ValueError, match="missing or inconsistent R follower"):
         audit._follower(run)
 
+    s0_profile = validate_criticality_profile(STRATA["S0"], "S0")
+
+    def _with_s0(row):
+        row["root"]["criticality_stratum"] = "S0"
+        row["root"]["criticality_profile"] = deepcopy(s0_profile)
+        row["run"]["criticality_profile"] = deepcopy(s0_profile)
+        row["run"]["controller_speed_limit_mps"] = s0_profile["ego_speed_mps"]
+        row["run"]["timeline"]["obs_delay_s"] = s0_profile["obs_delay_s"]
+        row["run"]["timeline"]["obs_delay_ticks"] = round(s0_profile["obs_delay_s"] / audit.DT)
+        return row
+
     # Archive _validate_episode rejects 1.30 -> 1.25 on R/E_R and non-null on N/E.
     for regime, bad_delay in (("R", 1.25), ("E_R", 1.25), ("N", 1.25), ("N", 1.3), ("E", 1.3)):
-        row = deepcopy(r4_conflict_episode)
+        row = _with_s0(deepcopy(r4_conflict_episode))
         row["regime"] = regime
         row["run"]["follower_response_delay_s"] = bad_delay
         row["run"]["timeline"]["rear_response_delay_s"] = bad_delay
@@ -1603,8 +1615,71 @@ def test_r5_mutated_r_follower_response_delay_is_rejected(r4_conflict_episode):
 
     # Matching registered delays pass cleanly for both R (1.3) and N (None).
     for regime, good_delay in (("R", 1.3), ("N", None)):
-        row = deepcopy(r4_conflict_episode)
+        row = _with_s0(deepcopy(r4_conflict_episode))
         row["regime"] = regime
         row["run"]["follower_response_delay_s"] = good_delay
         row["run"]["timeline"]["rear_response_delay_s"] = good_delay
         assert audit._validate_episode(row, "V5_full") is not None
+
+
+def test_r6_nonzero_ego_box_offset_preserves_straight_stationary_obligation():
+    run, follower, trace = _terminal_case(lag=2)
+    for step in run["decisions"]:
+        ego = step["observation"]["ego"]
+        ego["lateral_offset_m"] = .20
+        ego["ego_box_offset_y_m"] = -.20
+    for snap in run["snapshots"]:
+        snap["actors"][0]["y"] = .20
+        snap["actors"][0]["box_offset"] = [0., -.20, 0.]
+    capture, delivery = 111, 113
+    ego_x = run["snapshots"][capture]["actors"][0]["x"]
+    gap = 51.5 + 74.98 - ego_x
+    # Stationary vehicle at world (130.48, 1.97) -> ego-local lateral is 1.97 - 0.20 = 1.77.
+    run["decisions"][delivery]["observation"]["visible_front_tracks"].append(
+        dict(kind="vehicle", gap_m=gap, lateral_m=1.77, speed_mps=0.))
+    _refresh_ipc(run["decisions"])
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
+
+
+def test_r6_mutated_s0_follower_cruise_speed_is_rejected(r4_conflict_episode):
+    from copy import deepcopy
+    from hegel_contingency.dev_criticality_v1 import STRATA, validate_criticality_profile
+
+    bad_profile = deepcopy(validate_criticality_profile(STRATA["S0"], "S0"))
+    bad_profile["rear_speed_mps"] = 10.
+    row = deepcopy(r4_conflict_episode)
+    row["regime"] = "R"
+    row["root"]["criticality_stratum"] = "S0"
+    row["root"]["criticality_profile"] = deepcopy(bad_profile)
+    row["run"]["criticality_profile"] = deepcopy(bad_profile)
+    row["run"]["controller_speed_limit_mps"] = bad_profile["ego_speed_mps"]
+    row["run"]["follower_response_delay_s"] = 1.3
+    row["run"]["timeline"]["rear_response_delay_s"] = 1.3
+    with pytest.raises(ValueError):
+        audit._validate_episode(row, "V5_full")
+
+    run = _run(rear=True)
+    run["criticality_stratum"] = "S0"
+    run["criticality_profile"] = deepcopy(bad_profile)
+    with pytest.raises(ValueError):
+        audit._follower(run)
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+def test_r6_stationary_crossing_vehicle_uses_measured_lateral_extent(lag):
+    run, follower, trace = _terminal_case(lag=lag)
+    # Vehicle at (129.23, 2.30), yaw -90 deg, extents (1.32, 0.75) projects 1.32 m laterally.
+    run["actors"]["crossing"] = 3
+    for snap in run["snapshots"]:
+        snap["actors"].append(dict(actor_id=3, x=129.23, y=2.30, yaw=-90.,
+                                   box_offset=[0., 0., 0.], extent=[1.32, .75, .8]))
+    capture, delivery = 111, 111 + lag
+    ego_x = run["snapshots"][capture]["actors"][0]["x"]
+    gap = 129.23 - .75 - 2. - ego_x
+    run["decisions"][delivery]["observation"]["visible_front_tracks"].append(
+        dict(kind="vehicle", gap_m=gap, lateral_m=2.30, speed_mps=0.))
+    _refresh_ipc(run["decisions"])
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
