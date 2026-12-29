@@ -40,12 +40,25 @@ def _mean(window):
     return float(window.mean()) if window.size else None
 
 
-def run_episode(agent, grid, episode, seed):
+def episode_seeds(trial):
+    """Derive independent, reproducible streams, shared across paired scenarios.
+
+    Pass only generated integers to the two consumers. A child SeedSequence
+    object would also disclose its parent's entropy and spawn key.
+    """
+    private, public = np.random.SeedSequence(trial).spawn(2)
+    return (int.from_bytes(private.generate_state(4).tobytes(), "little"),
+            int.from_bytes(public.generate_state(4).tobytes(), "little"))
+
+
+def run_episode(agent, grid, episode, agent_seed):
     """Score the hidden target. Reveal only public reports and binary feedback."""
+    if grid.hard[episode.targets].any() or grid.hard[episode.reports].any():
+        raise AssertionError("Obstacle in private trajectory")
     hits = np.empty(len(episode.contexts), dtype=bool)
     scores = np.empty(len(hits))
     start = perf_counter_ns()
-    agent.reset(grid, seed)
+    agent.reset(grid, agent_seed)
     for t, z in enumerate(episode.contexts):
         action, prediction = agent.act(t, z)
         action, prediction = np.asarray(action), np.asarray(prediction)
@@ -146,10 +159,15 @@ def markdown(summary):
         "Hits are fractions. Log scores use the natural log of the true cell's predicted "
         "probability with a floor of 1e-12. Higher values are better for both measures. "
         "A dash marks an empty window.", "",
-        "Both RRHT_Full and RRHT_NoRefactor check the same closed splits after ten reports. "
-        "Only RRHT_Full can subsequently revise that choice and add local KDE components. "
-        "Raw events give the number of reports available at each accepted change, the "
-        "refitted description lengths and the migration cost. Root codes 0 through 3 refer "
+        "All four factorial controls check closed splits after ten reports. FrozenTopo fixes "
+        "that topology. ClosedLib excludes local KDEs. RRHT_Full permits both revisions "
+        "and local KDEs. OrdinaryBayes_FullTree accumulates unit-weight log likelihood "
+        "between the same structural migrations.", "",
+        "Structure selection uses three folds of alternating two-report blocks, with "
+        "leave-one-out for the initial closed check. Each fold fits its own KDE, mixture "
+        "weights and adaptive prior. Events record cross-validated selection and a separate "
+        "check of the deployed weights, densities and migration cost. Structural log losses "
+        "are capped at 9 nats. Root codes 0 through 3 refer "
         "to day type, hour bin, spurious cue and zone signal, respectively.", "",
     ]
     for title, group in groups.items():
@@ -193,10 +211,11 @@ def run_sweep(seeds=60, horizon=60):
     rows = []
     for scenario in SCENARIOS:
         for seed in range(seeds):
-            episode = generate_episode(grid, scenario, seed, horizon)
+            env_seed, agent_seed = episode_seeds(seed)
+            episode = generate_episode(grid, scenario, env_seed, horizon)
             for name, factory in AGENTS.items():
                 rows.append({"scenario": scenario, "agent": name, "seed": seed,
-                             **run_episode(factory(), grid, episode, seed)})
+                             **run_episode(factory(), grid, episode, agent_seed)})
     return rows
 
 
@@ -204,7 +223,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, default=60)
     parser.add_argument("--horizon", type=int, default=60)
-    parser.add_argument("--out", type=Path, default=Path("workflow/01_trackA_proto/results_60seeds"))
+    parser.add_argument("--out", type=Path, default=Path("workflow/01_trackA_proto/results_60seeds_v2"))
     args = parser.parse_args(argv)
     if args.seeds < 1 or args.horizon < 1:
         parser.error("--seeds and --horizon must both be positive")

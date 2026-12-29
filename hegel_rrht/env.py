@@ -124,11 +124,23 @@ class Episode:
     reports: np.ndarray
 
 
-def generate_episode(grid: GridSpec, scenario: str, seed: int, horizon: int = 60) -> Episode:
-    """Generate one trajectory with independent streams so prefixes are horizon invariant."""
+def _jitter_neighbors(grid: GridSpec, targets: np.ndarray, draws: np.ndarray) -> np.ndarray:
+    """Choose the largest independent uniform draw among valid axial neighbors."""
+    x, y = grid.xy[targets].T
+    in_bounds = np.column_stack((x > 0, x < grid.width - 1, y > 0, y < grid.width - 1))
+    neighbors = targets[:, None] + np.array([-1, 1, -grid.width, grid.width])
+    # Test obstacles only for in-bounds directions, preserving one draw per cell.
+    valid = np.zeros_like(in_bounds)
+    valid[in_bounds] = ~grid.hard[neighbors[in_bounds]]
+    direction = np.where(valid, draws, -np.inf).argmax(axis=1)
+    return neighbors[np.arange(len(targets)), direction]
+
+
+def generate_episode(grid: GridSpec, scenario: str, env_seed: int, horizon: int = 60) -> Episode:
+    """Split the private environment seed into horizon-invariant random streams."""
     if horizon < 1:
         raise ValueError("horizon must be positive")
-    mechanism, context, latent, noise, clutter = np.random.default_rng(seed).spawn(5)
+    mechanism, context, latent, noise, clutter = np.random.default_rng(env_seed).spawn(5)
     z = context.integers(2, size=(horizon, 4))
     free = ~grid.hard
     x, y = grid.xy.T
@@ -162,14 +174,7 @@ def generate_episode(grid: GridSpec, scenario: str, seed: int, horizon: int = 60
     cdf = p.cumsum(axis=-1)
     targets = (latent.random((horizon, 1)) * cdf[..., -1:] >= cdf).sum(axis=1)
     draws = noise.random((horizon, 6))
-    # Choose uniformly among feasible axial neighbors. Clipping and the distance
-    # check exclude boundary self-loops and row wraparound.
-    shifts = np.array([-1, 1, -grid.width, grid.width])
-    neighbors = (targets[:, None] + shifts).clip(0, grid.size - 1)
-    distance = abs(grid.xy[neighbors] - grid.xy[targets, None]).sum(axis=2)
-    valid = free[neighbors] & (distance == 1)
-    direction = np.where(valid, draws[:, 2:], -1.0).argmax(axis=1)
-    jittered = neighbors[np.arange(horizon), direction]
+    jittered = _jitter_neighbors(grid, targets, draws[:, 2:])
     reports = np.where(draws[:, 1] < 0.15, jittered, targets)
     reports = np.where(draws[:, 0] < eta, clutter.choice(grid.feasible, horizon), reports)
     targets.flags.writeable = reports.flags.writeable = False

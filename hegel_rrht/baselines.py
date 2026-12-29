@@ -9,7 +9,7 @@ from .rrht import RRHT, high_mass_support, stakeout
 
 
 class Agent(Protocol):
-    def reset(self, grid_spec: GridSpec, seed: int) -> None: ...
+    def reset(self, grid_spec: GridSpec, agent_seed: int) -> None: ...
 
     def act(self, t: int, z_t: Context) -> tuple[np.ndarray, np.ndarray]: ...
 
@@ -19,7 +19,7 @@ class Agent(Protocol):
 class GreedyNoReg:
     """Choose the latest report's most likely component, including a cell MLE."""
 
-    def reset(self, grid_spec, seed):
+    def reset(self, grid_spec, agent_seed):
         self.grid = grid_spec
         self.counts = np.zeros(grid_spec.size)
         self.n = 0
@@ -42,9 +42,9 @@ class GreedyNoReg:
 class HardReversePrune:
     """Update the surviving templates by Bayes' rule with irreversible pruning."""
 
-    def reset(self, grid_spec, seed):
+    def reset(self, grid_spec, agent_seed):
         self.grid = grid_spec
-        self.rng = np.random.default_rng(seed)
+        self.rng = np.random.default_rng(agent_seed)
         self.pi = grid_spec.pi_human[:3].copy()
         self.pi /= self.pi.sum()
         self.support = np.zeros_like(grid_spec.templates, dtype=bool)
@@ -73,7 +73,7 @@ class ClosedBayes_IMM:
     p_stay = 0.95
     alpha_clutter = 0.05
 
-    def reset(self, grid_spec, seed):
+    def reset(self, grid_spec, agent_seed):
         self.grid = grid_spec
         self.pi = grid_spec.pi_human[:3].copy()
         self.pi /= self.pi.sum()
@@ -104,8 +104,9 @@ class OnlineKDE_NonParam:
 
     gamma_kde = 0.92
     sigma_kde = 1.6
+    temp = 1.0
 
-    def reset(self, grid_spec, seed):
+    def reset(self, grid_spec, agent_seed):
         self.grid = grid_spec
         self.kernel = grid_spec.kernel(self.sigma_kde)
         self.sums = np.zeros((9, grid_spec.size))
@@ -126,7 +127,7 @@ class OnlineKDE_NonParam:
         return p
 
     def act(self, t, z_t):
-        weights = np.exp(self.scores - self.scores.max())
+        weights = np.exp((self.scores - self.scores.max()) / self.temp)
         p = (weights / weights.sum()) @ self._forecasts(self._rows(z_t))
         return stakeout(self.grid, p), p
 
@@ -141,6 +142,14 @@ class OnlineKDE_NonParam:
         self.mass[rows] += 1
 
 
+class OnlineKDE_Strong(OnlineKDE_NonParam):
+    """Context weighting selected on the audit's separate seeds 60–119."""
+
+    gamma_kde = 0.97
+    sigma_kde = 2.0
+    temp = 0.4
+
+
 class FixedPriorTree(RRHT):
     def __init__(self):
         super().__init__(fixed_prior=True)
@@ -151,14 +160,31 @@ class RRHT_NoPrior(RRHT):
         super().__init__(lambda_0=0.0)
 
 
-class RRHT_NoKL(RRHT):
+class RRHT_NoKL_MatchedTemp(RRHT):
     def __init__(self):
-        super().__init__(lambda_kl=0.0)
+        super().__init__(lambda_kl=0.0, tau=self.default_tau + self.default_lambda_kl)
 
 
-class RRHT_NoRefactor(RRHT):
+class OrdinaryBayes_FullTree(RRHT):
+    """Unit-weight cumulative log likelihood between shared tree migrations."""
+
     def __init__(self):
-        super().__init__(refactor=False)
+        super().__init__(lambda_kl=1.0, lambda_0=0.0, tau=0.0, ordinary_bayes=True)
+
+
+class RRHT_FrozenTopo_ClosedLib(RRHT):
+    def __init__(self):
+        super().__init__(frozen_topology=True, open_kde=False)
+
+
+class RRHT_Refactor_ClosedLib(RRHT):
+    def __init__(self):
+        super().__init__(open_kde=False)
+
+
+class RRHT_FrozenTopo_OpenKDE(RRHT):
+    def __init__(self):
+        super().__init__(frozen_topology=True)
 
 
 class RRHT_Full(RRHT):
@@ -167,5 +193,7 @@ class RRHT_Full(RRHT):
 
 AGENTS = {agent.__name__: agent for agent in (
     GreedyNoReg, HardReversePrune, FixedPriorTree, ClosedBayes_IMM,
-    OnlineKDE_NonParam, RRHT_NoPrior, RRHT_NoKL, RRHT_NoRefactor, RRHT_Full,
+    OnlineKDE_NonParam, OnlineKDE_Strong, RRHT_NoPrior, RRHT_NoKL_MatchedTemp,
+    OrdinaryBayes_FullTree, RRHT_FrozenTopo_ClosedLib, RRHT_Refactor_ClosedLib,
+    RRHT_FrozenTopo_OpenKDE, RRHT_Full,
 )}
