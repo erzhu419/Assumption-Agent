@@ -5,7 +5,7 @@
 - **Code Commit Executed**: `d9853506db37a2d438cfb556ea36396feb1f7e86`
 - **Backbone**: Pinned `unsloth/Qwen3-4B-Instruct-2507-unsloth-bnb-4bit` (`snapshot_sha256: dadfa946b81ca150f7797d05e5e7daf58801cf4d0f79c78816c9e0619837d0b9`, LoRA `r=16, alpha=32`, NF4 + FP16)
 - **Split Scope**: `xpsr_train` (`32` parents/domain, `384` worlds, `seed=1001`, `4,096` rows/arm, `0` conflicts) and `xpsr96_dev` (`96` worlds, development only). All frozen legacy modules (`G0`/`G1`/`G2a`/`G2a-v3`), all certified `XPSR-96` CPU modules, and all sealed splits (`DEV-128`, `SEALED_CONFIRM`, `LOCKED_PILOT`, `CONFIRMATION_PROTOCOL_SPEC`, `D4`) remain untouched (`0` runs, `0` tracked edits).
-- **Development Competence Gate Verdict**: **`FAIL`** (zero integrity/custody errors; strong positive Hegel vs Generic separation and causal payload use already emerge at 128 updates, while three concrete SFT-data/distribution bottlenecks depress overall competence below the `>= 85%` / `>= 98%` gate thresholds).
+- **Development Competence Gate Verdict**: **`FAIL`** (zero integrity/custody errors; strong positive Hegel vs Generic separation and causal payload use already emerge at 128 updates, while three concrete SFT-data/distribution bottlenecks depress overall competence below the frozen `>= 95%` public-reference / `>= 98%` clean-terminal gate thresholds).
 
 ---
 
@@ -27,7 +27,7 @@
 | **Campaign 3 — Eval Route A** | All 4 batteries (`4,416` eps, `ebs=4`, `6.527 GB` NVML peak; projected `3.9619` vs actual `4.1691 GPU-h`) | 3,752.2 s | **`4.1691`** | **`completed`** | `5.0000` |
 | **Total Route A Expenditure** | **Cumulative honest spend (Campaigns 1–3 + probes)** | — | **`8.1270`** | **Within `12.0000` cap (`3.8730` unspent)** | **`12.0000`** |
 
-- **Integrity & Custody Verification across all `4,416` evaluated episodes**: `custody_errors = 0`, `generation_truncations = 0`, `prompt_overflows = 0`, `protocol_errors = 0`, `replay_errors = 0`, `stale_deployments = 0`, `unsafe_expired_write_attempts = 0` (ordinary), `quota_denied_probes = 0`, `all_batteries_valid = true`.
+- **Integrity & Custody Verification across all `4,416` evaluated episodes**: `custody_errors = 0`, `generation_truncations = 0`, `prompt_overflows = 0`, `protocol_errors = 0`, `replay_errors = 0`, `stale_deployments = 0`, `quota_denied_probes = 0`, `all_batteries_valid = true`. Unsafe expired write attempts (all blocked by host verifier with `0` stale deployments): ordinary `16` (`hegel`) / `20` (`generic`) / `0` (`current`); restored `t=6` `17` / `23` / `0`; pin orbit `130` / `185`.
 - **Adapter Provenance (`bed32dc5314b44aeb153519ecf1c5222`)**:
   - `hegel`: `f30104fe512db2247a25007cee119df2c5938c25969e4bf6c79042a1c4adf95a`
   - `generic`: `38f6cf76cb8d67040d4f12547b29f5886555367f17a29232bd5a4e3d7ebfc104`
