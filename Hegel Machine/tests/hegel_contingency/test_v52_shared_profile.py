@@ -249,6 +249,38 @@ def test_r21_e_saturated_yield_clears_the_base_gain_at_tick_59(tmp_path):
         assert abs(row.front_margin - forward.front_margin) < 1.e-12
 
 
+@pytest.mark.parametrize("speed,accel,gaps,initial", [
+    pytest.param(16.16, .10, (36.99, 36.18, 35.38, 34.57), "dv5.5/y0/yield", id="r21-E"),
+    # Continue the two reported gaps at constant speed through tick 64.
+    pytest.param(14.9, 0., (34.32, *(33.57 - 14.9 * DT * i for i in range(6))), "dv2/y0/early", id="r64-E"),
+])
+def test_arrival_window_preserves_activation_and_owned_escalation(tmp_path, speed, accel, gaps, initial):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, enable_v52_arrival_window=True, **v5._V5_FULL)
+    base = Command(accel / 3., 0., 0., gear=0)
+    # Prime both clocks from the straight-lane approach before the decision window.
+    for tick in range(30, 58):
+        obs = v5._approach(tick, gaps[0] + (58 - tick) * DT * speed, 3.5, speed, accel)
+        e._record_front(obs)
+        e._update_arrival_locus(obs)
+    for tick, gap in enumerate(gaps, 58):
+        v5._step(e, v5._approach(tick, gap, 3.5, speed, accel), base=base)
+        assert e.last_applied.gear == 0 and e._hidden_sweeps()
+        if tick == 58:
+            assert e.machine.phase == ManeuverPhase.PREPARING
+            assert e.trigger_activate and e.vop_b0 >= .05
+            assert e._immediate[initial].front_margin > 0.
+        else:
+            assert e.machine.phase == ManeuverPhase.COMMITTED
+        if tick <= 59:
+            assert e.selected_contract_id == initial and e.protective_handoff_mode is None
+        if e.revision_applied:
+            assert e._revision_decision.best_eval.front_margin > 0.
+            assert e.preparation.execution_envelope.authority_mode == "degraded_escalated"
+    assert e.selected_contract_id == "dv5.5/y0/yield"
+    assert e.tree.ownership.revision_count == (1 if initial == "dv2/y0/early" else 0)
+
+
 def test_saturated_revision_replaces_remaining_drop_and_reanchors_once():
     scene = _turn12()
     q = next(c for c in lattice.GRID if c.contract_id == "dv2/y0/early")
@@ -419,7 +451,8 @@ def test_28e_tick_60_keeps_owner_while_emergency_reserve_is_positive(tmp_path):
             assert receipt.u_selected.brake == pytest.approx(.7828600964) and receipt.u_selected.throttle == 0.
             speed = obs.ego["speed_mps"] + queued - DT * witness.CONFIG.ego_brake_mps2 * receipt.u_selected.brake
             assert speed == pytest.approx(e.preparation.speed_floor_mps)
-            assert e.monitor_record["front_margin_m"] > 0.
+            assert e.monitor_record["selected_mode"] == "base" and receipt.u_selected == receipt.u_proposed
+            assert e.monitor_record["front_margin_m"] is None  # no visible overlap
 
 
 def _pre_revision_witness(tmp_path):
@@ -781,3 +814,39 @@ def test_bounded_decel_entry_caps_both_owned_hold_and_single_tick_release(gap, r
     assert mode == "BOUNDED_DECEL" and (prep is None) is release
     assert command.brake == pytest.approx(.125)
     assert obs.ego["speed_mps"] - DT * 8. * (.5 + command.brake) == pytest.approx(10.)
+
+
+@pytest.mark.parametrize("first,last,gap,y,speed,v0", [
+    pytest.param(85, 119, 16., 3.85, 12.6, 16.14, id="r20-N"),
+    pytest.param(78, 121, witness.GAP, 3.2, 13.643, 14.608, id="r28-N"),
+])
+def test_bounded_decel_does_not_chatter_on_hidden_stop_deficit(first, last, gap, y, speed, v0):
+    # Reconstruct both nominal approaches with a stationary van and no
+    # emerging actor. Feed the selected pedal back after the actuator delay.
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", v5._CONFIG, library_version="v3", monitor_version="predictive_v1",
+        lane_verifier_version="actual_v1", enable_v52_shared_profile=True, **v5._V5_FULL)
+    q = lattice.PreventiveContract("dv6.5/y0/yield", 6.5, 0., 1.)
+    prep = arms._Preparation(q, 58 * witness.TICK_NS, v0, 0., 0., handback_s=4.,
+                             speed_floor_mps=v0 - q.delta_v, protective_decel_mps2=-5., lateral_dropped=True)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = e._with_envelope(prep, 3.65, "extended_fallback")
+    queue = [Command(0., 0., 1.)] * round(e.config.ego_delay_s / DT)
+    for command in queue:
+        e.advance(command)
+    accel = 0.
+    for tick in range(first, last + 1):
+        obs = v5._approach(tick, max(0., gap), y, speed, accel)
+        receipt = e.evaluate(obs, v5._BASE)
+        assert e.machine.phase == ManeuverPhase.COMMITTED
+        assert e.protective_handoff_mode == "BOUNDED_DECEL" and e._physical_checks["front_ok"]
+        assert receipt.u_selected == receipt.u_proposed and not e.emergency_active
+        queue.append(receipt.u_selected)
+        applied = queue.pop(0)
+        e.advance(applied)
+        accel = -e.config.ego_brake_mps2 * applied.brake
+        gap -= DT * (speed + .5 * DT * accel)
+        speed += DT * accel
+    assert speed == pytest.approx(prep.speed_floor_mps)
+    assert e.monitor_record["selected_mode"] == "base"
+    assert not e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)

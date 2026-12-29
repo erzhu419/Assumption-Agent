@@ -1,8 +1,8 @@
 """Stationary occlusion geometry in the ego-centred, lane-aligned scene frame.
 
 The front channel can carry an older measurement even with a current packet
-timestamp. Only past ego motion belongs in that range correction. Future
-response and actuator delays remain on the verifier's trajectory clock.
+timestamp. A live range uses only the excess longitudinal age allowance.
+Lateral emergence and travel across missing observations retain their full clocks.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from .track_s import DT, TrackSObservation
 
 
 OBSERVATION_AGE_S = (0., .30)
+_EXCESS_AGE_S = max(0., OBSERVATION_AGE_S[1] - .25)
 _HISTORY_TICKS = round(OBSERVATION_AGE_S[1] / DT)
 _EDGE_EPS_M = .05  # half the nominal 10 cm longitudinal pose allowance
 _VAN_LENGTH_M = 5.5
@@ -48,8 +49,8 @@ class _EgoTick:
         return duration * (self.speed + .5 * (self.start_speed - self.speed) * duration / self.duration_s)
 
 
-def _age_distance(history, brake):
-    remaining = OBSERVATION_AGE_S[1]
+def _age_distance(history, brake, *, window_s=OBSERVATION_AGE_S[1]):
+    remaining = window_s
     distance = 0.
     for tick in reversed(history):
         dt = min(tick.duration_s, remaining)
@@ -57,7 +58,7 @@ def _age_distance(history, brake):
         remaining -= dt
         if remaining <= 0.:
             return distance
-    # Before six intervals are available, bound unobserved travel backwards
+    # When history is short, bound unobserved travel backwards
     # from the first measured speed by the physical full-brake slope.
     first = history[0]
     return distance + remaining * (first.start_speed + .5 * max(brake, -first.accel) * remaining)
@@ -108,7 +109,7 @@ class LocusState:
                 lo, hi, v_y=vy)
 
 
-def _associate(loci, measurements):
+def _associate(loci, measurements, age_slack):
     """One-to-one association by compatible stationary edge and lane side."""
     matched = set()
     for observation in measurements:
@@ -119,22 +120,25 @@ def _associate(loci, measurements):
             dy = .5 * abs(old.y_lo + old.y_hi - observation.y_lo - observation.y_hi)
             if dy > _VAN_RADIUS_M or old.s_near > observation.s_far - _VAN_LENGTH_M:
                 continue
-            if observation.s_near > old.s_far - _VAN_LENGTH_M:
+            # A repeated range can lag the translated box. Use the full
+            # age only for association and prefer a live overlap.
+            lagged = observation.s_near > old.s_far - _VAN_LENGTH_M
+            if lagged and (observation.gap_censored or observation.s_near - age_slack > old.s_far - _VAN_LENGTH_M):
                 continue
-            score = (abs(old.s_far - observation.s_far) + dy, i)
+            score = (lagged, abs(old.s_far - observation.s_far) + dy, i)
             if best is None or score < best:
                 best = score
         if best is None:
             matched.add(len(loci))
             loci.append(observation)
             continue
-        _, i = best
+        lagged, _, i = best
         matched.add(i)
         old = loci[i]
         # Intersect the translated prior with the current range evidence.
         # Even a clamped gap has a finite lower bound from the front sector.
         loci[i] = replace(old,
-                          s_near=max(old.s_near, observation.s_near),
+                          s_near=old.s_near if lagged else max(old.s_near, observation.s_near),
                           s_far=min(old.s_far, observation.s_far),
                           y_lo=min(old.y_lo, observation.y_lo), y_hi=max(old.y_hi, observation.y_hi),
                           last_seen_ns=observation.last_seen_ns, gap_censored=observation.gap_censored)
@@ -165,6 +169,7 @@ class ArrivalState:
         loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel)
                 for box in self.loci if box.s_far - travel + _MAX_REACH_M >= rear - _ROUND_OFF_M]
         if any(p.sensor == "front" and p.capture_ns == now for p in obs.packets):
+            d_excess = _age_distance(history, ego.max_decel, window_s=_EXCESS_AGE_S)
             observations = []
             for track in obs.visible_front_tracks:
                 if track.get("kind") != "occluder" or track["speed_mps"] > .5:
@@ -176,13 +181,13 @@ class ArrivalState:
                 # bounds the observed centre from below.
                 low = edge if gap else -.5 * _VAN_LENGTH_M
                 observations.append(LocusState(
-                    low - d_max - _EDGE_EPS_M, edge + _VAN_LENGTH_M + _EDGE_EPS_M,
+                    low - d_excess - _EDGE_EPS_M, edge + _VAN_LENGTH_M + _EDGE_EPS_M,
                     y - _VAN_RADIUS_M, y + _VAN_RADIUS_M, 1 if y >= 0. else -1, now, now, gap == 0.,
                     last_clear_ns=now))
-            _associate(loci, observations)
-            # Even the oldest possible capture must see past the far face.
+            _associate(loci, observations, d_max - d_excess)
+            # A fresh scan can clear the far face with the same range allowance.
             loci = [replace(box, last_clear_ns=now,
-                            occlusion_cleared=box.occlusion_cleared or box.s_far + d_max <= front)
+                            occlusion_cleared=box.occlusion_cleared or box.s_far + d_excess <= front)
                     for box in loci]
         band = min(ego.y_min, ego.y0 + left), max(ego.y_max, ego.y0 + right)
         return ArrivalState(tuple(loci), history, d_max, band, rear)

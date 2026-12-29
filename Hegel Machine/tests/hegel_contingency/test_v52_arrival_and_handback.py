@@ -160,7 +160,8 @@ def test_global_observation_age_uses_past_travel_once(speed, accel):
     travel = .30*speed - .5*accel*.30**2
     assert len(current.history) == 6 and current.age_distance_m == pytest.approx(travel)
     locus, = current.loci
-    assert locus.s_near == pytest.approx(2.25 + 25. - travel - .05)
+    excess = DT*speed - .5*accel*DT**2
+    assert locus.s_near == pytest.approx(2.25 + 25. - excess - .05)
     assert locus.s_far == pytest.approx(2.25 + 25. + 5.5 + .05)
     coast = _advance_locus(current, 7, speed=speed)
     assert coast.loci[0].s_near == pytest.approx(locus.s_near - DT*speed)
@@ -213,7 +214,7 @@ def test_hidden_crossing_age_grows_only_during_front_dropout(sign):
 def test_fresh_scans_keep_positive_entry_and_retire_shadow_before_solid(sign, early):
     e = _executor(enable_v52_early_handback=early)
     expected = {1.5: 3.65, 2.8: 3.26, 3.2: 3.14, 6.: 2.70, 8.: 2.10}
-    for tick in range(87):
+    for tick in range(82):
         tracks = [v5._track("occluder", 35. - .5*tick, sign*3.5)] if tick <= 70 else []
         obs = v5._observation(*tracks, tick=tick, speed_mps=10.)
         e._update_arrival_locus(obs)
@@ -226,14 +227,14 @@ def test_fresh_scans_keep_positive_entry_and_retire_shadow_before_solid(sign, ea
             assert lead == pytest.approx(expected[abs(o.v_y)])
             assert (lead - 1.05) / abs(o.v_y) > 0.
 
-    # At tick 87 the oldest possible scan first sees behind the van.
+    # At tick 82 the padded front first clears the far face plus one tick.
     # A missing packet at exactly that tick cannot certify clearance.
     rear, front, _, _ = rv.front_box_bounds(arms._ego_envelope(obs.ego, v5._CONFIG, "actual_v1"))
-    assert locus.s_far + e._arrival_state.age_distance_m > front
-    stale = _advance_locus(e._arrival_state, 87, fresh=False)
-    assert stale.loci[0].s_far + stale.age_distance_m <= front
+    assert locus.s_far + 10.*DT > front
+    stale = _advance_locus(e._arrival_state, 82, fresh=False)
+    assert stale.loci[0].s_far + 10.*DT <= front
     assert stale.hidden_sweeps() and not stale.loci[0].occlusion_cleared
-    for tick in range(87, 92):
+    for tick in range(82, 92):
         e._update_arrival_locus(v5._observation(tick=tick, speed_mps=10.))
         state = e._arrival_state
         assert state.loci[0].occlusion_cleared and e._hidden_sweeps() == ()
@@ -335,10 +336,10 @@ def test_warmed_v52_full_two_follower_latency(tmp_path):
                 rear += travel - 13. * DT
                 assert executor.route_status == "REQUEST" and executor._bound
                 assert executor.protective_handoff_mode == "BOUNDED_DECEL"
-                # The gentle rear-safe pedal consumes the hidden STOP reserve.
-                # These ticks must now report the irreconcilable follower.
-                assert not executor.rear_feasible and executor.monitor_record["unresolved_conflict"]
-                assert executor.monitor_record["rear_margin_m"] < 0.
+                # The floor-limited command already clears the followers.
+                assert receipt.u_selected == receipt.u_proposed
+                assert executor.rear_feasible and not executor.monitor_record["unresolved_conflict"]
+                assert executor.monitor_record["rear_margin_m"] > 0.
 
         # Verify actual dispatch once outside the timed block. Every timed tick
         # includes front and rear checks, lane verification, sealing and feedback.
@@ -373,7 +374,7 @@ _FULL = dict(v5._V5_FULL, enable_v52_shared_profile=True, enable_v52_arrival_win
 _COAST = Command(0., 0., 0.)
 
 
-@pytest.mark.parametrize("gap,brake,conflict", [(13.76, 1., True), (14.26, .1875, False)])
+@pytest.mark.parametrize("gap,brake,conflict", [(10.91, 1., True), (11.41, .1875, False)])
 def test_monitor_rechecks_hidden_stop_before_weakening_full_brake(gap, brake, conflict):
     config = replace(v5._CONFIG, ego_brake_mps2=8.)
     e = arms.UnifiedContingencyExecutor(
@@ -393,9 +394,12 @@ def test_monitor_rechecks_hidden_stop_before_weakening_full_brake(gap, brake, co
     if conflict:
         assert margins[:2] == pytest.approx([.05137, -.35419], abs=1.e-5)
         assert max(margins[1:]) < 0.
+        # The original full brake has no visible front constraint.
+        assert e.monitor_record["front_margin_m"] is None
+    else:
+        assert e.monitor_record["front_margin_m"] == pytest.approx(margins[1])
     assert receipt.u_selected.brake == brake
     assert e.monitor_record["unresolved_conflict"] is conflict
-    assert e.monitor_record["front_margin_m"] > 0.
     assert (e.monitor_record["rear_margin_m"] < 0.) is conflict
 
 
@@ -420,7 +424,7 @@ def test_unresolved_monitor_maximizes_rear_margin_among_certified_stops():
     hidden = e._executable_front_margins(
         obs, scene, targets, fast, slow, horizon=8., include_hidden=True, hidden_only=True,
         stop_only=True, front_stop_decel=3.65)
-    assert visible[1] < 0. and (visible[2], hidden[2]) == pytest.approx((4.56293, 29.97994), abs=1.e-5)
+    assert visible[1] < 0. and (visible[2], hidden[2]) == pytest.approx((4.56293, 32.82994), abs=1.e-5)
 
     # Compare held pedals over the same interval for each delayed follower.
     def clearance(brake, gain, delay, ticks):
@@ -477,9 +481,8 @@ def test_shifted_revision_bank_windows_and_warm_latency(count):
         decision = rv.evaluate_owned_revision_bank(*args, **options)
     assert len(decision.evaluations) == count
     assert decision.complete and decision.keep_eval.reason == "front"
-    assert decision.activate is (count == 91)
-    if decision.activate:
-        assert decision.overlay.target_contract_id == "dv5.5/y0/yield"
+    assert decision.activate
+    assert decision.overlay.target_contract_id == ("dv5.5/y0/yield" if count == 91 else "dv3/y0.4/early")
     assert batched.call_count == (2 if count == 91 else 1)
     # Cache equivalence includes the projected bounds. An equal shift at
     # another terminal speed can have a different heading envelope.
@@ -584,13 +587,9 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
             if e.preparation:
                 q = e.preparation
                 levels.append(q.contract.delta_v + (q.revision.delta_v if q.revision else 0.))
-            if k == 3 and policy is _FULL and not first_sighting:
-                # Positive comfort now authorizes the stronger yield directly.
-                assert e.selected_contract_id == "dv5.5/y0/yield"
-                assert e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
-            if k == 6 and (policy is not _FULL or first_sighting):
+            if k == 6:
                 assert e.selected_contract_id == "dv2/y0/early"
-            if k == 7 and policy is _FULL and first_sighting:
+            if k == 7 and policy is _FULL:
                 decision = e._revision_decision
                 assert decision.keep_eval.reason == "front" and decision.keep_eval.front_margin < 0.
                 assert decision.activate and decision.best_eval.front_margin > 0.
@@ -613,8 +612,8 @@ def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path
     for policy in (v5._V42, v5._V5_FULL):
         positions, peak = run(policy)
         assert peak <= 3. and near < positions[64] < far
-    # Keep the complete approach and also exercise the original atomic
-    # escalation when the van is first seen at the standard start window.
+    # Both the complete approach and a late first sighting must escalate
+    # while the queued brake can still stop short of the crossing.
     for first in (0, 6):
         positions, peak = run(_FULL, first)
         assert peak >= 5.5 and exit_s < 83 * DT
@@ -658,6 +657,44 @@ def _benign_owner(early=True, bounded=False):
     e.preparation = e._with_envelope(prep, 3.65, "nominal")
     e.advance(Command(0., .04, .5))
     return e
+
+
+@pytest.mark.parametrize("bounded", [False, True], ids=["r04-E", "r28-N"])
+def test_stopped_recovery_finishes_despite_an_uncleared_shadow(bounded):
+    e = _benign_owner(bounded=True)
+    if bounded:
+        # A live van disappears just before handback. Its stationary box
+        # persists indefinitely at zero speed, so the preview stays blocked.
+        e._update_arrival_locus(v5._approach(48, 0., 3.5, 0., 0.))
+        v5._step(e, v5._observation(tick=49, speed_mps=0.))
+        assert e.machine.phase == ManeuverPhase.COMMITTED
+        assert e.protective_handoff_mode == "BOUNDED_DECEL"
+        first = 50
+    else:
+        e.machine.phase = ManeuverPhase.PHYSICAL_FALLBACK
+        e._fallback_hidden_veto = True
+        e._v42_last_issued_accel = -e.config.ego_brake_mps2
+        e._recovery_envelope = e.preparation.execution_envelope
+        e.preparation = None
+        first = 127
+    for tick, remaining in enumerate((3, 2, 1, 0, 0), first):
+        obs = (v5._observation(tick=tick, speed_mps=0.) if bounded else
+               v5._approach(tick, 2.81, 3.5, 0., 0.))
+        assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+        receipt = v5._step(e, obs)
+        assert e._hidden_sweeps() and e.machine._remaining == remaining
+        assert e.machine.phase == (ManeuverPhase.RECOVERING if remaining else ManeuverPhase.BASE)
+        if not remaining:
+            assert receipt.u_selected == v5._BASE and e._recovery_envelope is None
+
+
+def test_expired_bounded_hold_still_checks_for_a_visible_blocker():
+    e = _benign_owner(bounded=True)
+    e._update_arrival_locus(v5._approach(49, 0., 3.5, 6., 0.))
+    obs = v5._observation(v5._track("pedestrian", 1., 0.), tick=50, speed_mps=6.)
+    receipt = v5._step(e, obs)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK and not e._physical_checks["front_ok"]
+    assert receipt.u_selected.brake == 1.
 
 
 def test_base_throttle_preview_reaches_cruise_and_releases_on_clear_replays():
@@ -706,19 +743,21 @@ def test_rejected_preview_does_not_extend_timed_owner_or_mask_guard_exit(guard_e
             obs = v5._observation(tick=tick, speed_mps=13., speed_limit_mps=15.)
         else:
             obs = v5._approach(tick, 38.-13.*DT*(tick-first), 3.5, 13., 0., speed_limit_mps=15.)
-        # The BASE hold reaches the shadow. The monitored recovery ticks
-        # still have a STOP, but a final unprotected handback is unsafe.
+        # A held throttle reaches the shadow, but the ramp and the final
+        # BASE command still have an executable stop.
         assert not e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
         receipt = v5._step(e, obs)
         if tick == first:
             assert e.machine.phase == ManeuverPhase.COMMITTED
             assert e.preparation.handback_s == 50 * DT
-        else:
+        elif tick < first + 4:
             assert receipt.guard_state == ("OUT" if guard_exit else "ACTIVE")
             assert e.preparation is None and e._recovery_envelope is not None
-            assert e.machine.phase == (ManeuverPhase.RECOVERING if tick < first + 4
-                                       else ManeuverPhase.PHYSICAL_FALLBACK)
+            assert e.machine.phase == ManeuverPhase.RECOVERING
             assert receipt.u_selected.brake > 0.
+        else:
+            assert e.machine.phase == ManeuverPhase.BASE and e._recovery_envelope is None
+            assert receipt.u_selected == v5._BASE
 
 
 @pytest.mark.parametrize("tick,start,v0,a0,speed,gap,y", [
@@ -987,7 +1026,7 @@ def test_delayed_revision_cannot_spend_the_last_executable_stop(tmp_path):
     assert e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
 
 
-@pytest.mark.parametrize("gap,remaining", [(1.5, 1), (2.5, 2), (6.5, 1)])
+@pytest.mark.parametrize("gap,remaining", [(1.5, 1), (2.5, 2), (9., 1)])
 def test_zero_gap_association_respects_front_sector_before_retirement(gap, remaining):
     e = _benign_owner()
     e._update_arrival_locus(v5._approach(0, gap, 3.5, 10., 0.))
@@ -995,7 +1034,7 @@ def test_zero_gap_association_respects_front_sector_before_retirement(gap, remai
         e._update_arrival_locus(v5._observation(tick=tick, speed_mps=10.))
     prior, = e._arrival_state.loci
     # On tick 29 the prior's upper near-edge bound is -10.70, -9.70 or
-    # -5.70 m. Only the last can overlap the fresh front sector [-5.80, 2.30].
+    # -3.20 m. Only the last can overlap the fresh front sector [-3.30, 2.30].
     prior_upper = prior.s_far - 5.5 - 10.*DT
     assert prior_upper == pytest.approx(gap - 12.2)
     fresh = v5._approach(29, 0., 3.5, 10., 0.)
@@ -1003,8 +1042,8 @@ def test_zero_gap_association_respects_front_sector_before_retirement(gap, remai
     assert len(e._arrival_state.loci) == remaining
     current = e._arrival_state.loci[-1]
     assert current.gap_censored and current.last_seen_ns == fresh.decision_ns
-    assert current.s_near == pytest.approx(-5.8)
-    if gap == 6.5:
+    assert current.s_near == pytest.approx(-3.3)
+    if gap == 9.:
         assert current.first_seen_ns == 0
         assert current.s_far - 5.5 == pytest.approx(prior_upper)
     else:
@@ -1033,7 +1072,7 @@ def test_expired_prior_cannot_consume_zero_gap_after_delayed_braking():
     e._update_arrival_locus(fresh)
     current, = e._arrival_state.loci
     assert current.first_seen_ns == fresh.decision_ns and current.gap_censored
-    assert (current.s_near, current.s_far) == pytest.approx((-10.4859375, 7.8))
+    assert (current.s_near, current.s_far) == pytest.approx((-2.75 - travel - .05, 7.8))
     absent = v5._observation(tick=12, speed_mps=26. - 6 * DT * 3.65, accel_mps2=-3.65)
     e._update_arrival_locus(absent)
     assert not e._preview_early_handback(absent, _COAST, None, e.preparation)

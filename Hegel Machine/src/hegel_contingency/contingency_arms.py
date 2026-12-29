@@ -2592,8 +2592,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         ego = scene.ego if scene else None
         brake = config.ego_brake_mps2
         # The original command's one-tick reserve does not transfer to a
-        # gentler yield chosen here for a follower. Check the same crossing
-        # for every pedal, even when no held-command hidden sweep was requested.
+        # gentler yield chosen here for a follower.
         active_owner = prep is not None or self._recovery_envelope is not None
         reserve_hidden = bool(
             (active_owner or include_hidden) and (
@@ -2646,10 +2645,17 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 v42_geometry=v42_geometry, prep=prep, profile=profile, coasting=accel == 0.,
                 front_stop_decel=front_stop_decel)
             if reserve_hidden:
-                hidden = self._executable_front_margins(
-                    obs, scene, targets, fast, slow, horizon=horizon, include_hidden=True, hidden_only=True,
-                    stop_only=True, v42_geometry=v42_geometry, front_stop_decel=front_stop_decel)
-                front = [min(v, h) for v, h in zip(front, hidden, strict=True)]
+                # Without a hidden sweep, preserve the verified command and
+                # check only alternatives that would relax its braking.
+                indices = (range(len(targets)) if include_hidden else
+                           [i for i in range(1, len(targets)) if targets[i] > accel])
+                if indices:
+                    hidden = self._executable_front_margins(
+                        obs, scene, tuple(targets[i] for i in indices), fast, slow, horizon=horizon,
+                        include_hidden=True, hidden_only=True, stop_only=True,
+                        v42_geometry=v42_geometry, front_stop_decel=front_stop_decel)
+                    for i, margin in zip(indices, hidden, strict=True):
+                        front[i] = min(front[i], margin)
             elif split_hidden:
                 # Standard fallback keeps V4.2 crossing physics while visible obstacles retain weak braking.
                 hidden_horizon = _v42_sweep_horizon(
@@ -3130,22 +3136,24 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                             prev_accel=previous, brake_gain=brake_gain,
                             j_max=scene.ego.j_max if scene else KinematicEnvelope().j_max)
 
-    def _arrival_wait_limit(self, obs, scene, prep, elapsed, base, gain):
-        """A delayed revision cannot compete if its prefix consumes the STOP reserve."""
+    def _arrival_wait_limit(self, obs, scene, command, gain, *, profile=None):
+        """Check the next command or the proposed revision waits against the hidden STOP reserve."""
         config = self.config
         fast, _ = self._v42_delay_bounds(obs)
         fifo = self._front_delay_schedule(obs, fast, gain / config.ego_brake_mps2)
-        # Replay the same issued tick and the owner's physical velocity
-        # drops. The weak STOP can first reach the actuator after the FIFO
-        # and the full wait. The observation-age correction is already in s.
-        profile = combined_profile(scene, prep, elapsed)
-        prefix = np.diff(profile.v(np.arange(round(.5 / DT) + 1) * DT)) / DT
-        command = self._owned_command(obs, scene, prep, base)
+        if profile is not None:
+            waits = (.25, .5)
+            prefix = np.diff(profile.v(np.arange(round(.5 / DT) + 1) * DT)) / DT
+        else:
+            waits, prefix = (DT,), [0.]
         prefix[0] = 3. * command.throttle - gain * command.brake
+        # The ramp and first BASE tick can now proceed on visible clearance.
+        # Reserve their travel before spending the last revision, without
+        # assuming any braking from the returning controller.
+        coast = (0.,) * (self.machine.recovery_ticks + 1) if self.enable_v52_early_handback else ()
         sweeps = self._hidden_sweeps()
         horizon = _arrival_horizon(_v42_stop_horizon(obs, config, fast, front_stop_decel=gain), sweeps, scene.ego)
-        waits = (.25, .5)
-        motions = [_scheduled_motion(obs, config.ego_delay_s, list(fifo), -gain, prefix[:round(delay / DT)],
+        motions = [_scheduled_motion(obs, config.ego_delay_s, list(fifo), -gain, (*prefix[:round(delay / DT)], *coast),
                                      command_start=config.ego_delay_s, horizon=horizon) for delay in waits]
         margins = _monitor_front_margins(
             obs, self.previous, scene, motions, config=config, v42_monitor=True, hidden_only=True,
@@ -3475,7 +3483,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 arrival_options = self._arrival_options(brake_gain)
                 if escalate_standard and arrival_options:
                     arrival_options["max_hidden_wait_s"] = self._arrival_wait_limit(
-                        obs, scene, prep, elapsed, base_plan, brake_gain)
+                        obs, scene, self._owned_command(obs, scene, prep, base_plan), brake_gain,
+                        profile=combined_profile(scene, prep, elapsed))
                 self._revision_decision = evaluate_owned_revision_bank(
                     scene, prep, elapsed, allowed, leaf_path=self.authority_path, prior=self.front_prior_score,
                     thresholds=self._active_thresholds, revision_cost=self.revision_cost,
@@ -3505,8 +3514,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                         prep = replacement
                         self.owner_leaf = self.tree.ownership.revise(self.authority_path, max_revisions=1)
                         self.revision_applied = True
-        # A normal preparation can end on its clock or earlier on proof of
-        # clearance. A protective hold has no safe release by timer alone.
+        # A bounded hold may outlive its clock while the van is still ahead.
         bounded = owned and prep is not None and prep.protective_decel_mps2 is not None
         timer_complete = bool(prep and obs.decision_ns - prep.start_ns >= prep.handback_s * 1e9
                               and not heuristic)
@@ -3517,7 +3525,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         complete = timer_complete
         if releasing:
             state.update(v52_release_clear=preview_ok, recovery_floor_mps=self._recovery_floor)
-            complete = preview_ok if bounded else timer_complete or preview_ok
+            # Use live front evidence here. The protection scene can retain a
+            # vanished van, whose solid still participates in the ramp checks.
+            complete = preview_ok or (timer_complete and (not bounded or not features["occluder"]))
         owned_brake_gain = self._owned_front_stop_decel(prep)
         owned_degraded_brake = owned_brake_gain is not None
         matched_hold = False
@@ -3531,7 +3541,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # The hidden crossing is still ahead at the van's rear bumper.
             if not releasing:
                 complete = complete or scene is None or scene.occluder is None or matched_hold
-        transition_guard = "ACTIVE" if releasing and bounded and not preview_ok else guard
+        transition_guard = "ACTIVE" if releasing and bounded and not complete else guard
         ramp = machine.next_recovery_steer(transition_guard, self.last_applied, base_plan, complete=complete)
         self.continuation_mode = prep.continuation_mode if prep else self._recovery_mode
         proposed = base_plan
@@ -3602,17 +3612,19 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         recovery_tick = releasing and (not owned or ramp is not None)
         if preview_ok:
             front_ok = True
-        elif releasing and machine.phase == ManeuverPhase.RECOVERING and ramp is None and hidden_crossing:
-            # The next BASE tick has no hidden authority. A one-tick STOP
-            # alone cannot cover an uncertified BASE continuation there.
-            front_ok = False
         elif recovery_tick:
-            # An uncertified long-term BASE hold need not veto this tick.
-            # Recheck its exact STOP reserve, even on the final BASE step.
+            # Check visible actors and parked solids through the final BASE
+            # tick. A virtual crossing alone must not restart recovery.
             ego = _ego_envelope(obs.ego, self.config, "actual_v1")
             bounds = self._recovery_bounds(ego, owned_brake_gain, (checked, base_plan))
             front_ok = (sensors_fresh and not stale_lidar and self._executable_stop_clear(
-                monitor_obs, scene, checked, recovery_bounds=bounds, **stop_options))
+                monitor_obs, scene, checked, include_hidden=False, recovery_bounds=bounds, **stop_options))
+            # Finish an already active emergency before starting the ramp.
+            # Never restart a ramp in progress or hold a stopped vehicle.
+            if (self.enable_v52_arrival_window and machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+                    and self._fallback_hidden_veto and (self._v42_last_issued_accel or 0.) < 0.
+                    and features["occluder"] and hidden_crossing and obs.ego["speed_mps"] > .5):
+                front_ok = False
         elif bounded:
             # The retired quintic no longer owns either longitudinal or
             # lateral motion. Check the straight command and its stop.
@@ -3631,6 +3643,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if check_suffix and ((self.enable_v52_shared_profile and owned_degraded_brake)
                              or (self.enable_v52_arrival_window and hidden_crossing)):
             backup_clear = self._executable_stop_clear(obs, scene, checked, **stop_options)
+            if (backup_clear and releasing and prep.revision is not None and pending_revision is None
+                    and owned_degraded_brake and self._hidden_sweeps()):
+                backup_clear = self._arrival_wait_limit(obs, scene, checked, owned_brake_gain) > 0.
             if (not front_ok and backup_clear and degraded_standard and prep.revision is None
                     and not prep.lateral_dropped and hidden_crossing):
                 # Only a virtual crossing may defer to the one-tick backup.
