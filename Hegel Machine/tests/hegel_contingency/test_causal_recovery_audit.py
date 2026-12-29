@@ -29,7 +29,8 @@ def _run(*, threat=None, rear=False, start=72, release=135, speed=10., lag=2):
             tracks.append(dict(kind="pedestrian", gap_m=5., lateral_m=2.8, speed_mps=2.))
         follower = [dict(kind="vehicle", gap_m=24., lateral_m=0., speed_mps=11.)] if rear else []
         ego = dict(speed_mps=speed, accel_mps2=0., ego_half_width_m=1., geometry_valid=True, lane_width_m=3.5,
-                   lateral_offset_m=0., relative_heading_rad=0.)
+                   lateral_offset_m=0., relative_heading_rad=0., ego_half_length_m=2., speed_limit_mps=13.,
+                   left_boundary_m=-1.75, right_boundary_m=1.75, ego_box_offset_x_m=0., ego_box_offset_y_m=0.)
         obs = make_step(t * 50_000_000, ego, tracks, follower, [], [], [])
         phase = "BASE"
         if start is not None and t >= start:
@@ -65,28 +66,28 @@ def test_no_opportunity(start, release):
 def test_positive_release_preserves_both_prefixes_and_the_six_committed_commands():
     base, runs = _run(speed=13.), _twins()
     decisions = runs["N"]["decisions"]
-    for d in decisions[86:92]:
+    for d in decisions[97:103]:
         d["receipt"]["u_selected"]["brake"] = .05
-    decisions[91]["receipt"]["u_applied"]["steer"] = -0.
-    row = audit.audit_root(base, runs)
-    assert row["first_causal_clear_tick"] == row["first_recovery_eligible_tick"] == 92
-    assert row["clearance_evidence_kind"] == "delivered_occluder_cleared_no_threat"
+    decisions[102]["receipt"]["u_applied"]["steer"] = -0.
+    row = audit.audit_root(base, runs, audit.CONSERVATIVE)
+    assert row["first_causal_clear_tick"] == row["first_recovery_eligible_tick"] == 103
+    assert row["clearance_evidence_kind"] == "verified_sightline_cleared_no_threat"
     assert row["first_actual_recovery_tick"] == 135
     assert row["oracle_distinction_tick"] == 86
     assert row["optimistic_oracle_recoverable_cost"] >= row["maximum_recoverable_cost"] > 0.
     assert row["best_verified_recovery_cost"] + row["maximum_recoverable_cost"] == pytest.approx(
         row["v5_legacy_cost"])
-    assert row["remaining_legacy_cost"] == pytest.approx(65 * 3 / (157 * 13))
-    assert row["remaining_full_horizon_cost"] == pytest.approx(78 * 3 / (170 * 13))
+    assert row["remaining_legacy_cost"] == pytest.approx(54 * 3 / (157 * 13))
+    assert row["remaining_full_horizon_cost"] == pytest.approx(67 * 3 / (170 * 13))
     assert row["remaining_legacy_cost_after_incumbent_release"] == pytest.approx(22 * 3 / (157 * 13))
     assert row["rear_margin_min"] >= row["incumbent_rear_margin_min"] > 0.
     assert row["front_margin_min"] == pytest.approx(1.5)
-    prefix = [{k: d["receipt"][k] for k in ("u_selected", "u_applied")} for d in decisions[:92]]
+    prefix = [{k: d["receipt"][k] for k in ("u_selected", "u_applied")} for d in decisions[:103]]
     assert row["fifo_prefix_hash"] == canonical_digest(prefix)
-    decisions[92]["receipt"]["u_applied"]["gear"] = 0
-    assert row["fifo_prefix_hash"] == audit.fifo_prefix_hash(decisions, 92)
-    decisions[91]["receipt"]["u_applied"]["steer"] = 0.
-    assert row["fifo_prefix_hash"] != audit.fifo_prefix_hash(decisions, 92)
+    decisions[103]["receipt"]["u_applied"]["gear"] = 0
+    assert row["fifo_prefix_hash"] == audit.fifo_prefix_hash(decisions, 103)
+    decisions[102]["receipt"]["u_applied"]["steer"] = 0.
+    assert row["fifo_prefix_hash"] != audit.fifo_prefix_hash(decisions, 103)
     accels = row["recovery_accelerations_mps2"]
     assert accels[:6] == pytest.approx([-.3] * 6)
     assert accels[6] == pytest.approx(.2)
@@ -97,10 +98,10 @@ def test_positive_release_preserves_both_prefixes_and_the_six_committed_commands
 
 @pytest.mark.parametrize("world", ["E", "E_R"])
 def test_premature_rule_is_rejected_and_never_retimed(world):
-    runs = _twins(**({"threat": 99} if world == "E" else {"rear_threat": 99}))
+    runs = _twins(**({"threat": 110} if world == "E" else {"rear_threat": 110}))
     row = audit.audit_root(_run(speed=13.), runs)
     assert row["false_early_clear_on_" + world]
-    assert row["raw_n_clear_tick"] == 92
+    assert row["raw_n_clear_tick"] == 103
     assert row["first_causal_clear_tick"] is row["first_recovery_eligible_tick"] is None
     assert row["clearance_evidence_kind"] == "E_UNSAFE_CLEARANCE"
     assert row["maximum_recoverable_cost"] == 0.
@@ -117,25 +118,25 @@ def test_delivery_age_and_missing_observations_do_not_manufacture_evidence():
     steps = _run(lag=6)["decisions"]
     for step in steps[95:]:
         step["observation"]["visible_front_tracks"] = []
-    scan = audit.scan_clearance(steps, 6)
+    scan = audit.scan_clearance(steps)
     assert scan.passed is None
     assert scan.clear == scan.sightline == 107
-    assert scan.kind == "delivered_sightline_cleared_no_threat"
-    assert audit.scan_clearance(steps[:107], 6).clear is None
+    assert scan.kind == "verified_sightline_cleared_no_threat"
+    assert audit.scan_clearance(steps[:107]).clear is None
     for step in steps[95:]:
         step["observation"]["packets"] = []
-    assert audit.scan_clearance(steps, 6).clear is None
+    assert audit.scan_clearance(steps).clear is None
 
 
 def test_fallback_emergency_and_monitor_override_are_excluded():
     steps = _run()["decisions"]
-    steps[92]["receipt"]["phase"] = "PHYSICAL_FALLBACK"
-    steps[93]["receipt"]["emergency_active"] = True
-    steps[94]["receipt"]["monitor_record"] = {"override_applied": True}
-    assert audit.scan_clearance(steps, 2).eligible == 95
+    steps[103]["receipt"]["phase"] = "PHYSICAL_FALLBACK"
+    steps[104]["receipt"]["emergency_active"] = True
+    steps[105]["receipt"]["monitor_record"] = {"override_applied": True}
+    assert audit.scan_clearance(steps).eligible == 106
     # Both geometry and ownership are invariant to current/future applied feedback.
-    steps[95]["receipt"]["u_applied"].clear()
-    assert audit.scan_clearance(steps[:96], 2).eligible == 95
+    steps[106]["receipt"]["u_applied"].clear()
+    assert audit.scan_clearance(steps[:107]).eligible == 106
 
 
 def test_identical_information_different_retrospective_metadata():
@@ -159,7 +160,8 @@ def test_legacy_prehistory_and_full_effort_reconcile_to_frozen_scores():
 
 @pytest.mark.parametrize("marker", [
     "replication_sealed", "unopened_confirmation", "cert_cohort", "fresh_selection",
-    "selection", "selection_v3", "selection_v4", "certification", "town11",
+    "selectionHoldout", "preSeLEcTiOnHoldout", "prefixCERTIFICATIONx", "certificationPanel",
+    "se%256cectionHoldout", "certific%2541tionSide", "selection", "selection_v3", "selection_v4", "certification", "town11",
     "sealed_T", "Track N", "Bench2Drive 220", "Halos", "town%2531%2531", "SELECTION-v4",
 ])
 def test_firewall_preflights_entire_inventory_before_open(marker):
@@ -187,7 +189,7 @@ def test_exact_gate_and_summary_seal():
     gate = .052301909185
     below = math.nextafter(gate, 0.)
     assert audit.gate_verdict(gate, gate) == "PASS_TO_BOUNDED_MECHANISM"
-    assert audit.gate_verdict(below, gate) == "ORACLE_ONLY_FEASIBLE"
+    assert audit.gate_verdict(below, gate) == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
     assert audit.gate_verdict(0., below) == "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
     receipt = dict(ledger=[dict(root_id=i, maximum_recoverable_cost=i * .001, optimistic_oracle_recoverable_cost=.1)
                            for i in range(86)],
@@ -198,25 +200,14 @@ def test_exact_gate_and_summary_seal():
     assert [r["root_id"] for r in summary["requested_roots"]] == [20, 21, 23, 25, 49, 85]
 
 
-def test_an_unsafe_rule_cannot_be_reused_on_a_different_root():
-    base = _run(speed=13.)
-    safe = audit.audit_root(base, _twins())
-    failing = audit.audit_root(base, _twins(rear_threat=101))
-    assert safe["maximum_recoverable_cost"] > 0.
-    audit._exclude_unsafe_rules([safe, failing])
-    assert all(r["maximum_recoverable_cost"] == r["maximum_recoverable_full_horizon_cost"] == 0.
-               and r["clearance_evidence_kind"] == "E_UNSAFE_CLEARANCE"
-               and r["fifo_prefix_hash"] == r["incumbent_hash"] for r in (safe, failing))
-
-
 def test_new_locus_and_dropouts_invalidate_a_previous_clear():
     steps = _run()["decisions"]
-    steps[92]["receipt"]["emergency_active"] = True
-    steps[93]["observation"]["packets"] = []
-    for step in steps[94:]:
+    steps[103]["receipt"]["emergency_active"] = True
+    steps[104]["observation"]["packets"] = []
+    for step in steps[105:]:
         step["observation"]["visible_front_tracks"][0]["gap_m"] = 12.
-    signal = audit.scan_clearance(steps, 2)
-    assert signal.clear == 92 and signal.eligible is None
+    signal = audit.scan_clearance(steps)
+    assert signal.clear == 103 and signal.eligible is None
 
 
 def test_fifo_and_speed_violations_cannot_be_repaired_by_clipping():
@@ -234,11 +225,11 @@ def test_oracle_can_wait_for_a_feasible_fifo_and_reports_nonhazard_split():
     for run in runs.values():
         run["decisions"][80]["receipt"]["u_selected"]["brake"] = 1.
     runs["E"]["decisions"][81]["observation"]["ego"]["accel_mps2"] = -0.
-    row = audit.audit_root(_run(speed=13.), runs)
+    row = audit.audit_root(_run(speed=13.), runs, audit.CONSERVATIVE)
     assert row["oracle_distinction_tick"] == 81
     assert row["oracle_distinction_channels"] == ["ego"]
     assert row["oracle_recovery_tick"] == 87
-    assert row["first_causal_clear_tick"] == 92
+    assert row["first_causal_clear_tick"] == 103
     assert row["first_e_threat_tick"] == 86
 
 
@@ -268,3 +259,400 @@ def test_cli_preflights_outputs_and_rejects_incomplete_archives(tmp_path):
         read.assert_not_called()
     with pytest.raises(ValueError, match="incomplete"):
         audit.audit_archive(tmp_path)
+
+
+def test_selection_holdout_and_resolved_targets_rejected_before_any_open(tmp_path):
+    target = tmp_path / "prefixCertificationArchive"
+    target.mkdir()
+    alias = tmp_path / "dev"
+    alias.symlink_to(target, target_is_directory=True)
+    for bad in ("selectionHoldout/example.jsonl", alias / "example.jsonl"):
+        with patch("builtins.open") as plain, patch.object(gzip, "open") as compressed:
+            with pytest.raises(ValueError, match="FIREWALL"):
+                list(audit.read_dev_episodes(iter(["first.jsonl.gz", bad])))
+            plain.assert_not_called()
+            compressed.assert_not_called()
+
+
+def test_zero_gap_is_censored_and_evaluator_delay_cannot_change_clearance():
+    run = _run()
+    steps = run["decisions"]
+    signal = audit.scan_clearance(steps)
+    assert signal.passed == 92 and signal.clear == 103
+    assert all(not rules for rules in signal.rules[:103])
+    for lag in (0, 3, 6):
+        run["timeline"]["obs_delay_ticks"] = lag
+        assert audit.scan_clearance(steps) == signal
+    for step in steps:
+        step["observation"]["visible_front_tracks"][0]["gap_m"] = 0.
+    assert audit.scan_clearance(steps).clear is None
+
+
+def _positive(steps, t=103):
+    for d in steps:
+        d["observation"]["ego"]["ego_half_length_m"] = 5.
+    steps[t]["observation"]["visible_front_tracks"] = [
+        dict(kind="vehicle", lateral_m=0., speed_mps=0., gap_m=200.)]
+
+
+@pytest.mark.parametrize("veto", ["side", "near", "stale", "blocked_ray", "unknown"])
+def test_informative_negative_requires_unblocked_complete_sector_and_positive_return(veto):
+    steps = _run()["decisions"]
+    _positive(steps)
+    assert audit.scan_clearance(steps).rules[103] == {audit.NEGATIVE}
+    obs = steps[103]["observation"]
+    if veto == "side":
+        obs["visible_side_tracks"].append(dict(kind="vehicle", gap_m=10., lateral_m=3., speed_mps=0.))
+    elif veto == "near":
+        obs["visible_front_tracks"][0]["gap_m"] = 2.
+    elif veto == "stale":
+        obs["packets"][1]["capture_ns"] -= 1
+    elif veto == "blocked_ray":
+        _positive(steps, 102)
+        assert not audit.scan_clearance(steps).rules[102]
+        return
+    else:
+        obs["visible_front_tracks"][0].pop("kind")
+    assert not audit.scan_clearance(steps).rules[103]
+
+
+@pytest.mark.parametrize("world", ["E", "E_R"])
+def test_panel_excludes_actual_second_rule_after_emergency_on_first_rule(world):
+    first = _twins()
+    for w in ("N", "R"):
+        _positive(first[w]["decisions"])
+        first[w]["decisions"][103]["receipt"]["emergency_active"] = True
+    second = _twins(**{"threat" if world == "E" else "rear_threat": 110})
+    evidence = [audit._evidence(runs) for runs in (first, second)]
+    before = audit.audit_root(_run(speed=13.), first, evidence=evidence[0])
+    assert before["raw_evidence_kind"] == audit.NEGATIVE
+    assert before["recovery_tick"] == before["r_recovery_tick"] == 104
+    assert before["intervention_rules"] == before["r_intervention_rules"] == [audit.SIGHTLINE]
+    assert before["maximum_recoverable_cost"] > 0.
+    banned = audit._exclude_unsafe_rules(evidence)
+    assert banned == {audit.SIGHTLINE}
+    ledger = [audit.audit_root(_run(speed=13.), runs, evidence=e, banned=banned)
+              for e, runs in zip(evidence, (first, second))]
+    assert ledger[0]["first_causal_clear_tick"] == 103
+    assert ledger[0]["first_recovery_eligible_tick"] is None
+    for row in ledger:
+        assert row["maximum_recoverable_cost"] == row["maximum_recoverable_full_horizon_cost"] == 0.
+        assert row["r_recovery_tick"] is row["frozen_online_causal_policy_tick"] is None
+        assert not row["r_recovery_accelerations_mps2"] and not row["recovery_accelerations_mps2"]
+        assert row["rear_margin_delta"] == 0.
+        assert row["fifo_prefix_hash"] == row["incumbent_hash"]
+    summary = audit._summary(ledger)
+    assert summary["strict_admissible_opportunity_sum"] == summary["frozen_online_causal_policy_signed_sum"] == 0.
+
+
+def test_cross_world_exclusion_preserves_independent_safe_r_action():
+    runs = _twins()
+    _positive(runs["R"]["decisions"])
+    row = audit.audit_root(_run(speed=13.), runs, banned={audit.SIGHTLINE})
+    assert row["recovery_tick"] is None
+    assert row["r_intervention_rules"] == [audit.NEGATIVE]
+    assert row["r_recovery_tick"] == 103
+    assert row["r_fifo_prefix_hash"] == audit.fifo_prefix_hash(runs["R"]["decisions"], 103)
+
+
+def _crossing(steps):
+    for t in range(50, len(steps)):
+        actor = dict(kind="pedestrian", gap_m=max(0., 27. - .5 * (t - 50)),
+                     lateral_m=2.8 - .16 * (t - 50), speed_mps=3.2)
+        steps[t]["observation"]["visible_front_tracks"].append(actor)
+
+
+def test_positive_retirement_requires_continuous_track_and_reachable_set_exclusion():
+    runs = _twins(threat=45, rear_threat=45)
+    steps = runs["N"]["decisions"]
+    _crossing(steps)
+    scan = audit.scan_clearance(steps)
+    assert scan.threat == 50 and scan.kind == audit.RETIREMENT
+    assert scan.clear >= 103 and not scan.rules[102]
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["positive_retirement_increment"] == row["maximum_recoverable_cost"] > 0.
+    assert row["recovering_handoff_increment"] == 0.
+    steps[80]["observation"]["visible_front_tracks"].pop()
+    assert audit.scan_clearance(steps).clear is None
+    steps = _run()["decisions"]
+    _crossing(steps)
+    steps[103]["observation"]["visible_front_tracks"][-1]["lateral_m"] = -25.
+    assert audit.scan_clearance(steps).clear is None
+
+
+@pytest.mark.parametrize("model", [audit.MATCHED, audit.CONSERVATIVE])
+def test_handoff_after_release_is_eligible_and_can_improve_both_oracles(model):
+    runs = _twins(threat=103, rear_threat=103, release=102)
+    for run in runs.values():
+        for t, step in enumerate(run["decisions"][102:], 102):
+            step["receipt"]["u_selected"]["throttle"] = .1
+            if t >= 105:
+                step["receipt"]["phase"] = "BASE"
+    steps = runs["N"]["decisions"]
+    assert audit.scan_clearance(steps).handoff == [102, 103, 104]
+    row = audit.audit_root(_run(speed=13.), runs, model)
+    assert row["first_actual_recovery_tick"] == 102
+    assert row["first_recovery_eligible_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["first_e_threat_tick"] == row["sightline_cleared_delivered"] == 103
+    assert row["recovery_status"] == audit.ADMISSIBLE
+    assert row["corrected_first_eligible"] == row["later_causal_retry_increment"] == 0.
+    assert row["recovering_handoff_increment"] == row["maximum_recoverable_cost"] > 0.
+    assert row["optimistic_oracle_recoverable_cost"] >= row["threat_delivery_oracle_recoverable_cost"] > 0.
+    for t in (103, 104):
+        steps[t]["receipt"]["monitor_record"] = {"override_applied": True}
+    for step in steps[106:]:
+        step["receipt"].update(phase="COMMITTED")
+        step["receipt"]["u_selected"]["throttle"] = 0.
+    assert audit.scan_clearance(steps).eligible is None
+
+
+@pytest.mark.parametrize("model,delay", [(audit.MATCHED, 2), (audit.CONSERVATIVE, 6)])
+def test_boundary_veto_retries_and_credits_only_the_later_witness(model, delay):
+    runs = _twins()
+    for run in runs.values():
+        run["timeline"]["actuation_delay_ticks"] = 2
+        run["decisions"][102]["receipt"]["u_applied"]["brake"] = 1.
+    row = audit.audit_root(_run(speed=13.), runs, model)
+    assert row["fifo_boundary_infeasible_ticks"]["N"] == [103]
+    assert row["fifo_boundary_infeasibility_count"] == 2
+    assert row["first_recovery_eligible_tick"] == 103
+    assert row["first_eligible_status"] == audit.INFEASIBLE
+    assert row["recovery_tick"] == row["frozen_online_causal_policy_tick"] == 104
+    assert row["recovery_fifo_ticks"] == delay
+    assert row["recovery_accelerations_mps2"][:delay + 1] == [0.] * delay + [.5]
+    assert row["corrected_first_eligible"] == 0.
+    assert row["later_causal_retry_increment"] == row["maximum_recoverable_cost"] > 0.
+    assert row["fifo_prefix_hash"] == audit.fifo_prefix_hash(runs["N"]["decisions"], 104)
+
+
+def test_zero_delay_starts_at_applied_boundary_without_replaying_old_offers():
+    prefix = _run()["decisions"][:103]
+    prefix[-1]["receipt"]["u_applied"]["brake"] = .05
+    matched = audit.fastest_release(prefix, 10., 0., 13., 50., delay=0)
+    assert matched.accelerations[0] == pytest.approx(.2)
+    assert audit.fastest_release(prefix, 10., 0., 13., 50.).accelerations[:6] == [0.] * 6
+    prefix[-1]["receipt"]["u_applied"]["brake"] = 1.
+    assert audit.fastest_release(prefix, 10., 0., 13., 50.) is None
+
+
+@pytest.mark.parametrize("geometry", [
+    {"relative_heading_rad": .5},
+    {"relative_heading_rad": .04},  # Fits initially, leaves the lane during the suffix.
+    {"left_boundary_m": -.95, "right_boundary_m": 2.55},
+    {"ego_box_offset_y_m": .8},
+    {"ego_box_yaw_rad": .5},
+])
+def test_projected_swept_lane_veto(geometry):
+    assert 2 * math.sin(.5) + math.cos(.5) == pytest.approx(1.83643, abs=1.e-5)
+    runs = _twins()
+    for step in runs["N"]["decisions"][103:]:
+        step["observation"]["ego"].update(geometry)
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == 0.
+
+
+def test_pending_steering_and_unreachable_terminal_veto():
+    steps = _run()["decisions"]
+    obs = steps[103]["observation"]
+    assert audit._release(steps[:103], obs, 13., 300., 6).status == audit.INFEASIBLE
+    steps[97]["receipt"]["u_selected"]["steer"] = 1.
+    assert audit._release(steps[:103], obs, 13., 30., 6).status == "LANE_GEOMETRY_VETO"
+
+
+def test_weak_front_and_low_speed_strong_rear_are_independent_vetoes():
+    steps = _run(speed=5.)["decisions"]
+    for d in steps[97:103]:
+        d["receipt"]["u_selected"]["brake"] = .05
+    prefix, obs = steps[:103], steps[103]["observation"]
+    good = audit._release(prefix, obs, 13., 20., 6)
+    assert good.status == audit.ADMISSIBLE
+    assert good.suffix.strong_speeds[1] == pytest.approx(5. - 8.5 * .05)
+    assert audit._brake_step(10., -6., strong=False)[1] == pytest.approx(10. - 3.65 * .05)
+    assert audit._brake_step(5., -6., strong=False)[1] == pytest.approx(5. - 6. * .05)
+    assert audit._brake_step(6.15, -6., strong=True)[1] == pytest.approx(6. - 8.5 * .025)
+    obs["ego"]["red_light_stop_dist_m"] = 51.
+    assert good.suffix.stations[-1] + audit._backup(13., 0., 6.) < 49.
+    assert audit._release(prefix, obs, 13., 20., 6).status == "ADVERSE_BRAKE_VETO"
+    obs["ego"]["red_light_stop_dist_m"] = 5.
+    assert audit._release(prefix, obs, 13., 20., 6).status == "FRONT_MARGIN_VETO"
+    obs["ego"]["red_light_stop_dist_m"] = None
+    obs["visible_rear_tracks"] = [dict(speed_mps=6., gap_m=2.)]
+    assert audit._release(prefix, obs, 13., 20., 6).status == "ADVERSE_BRAKE_VETO"
+    obs["visible_rear_tracks"][0]["gap_m"] = .1
+    assert audit._release(prefix, obs, 13., 20., 6).status == "REAR_MARGIN_VETO"
+
+
+def test_frozen_choice_does_not_depend_on_future_scores_and_keeps_regressions():
+    base, runs = _run(speed=13.), _twins()
+    for d in runs["N"]["decisions"][104:]:
+        d["observation"]["ego"]["speed_mps"] = 13.
+    regression = audit.audit_root(base, runs)
+    for d in base["decisions"][104:]:
+        d["observation"]["ego"]["speed_mps"] = 9.
+    unchanged = audit.audit_root(base, runs)
+    assert regression["frozen_online_causal_policy_tick"] == unchanged["frozen_online_causal_policy_tick"] == 103
+    key = "frozen_online_causal_policy_accelerations_mps2"
+    assert regression[key] == unchanged[key] and regression[key]
+    assert regression["frozen_online_causal_policy_signed"] < 0. == unchanged["frozen_online_causal_policy_signed"]
+    assert regression["recovery_status"] == "INCUMBENT_NO_WORSE"
+    improved = audit.audit_root(_run(speed=13.), _twins())
+    summary = audit._summary([regression, unchanged, improved])
+    assert summary["frozen_online_causal_policy_signed_sum"] == pytest.approx(
+        regression["frozen_online_causal_policy_signed"] + improved["frozen_online_causal_policy_signed"])
+    for outcome in ("improved", "unchanged", "regressed"):
+        assert summary[f"frozen_online_causal_policy_{outcome}_roots"] == 1
+
+
+def test_future_margin_and_preemption_cannot_reselect_frozen_issue():
+    runs = _twins()
+    before = audit.audit_root(_run(speed=13.), runs)
+    runs["N"]["decisions"][120]["receipt"]["emergency_active"] = True
+    after = audit.audit_root(_run(speed=13.), runs)
+    assert after["first_eligible_status"] == audit.INFEASIBLE
+    assert before["frozen_online_causal_policy_tick"] == after["frozen_online_causal_policy_tick"] == 103
+    assert after["frozen_policy_unverified"]
+    assert audit._summary([after])["gate_verdict"] != "PASS_TO_BOUNDED_MECHANISM"
+
+
+def test_no_evidence_replay_checks_every_historical_command_and_full_trajectory():
+    runs = _twins(start=None)
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["zero_prefix_divergence_where_no_evidence"]
+    for w in audit.WORLDS:
+        steps, proof = runs[w]["decisions"], row["prefix_replay"][w]
+        assert proof["full_trajectory_unchanged"] and proof["no_evidence"]
+        assert proof["fifo_prefix_hash"] == audit.fifo_prefix_hash(steps, len(steps))
+        replay = list(audit._replay(steps, None, None, 0))
+        replay[11]["u_applied"]["steer"] = -0.
+        with pytest.raises(AssertionError, match="divergence at 11"):
+            audit._prefix_proof(steps, replay, len(steps))
+
+
+def test_summary_reconciliation_and_safety_gate(capsys):
+    runs = _twins(release=102)
+    ledgers = {m: [dict(audit.audit_root(_run(speed=13.), runs, m), root_id=20)]
+               for m in (audit.MATCHED, audit.CONSERVATIVE)}
+    summaries = {m: audit._summary(rows) for m, rows in ledgers.items()}
+    for summary in summaries.values():
+        assert summary["strict_admissible_opportunity_sum"] == (
+            summary["corrected_first_eligible_sum"] + summary["later_causal_retry_increment"]
+            + summary["recovering_handoff_increment"] + summary["positive_retirement_increment"])
+        assert summary["admissible_optimistic_envelope_sum"] >= summary["strict_admissible_opportunity_sum"]
+    receipt = dict(ledger=ledgers[audit.MATCHED], conservative_6tick_fifo_ledger=ledgers[audit.CONSERVATIVE],
+                   summary=dict(summaries[audit.MATCHED], **summaries), sha256="sample", archive={})
+    cli.print_report(receipt)
+    text = capsys.readouterr().out
+    assert all(m in text for m in summaries)
+    assert cli.build_summary(receipt)["conservative_6tick_fifo_requested_roots"] == ledgers[audit.CONSERVATIVE]
+    gate = audit.REQUIRED_RECOVERY
+    assert audit.gate_verdict(0., gate, gate) == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
+    for key in ("premature", "unsafe_credits"):
+        assert audit.gate_verdict(gate, gate, gate, **{key: 1}) != "PASS_TO_BOUNDED_MECHANISM"
+
+
+def test_every_intermediate_fifo_hash_matches_canonical_digest():
+    steps = _run()["decisions"][:24]
+    replay = audit._replay(steps, None, None, 0)
+    for stop, digest in enumerate(audit._prefix_hashes(replay), 1):
+        assert digest.hex() == audit.fifo_prefix_hash(steps, stop)
+
+
+def test_uncertain_pose_and_unassociated_blocker_veto_clearance():
+    steps = _run()["decisions"]
+    for step in steps[92:]:
+        step["observation"]["visible_front_tracks"][0]["lateral_m"] = 3.
+    assert audit.scan_clearance(steps).clear > 103
+    steps = _run()["decisions"]
+    steps[103]["observation"]["visible_front_tracks"].append(dict(gap_m=2., lateral_m=3., speed_mps=0.))
+    assert audit.scan_clearance(steps).clear is None
+    steps = _run()["decisions"]
+    _positive(steps)
+    steps[101]["observation"]["ego"]["relative_heading_rad"] = .05
+    assert audit.NEGATIVE not in audit.scan_clearance(steps).rules[103]
+
+
+def test_swept_terminal_braking_path_must_also_fit_lane():
+    steps = _run()["decisions"]
+    obs = steps[103]["observation"]
+    obs["ego"]["relative_heading_rad"] = .011
+    trace = audit.fastest_release(steps[:103], 10., 0., 13., 50., delay=0)
+    assert audit._sweep(obs["ego"], trace.stations, trace.steers) is not None
+    assert audit._release(steps[:103], obs, 13., 50., 0).status == "LANE_GEOMETRY_VETO"
+
+
+def test_every_premature_rule_is_disqualified_even_after_a_different_first_clear():
+    runs = _twins(threat=110)
+    for w in ("N", "E"):
+        _positive(runs[w]["decisions"])
+    evidence = audit._evidence(runs)
+    assert evidence.scans["E"].rules[103] == {audit.NEGATIVE}
+    assert evidence.scans["E"].rules[104] == {audit.SIGHTLINE}
+    assert evidence.premature["E"] == {audit.NEGATIVE, audit.SIGHTLINE}
+    row = audit.audit_root(_run(speed=13.), runs, evidence=evidence)
+    assert row["recovery_status"] == "E_UNSAFE_CLEARANCE"
+    assert row["maximum_recoverable_cost"] == 0.
+
+
+def test_retries_end_when_the_evidence_is_no_longer_valid():
+    runs = _twins(release=103)
+    for run in runs.values():
+        run["decisions"][102]["receipt"]["u_applied"]["brake"] = 1.
+        run["decisions"][104]["observation"]["packets"] = []
+    row = audit.audit_root(_run(speed=13.), runs, audit.CONSERVATIVE)
+    assert row["first_recovery_eligible_tick"] == 103
+    assert row["first_eligible_status"] == audit.INFEASIBLE
+    assert row["maximum_recoverable_cost"] == 0.
+    assert row["frozen_online_causal_policy_tick"] is None
+
+
+def test_nested_opportunities_only_credit_marginal_improvements():
+    signal = audit.Clearance(holding=[0, 1], handoff=[2, 3],
+                             rules=[frozenset([k]) for k in (
+                                 audit.NEGATIVE, audit.SIGHTLINE, audit.SIGHTLINE, audit.RETIREMENT)])
+    incumbent = audit.Estimate(.5, .5, 1., 1.)
+    candidates = {i: audit.Estimate(cost, cost, 1., 1., i)
+                  for i, cost in enumerate((.375, .25, .125, 0.))}
+    winner, parts = audit._decomposition(incumbent, candidates, signal, frozenset())
+    assert winner.start == 3
+    assert list(parts.values()) == [.125] * 4
+    assert sum(parts.values()) == incumbent.legacy - winner.legacy
+    winner, parts = audit._decomposition(incumbent, candidates, signal, {audit.SIGHTLINE})
+    assert parts["later_causal_retry_increment"] == parts["recovering_handoff_increment"] == 0.
+    assert parts["positive_retirement_increment"] == .375
+    assert sum(parts.values()) == incumbent.legacy - winner.legacy
+
+
+def test_replay_leaves_emergency_and_fallback_authority_untouched():
+    steps = _run()["decisions"]
+    trace = audit.fastest_release(steps[:103], 10., 0., 13., 50., delay=0)
+    steps[105]["receipt"]["emergency_active"] = True
+    steps[105]["receipt"]["u_selected"]["brake"] = 1.
+    steps[106]["receipt"]["phase"] = "PHYSICAL_FALLBACK"
+    replay = list(audit._replay(steps, 103, trace, 0))
+    assert replay[103]["u_selected"]["throttle"] > 0.
+    for t in (105, 106):
+        for key in ("u_selected", "u_applied"):
+            assert replay[t][key] == steps[t]["receipt"][key]
+
+
+def test_unresolved_in_lane_occluder_and_censored_only_track_never_authorize_issue():
+    steps = _run()["decisions"]
+    for step in steps:
+        step["observation"]["visible_front_tracks"][0]["lateral_m"] = .3
+    assert audit.scan_clearance(steps[:108]).eligible is None
+    for step in steps:
+        step["observation"]["visible_front_tracks"][0]["gap_m"] = 0.
+    assert audit.scan_clearance(steps).clear is None
+
+
+def test_adverse_braking_decelerating_ipc_history_is_timeline_invariant():
+    run = _run()
+    for i, d in enumerate(run["decisions"][92:]):
+        d["observation"]["ego"].update(speed_mps=max(5., 10. - .15 * i), accel_mps2=-3.)
+    scans = []
+    for lag in (0, 3, 6):
+        run["timeline"]["obs_delay_ticks"] = lag
+        scans.append(audit.scan_clearance(run["decisions"]))
+    assert scans[0] == scans[1] == scans[2]
+    assert scans[0].clear > 103
