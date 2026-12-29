@@ -31,7 +31,7 @@ def _piece(t, dv, j, c, p, r, h, length, quantity):
     The falling segment is anchored at the exact terminal speed drop. The
     residual's first moment differs from the symmetric trapezoid's midpoint.
     """
-    scalar = _scalar(t, dv, j, c, p, r, h, length)
+    scalar = isinstance(t, (float, int)) and _scalar(dv, j, c, p, r, h, length)
     if scalar:
         if t < 0.:
             return 0.
@@ -191,7 +191,7 @@ class BrakingProfile:
             return _piece(t, self.delta_v, self.j_max, self.initial_decel or 0., self.peak_decel,
                           self._rise, self._hold, self.completion_duration, quantity)
         d, duration = self.delta_v, self.duration
-        scalar = _scalar(t)
+        scalar = isinstance(t, (float, int))
         if scalar:
             u = max(0., min(1., t/duration))
         else:

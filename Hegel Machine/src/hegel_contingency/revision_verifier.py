@@ -396,6 +396,15 @@ class CombinedProfile:
         return self._cubic_extrema(self.lat0, self.lat1)
 
     @cached_property
+    def _longitudinal_limits(self):
+        return _longitudinal_limits(self)
+
+    @cached_property
+    def _lateral_limits(self):
+        times, jerk = self._lat_extrema
+        return max(abs(self.a_lat(t)) for t in times), jerk
+
+    @cached_property
     def _rate_points(self):
         roots = _zeros(self.a_lat, self._lat_extrema[0])
         return tuple(sorted(set(self.knots).union(roots)))
@@ -409,10 +418,22 @@ class CombinedProfile:
     def lateral_knots(self):
         return self.lateral_critical()
 
+    @cached_property
+    def lateral_span(self):
+        return _range_over(self.y, self.lateral_knots, 0., self.T)
+
+    @cached_property
+    def lateral_rates(self):
+        return _range_over(self.y_dot, self._rate_points, 0., self.T)
+
     def y_range(self, a, b):
+        if a == 0. and b == self.T:
+            return self.lateral_span
         return _range_over(self.y, self.lateral_knots, a, b)
 
     def y_dot_range(self, a, b):
+        if a == 0. and b == self.T:
+            return self.lateral_rates
         return _range_over(self.y_dot, self._rate_points, a, b)
 
     def v_range(self, a, b):
@@ -494,17 +515,16 @@ class ProfileExtrema:
     def max_jerk(self):
         return max(self.max_abs_j_long, self.max_abs_j_lat)
 
-    def ok(self, ego):
-        return (self.min_v >= -1.e-12 and self.min_a_long >= -ego.max_decel - 1.e-12
+    def ok(self, ego, *, brake_limit=None):
+        limit = ego.max_decel if brake_limit is None else min(ego.max_decel, brake_limit)
+        return (self.min_v >= -1.e-12 and self.min_a_long >= -limit - 1.e-12
                 and self.max_a_long <= ego.max_accel + 1.e-12
                 and self.max_abs_a_lat <= 3.5 + 1.e-12 and self.max_jerk <= ego.j_max + 1.e-12)
 
 
-def combined_profile_extrema(profile: CombinedProfile) -> ProfileExtrema:
+def _longitudinal_limits(p):
     """Polynomial extrema and 20 Hz jerk through the owned anchor cutoff."""
-    p = profile
     accelerations = tuple(map(p.a_long, p._accel_points))
-    times, max_j_lat = p._lat_extrema
     max_j_long = p._longitudinal_jerk_peak
     cut = p.anchor_end
     if 0. < cut <= p.T and (p.anchor_T is not None or p.command_anchor is not None):
@@ -525,8 +545,14 @@ def combined_profile_extrema(profile: CombinedProfile) -> ProfileExtrema:
         for anchor in (p.a_anchor, p.command_anchor):
             if anchor is not None:
                 max_j_long = max(max_j_long, abs(anchor) / DT, abs(anchor + before - after) / DT)
-    return ProfileExtrema(min(map(p.v, p._v_points)), min(accelerations), max(accelerations),
-                          max(abs(p.a_lat(t)) for t in times), max_j_long, max_j_lat)
+    return min(map(p.v, p._v_points)), min(accelerations), max(accelerations), max_j_long
+
+
+def combined_profile_extrema(profile: CombinedProfile, *, lateral=None) -> ProfileExtrema:
+    """Combine the independent longitudinal and lateral certificates."""
+    v, low, high, jerk = profile._longitudinal_limits
+    accel_lat, jerk_lat = (lateral or profile)._lateral_limits
+    return ProfileExtrema(v, low, high, accel_lat, jerk, jerk_lat)
 
 
 @dataclass(frozen=True, slots=True)
@@ -599,20 +625,27 @@ def _reveal(scene, p, conditional):
         t = t[t <= o.t_clear]
         if not len(t):
             break
-        if box is not None:
-            x, y = p.x(t), p.y(t)
-            dx = .5 * (o.s_lo + o.s_hi) - x
-            dy = .5 * (o.y_lo + o.y_hi) + o.v_y * (t - o.t_onset) - y
-            scale = np.where(dx == 0., 1., dx)
-            u, w = (box.s_lo - x) / scale, (box.s_hi - x) / scale
-            left = np.where(dx == 0., 0., np.maximum(0., np.minimum(u, w)))
-            right = np.where(dx == 0., 1., np.minimum(1., np.maximum(u, w)))
-            a, b = y + left * dy, y + right * dy
-            t = t[(left > right) | (np.minimum(a, b) > box.y_hi) | (np.maximum(a, b) < box.y_lo)
-                  | ((dx == 0.) & ((x < box.s_lo) | (x > box.s_hi)))]
+        t = t[lattice._clear_sightlines(scene, p.x(t), p.y(t), t)]
         if len(t):
             return float(lattice._usable_tick(t[0]) if conditional else t[0])
     return math.inf
+
+
+def _sample_curves(curves, t, value):
+    """Sample each shared curve just once, retaining the original row order."""
+    unique = {id(p): p for p in curves}
+    samples = {key: value(p, t) for key, p in unique.items()}
+    return np.asarray([samples[id(p)] for p in curves])
+
+
+def _bank_reveals(scene, plans, conditional):
+    def visible(indices, t):
+        x = _sample_curves([plans[i].longitudinal for i in indices], t, CombinedProfile.x)
+        y = _sample_curves([plans[i].lateral for i in indices], t, CombinedProfile.y)
+        return lattice._clear_sightlines(scene, x, y, t)
+
+    times = lattice._visibility_times(scene, len(plans), visible)
+    return (lattice._usable_tick(times) if conditional else times).tolist()
 
 
 def _causal_switch(scene, reveal) -> float:
@@ -683,43 +716,34 @@ def _overlaps(p, o, low, high, offset):
         yield start, end
 
 
-def front_box_bounds(ego, profile=None, *, lateral=None):
-    """Padded (rear, front, left, right) faces in the bumper-gap scene frame.
-
-    Rotate the actual box first, then bound motion of the faces through
-    the residual heading and the path tangent. The measured heading already
-    includes the initial tangent. The residual decays monotonically.
-    """
-    e = ego
-    if e.lane_verifier_version != "actual_v1" or not e.lane_geometry_valid:
-        x, y = .5 * e.length + e.pos_margin_s, .5 * e.width + e.pos_margin_y
-        return -x, x, -y, y
-    c, s = abs(math.cos(e.box_yaw_rad)), abs(math.sin(e.box_yaw_rad))
-    x = .5 * (e.length*c + e.width*s)
-    y = .5 * (e.width*c + e.length*s)
-    angle = abs(e.psi0)
-    if profile is not None and (profile.lat0 or profile.lat1):
-        lateral = lateral or profile
-        residual = e.psi0 - math.atan2(lateral.y_dot(0.), max(1., e.v0))
-        low, high = lateral.y_dot_range(0., profile.T)
-        speed = max(1., profile.v_range(0., profile.T)[0])
-        angle = max(math.atan2(max(0., -low), speed) + max(0., -residual),
-                    math.atan2(max(0., high), speed) + max(0., residual))
-    # Scene distances already include the box centre's longitudinal offset
-    # and restore half the ego length. Only an increased projected half-length
-    # can consume more of that gap. Bound |sin psi| by |psi| on both axes.
-    dy = angle * (abs(e.box_offset_x) + x) + .5 * angle**2 * abs(e.box_offset_y)
-    x = max(.5 * e.length, x + angle * y) + e.pos_margin_s
-    y += max(e.pos_margin_y, e.lateral_tracking_margin_m) + dy
-    return -x, x, e.box_offset_y - y, e.box_offset_y + y
+def front_box_bounds(ego, profile=None, *, lateral=None, minimum_speed=None):
+    """Use measured residual heading and extrema of the remaining owned suffix."""
+    if (ego.lane_verifier_version != "actual_v1" or not ego.lane_geometry_valid
+            or profile is None or not (profile.lat0 or profile.lat1)):
+        return lattice._projected_box_faces(ego)
+    lateral = lateral or profile
+    residual = ego.psi0 - math.atan2(lateral.y_dot(0.), max(1., ego.v0))
+    low, high = lateral.y_dot_range(0., profile.T)
+    speed = max(1., profile.v_range(0., profile.T)[0] if minimum_speed is None else minimum_speed)
+    return lattice._projected_box_faces(ego, residual=residual, low=low, high=high, speed=speed)
 
 
-def _windows(p, o, bounds, initial_y):
+def _window_faces(p, o, bounds, initial_y):
     lag = initial_y - p.y_anchor if p.lat0 or p.lat1 else 0.
     low = o.y_lo - bounds[3] - max(0., lag) - lattice._ROUND_OFF_M
     high = o.y_hi - bounds[2] - min(0., lag) + lattice._ROUND_OFF_M
-    if not p.lat0 and not p.lat1 and not o.v_y:
-        return [(o.t_onset, o.t_clear)] if low <= p.y_anchor <= high else []
+    return low, high
+
+
+def _windows(p, o, bounds, initial_y):
+    low, high = _window_faces(p, o, bounds, initial_y)
+    if not o.v_y:
+        if not p.lat0 and not p.lat1:
+            return [(o.t_onset, o.t_clear)] if low <= p.y_anchor <= high else []
+        # The constant tail adds no new lateral positions.
+        left, right = p.lateral_span
+        if left > high or right < low:
+            return []
     connected = []
     for a, b in _overlaps(p, o, low, high, 0.):
         if connected and a <= connected[-1][1]:
@@ -729,6 +753,78 @@ def _windows(p, o, bounds, initial_y):
     return connected
 
 
+def _crossing_batch(curves, sweeps, initial_y):
+    """Closed crossing windows for distinct (lateral curve, projected faces) pairs.
+
+    Only invert a relative path whose derivative is bounded away from zero.
+    Include the stationary tail in that bound. Tangencies and reversals need
+    the general solver, which retains every connected overlap component.
+    """
+    result = [[()] * len(sweeps) for _ in curves]
+    jobs = []
+    for i, (p, bounds) in enumerate(curves):
+        low, high = p.y_dot_range(0., p.T)
+        for j, o in enumerate(sweeps):
+            rate = max(o.v_y - max(high, 0.), min(low, 0.) - o.v_y)
+            if rate <= 0.:
+                result[i][j] = _windows(p, o, bounds, initial_y)
+            else:
+                jobs.append((i, j, o.t_onset, o.t_clear, o.v_y, rate, *_window_faces(p, o, bounds, initial_y)))
+    if not jobs:
+        return result
+    rows, _, onset, end, vy, rate, lo, hi = np.asarray(jobs).T
+    # Owned clock and measured lateral anchor are invariant across the bank.
+    first = curves[0][0]
+    clocks = np.array([(p.start1, p.duration1, p.lat1, p.T) for p, _ in curves])
+    start, duration, shift, horizon = clocks[rows.astype(int)].T
+    faces = np.array([lo, hi])
+    roots = onset + (first.y_anchor - faces) / vy
+    for _ in range(6):
+        # The derivative bound holds on the measured suffix. Extend it
+        # constantly in both directions so an iterate before t=0 cannot
+        # converge to a crossing on the already consumed part of a shift.
+        t = np.clip(roots, 0., horizon)
+        u = _unit(t, start, duration)
+        y = first.y_anchor + shift * _q(u)
+        slope = shift * _slope(u) / duration
+        if first.lat0:
+            u0 = _unit(t, first.start0, first.duration0)
+            y += first.lat0 * _q(u0)
+            slope += first.lat0 * _slope(u0) / first.duration0
+        slope[t != roots] = 0.
+        roots -= (y - faces - vy * (roots - onset)) / (slope - vy)
+    # Residual / minimum relative speed encloses the exact root even if
+    # Newton has not converged. Round outwards before clipping to visibility.
+    t = np.clip(roots, 0., horizon)
+    residual = first.y_anchor + shift * _q(_unit(t, start, duration)) - faces - vy * (roots - onset)
+    if first.lat0:
+        residual += first.lat0 * _q(_unit(t, first.start0, first.duration0))
+    error = (abs(residual) + 1.e-13) / rate
+    # On a slow crossing Newton can oscillate between the two constant
+    # tails. Refine only those loose brackets, still in one NumPy batch.
+    face, k = np.nonzero(error > 1.e-10)
+    if len(k):
+        lower = (roots - error)[face, k]
+        upper = (roots + error)[face, k]
+        for _ in range(48):
+            mid = .5 * (lower + upper)
+            t = np.clip(mid, 0., horizon[k])
+            y = first.y_anchor + shift[k] * _q(_unit(t, start[k], duration[k]))
+            if first.lat0:
+                y += first.lat0 * _q(_unit(t, first.start0, first.duration0))
+            delta = y - faces[face, k] - vy[k] * (mid - onset[k])
+            before = (delta < 0.) == (vy[k] < 0.)
+            lower, upper = np.where(before, mid, lower), np.where(before, upper, mid)
+        roots[face, k] = .5 * (lower + upper)
+        error[face, k] = .5 * (upper - lower) + 1.e-13 / rate[k]
+    left = np.maximum(onset, (roots - error).min(axis=0))
+    right = np.minimum(end, (roots + error).max(axis=0))
+    for (i, j, *_), a, b in zip(jobs, left.tolist(), right.tolist(), strict=True):
+        if a <= b:
+            result[i][j] = ((a, b),)
+    return result
+
+
 def revised_monitor_windows(ego, prep, elapsed_s, obstacle, horizon=2.5, *, profile=None, bounds=None):
     """Monitor boxes are in the current ego frame, including measured tracking error."""
     p = profile or combined_profile(lattice.SceneGeometry(ego, obstacle, T=horizon), prep, elapsed_s)
@@ -736,7 +832,7 @@ def revised_monitor_windows(ego, prep, elapsed_s, obstacle, horizon=2.5, *, prof
                     bounds or front_box_bounds(ego, p), prep.y0)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _Motion:
     profile: CombinedProfile
     switch: float
@@ -746,9 +842,17 @@ class _Motion:
     def rolling(self):
         return self.switch == math.inf
 
+    @cached_property
+    def _switch_speed(self):
+        return max(0., self.profile.v(self.switch))
+
+    @cached_property
+    def _switch_position(self):
+        return self.profile.x(self.switch)
+
     @property
     def stop(self):
-        return self.switch + max(0., self.profile.v(self.switch)) / self.brake
+        return self.switch + self._switch_speed / self.brake
 
     def full_braking(self, ego):
         """Shortest travel and earliest stop for this same switch clock."""
@@ -761,10 +865,11 @@ class _Motion:
                 return math.inf if p.v(p.T) > 0. else p.x(p.T)
             return p.x(t)
         r = self.switch
-        v = max(0., p.v(r))
+        v = self._switch_speed
         if not isinstance(t, np.ndarray):
             u = max(0., min(t - r, v / self.brake))
-            return p.x(min(t, r)) + u * (v - .5 * self.brake * u)
+            start = p.x(t) if t < r else self._switch_position
+            return start + u * (v - .5 * self.brake * u)
         u = np.clip(t - r, 0., v / self.brake)
         return p.x(np.minimum(t, r)) + u * (v - .5 * self.brake * u)
 
@@ -776,9 +881,9 @@ class _Motion:
 
 
 def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extras_only=False,
-                   hidden_sweeps=()):
+                   hidden_sweeps=(), bounds=None, arrivals=None):
     """Keep the virtual crossings before every live track and parked solid."""
-    bounds = front_box_bounds(scene.ego, p, lateral=lateral)
+    bounds = bounds or front_box_bounds(scene.ego, p, lateral=lateral)
     if extras_only:
         boxes = extra_front_obstacles
     else:
@@ -788,7 +893,9 @@ def _front_windows(scene, prep, p, extra_front_obstacles, *, lateral=None, extra
         hazard = isinstance(box, lattice.CorridorObstacle)
         hidden = not extras_only and index < len(hidden_sweeps)
         o = box if hazard else lattice.CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
-        if hidden and o.v_y and not (p.lat0 or p.lat1):
+        if hidden and arrivals is not None:
+            windows = arrivals[index]
+        elif hidden and o.v_y and not (p.lat0 or p.lat1):
             # A straight suffix has a closed-form lateral entry and exit.
             a, b = sorted((o.t_onset + (p.y_anchor + bounds[2] - o.y_hi - lattice._ROUND_OFF_M) / o.v_y,
                            o.t_onset + (p.y_anchor + bounds[3] - o.y_lo + lattice._ROUND_OFF_M) / o.v_y))
@@ -1026,9 +1133,9 @@ def _lane_batch(profiles, e, initial_y, elapsed, switches, *, lateral=None):
 
 def _lane_group(profiles, e, initial_y, elapsed, switches, lateral):
     """Certify the superposed curves and terminal recovery on a shared clock."""
-    lag = np.array([initial_y - p.y_anchor if p.lat0 or p.lat1 else 0. for p in profiles])[:, None]
+    lag = np.array([initial_y - p.y_anchor if p.lat0 or p.lat1 else 0. for p in lateral])[:, None]
     if e.lane_verifier_version == "legacy":
-        low, high = np.asarray([p.y_range(0., p.T) for p in profiles]).T
+        low, high = np.asarray([p.y_range(0., p.T) for p in lateral]).T
         return lattice._on_road(e, low + np.minimum(0., lag[:, 0]), high + np.maximum(0., lag[:, 0]))
     if not e.lane_geometry_valid:
         return np.zeros(len(profiles), bool)
@@ -1041,14 +1148,14 @@ def _lane_group(profiles, e, initial_y, elapsed, switches, lateral):
     dt = lattice._FOLLOWER_DT
     t = np.append(np.arange(max(1, math.ceil(T / dt))) * dt, T)
     starts, durations, dv, lat = np.array([
-        (p.start1, p.duration1, p.dv1, p.lat1) for p in profiles]).T[:, :, None]
+        (p.start1, p.duration1, p.dv1, lat.lat1) for p, lat in zip(profiles, lateral, strict=True)]).T[:, :, None]
     u0, u1 = _unit(t, first.start0, first.duration0), _unit(t, starts, durations)
     q0, q1 = _q(u0), _q(u1)
     y = first.y_anchor + first.lat0*q0 + lat*q1
     rate = first.lat0*_slope(u0)/first.duration0 + lat*_slope(u1)/durations
     anchor_end = np.asarray([p.anchor_end for p in profiles])[:, None]
     if any(p.owned_profile is not None for p in profiles):
-        speed = np.asarray([p.v(t) for p in profiles])
+        speed = _sample_curves(profiles, t, CombinedProfile.v)
     else:
         speed = first.v_anchor + first.a_anchor*np.minimum(t, anchor_end) - first.dv0*q0 - dv*q1
     y_min, y_max = _interval_bounds(t, y, lateral, lambda p: p.lateral_knots, CombinedProfile.y)
@@ -1205,7 +1312,7 @@ def _lane_ego(ego, prep, front_stop_decel, use_executable_profile):
         return ego
     brake = lattice._front_brake(ego, front_stop_decel)
     if envelope is not None:
-        brake = min(brake, envelope.brake_lower_mps2)
+        brake = min(brake, envelope.available_brake_mps2)
     return replace(ego, max_decel=brake) if brake < ego.max_decel else ego
 
 
@@ -1223,6 +1330,24 @@ def revised_lane_ok(scene, prep, elapsed_s, *, conditional_recovery=False, side_
     return bool(_side_clear(p, scene.ego, prep.y0, side_clear_fn)
                 and _lane_ok(p, lane_ego, prep.y0, elapsed_s, hidden)
                 and (hidden == switch or _lane_ok(p, lane_ego, prep.y0, elapsed_s, switch)))
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    index: int
+    target: lattice.PreventiveContract | None
+    delay: float
+    overlay: RevisionOverlay | None
+    profile: CombinedProfile
+    longitudinal: CombinedProfile
+    lateral: CombinedProfile
+    bounds: tuple | None
+    modes: list
+    comfort: float
+
+    @property
+    def window_key(self):
+        return id(self.lateral), self.bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -1338,45 +1463,67 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
     rows = []
     branches = []
     lateral_profiles = {}
+    longitudinal_profiles = {}
+    splices = {}
+    pending = []
+    window_cache = {}
+
+    def longitudinal(p):
+        if not hidden_sweeps:
+            return p
+        # All anchors and the initial grant are fixed in this bank. Only
+        # timing, requested drop and the residual splice affect speed roots.
+        key = (p.T, p.anchor_T, p.command_anchor, p.start1, p.duration1, p.dv1, p.revision_profile)
+        return longitudinal_profiles.setdefault(key, p)
 
     def plan(p, target, delay, overlay):
         keep = target is None
         mode = owned_continuation_mode if keep else "STOP"
-        extrema = combined_profile_extrema(p)
-        if (not extrema.ok(e) or (mode != "STOP" and p.v(p.T) <= 0.)
-                or (use_executable_profile and extrema.min_a_long < -br_front - 1.e-12)):
+        lateral_key = (p.T, p.start1, p.duration1, p.lat1)
+        if not hidden_sweeps:
+            lateral_key += (p.revision_profile,)
+        lateral = lateral_profiles.setdefault(lateral_key, p)
+        extrema = combined_profile_extrema(longitudinal(p), lateral=lateral if hidden_sweeps else p)
+        if (not extrema.ok(e, brake_limit=br_front if use_executable_profile else None)
+                or (mode != "STOP" and p.v(p.T) <= 0.)):
             rows.append(RevisionEvaluation(target, delay, infeasible, "dynamics", continuation_mode=mode))
             return
         # Different reductions often share both lateral quintics. Reuse
         # their exact polynomial roots for side, front and lane intervals.
-        lateral = lateral_profiles.setdefault((p.T, p.start1, p.duration1, p.lat1, p.revision_profile), p)
         clear = _side_clear(lateral, e, prep.y0, side_clear_fn)
         if not clear:
             rows.append(RevisionEvaluation(target, delay, unresolved if clear is None else infeasible,
                                             "side_unobserved" if clear is None else "side", continuation_mode=mode))
             return
-        reveal = _reveal(scene, p, conditional_recovery)
-        if not math.isfinite(reveal):
-            rows.append(RevisionEvaluation(target, delay, unresolved, "visibility_budget", continuation_mode=mode))
-            return
         modes = [mode]
-        if (not keep and conditional_recovery and not stop_deadline and p.v(p.T) > 0.
-                and (not hidden_sweeps or (allow_hidden_rolling and p.a_anchor <= 0.))):
+        if (not keep and conditional_recovery and not stop_deadline
+                and (not hidden_sweeps or (allow_hidden_rolling and p.a_anchor <= 0.)) and p.v(p.T) > 0.):
             modes.append("YIELD_RELEASE")
         index = len(rows)
         rows.append(None)
-        sweeps = tuple(_front_windows(scene, prep, p, extra_front_obstacles, lateral=lateral,
-                                      hidden_sweeps=hidden_sweeps))
+        bounds = front_box_bounds(e, p, lateral=lateral, minimum_speed=extrema.min_v) if hidden_sweeps else None
+        pending.append(_Plan(index, target, delay, overlay, p, longitudinal(p), lateral, bounds, modes,
+                             max(0., 1. - extrema.max_jerk/e.j_max)))
+
+    def check_front(item, reveal):
+        p, lateral = item.profile, item.lateral
+        if not math.isfinite(reveal):
+            rows[item.index] = RevisionEvaluation(item.target, item.delay, unresolved, "visibility_budget",
+                                                  continuation_mode=item.modes[0])
+            return
+        if item.bounds is None:
+            sweeps = tuple(_front_windows(scene, prep, p, extra_front_obstacles, lateral=lateral))
+        else:
+            sweeps = window_cache[item.window_key]
         response = _causal_switch(scene, reveal)
-        for mode in modes:
+        for mode in item.modes:
             switch = response if mode == "STOP" else math.inf
             motion = _Motion(p, switch, br_front if mode == "STOP" else e.max_decel)
             front, hit, end = _front(scene, motion, response, sweeps, allow_hidden_rolling=allow_hidden_rolling)
-            row = RevisionEvaluation(target, delay, unresolved, "recovery_budget", reveal_time=reveal,
+            row = RevisionEvaluation(item.target, item.delay, unresolved, "recovery_budget", reveal_time=reveal,
                                      switch_s=switch, continuation_mode=mode, handback_s=elapsed_s+end,
                                      front_margin=front)
-            branches.append(_Branch(index, row, motion, lateral, end, hit,
-                                    max(0., 1. - extrema.max_jerk/e.j_max), overlay))
+            branches.append(_Branch(item.index, row, motion, lateral, end, hit, item.comfort, item.overlay))
 
     plan(owned, None, 0., None)
     # Until a delayed overlay starts, the line of sight is identical to
@@ -1410,9 +1557,15 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                                       leaf_path, horizon_s=elapsed_s + horizon if yielding else None)
             # All proposed overlays start in the future or at zero, so the
             # measured anchors and the owned curve are invariant across rows.
+            # Solving for a saturated residual depends only on the two
+            # longitudinal clocks. A cached None certifies the superposition.
+            key = (horizon, yielding, start, duration, extra)
+            cached = hidden_sweeps and key in splices
             try:
                 profile = replace(owned, T=horizon, anchor_T=owned.T if yielding else None, command_anchor=prep.a0,
                                   start1=start, duration1=duration, dv1=overlay.delta_v,
+                                  front_stop_decel=None if cached else owned.front_stop_decel,
+                                  revision_profile=splices[key] if cached else owned.revision_profile,
                                   lat1=0. if prep.lateral_dropped else overlay.lateral)
             except ValueError:
                 if not use_executable_profile:
@@ -1421,11 +1574,31 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                 # initial braking already exceeds its physical capacity.
                 rows.append(RevisionEvaluation(target, delay, infeasible, "dynamics"))
                 continue
+            if hidden_sweeps:
+                splices[key] = profile.revision_profile
             if profile.revision_profile is not None:
                 overlay = replace(overlay, revision_profile=profile.revision_profile)
             plan(profile, target, delay, overlay)
 
     def resolve():
+        if not pending:
+            return
+        if hidden_sweeps:
+            # The same shift can project different faces at different speeds.
+            # Keep the cache local to the scene and the two proposal rounds.
+            missing = {item.window_key: (item.lateral, item.bounds) for item in pending
+                       if item.window_key not in window_cache}
+            arrivals = _crossing_batch(list(missing.values()), hidden_sweeps, prep.y0)
+            for (key, (lat, box)), windows in zip(missing.items(), arrivals, strict=True):
+                window_cache[key] = tuple(_front_windows(
+                    scene, prep, lat, extra_front_obstacles, hidden_sweeps=hidden_sweeps,
+                    bounds=box, arrivals=windows))
+            reveals = _bank_reveals(scene, pending, conditional_recovery)
+        else:
+            reveals = [_reveal(scene, item.profile, conditional_recovery) for item in pending]
+        for item, reveal in zip(pending, reveals, strict=True):
+            check_front(item, reveal)
+        pending.clear()
         if not branches:
             return
         # Followers must clear the earliest stop, including its full-brake
@@ -1438,7 +1611,7 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
                 end = motion.stop
             rear_branches.append((motion, end, b.row.reveal_time))
         rears = _rear_checks(scene, prep, elapsed_s, rear_branches)
-        roads = _lane_batch([b.motion.profile for b in branches], lane_ego, prep.y0, elapsed_s,
+        roads = _lane_batch([longitudinal(b.motion.profile) for b in branches], lane_ego, prep.y0, elapsed_s,
                             np.asarray([b.motion.switch for b in branches]), lateral=[b.lateral for b in branches])
 
         # Prefer STOP when both are verified. An unresolved branch always
@@ -1468,11 +1641,11 @@ def evaluate_owned_revision_bank(scene, prep, elapsed_s, contracts, *, leaf_path
             propose(target)
 
     standard = decide()
-    # A degraded, front-unsafe KEEP needs the entire authorized replacement
+    # A degraded, unsafe or untrackable KEEP needs the entire authorized replacement
     # bank. An immediate standard row can still lose to the extended yield.
     # In ordinary searches any immediate feasible standard row blocks fallback.
     escalate = (use_executable_profile and allow_v5_yield_escalation and br_front < e.max_decel
-                and prep.contract.delta_v <= 3. and standard.keep_eval.reason == "front")
+                and prep.contract.delta_v <= 3. and standard.keep_eval.reason in ("front", "dynamics"))
     if (not laterals or not standard.complete or standard.keep_eval.status == Feasibility.FEASIBLE
             or (standard.best_eval is not None and not escalate)):
         return standard

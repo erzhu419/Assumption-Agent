@@ -99,7 +99,7 @@ from hegel_contingency.ipc_protocol import (
 # The evaluator cannot import the Python 3.10 trigger implementation.
 WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
 ANCHOR_VERSIONS = ("legacy", "entry_v0", "causal_opportunity_v1", "causal_stopping_v1")
-_V52_OPT_INS = ("enable_v52_arrival_window", "enable_v52_early_handback")
+_V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback")
 
 
 def _v52_opt_ins(arm, settings):
@@ -456,7 +456,8 @@ def _recorded_seal(arm, run, manifest):
     config = dict(run["config"])
     opt_ins = _v52_opt_ins(arm, config)
     if opt_ins != _v52_opt_ins(arm, manifest["settings"]) or opt_ins != _v52_opt_ins(arm, run):
-        raise ValueError("worker V5.2 switches disagree with policy manifest")
+        raise ValueError("worker V5.2 switches (braking profile, arrival window, early handback) "
+                         "disagree with policy manifest")
     support = config.pop("leaf_support_path", None)
     if support:
         assert_no_forbidden_eval_path(support)
@@ -504,11 +505,7 @@ def _recorded_seal(arm, run, manifest):
     if arm == "HEGEL_TREE":
         if any(key not in run for key in _TREE_AUTHORITY_FIELDS):
             raise ValueError("missing worker tree authority")
-        shared = config.get("enable_v52_shared_profile", False)
-        if run.get("enable_v52_shared_profile", shared) is not shared:
-            raise ValueError("worker braking profile disagrees with policy manifest")
-        authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS},
-                                  enable_v52_shared_profile=shared, **opt_ins)
+        authority = TreeAuthority(**{key: run[key] for key in _TREE_AUTHORITY_FIELDS}, **opt_ins)
         probe = config.get("discover_prior_probe", False)
         if ((authority.authority_mode == "DISCOVER_PRIOR_PROBE") is not probe
                 or (authority.compiled_bytecode_digest is not None) != bool(tree)
@@ -1353,7 +1350,6 @@ V5_SWITCH_ARMS = {
     "enable_v5_hidden_physics": ("HEGEL_TREE",),
     "enable_v5_locus_latch": ("HEGEL_TREE",),
     "enable_v5_unified_initiation": ("HEGEL_TREE",),
-    "enable_v52_shared_profile": ("HEGEL_TREE",),
     **dict.fromkeys(_V52_OPT_INS, ("HEGEL_TREE",)),
 }
 DEFAULT_REGIMES = "E,N,R,E_R,T"
@@ -3092,8 +3088,7 @@ def _bank_diagnostics(request):
     config = request["config"]
     executor = None
     physical_flags = ("enable_owned_revision", "enable_protective_handoff", "enable_v5_locus_latch",
-                      "enable_v5_hidden_physics", "enable_v5_unified_initiation", "enable_v52_shared_profile",
-                      *_V52_OPT_INS)
+                      "enable_v5_hidden_physics", "enable_v5_unified_initiation", *_V52_OPT_INS)
     if (config.get("library_version") == "v3" or config.get("lane_verifier_version") == "actual_v1"
             or any(config.get(k) for k in physical_flags)):
         # The legacy telemetry adapter only knows v1/v2. Replay the physical

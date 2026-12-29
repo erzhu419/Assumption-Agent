@@ -123,7 +123,7 @@ def _associate(loci, measurements):
             dy = .5 * abs(old.y_lo + old.y_hi - observation.y_lo - observation.y_hi)
             if dy > _VAN_RADIUS_M or old.s_near > observation.s_far - _VAN_LENGTH_M:
                 continue
-            if not observation.gap_censored and observation.s_near > old.s_far - _VAN_LENGTH_M:
+            if observation.s_near > old.s_far - _VAN_LENGTH_M:
                 continue
             score = (abs(old.s_far - observation.s_far) + dy, i)
             if best is None or score < best:
@@ -136,9 +136,9 @@ def _associate(loci, measurements):
         matched.add(i)
         old = loci[i]
         # Intersect the translated prior with the current range evidence.
-        # A clamped reading supplies only an upper bound on the near edge.
+        # Even a clamped gap has a finite lower bound from the front sector.
         loci[i] = replace(old,
-                          s_near=old.s_near if observation.gap_censored else max(old.s_near, observation.s_near),
+                          s_near=max(old.s_near, observation.s_near),
                           s_far=min(old.s_far, observation.s_far),
                           y_lo=min(old.y_lo, observation.y_lo), y_hi=max(old.y_hi, observation.y_hi),
                           last_seen_ns=observation.last_seen_ns, gap_censored=observation.gap_censored)
@@ -172,7 +172,7 @@ class ArrivalState:
                 gap = track["gap_m"]
                 y = ego.y0 + track.get("lateral_m", 0.)
                 edge = .5 * ego.length + gap
-                # On first sight at zero gap, only front-sector membership
+                # At zero gap, only front-sector membership
                 # bounds the observed centre from below.
                 low = edge if gap else -.5 * _VAN_LENGTH_M
                 observations.append(LocusState(

@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import lru_cache
-from math import atan2, ceil, copysign, hypot, inf, isfinite, nextafter, sqrt
+from math import atan2, ceil, copysign, cos, hypot, inf, isfinite, nextafter, sin, sqrt
 from sys import float_info
 from types import MappingProxyType
 from typing import Mapping, NamedTuple
@@ -946,7 +946,7 @@ def _profile_prefix(scene, p, t, idx=np.s_[:]):
                    use_executable_profile=p.saturated is not None, front_stop_decel=p.brake_gain)
 
 
-def _dynamics(scene, p, *, r, rolling, requested=None, road=None):
+def _minimum_speed(scene, p):
     e = scene.ego
     # For positive base acceleration the speed minimum may precede T.
     v_min = np.minimum(e.v0, e.v0 + e.a0 * scene.T - p.dv)
@@ -960,16 +960,33 @@ def _dynamics(scene, p, *, r, rolling, requested=None, road=None):
             t = p.start + p.completion - offset
             v = np.where(p.saturated, e.v0 + e.a0*t - p.dv + .5*e.j_max*offset**2, v)
         v_min = np.minimum(v_min, v)
+    return v_min
+
+
+def _dynamics(scene, p, *, r, rolling, requested=None, road=None):
     proposal = requested or p
     if road is None:
         road = _actual_lane_and_recovery_ok(scene, proposal, r=r, rolling=rolling)
+    return road, _profile_dynamics(scene, p, proposal)
+
+
+def initiation_dynamics_ok(scene, contract, front_stop_decel):
+    """Check a nominal routing choice on the executable, immediate-start clock."""
+    p = _profiles((GRID[0], contract), (0.,), scene.T, scene.ego.sigma, None)
+    actual = _executable_profiles(p, scene.ego, front_stop_decel, True)
+    return bool(_profile_dynamics(scene, actual, p)[1])
+
+
+def _profile_dynamics(scene, p, proposal):
+    e = scene.ego
+    v_min = _minimum_speed(scene, p)
     dynamics = ((v_min >= 0.) & (e.a0 <= e.max_accel)
                 & (e.a0 - p.peak >= -(p.brake_gain or e.max_decel)) & (p.jerk <= e.j_max))
     if p.saturated is not None:
         dynamics &= p.completion <= p.duration + 1.e-12
     if e.lane_verifier_version == "actual_v1":
         dynamics &= _lateral_limits_ok(proposal.lat, proposal.duration, e.j_max)
-    return road, dynamics
+    return dynamics
 
 
 def _reveals(scene, p):
@@ -979,6 +996,11 @@ def _reveals(scene, p):
     pre-observation trajectory is used. A still-hidden target after the
     bounded sensor search is unresolved, never evidence of clearance.
     """
+    return _visibility_times(scene, len(p.dv), lambda rows, t: _visible(scene, p, rows, t))
+
+
+def _visibility_times(scene, count, visible):
+    """Search the same 50 Hz clock for initial and owned banks."""
     o = scene.obstacle
     # Compare the actual epoch to the onset so that e.g. .14/.02 just
     # above seven does not push an on-clock observation back one frame.
@@ -987,8 +1009,8 @@ def _reveals(scene, p):
         tick += 1
     if scene.occluder is None:
         t = tick * _SENSOR_PERIOD
-        return np.full(p.dv.shape, t if t <= o.t_clear else inf)
-    result = np.full(len(p.dv), inf)
+        return np.full(count, t if t <= o.t_clear else inf)
+    result = np.full(count, inf)
     pending = np.arange(len(result))
     # Keep the common short sightline query small. Later frames are
     # computed only for policies whose rays were blocked in every frame.
@@ -997,7 +1019,7 @@ def _reveals(scene, p):
         t = t[t <= o.t_clear]
         if not len(t):
             break
-        clear = _visible(scene, p, pending, t)
+        clear = visible(pending, t)
         seen = clear.any(axis=1)
         result[pending[seen]] = t[clear.argmax(axis=1)[seen]]
         pending = pending[~seen]
@@ -1007,10 +1029,15 @@ def _reveals(scene, p):
 
 
 def _visible(scene, p, idx, t):
-    e, o, box = scene.ego, scene.obstacle, scene.occluder
+    e = scene.ego
     start, length = p.start[idx, None], p.duration[idx, None]
     x, _ = _profile_prefix(scene, p, t, (idx, None))
     y = e.y0 + p.lat[idx, None] * _quintic(np.clip((t-start)/length, 0., 1.))
+    return _clear_sightlines(scene, x, y, t)
+
+
+def _clear_sightlines(scene, x, y, t):
+    o, box = scene.obstacle, scene.occluder
     target_x = .5 * (o.s_lo + o.s_hi)
     target_y = .5 * (o.y_lo + o.y_hi) + o.v_y * (t - o.t_onset)
     # The sight segment, parameterized by u in [0, 1], must intersect
@@ -1037,7 +1064,47 @@ def recompute_reveal_time(scene: SceneGeometry, contract: PreventiveContract = G
     return float(_reveals(scene, _executable_profiles(p, scene.ego, front_stop_decel, use_executable_profile))[-1])
 
 
-def _lateral_windows(scene, p, o):
+def _projected_box_faces(e, *, residual=None, low=0., high=0., speed=1.):
+    """Padded (rear, front, left, right) faces for a scalar suffix or a policy bank.
+
+    The measured heading includes the initial tangent. Bound the remaining
+    tangent and decaying residual in each direction before rotating the box.
+    """
+    if e.lane_verifier_version != "actual_v1" or not e.lane_geometry_valid:
+        x, y = .5 * e.length + e.pos_margin_s, .5 * e.width + e.pos_margin_y
+        return -x, x, -y, y
+    c, s = abs(cos(e.box_yaw_rad)), abs(sin(e.box_yaw_rad))
+    x = .5 * (e.length*c + e.width*s)
+    y = .5 * (e.width*c + e.length*s)
+    maximum, tangent = (np.maximum, np.arctan2) if isinstance(speed, np.ndarray) else (max, atan2)
+    angle = abs(e.psi0) if residual is None else maximum(
+        tangent(maximum(0., -low), speed) + max(0., -residual),
+        tangent(maximum(0., high), speed) + max(0., residual))
+    # The bumper gap already accounts for the centre's longitudinal offset.
+    # Bound |sin psi| by |psi| and 1 - cos psi by psi²/2 on the lateral axis.
+    dy = angle * (abs(e.box_offset_x) + x) + .5 * angle**2 * abs(e.box_offset_y)
+    x = maximum(.5 * e.length, x + angle * y) + e.pos_margin_s
+    y += max(e.pos_margin_y, e.lateral_tracking_margin_m) + dy
+    return -x, x, e.box_offset_y - y, e.box_offset_y + y
+
+
+def _arrival_bounds(scene, p):
+    """Initial quintics start at zero tangent, with a single signed rate peak."""
+    e = scene.ego
+    peak = 1.875 * p.lat / p.duration
+    bounds = _projected_box_faces(e, residual=e.psi0, low=np.minimum(0., peak),
+                                  high=np.maximum(0., peak), speed=np.maximum(1., _minimum_speed(scene, p)))
+    return tuple(np.broadcast_to(face, p.lat.shape) for face in bounds)
+
+
+def _longitudinal_faces(e, box, rows, bounds):
+    if bounds is not None:
+        return np.array([box.s_lo - bounds[1][rows], box.s_hi - bounds[0][rows]])
+    pad = .5 * e.length + e.pos_margin_s
+    return np.array([[box.s_lo - pad], [box.s_hi + pad]]).repeat(len(rows), axis=1)
+
+
+def _lateral_windows(scene, p, o, bounds=None):
     """Return policy indices and all closed times of lateral overlap.
 
     Relative lateral velocity is l*30*u²*(1-u)²/L - v_y. Its at most two
@@ -1045,14 +1112,17 @@ def _lateral_windows(scene, p, o):
     """
     e = scene.ego
     a, b, vy = o.t_onset, o.t_clear, o.v_y
-    pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
-    lo, hi = o.y_lo - pad, o.y_hi + pad
+    if bounds is None:
+        pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
+        lo, hi = o.y_lo - pad, o.y_hi + pad
+    else:
+        lo, hi = o.y_lo - bounds[3] - _ROUND_OFF_M, o.y_hi - bounds[2] + _ROUND_OFF_M
     final = e.y0 + p.lat
     # Often preparation is over before onset, or every footprint
     # intersects the lateral band throughout the remaining preparation.
     travel = vy * max(0., min(scene.T, b) - a)
-    inside = (min(e.y0, final.min()) - max(0., travel) >= lo
-              and max(e.y0, final.max()) - min(0., travel) <= hi)
+    inside = (min(e.y0, final.min()) - max(0., travel) >= (lo if bounds is None else lo.max())
+              and max(e.y0, final.max()) - min(0., travel) <= (hi if bounds is None else hi.min()))
     if a >= scene.T or inside:
         if vy:
             t1, t2 = a + (final - lo) / vy, a + (final - hi) / vy
@@ -1107,6 +1177,8 @@ def _lateral_windows(scene, p, o):
         out[outside] = t
         return out
 
+    if bounds is not None:
+        lo, hi = lo[i], hi[i]
     first = crossing(np.where(rising, lo, hi), (y1 < lo) | (y1 > hi), left, True)
     last = crossing(np.where(rising, hi, lo), (y2 < lo) | (y2 > hi), right, False)
     if not vy:
@@ -1126,7 +1198,7 @@ class _FrontWindows(NamedTuple):
     hidden_sweeps: tuple[CorridorObstacle, ...]
 
 
-def _arrival_windows(scene, p, sweeps):
+def _arrival_windows(scene, p, sweeps, bounds=None):
     """Solve both faces of all monotone lateral crossings in a single batch.
 
     In the V3 grid the crossing speeds dominate every shift rate. Bound the
@@ -1140,8 +1212,12 @@ def _arrival_windows(scene, p, sweeps):
         return None
     onset = np.array([o.t_onset for o in sweeps])[:, None]
     end = np.array([o.t_clear for o in sweeps])[:, None]
-    pad = .5 * e.width + e.pos_margin_y + _ROUND_OFF_M
-    faces = np.array([(o.y_lo - pad, o.y_hi + pad) for o in sweeps]).T[:, :, None]
+    if bounds is None:
+        bounds = _arrival_bounds(scene, p)
+    faces = np.array([(o.y_lo, o.y_hi) for o in sweeps]).T[:, :, None]
+    faces = faces - np.array([bounds[3], bounds[2]])[:, None, :]
+    faces[0] -= _ROUND_OFF_M
+    faces[1] += _ROUND_OFF_M
     roots = onset + (e.y0 - faces) / vy
     for _ in range(6):
         u = np.clip((roots - p.start) / p.duration, 0., 1.)
@@ -1153,21 +1229,22 @@ def _arrival_windows(scene, p, sweeps):
     first = np.maximum(onset, (roots - error).min(axis=0))
     last = np.minimum(end, (roots + error).max(axis=0))
     h, i = np.nonzero(first <= last)
-    dx = .5 * e.length + e.pos_margin_s
-    distance = np.array([(o.s_lo - dx, o.s_hi + dx) for o in sweeps]).T
-    return i, first[h, i], last[h, i], distance[:, h]
+    distance = np.array([(o.s_lo, o.s_hi) for o in sweeps]).T
+    return i, first[h, i], last[h, i], distance[:, h] - np.array([bounds[1][i], bounds[0][i]])
 
 
 def _front_windows(scene, p, *, connected=False, overlaps=None, hidden_sweeps=()):
     """Closed overlap intervals and padded longitudinal faces for each solid."""
+    bounds = _arrival_bounds(scene, p) if hidden_sweeps else None
+
     def overlap(obstacle):
         if overlaps is None:
-            i, first, last = _lateral_windows(scene, p, obstacle)
+            i, first, last = _lateral_windows(scene, p, obstacle, bounds)
         else:
             # Both branches have the same effective lateral requests. Join
             # the raw intervals only for the rolling continuation.
             if obstacle not in overlaps:
-                overlaps[obstacle] = _lateral_windows(scene, p, obstacle)
+                overlaps[obstacle] = _lateral_windows(scene, p, obstacle, bounds)
             i, first, last = overlaps[obstacle]
         if not (connected or hidden_sweeps) or not len(i):
             return i, first, last
@@ -1179,21 +1256,21 @@ def _front_windows(scene, p, *, connected=False, overlaps=None, hidden_sweeps=()
         starts = np.flatnonzero(np.r_[True, (i[1:] != i[:-1]) | (first[1:] > last[:-1])])
         return i[starts], first[starts], np.maximum.reduceat(last, starts)
 
-    pad = .5*scene.ego.length + scene.ego.pos_margin_s
     windows = []
     n_visible = 0
     if not hidden_sweeps or scene.occluder is None:
         o = scene.obstacle
         i, first, last = overlap(o)
-        faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
         n_visible = len(i) if scene.occluder is None else 0
         if not scene.solids and not hidden_sweeps:
+            pad = .5 * scene.ego.length + scene.ego.pos_margin_s
+            faces = np.array([[o.s_lo - pad], [o.s_hi + pad]])
             return _FrontWindows(i, first, last, faces, len(i), n_visible, ())
-        windows.append((i, first, last, faces.repeat(len(i), axis=1)))
+        windows.append((i, first, last, _longitudinal_faces(scene.ego, o, i, bounds)))
     if hidden_sweeps:
         arrivals = overlaps.get(hidden_sweeps) if overlaps is not None else None
         if arrivals is None:
-            arrivals = _arrival_windows(scene, p, hidden_sweeps)
+            arrivals = _arrival_windows(scene, p, hidden_sweeps, bounds)
             if overlaps is not None:
                 overlaps[hidden_sweeps] = arrivals
         if arrivals is not None:
@@ -1201,16 +1278,14 @@ def _front_windows(scene, p, *, connected=False, overlaps=None, hidden_sweeps=()
         else:
             for box in hidden_sweeps:
                 j, entry, departure = overlap(box)
-                faces = np.array([[box.s_lo - pad], [box.s_hi + pad]])
-                windows.append((j, entry, departure, faces.repeat(len(j), axis=1)))
+                windows.append((j, entry, departure, _longitudinal_faces(scene.ego, box, j, bounds)))
     # Keep the solid windows after the hazard windows to reuse their exact
     # swept intervals in the benign twin, where only the hazard is absent.
     n_hazard = sum(len(w[0]) for w in windows)
     for box in scene.solids:
         solid = CorridorObstacle(box.s_lo, box.s_hi, box.y_lo, box.y_hi)
         j, entry, departure = overlap(solid)
-        other = np.array([[box.s_lo - pad], [box.s_hi + pad]])
-        windows.append((j, entry, departure, other.repeat(len(j), axis=1)))
+        windows.append((j, entry, departure, _longitudinal_faces(scene.ego, box, j, bounds)))
     return _FrontWindows(*(np.concatenate(parts, axis=-1) for parts in zip(*windows)),
                          n_hazard, n_visible, hidden_sweeps)
 
@@ -1231,7 +1306,7 @@ def _stop_windows(scene, p, r, nominal):
     arrays = (i, first, last, np.broadcast_to(faces, (2, len(i))))
     hazards = [tuple(a[..., :n_hazard] for a in arrays)]
     solids = [tuple(a[..., n_hazard:] for a in arrays)]
-    pad = .5*e.length + e.pos_margin_s
+    bounds = _arrival_bounds(scene, p) if hidden_sweeps else None
     primary = () if hidden_sweeps and scene.occluder is not None else (scene.obstacle,)
     for k, box in enumerate((*primary, *hidden_sweeps, *scene.solids)):
         hazard = k < len(primary) + len(hidden_sweeps)
@@ -1246,8 +1321,7 @@ def _stop_windows(scene, p, r, nominal):
         j = np.flatnonzero(interrupted & (entry <= end))
         if not len(j):
             continue
-        bounds = np.array([[box.s_lo - pad], [box.s_hi + pad]])
-        window = (j, entry[j], np.full(len(j), end), bounds.repeat(len(j), axis=1))
+        window = (j, entry[j], np.full(len(j), end), _longitudinal_faces(e, box, j, bounds))
         if hazard:
             if k < len(primary):
                 hazards.insert(0, window)
@@ -2038,16 +2112,20 @@ def _forward(scene, p, r, dt, max_steps, windows, *, rolling=False, conditional=
         benign_hit = _benign_hits(scene, p, nominal,
                                   lambda idx, t: benign_s[idx, np.searchsorted(times, t)])
     # Check every sample directly, independently of the crossing solver.
-    pad = .5*e.width + e.pos_margin_y
-    dx = .5*e.length + e.pos_margin_s
+    if hidden_sweeps:
+        _, dx, left, right = (face[:, None] for face in _arrival_bounds(scene, p))
+    else:
+        right = .5*e.width + e.pos_margin_y
+        left = -right
+        dx = .5*e.length + e.pos_margin_s
     u = np.clip((times-p.start[:, None])/p.duration[:, None], 0., 1.)
     y = e.y0 + p.lat[:, None] * _quintic(u)
     road = (_actual_lane_and_recovery_ok(scene, requested or p, r=r, rolling=rolling)
             if e.lane_verifier_version == "actual_v1" else _on_road(e, y.min(axis=1), y.max(axis=1)))
 
     def sampled_clearance(box, relative_y, active, *, hidden=False):
-        overlap = (active & (relative_y >= box.y_lo-pad-_ROUND_OFF_M)
-                   & (relative_y <= box.y_hi+pad+_ROUND_OFF_M))
+        overlap = (active & (relative_y >= box.y_lo-right-_ROUND_OFF_M)
+                   & (relative_y <= box.y_hi-left+_ROUND_OFF_M))
         if forbid_hidden_pass_before and hidden:
             return np.where(overlap, box.s_lo-dx-s_long, inf).min(axis=1)
         # An intermediate brake may be inside the box even if the two

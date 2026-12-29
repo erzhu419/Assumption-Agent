@@ -317,13 +317,19 @@ def test_28e_tick_60_keeps_owner_while_emergency_reserve_is_positive(tmp_path):
             scene = witness._scene(obs)
             command = e._owned_command(obs, scene, e.preparation, witness.BASE)
             assert e._executable_stop_clear(obs, scene, command, front_stop_decel=b) == (tick < 74)
+        if tick == 74:
+            queued = e._queued_braking_dv(obs)
         receipt = v5._step(e, obs, base=witness.BASE)
         assert e.machine.phase == ManeuverPhase.COMMITTED and e.owner_leaf == "0"
         assert e.preparation.execution_envelope == prep.execution_envelope
         assert not e.revision_applied and e.tree.ownership.revision_count == 0
         assert e.protective_handoff_mode == ("BOUNDED_DECEL" if tick >= 74 else None)
         if tick == 74:
-            assert receipt.u_selected.brake == 1. and receipt.u_selected.throttle == 0.
+            # Full pedal would overspend the remaining 0.234858 m/s at 6 m/s².
+            assert receipt.u_selected.brake == pytest.approx(.7828600964) and receipt.u_selected.throttle == 0.
+            speed = obs.ego["speed_mps"] + queued - DT * witness.CONFIG.ego_brake_mps2 * receipt.u_selected.brake
+            assert speed == pytest.approx(e.preparation.speed_floor_mps)
+            assert e.monitor_record["front_margin_m"] > 0.
 
 
 def _pre_revision_witness(tmp_path):
@@ -365,9 +371,10 @@ def test_atomic_escalation_and_snapshot_replay_through_bounded_handoff(tmp_path)
         assert replay == actual
         for item in (e, restored):
             item.advance(replace(actual.u_selected, gear=int(tick == 69)))
-            assert item.preparation.execution_envelope == envelope
-            # Later measured weakness can tighten the retained limit.
-            assert 3.2 <= item._owned_front_stop_decel(item.preparation) <= 3.65
+            # Only the last speed sample has a full window of strong braking.
+            evidence = 3.2 if tick == 78 else None
+            assert item.preparation.execution_envelope == replace(envelope, evidenced_brake_mps2=evidence)
+            assert item._owned_front_stop_decel(item.preparation) == (evidence or 3.65)
             assert item.tree.ownership.revision_count == 1
             assert item.protective_handoff_mode == ("BOUNDED_DECEL" if tick >= 76 else None)
     restored.restore_state(state)
@@ -470,6 +477,55 @@ def _degraded_bank(scene, gain, grid):
                                               use_executable_profile=True)
 
 
+@pytest.mark.parametrize("gap,alternative", [(8., None), (10., "dv2/y0/early")])
+def test_nominal_activation_rechecks_anchored_degraded_dynamics(tmp_path, gap, alternative):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, **v5._V5_FULL)
+    obs = v5._approach(30, gap, 3.85, 9., -.5)
+    scene = v5._scene(obs)
+    nominal = e._verified_library(obs, scene, front_stop_decel=None)
+    with patch.object(e, "_route", wraps=e._route) as route, patch.object(
+            e, "_initiation_expansion", wraps=e._initiation_expansion) as expand:
+        v5._step(e, obs)
+    assert route.call_count == 1 and route.call_args.args[3] == nominal
+    decision = expand.call_args.args[3]
+    assert decision.activate and decision.contract_id == "dv3/y0/early"
+    rejected = e._immediate[decision.contract_id]
+    assert rejected.reason == "dynamics"
+    assert e.selected_contract_id == alternative
+    if alternative is None:
+        assert e.preparation is None and e.machine.phase == ManeuverPhase.BASE
+    else:
+        p = e.preparation
+        assert p.execution_envelope.brake_lower_mps2 == 3.65
+        assert p.execution_envelope.owned_profile.peak_decel - p.a0 <= 3.65
+        assert e._immediate[alternative].status == lattice.Feasibility.FEASIBLE
+
+
+def test_dynamics_only_degradation_searches_authorized_firm_yields(tmp_path):
+    e = v5._ready_tree(tmp_path, action=dict(v5._FIRM, duration="EARLY"), wait_mode="masked_wait",
+                       enable_v52_shared_profile=True, **v5._V5_FULL)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.owner_leaf = e.tree.ownership.update("COMMITTED", "")
+    q = next(c for c in e.grid if c.contract_id == "dv3/y0/early")
+    # The old STOP deadline preempts the 500 ms wait. The original healthy
+    # grant remains front-safe, but its peak cannot be delivered in gear zero.
+    prep = arms._Preparation(q, 1_400_000_000, 9., 0., 0., override_s=.55)
+    e.preparation = e._with_envelope(prep, None, "nominal")
+    obs = v5._approach(30, 9., 3.85, 9., 0.)
+    scene = v5._scene(obs)
+    assert e._front_solid_check(obs, scene, e.preparation)
+    suffix = rv.combined_profile(scene, e.preparation, .1)
+    assert rv.combined_profile_extrema(suffix).min_a_long == pytest.approx(-3.75)
+    assert e._owned_front_stop_decel(e.preparation) == 3.65
+    v5._step(e, obs)
+    assert e._revision_decision.keep_eval.reason == "dynamics"
+    assert e._revision_decision.best_eval.front_margin > 2.87
+    assert e.machine.phase == ManeuverPhase.COMMITTED and e.revision_applied
+    assert e.selected_contract_id == "dv5.5/y0/yield"
+    assert e.tree.ownership.revision_count == 1
+
+
 @pytest.mark.parametrize("gain", [3.65, 3.8, 4.2])
 def test_primitive_dispatch_exactly_matches_degraded_python_bank(gain):
     scene = native._multi_rear_scene()
@@ -504,3 +560,102 @@ def test_degraded_two_follower_median_latency():
     before, after = map(median, samples.values())
     print(f"Degraded two-follower V3 p50 in ms, Python {before:.3f}, C99 {after:.3f}, {before/after:.2f}x")
     assert before / after >= 3.
+
+
+def _upper_gain_hold(floor, grant=3.65):
+    config = replace(v5._CONFIG, ego_brake_mps2=8.)
+    executor = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", config, lane_verifier_version="actual_v1", enable_v52_shared_profile=True)
+    executor.machine.phase = ManeuverPhase.COMMITTED
+    q = lattice.PreventiveContract("dv5.5/y0/yield", 5.5, 0., 1.)
+    prep = arms._Preparation(q, 0, floor + q.delta_v, 0., 0., handback_s=4., speed_floor_mps=floor,
+                             protective_decel_mps2=-5., lateral_dropped=True)
+    executor.preparation = executor._with_envelope(prep, grant, "extended_fallback")
+    return executor
+
+
+def _shift_after_weak_response(grant):
+    e = _upper_gain_hold(5.5, grant)
+    initial = e.preparation.execution_envelope
+    coast = Command(0., 0., 0., gear=1)
+    # The eighth speed sample proves a weak response under sustained braking.
+    # Gear changes immediately afterwards with no replacement measurement.
+    for tick in range(8):
+        obs = v5._approach(tick, 24., 3.85, 11. - tick * .15, -3.)
+        v5._step(e, obs, applied=coast if tick == 7 else Command(0., 0., 1., gear=0))
+        assert e.machine.phase == ManeuverPhase.COMMITTED
+    assert initial.evidenced_brake_mps2 is None and e._measured_brake_decel == 3.2
+    assert e.preparation.causal_state()["execution_envelope"]["evidenced_brake_mps2"] == 3.2
+    assert e._owned_front_stop_decel(e.preparation) == 3.2
+    return e
+
+
+def test_brake_authority_can_recover_only_after_a_fresh_measured_response():
+    e = _shift_after_weak_response(3.65)
+    for tick in range(8, 16):
+        obs = v5._approach(tick, 24., 3.85, 9.95 - .2 * (tick - 7), -4.)
+        v5._step(e, obs, applied=Command(0., 0., 1., gear=1))
+        assert e.machine.phase == ManeuverPhase.COMMITTED
+        # The coast at the shift must age out of the entire actuator window.
+        assert e._owned_front_stop_decel(e.preparation) == (3.2 if tick < 15 else 3.65)
+    assert e._measured_brake_gear == 1 and e._measured_brake_decel == pytest.approx(4.)
+
+
+@pytest.mark.parametrize("grant", [None, 3.65])
+def test_owned_weaker_measurement_survives_gear_change_fallback_and_recovery(grant):
+    e = _shift_after_weak_response(grant)
+    coast = Command(0., 0., 0., gear=1)
+    obs = v5._approach(8, 9.3, 3.85, 9.8, -3.)
+    scene = e._decision_scene(obs, e.previous, owned=True)
+    assert e._executable_stop_clear(obs, scene, coast, front_stop_decel=grant)
+    assert not e._executable_stop_clear(obs, scene, coast, front_stop_decel=3.2)
+    chosen, record = e._shared_predictive_monitor(obs, coast, coast, scene, e.preparation, include_hidden=True)
+    assert chosen.brake == 1. and record["front_margin_m"] > 0.
+    v5._step(e, obs, applied=coast)
+    v5._step(e, v5._stale_rear(v5._approach(9, 9., 3.85, 9.65, -3.)), applied=coast)
+    assert e.machine.phase == ManeuverPhase.PHYSICAL_FALLBACK
+    assert e.preparation is None and e._recovery_envelope.evidenced_brake_mps2 == 3.2
+    replay = _upper_gain_hold(5.5, grant)
+    replay.restore_state(e.snapshot_state())
+    for tick in range(10, 14):
+        obs = v5._observation(tick=tick, speed_mps=9.5)
+        assert v5._step(e, obs, applied=coast) == v5._step(replay, obs, applied=coast)
+        for item in (e, replay):
+            if tick < 13:
+                assert item.machine.phase == ManeuverPhase.RECOVERING
+                assert item._owned_front_stop_decel(None) == 3.2
+            else:
+                assert item.machine.phase == ManeuverPhase.BASE and item._recovery_envelope is None
+                assert item._owned_front_stop_decel(None) is None
+
+
+@pytest.mark.parametrize("applied,pending", [(0., 0.), (.5, .25), (.25, .5)])
+def test_bounded_decel_reserves_upper_gain_fifo_and_pedal_but_checks_weak_stop(applied, pending):
+    e = _upper_gain_hold(10.)
+    upper = e.config.ego_brake_mps2
+    e.advance(Command(0., 0., applied))
+    e._v42_pending_accels.append(-upper * pending)
+    reserved = DT * upper * max(applied, pending)
+    obs = v5._approach(8, 24., 3.85, 10.1 + reserved, 0.)
+    assert e._queued_braking_dv(obs, brake_gain=3.65) == pytest.approx(-reserved)
+    with patch.object(e, "_protective_front_checks", wraps=e._protective_front_checks) as check:
+        receipt = v5._step(e, obs)
+    assert check.call_args.kwargs["front_stop_decel"] == 3.65
+    assert e.protective_handoff_mode == "BOUNDED_DECEL"
+    assert receipt.u_proposed == receipt.u_selected
+    # Sizing the pedal with 3.65 would reach 9.88082 m/s under the upper gain.
+    assert receipt.u_selected.brake == pytest.approx(.25)
+    assert obs.ego["speed_mps"] - reserved - DT * upper * receipt.u_selected.brake == pytest.approx(10.)
+
+
+@pytest.mark.parametrize("gap,release", [(24., False), (45., True)])
+def test_bounded_decel_entry_caps_both_owned_hold_and_single_tick_release(gap, release):
+    e = _upper_gain_hold(10.)
+    e.advance(Command(0., 0., .5))
+    obs = v5._approach(8, gap, 3.85, 10.25, 0.)
+    scene = e._decision_scene(obs, e.previous, owned=True)
+    mode, prep, command = e._protective_handoff(
+        obs, v5._BASE, scene, e.preparation, front_ok=False, rear_ok=True, side_ok=True, lane_ok=True)
+    assert mode == "BOUNDED_DECEL" and (prep is None) is release
+    assert command.brake == pytest.approx(.125)
+    assert obs.ego["speed_mps"] - DT * 8. * (.5 + command.brake) == pytest.approx(10.)

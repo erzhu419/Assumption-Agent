@@ -204,10 +204,12 @@ def test_hidden_crossing_clock_advances_and_retains_late_starts(sign):
 
 
 @pytest.mark.parametrize("verify", [lattice.evaluate_backward_library, lattice.evaluate_forward_library])
-def test_disconnected_arrival_actions_and_no_acceleration_credit(verify):
-    # The 8 m/s car overlaps the straight ego from 3.25 through 4.0625 s.
+@pytest.mark.parametrize("tracking,stop_margin", [(.10, 1.61536924), (.15, 1.57642784)])
+def test_disconnected_arrival_actions_and_no_acceleration_credit(verify, tracking, stop_margin):
+    # With .10 m tracking error the car overlaps from 3.25 through 4.0625 s.
+    # The default .15 m bound extends that overlap by .05 / 8 seconds.
     # The 3.2 m/s pedestrian has a separate, slightly later exit.
-    ego = lattice.KinematicEnvelope(v0=16., lane_verifier_version="actual_v1")
+    ego = lattice.KinematicEnvelope(v0=16., lane_verifier_version="actual_v1", lateral_tracking_margin_m=tracking)
     car = lattice.CorridorObstacle(46., 48., 1., 5.5, t_onset=3.25, v_y=-8.)
     ped = lattice.CorridorObstacle(46.6, 47.4, 2.1, 2.9, t_onset=2.90, v_y=-3.2)
     scene = lattice.SceneGeometry(ego, car, occluder=lattice.OccluderBox(40.1, 45.6, 2.7, 4.7))
@@ -219,7 +221,10 @@ def test_disconnected_arrival_actions_and_no_acceleration_credit(verify):
     assert clear.reason == stop.reason == "verified" and trap.reason == "front"
     assert clear.front_margin == pytest.approx(16. * 3.25 - 48. - 2.35)
     assert trap.front_margin == pytest.approx(-4.35)
-    assert stop.continuation_mode == "STOP" and stop.front_margin == pytest.approx(1.61536924)
+    assert stop.continuation_mode == "STOP" and stop.front_margin == pytest.approx(stop_margin)
+    owned = arms._Preparation(grid[-1], 0, 16., 0., 0.)
+    _, _, (margin, _, _) = rv._owned_motion(scene, owned, 0., extra_front_obstacles=(), **options)
+    assert stop.front_margin == pytest.approx(margin, abs=1.e-10)
     if verify is lattice.evaluate_backward_library:
         assert len(clear.speed_intervals) == len(stop.speed_intervals) == 2
         assert clear.speed_intervals[1][0] < ego.v0 < stop.speed_intervals[0][1]
@@ -291,7 +296,11 @@ def test_warmed_v52_full_two_follower_latency(tmp_path):
             if rears:
                 rear += travel - 13. * DT
                 assert executor.route_status == "REQUEST" and executor._bound
-                assert executor.rear_feasible and executor.protective_handoff_mode == "BOUNDED_DECEL"
+                assert executor.protective_handoff_mode == "BOUNDED_DECEL"
+                # The gentle rear-safe pedal consumes the hidden STOP reserve.
+                # These ticks must now report the irreconcilable follower.
+                assert not executor.rear_feasible and executor.monitor_record["unresolved_conflict"]
+                assert executor.monitor_record["rear_margin_m"] < 0.
 
         # Verify actual dispatch once outside the timed block. Every timed tick
         # includes front and rear checks, lane verification, sealing and feedback.
@@ -326,10 +335,137 @@ _FULL = dict(v5._V5_FULL, enable_v52_shared_profile=True, enable_v52_arrival_win
 _COAST = Command(0., 0., 0.)
 
 
+@pytest.mark.parametrize("gap,brake,conflict", [(13.76, 1., True), (14.26, .1875, False)])
+def test_monitor_rechecks_hidden_stop_before_weakening_full_brake(gap, brake, conflict):
+    config = replace(v5._CONFIG, ego_brake_mps2=8.)
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", config, monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+        enable_v52_arrival_window=True, enable_v52_shared_profile=True)
+    obs = v5._approach(1, gap, 3.85, 10., 0., rears=(14.,))
+    receipt = v5._step(e, obs, base=Command(0., 0., 1.))
+    scene = e._decision_scene(obs, None, owned=False)
+    margins = e._executable_front_margins(
+        obs, scene, (-8., -1.5, -3., -4.5), *e._v42_delay_bounds(obs),
+        horizon=8., include_hidden=True, hidden_only=True, stop_only=True, front_stop_decel=3.65)
+    if conflict:
+        assert margins[:2] == pytest.approx([.05137, -.35419], abs=1.e-5)
+        assert max(margins[1:]) < 0.
+    assert receipt.u_selected.brake == brake
+    assert e.monitor_record["unresolved_conflict"] is conflict
+    assert e.monitor_record["front_margin_m"] > 0.
+    assert (e.monitor_record["rear_margin_m"] < 0.) is conflict
+
+
 def _executor(**switches):
     return arms.UnifiedContingencyExecutor(
         "HEGEL_TREE", v5._CONFIG, library_version="v3", monitor_version="predictive_v1",
         lane_verifier_version="actual_v1", **dict(_FULL, **switches))
+
+
+def _shifted_revision_bank(count):
+    """Same five arrival hypotheses and degraded gain for both timed searches."""
+    e = _executor()
+    obs = v5._approach(30, 32.5, 3.85, 14.5, 0.)
+    e._update_arrival_locus(obs)
+    scene = e._protection_scene(obs, v5._scene(obs))
+    escalation = count == 91
+    owner = "dv1/y0/early" if escalation else "dv0.5/y0/early"
+    q = next(q for q in e.grid if q.contract_id == owner)
+    prep = e._with_envelope(arms._Preparation(q, 0, 14.5, 0., 0.), 3.65, "nominal")
+    # 54 strengthening requests × 3 delays, or seven authorized FIRM
+    # offsets × (3 standard + 10 duration-admissible yield proposals).
+    targets = tuple(q for q in e.grid[1:] if not escalation or (q.delta_v == 3. and q.duration_fraction == .6))
+    return (scene, prep, .1, targets), dict(
+        leaf_path="", prior=.8, conditional_recovery=True, side_clear_fn=lambda _: True,
+        allow_yield_bank=escalation, allow_v5_yield_escalation=escalation,
+        front_stop_decel=3.65, use_executable_profile=True, **e._arrival_options(3.65))
+
+
+@pytest.mark.parametrize("count", [162, 91])
+def test_shifted_revision_bank_windows_and_warm_latency(count):
+    from statistics import median
+    from time import perf_counter_ns
+
+    args, options = _shifted_revision_bank(count)
+    assert len(options["hidden_sweeps"]) == 5
+    with (patch.object(rv, "_crossing", side_effect=AssertionError("unexpected scalar bisection")),
+          patch.object(rv, "_crossing_batch", wraps=rv._crossing_batch) as batched):
+        decision = rv.evaluate_owned_revision_bank(*args, **options)
+    assert len(decision.evaluations) == count
+    assert decision.complete and decision.keep_eval.reason == "front"
+    assert decision.activate is (count == 91)
+    if decision.activate:
+        assert decision.overlay.target_contract_id == "dv5.5/y0/yield"
+    assert batched.call_count == (2 if count == 91 else 1)
+    # Cache equivalence includes the projected bounds. An equal shift at
+    # another terminal speed can have a different heading envelope.
+    curves = [pair for call in batched.call_args_list for pair in call.args[0]]
+    keys = {(p.T, p.start1, p.duration1, p.lat1, box) for p, box in curves}
+    assert len({k[:-1] for k in keys}) < len(keys) == len(curves)
+    assert len(curves) < 1 + sum(r.reason != "dynamics" for r in decision.evaluations)
+
+    def scalar(curves, sweeps, y0):
+        return [[rv._windows(p, o, box, y0) for o in sweeps] for p, box in curves]
+
+    with patch.object(rv, "_crossing_batch", scalar):
+        reference = rv.evaluate_owned_revision_bank(*args, **options)
+    assert reference.overlay == decision.overlay
+    for actual, expected in zip(decision.evaluations, reference.evaluations, strict=True):
+        assert actual.front_margin == pytest.approx(expected.front_margin, abs=1.e-10)
+        assert actual.mixed_utility == pytest.approx(expected.mixed_utility, abs=1.e-10)
+        assert replace(actual, front_margin=expected.front_margin, mixed_utility=expected.mixed_utility) == expected
+
+    samples = []
+    for i in range(13):
+        start = perf_counter_ns()
+        rv.evaluate_owned_revision_bank(*args, **options)
+        if i >= 2:
+            samples.append((perf_counter_ns() - start) / 1.e6)
+    p50 = median(samples)
+    print(f"V5.2 revision bank, {count} proposals, warm median {p50:.6f} ms")
+    assert p50 < 35.
+
+
+def test_slow_monotone_crossing_closes_between_constant_tails():
+    p = rv.CombinedProfile(2.5, 12., 0., 0., 0., 1.5, 1., 0., start1=.5, duration1=1.5, lat1=.4)
+    o = lattice.CorridorObstacle(20., 21., -.9, -.8, v_y=-.1)
+    bounds = (-2.35, 2.35, -1.05, 1.05)
+    with patch.object(rv, "_windows", side_effect=AssertionError("monotone crossing")):
+        ((intervals,),) = rv._crossing_batch([(p, bounds)], (o,), 0.)
+    expected, = rv._windows(p, o, bounds, 0.)
+    assert expected == pytest.approx((0., 1.122994))
+    assert intervals[0] == pytest.approx(expected, abs=1.e-10)
+
+
+def test_shifted_crossing_cannot_converge_on_spent_prefix():
+    # The relative rate is monotone only on the final 100 ms of the owned
+    # shift. An iterate before the measurement can hide an existing overlap.
+    p = rv.CombinedProfile(1.1, 12., 0., 0., -1.4, 1.5, 1., .4)
+    o = lattice.CorridorObstacle(20., 21., 1.25, 1.26, v_y=.1)
+    bounds = (-2.35, 2.35, -1.05, 1.05)
+    ((intervals,),) = rv._crossing_batch([(p, bounds)], (o,), 0.)
+    expected, = rv._windows(p, o, bounds, 0.)
+    assert expected == pytest.approx((0., 2.))
+    assert intervals[0] == pytest.approx(expected, abs=1.e-10)
+
+
+def test_shifted_crossing_batch_keeps_reversals_and_tracking_lag():
+    p = rv.CombinedProfile(2.5, 12., 0., .05, -.2, 1.5, 1., .4,
+                           start1=.6, duration1=1.8, lat1=-.3)
+    box = (-2.35, 2.35, -.1, .1)
+    # A slow crosser enters twice as the overlay reverses the shift.
+    slow = lattice.CorridorObstacle(20., 21., .21, .22, v_y=.01)
+    sweeps = (slow, replace(slow, v_y=-1.5, t_onset=.3), replace(slow, v_y=2., t_clear=.2))
+    with patch.object(rv, "_windows", wraps=rv._windows) as general:
+        windows, = rv._crossing_batch([(p, box)], sweeps, .08)
+    assert general.call_count == 1 and general.call_args.args[1] == slow
+    assert len(windows[0]) >= 2
+    for o, intervals in zip(sweeps, windows, strict=True):
+        expected = rv._windows(p, o, box, .08)
+        assert len(intervals) == len(expected)
+        for (a, b), (x, y) in zip(intervals, expected, strict=True):
+            assert a <= x + 1.e-14 and b >= y - 1.e-14
+            assert (a, b) == pytest.approx((x, y), abs=1.e-10)
 
 
 def test_s1_delayed_stationary_trap_escalates_while_backup_is_available(tmp_path):
@@ -431,6 +567,20 @@ def _benign_owner(early=True, bounded=False):
     e.preparation = e._with_envelope(prep, 3.65, "nominal")
     e.advance(Command(0., .04, .5))
     return e
+
+
+@pytest.mark.parametrize("geometry", [{}, {"geometry_valid": False}, {"lateral_offset_m": 1.3}])
+def test_early_handback_needs_actual_lane_certificate_even_with_upgraded_scene(geometry):
+    e = _benign_owner()
+    obs = v5._observation(tick=1, speed_mps=6., **geometry)
+    e.lane_verifier_version = "legacy"
+    assert not e._preview_early_handback(obs, _COAST, None, e.preparation)
+    upgraded = replace(v5._scene(v5._approach(1, 33., 3.2, 6., 0.)), occluder=None)
+    assert not e._preview_early_handback(obs, _COAST, upgraded, e.preparation)
+    e.lane_verifier_version = "actual_v1"
+    legacy = replace(upgraded, ego=replace(upgraded.ego, lane_verifier_version="legacy"))
+    assert not e._preview_early_handback(obs, _COAST, legacy, e.preparation)
+    assert e._preview_early_handback(obs, _COAST, None, e.preparation) is (not geometry)
 
 
 def test_benign_release_cuts_fixed_horizon_burden_without_delaying_braking():
@@ -626,3 +776,131 @@ def test_delayed_revision_cannot_spend_the_last_executable_stop(tmp_path):
     assert e._revision_decision.keep_eval.reason == "front" and e._revision_decision.j_wait == 0.
     assert e.revision_applied and e.selected_contract_id == "dv5.5/y0/yield"
     assert e._executable_stop_clear(obs, v5._scene(obs), receipt.u_selected, front_stop_decel=3.65)
+
+
+@pytest.mark.parametrize("gap,remaining", [(1.5, 1), (2.5, 2), (6.5, 1)])
+def test_zero_gap_association_respects_front_sector_before_retirement(gap, remaining):
+    e = _benign_owner()
+    e._update_arrival_locus(v5._approach(0, gap, 3.5, 10., 0.))
+    for tick in range(1, 29):
+        e._update_arrival_locus(v5._observation(tick=tick, speed_mps=10.))
+    prior, = e._arrival_state.loci
+    # On tick 29 the prior's upper near-edge bound is -10.70, -9.70 or
+    # -5.70 m. Only the last can overlap the fresh front sector [-5.80, 2.30].
+    prior_upper = prior.s_far - 5.5 - 10.*DT
+    assert prior_upper == pytest.approx(gap - 12.2)
+    fresh = v5._approach(29, 0., 3.5, 10., 0.)
+    e._update_arrival_locus(fresh)
+    assert len(e._arrival_state.loci) == remaining
+    current = e._arrival_state.loci[-1]
+    assert current.gap_censored and current.last_seen_ns == fresh.decision_ns
+    assert current.s_near == pytest.approx(-5.8)
+    if gap == 6.5:
+        assert current.first_seen_ns == 0
+        assert current.s_far - 5.5 == pytest.approx(prior_upper)
+    else:
+        assert current.first_seen_ns == fresh.decision_ns
+        assert current.s_far - 5.5 == pytest.approx(2.3)
+        # The old locus retires before this dropout. The new one must
+        # still veto release even with no visible occluder in the scene.
+        absent = v5._observation(tick=31, speed_mps=10.)
+        e._update_arrival_locus(absent)
+        retained, = e._arrival_state.loci
+        assert retained.first_seen_ns == fresh.decision_ns
+        assert not e._preview_early_handback(absent, _COAST, None, e.preparation)
+
+
+@pytest.mark.parametrize("name", ["enable_v52_shared_profile", "enable_v52_arrival_window",
+                                  "enable_v52_early_handback"])
+def test_causal_replay_rejects_deleted_v52_switch(tmp_path, name):
+    matrix = v5.matrix
+    config = v5._tree_config(tmp_path, **asdict(v5._CONFIG), **_FULL)
+    worker = matrix._tree_worker()
+    run = {}
+    matrix._reset_policy(SimpleNamespace(request=worker.handle), run, "contingency", config)
+    assert run[name] is True
+    manifest = matrix.policy_seal("HEGEL_TREE", config)
+    with pytest.raises(ValueError, match=name):
+        matrix.policy_seal("HEGEL_TREE", dict(config, **{name: 1}))
+    step = make_step(0, v5._observation().ego, [], [], [], [], [])
+    offer = worker.handle(step)
+    receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+    tick = dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"])
+    v5._round_trip_trace_and_seal(config, run, [tick], manifest)
+    matrix._verify_ref_seal("HEGEL_TREE", dict(run, config=config), manifest)
+    del run[name]
+    missing = SimpleNamespace(request=lambda _: dict(run, schema=matrix.SCHEMA_VERSION))
+    with pytest.raises(ValueError, match="reset"):
+        matrix._reset_policy(missing, {}, "contingency", config)
+    # Changing just one switch must invalidate even a cached reference seal.
+    with pytest.raises(ValueError, match="manifest"):
+        matrix._verify_ref_seal("HEGEL_TREE", dict(run, config=config), manifest)
+    del receipt[name]
+    with pytest.raises(ValueError, match="decision_state_digest"):
+        matrix._trace([tick], "HEGEL_TREE", settings_digest=run["settings_digest"], causal_config=config)
+
+
+@pytest.mark.parametrize("heading,expected", [(0., .0073), (.08, -.0647)])
+def test_arrival_heading_reverses_marginal_stop_in_every_verifier(heading, expected):
+    """P0-6. The front corner moves .08 × .9 m beyond the aligned half-length."""
+    ego = lattice.KinematicEnvelope(v0=10., lane_verifier_version="actual_v1", psi0=heading)
+    near = 10.*.3 + 100./12. + 2.35 + .0073
+    crossing = lattice.CorridorObstacle(near, near + 1., -.4, 2.9, v_y=-1.5)
+    scene = lattice.SceneGeometry(ego, crossing, occluder=lattice.OccluderBox(1., 3., 3., 5.))
+    options = dict(hidden_sweeps=(crossing,), allow_hidden_rolling=False)
+    prep = arms._Preparation(lattice.GRID[0], 0, 10., 0., 0.)
+    _, _, (margin, _, _) = rv._owned_motion(scene, prep, 0., False, (), **options)
+    assert margin == pytest.approx(expected)
+    assert rv.revised_front_contact(scene, prep, 0., **options) is (expected < 0.)
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        row, = verify(scene, lattice.GRID[:1], (0.,), **options)
+        assert row.front_margin == pytest.approx(margin, abs=1.e-10)
+        assert row.reason == ("front" if expected < 0. else "verified")
+
+
+@pytest.mark.parametrize("vy", [0., -.1, -1.5])
+def test_projected_shift_and_interrupted_stop_match_owned_windows(vy):
+    """Exercise canceled shifts, the general solver and monotone crossings."""
+    ego = lattice.KinematicEnvelope(v0=9., lane_verifier_version="actual_v1", y_min=-2.4, y_max=2.4,
+                                    psi0=.03, box_yaw_rad=.08, box_offset_x=.2, box_offset_y=-.2)
+    scene = lattice.SceneGeometry(ego, lattice.CorridorObstacle(50., 51., -.4, .4))
+    crossing = lattice.CorridorObstacle(11.86, 12.86, 1.75, 2., v_y=vy)
+    options = dict(hidden_sweeps=(crossing,), allow_hidden_rolling=False)
+    q = next(c for c in lattice.GRID_V3 if c.contract_id == "dv2/y0.25/full")
+    grid = lattice.GRID[0], q
+    prep = arms._Preparation(q, 0, 9., 0., 0.)
+    p = lattice._profiles(grid, (0.,), scene.T, 0., None)
+    nominal = lattice._front_windows(scene, p, hidden_sweeps=(crossing,))
+    owned = rv.combined_profile(scene, prep, 0.)
+    bounds = rv.front_box_bounds(ego, owned)
+    windows = rv._windows(owned, crossing, bounds, prep.y0)
+    if vy:
+        assert nominal.rows[-1] == 1
+        assert (nominal.first[-1], nominal.last[-1]) == pytest.approx(windows[0], abs=1.e-10)
+    else:
+        # Only STOP cancellation reserves the full lane for this parked box.
+        assert not windows and nominal.n_hazard == nominal.n_visible
+    _, _, (margin, _, _) = rv._owned_motion(scene, prep, 0., False, (), **options)
+    assert margin == pytest.approx(-.0207523484)
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        row = verify(scene, grid, (0.,), **options)[1]
+        assert row.reason == "front" and row.front_margin == pytest.approx(margin, abs=1.e-10)
+
+
+@pytest.mark.parametrize("kind", ["visible", "solid", "hidden"])
+def test_arrival_uses_same_offset_box_for_every_stationary_track(kind):
+    # The unrotated footprint misses this box laterally and stops .06 m short.
+    ego = lattice.KinematicEnvelope(v0=9., lane_verifier_version="actual_v1", y_min=-2.4, y_max=2.4,
+                                    psi0=.03, box_yaw_rad=.08, box_offset_x=.2, box_offset_y=-.2)
+    close = lattice.CorridorObstacle(11.86, 12.86, -1.45, -1.35)
+    far = lattice.CorridorObstacle(50., 51., -.4, .4)
+    scene = lattice.SceneGeometry(ego, close if kind == "visible" else far,
+                                  extra_solids=(close,) if kind == "solid" else ())
+    hidden = close if kind == "hidden" else replace(far, v_y=-1.5)
+    options = dict(hidden_sweeps=(hidden,), allow_hidden_rolling=False)
+    prep = arms._Preparation(lattice.GRID[0], 0, 9., 0., 0.)
+    _, _, (margin, _, _) = rv._owned_motion(scene, prep, 0., False, (), **options)
+    assert margin == pytest.approx(-.0370349517)
+    for verify in (lattice.evaluate_backward_library, lattice.evaluate_forward_library):
+        row, = verify(scene, lattice.GRID[:1], (0.,), **options)
+        assert row.reason == "front" and row.front_margin == pytest.approx(margin, abs=1.e-10)

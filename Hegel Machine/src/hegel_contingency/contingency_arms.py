@@ -37,7 +37,7 @@ from .lattice import (
     BASE, DELAYS, GRID, GRID_V2, GRID_V3, CorridorObstacle, Feasibility, KinematicEnvelope, NestedPolicyLibrary,
     OccluderBox, PreventiveContract, RearFollowerState, SceneGeometry, build_nested_delay_library,
     committed_front_contact, committed_lane_ok, committed_rear_gap, continuous_gap_follower_min_gap,
-    evaluate_backward_library, recovery_lane_ok, _committed_lane_ok, _lateral_windows, _profiles,
+    evaluate_backward_library, initiation_dynamics_ok, recovery_lane_ok, _committed_lane_ok, _lateral_windows, _profiles,
     _FOLLOWER_TAIL_TICKS, _ROUND_OFF_M, _follower_horizons, _library_from_rows, _tracking_envelope,
 )
 from .locus_arrival import ArrivalState
@@ -1045,19 +1045,25 @@ def _monitor_rear_margins(obs, config, profiles, history):
             options["sample_counts"] = counts
         positions, speeds = np.asarray([p.sample(ticks) for p in profiles]).transpose(1, 0, 2)
         brake = config.follower_brake_mps2
+        relative_minima = {}
         for rear in obs.visible_rear_tracks:
             gap, speed = rear["gap_m"], rear["speed_mps"]
             for delay in (config.follower_delay_s, config.follower_delay_s + .3):
-                analytic = []
-                for profile, horizon in zip(profiles, horizons, strict=True):
-                    reaction = profile.braking_onset + delay
-                    if math.isfinite(reaction):
-                        follower = _LongitudinalMotion(speed, ((reaction, 0.), (speed / brake, -brake)))
-                        end = max(horizon, reaction + speed / brake)
-                    else:
-                        follower = _LongitudinalMotion(speed)
-                        end = horizon
-                    analytic.append(gap + profile.relative_range(follower, 0., end)[0])
+                # Only the analytic relative travel is gap-independent. Each
+                # follower still needs a separate delayed headway replay.
+                key = speed, delay
+                if key not in relative_minima:
+                    minima = []
+                    followers = {}
+                    for profile, horizon in zip(profiles, horizons, strict=True):
+                        reaction = profile.braking_onset + delay
+                        if reaction not in followers:
+                            schedule = ((reaction, 0.), (speed / brake, -brake)) if math.isfinite(reaction) else ()
+                            followers[reaction] = _LongitudinalMotion(speed, schedule)
+                        end = max(horizon, reaction + speed / brake) if math.isfinite(reaction) else horizon
+                        minima.append(profile.relative_range(followers[reaction], 0., end)[0])
+                    relative_minima[key] = minima
+                analytic = [gap + delta for delta in relative_minima[key]]
                 continuous = continuous_gap_follower_min_gap(
                     positions, speeds, gap, speed, delay, brake, DT, history, **options)
                 gaps = np.minimum(gaps, np.minimum(analytic, continuous))
@@ -1107,6 +1113,13 @@ class ExecutionEnvelope:
     authority_mode: str
     owned_profile: BrakingProfile
     revision_profile: BrakingProfile | None = None
+    # Later evidence travels with the epoch without changing the originally
+    # granted profile or either physical limit.
+    evidenced_brake_mps2: float | None = None
+
+    @property
+    def available_brake_mps2(self):
+        return self.evidenced_brake_mps2 or self.brake_lower_mps2
 
     def __post_init__(self):
         active = self.revision_profile or self.owned_profile
@@ -1118,6 +1131,8 @@ class ExecutionEnvelope:
                 or self.profile_kind != active.mode
                 or self.revision_profile is not None and active.mode != "residual_trapezoid"
                 or not 0. < self.brake_lower_mps2 <= self.brake_upper_mps2
+                or (self.evidenced_brake_mps2 is not None
+                    and not 0. < self.evidenced_brake_mps2 <= self.brake_lower_mps2)
                 or not 0. < self.jerk_limit_mps3
                 or not 0. <= self.effective_delta_v or not 0. <= self.handback_s):
             raise ValueError("invalid execution envelope")
@@ -1168,11 +1183,17 @@ class _Preparation:
                 prev_accel=None, j_max=KinematicEnvelope().j_max, brake_gain: float | None = None):
         envelope = self.execution_envelope
         if envelope is not None:
-            brake_gain = min(brake_gain or envelope.brake_upper_mps2, envelope.brake_lower_mps2)
+            brake_gain = min(brake_gain or envelope.brake_upper_mps2, envelope.available_brake_mps2)
             j_max = envelope.jerk_limit_mps3
         if self.protective_decel_mps2 is not None:
             floor = self.speed_floor_mps or 0.
             speed = max(0., obs.ego["speed_mps"] + queued_dv)
+            if envelope is not None:
+                # Request the protective deceleration at the weak gain, but
+                # bound the pedal at the strongest permitted actuator response.
+                cap = max(0., speed - floor) / (DT * envelope.brake_upper_mps2)
+                pedal = min(-self.protective_decel_mps2 / brake_gain, cap)
+                return _limit_accel(base, -pedal * config.ego_brake_mps2, config)
             taper = DT if brake_gain is not None else max(.25, DT)
             accel = 0. if speed <= floor + 1.e-9 else max(
                 self.protective_decel_mps2, (floor - speed) / taper)
@@ -1723,6 +1744,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 prior = None
             self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
             self._measured_brake_gear = applied.gear
+            if self.enable_v52_shared_profile:
+                # Only a fresh measured response can relax earlier evidence.
+                # The envelope survives revision, fallback and recovery until
+                # the last BASE command has been arbitrated.
+                prep = self.preparation
+                envelope = prep.execution_envelope if prep else self._recovery_envelope
+                if envelope is not None:
+                    evidence = min(envelope.brake_lower_mps2, self._measured_brake_decel)
+                    if evidence != envelope.available_brake_mps2:
+                        updated = replace(envelope, evidenced_brake_mps2=evidence)
+                        if prep is not None:
+                            self.preparation = replace(prep, execution_envelope=updated)
+                        else:
+                            self._recovery_envelope = updated
 
     def _front_stop_decel(self) -> float | None:
         if not self.enable_v5_hidden_physics:
@@ -1750,7 +1785,7 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         """Stage authority without mutating the owner, its clock or its revision count."""
         previous = prep.execution_envelope
         upper = self.config.ego_brake_mps2
-        lower = min(brake_gain or upper, previous.brake_lower_mps2 if previous else upper)
+        lower = min(brake_gain or upper, previous.available_brake_mps2 if previous else upper)
         q, rev = prep.contract, prep.revision
         jerk = KinematicEnvelope().j_max
         owned = (previous.owned_profile if previous else
@@ -1759,7 +1794,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         envelope = ExecutionEnvelope(
             previous.owner_epoch if previous else self._owner_epoch + 1, prep.start_ns, prep.handback_s,
             (residual or owned).mode, q.delta_v + (rev.delta_v if rev else 0.),
-            lower, upper, jerk, authority_mode, owned, residual)
+            lower, upper, jerk, authority_mode, owned, residual,
+            min(lower, previous.evidenced_brake_mps2) if previous and previous.evidenced_brake_mps2 else None)
         return replace(prep, execution_envelope=envelope)
 
     def _owned_front_stop_decel(self, prep) -> float | None:
@@ -1767,8 +1803,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         if self.enable_v52_shared_profile:
             gain = self._front_stop_decel()
             envelope = prep.execution_envelope if prep is not None else self._recovery_envelope
-            if envelope and envelope.brake_lower_mps2 < envelope.brake_upper_mps2:
-                return min(gain or envelope.brake_upper_mps2, envelope.brake_lower_mps2)
+            if envelope and envelope.available_brake_mps2 < envelope.brake_upper_mps2:
+                return min(gain or envelope.brake_upper_mps2, envelope.available_brake_mps2)
             return gain
         if not self.enable_v5_hidden_physics:
             return None
@@ -1859,7 +1895,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _queued_braking_dv(self, obs, *, brake_gain=_UNSET):
         """Reserve the stronger brake in each FIFO slot without borrowing future throttle."""
-        if brake_gain is _UNSET:
+        if self.enable_v52_shared_profile:
+            # Queue entries are already expressed at the upper gain. Only
+            # the front STOP check may count on the weaker braking response.
+            brake_gain = self.config.ego_brake_mps2
+        elif brake_gain is _UNSET:
             brake_gain = self._front_stop_decel()
         scale = brake_gain / self.config.ego_brake_mps2 if brake_gain is not None else 1.
         queued = tuple(min(a, b) for a, b in self._v42_delay_slots(obs, brake_scale=scale))
@@ -2169,12 +2209,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
         split = self.enable_v52_shared_profile and fallback_decel is not None
         horizons = None
         if fallback_decel is not None:
-            if rearm_required or decision.activate:
+            if rearm_required:
                 return None
+            if decision.activate:
+                if not split:
+                    return None
+                selected = next(q for q in self.grid if q.contract_id == decision.contract_id)
+                if initiation_dynamics_ok(scene, selected, fallback_decel):
+                    return None
+                # The nominal tree features and mask are already fixed. From
+                # here on only a degraded, executable bank can authorize a start.
             # An executable standard STOP rules out fallback, even outside the leaf mask.
             if split:
                 yields = self._initiation_yield_grid()[1:]
-                if not yields:
+                if not yields and not decision.activate:
                     return None
                 horizons = _follower_horizons(scene, tuple(self.grid) + yields,
                                                **self._library_physics(fallback_decel))
@@ -2184,7 +2232,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                                and r.policy_id in degraded_lib.pools[0.]
                                and r.status == Feasibility.FEASIBLE and r.continuation_mode == "STOP"
                                for r in degraded_lib.evaluations)
-            if not degraded_lib.complete or any_std_stop:
+            if not degraded_lib.complete or any_std_stop or (split and not yields):
+                if decision.activate:
+                    return (), degraded_lib, degraded_lib, self._allowed_standard_ids()
                 return None
         elif not library.complete or decision.contract_id is not None:
             return None
@@ -2509,31 +2559,40 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                       front_margin_m=None, rear_margin_m=None, override_applied=False)
         ego = scene.ego if scene else None
         brake = config.ego_brake_mps2
+        # The original command's one-tick reserve does not transfer to a
+        # gentler yield chosen here for a follower. Check the same crossing
+        # for every pedal, even when no held-command hidden sweep was requested.
+        active_owner = prep is not None or self._recovery_envelope is not None
+        reserve_hidden = bool(
+            (self.enable_v52_arrival_window and self._arrival_state.loci)
+            or (scene is not None and scene.occluder is not None and (
+                self.enable_v52_arrival_window
+                or (active_owner and (self.enable_v52_shared_profile or self.enable_v52_early_handback)))))
         # Keep B0_emg's shared prefix, but retain weak braking after a veto returns control to BASE.
         front_stop_decel = (self._front_stop_decel()
-                            if (prep is not None or include_hidden or self._locus_veto_latched
+                            if (prep is not None or include_hidden or reserve_hidden or self._locus_veto_latched
                                 or self._handoff_rearm_required or self._v5_degraded_monitor_latched)
                             else None)
         if self.enable_v52_shared_profile:
             front_stop_decel = self._owned_front_stop_decel(prep)
         weaker_stop = front_stop_decel is not None and front_stop_decel < brake
-        v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden))
+        v42_monitor = weaker_stop or (self._use_v42_fifos and (prep is not None or include_hidden or reserve_hidden))
         v42_geometry = v42_monitor and self.lane_verifier_version == "actual_v1"
         horizon = _MONITOR_HORIZON
         fast = self._queued_accels
         profile = None
         if v42_monitor and prep is not None and prep.effective_lateral and scene is not None:
             profile = combined_profile(scene, prep, (obs.decision_ns - prep.start_ns) / 1e9)
-        if not include_hidden and not _predictive_monitor_prefilter(
+        if not include_hidden and not reserve_hidden and not _predictive_monitor_prefilter(
                 obs, self.previous, config, ego, prep=prep if v42_monitor else None,
                 profile=profile, v42_geometry=v42_geometry, v42_monitor=v42_monitor, horizon=horizon):
             return candidate_command, record
         if v42_monitor:
             fast, slow = self._v42_delay_bounds(obs)
             split_hidden = (include_hidden and weaker_stop and not degraded_hidden
-                            and not self.enable_v52_arrival_window)
+                            and not reserve_hidden and not self.enable_v52_arrival_window)
             horizon = _v42_sweep_horizon(obs, self.previous, config, fast, scene,
-                                         include_hidden=include_hidden and not split_hidden,
+                                         include_hidden=(include_hidden or reserve_hidden) and not split_hidden,
                                          prep=prep, profile=profile, front_stop_decel=front_stop_decel)
         accel = 3. * candidate_command.throttle - brake * candidate_command.brake
         # A lone nonclosing lead may pass the broad gap check on first sight.
@@ -2554,7 +2613,12 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 obs, scene, targets, fast, slow, horizon=horizon, include_hidden=include_hidden and not split_hidden,
                 v42_geometry=v42_geometry, prep=prep, profile=profile, coasting=accel == 0.,
                 front_stop_decel=front_stop_decel)
-            if split_hidden:
+            if reserve_hidden:
+                hidden = self._executable_front_margins(
+                    obs, scene, targets, fast, slow, horizon=horizon, include_hidden=True, hidden_only=True,
+                    stop_only=True, v42_geometry=v42_geometry, front_stop_decel=front_stop_decel)
+                front = [min(v, h) for v, h in zip(front, hidden, strict=True)]
+            elif split_hidden:
                 # Standard fallback keeps V4.2 crossing physics while visible obstacles retain weak braking.
                 hidden_horizon = _v42_sweep_horizon(
                     obs, self.previous, config, fast, scene, include_hidden=True,
@@ -2595,6 +2659,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # Preserve an admissible command exactly. Otherwise try the
             # gentlest joint yield, even if Track S requested full braking.
             i = joint[0]
+        elif reserve_hidden and 0 in front_safe:
+            # No joint solution justifies replacing the certified command.
+            i = 0
         elif front_safe:
             i = max(front_safe, key=lambda k: (rear[k], targets[k]))
         else:
@@ -2767,6 +2834,8 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
     def _preview_early_handback(self, obs, base_plan, scene, prep, *, guard="ACTIVE", monitor_obs=None):
         """Certify the remaining ramp, BASE and a STOP at every prefix, without acquiring authority."""
+        if self.lane_verifier_version != "actual_v1" or not _has_lane_geometry(obs.ego):
+            return False
         if not all(_fresh(obs, sensor) for sensor in ("front", "speed", "rear", "lidar")):
             return False
         config = self.config
@@ -2779,8 +2848,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
                 arrival = arrival.advance(obs, _ego_envelope(obs.ego, config, "actual_v1"))
             scene = self._protection_scene(obs, scene, arrival)
             sweeps = arrival.hidden_sweeps()
-        ego = scene.ego if scene else _ego_envelope(
-            obs.ego, config, self.lane_verifier_version, side_blocked=bool(obs.visible_side_tracks))
+        if scene and (scene.ego.lane_verifier_version != "actual_v1" or not scene.ego.lane_geometry_valid):
+            return False
+        ego = _ego_envelope(obs.ego, config, "actual_v1", side_blocked=bool(obs.visible_side_tracks))
         if not self._recovery_lane_ok(ego, prep):
             return False
         ramp = self._recovery_commands(obs, base_plan, prep, guard, True)
@@ -3117,12 +3187,20 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
 
         if scene is None:
             return None
+        dv = prep.contract.delta_v + (prep.revision.delta_v if prep.revision else 0.)
+        floor = max(0., prep.v0 - dv)
+        queued_dv = self._queued_braking_dv(obs, brake_gain=front_stop_decel)
         banks = []
         # These one-tick alternatives relinquish the owner. With verified
         # release enabled, a rejected preview must retain protection instead.
         if not self.enable_v52_early_handback:
             if not front_ok:
-                banks.append(("BOUNDED_DECEL", (-1.5, -3., -4.5)))
+                targets = (-1.5, -3., -4.5)
+                if prep.execution_envelope is not None:
+                    # These targets are already in upper-gain acceleration units.
+                    limit = min(0., (floor - (obs.ego["speed_mps"] + queued_dv)) / DT)
+                    targets = tuple(max(a, limit) for a in targets)
+                banks.append(("BOUNDED_DECEL", targets))
             if not rear_ok:
                 banks.append(("YIELD_RELEASE", (0., -.5, -1.)))
         fast, slow = self._v42_delay_bounds(obs)
@@ -3163,9 +3241,6 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             gain = front_stop_decel or config.ego_brake_mps2
             if 3. * owned_command.throttle - gain * owned_command.brake >= -.5:
                 return None
-        dv = prep.contract.delta_v + (prep.revision.delta_v if prep.revision else 0.)
-        floor = max(0., prep.v0 - dv)
-        queued_dv = self._queued_braking_dv(obs, brake_gain=front_stop_decel)
         options = []
         for target in (-5., -4.5, -3.5, -2.5):
             bounded = replace(prep, lateral_dropped=True, speed_floor_mps=floor,
@@ -3348,7 +3423,11 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             elapsed = (obs.decision_ns - prep.start_ns) / 1e9
             # A weak KEEP can require a stronger authorized FIRM yield even
             # when the original tree requested only a standard preparation.
-            escalate_standard = degraded_standard and not self._front_solid_check(obs, scene, prep)
+            escalate_standard = degraded_standard and (
+                not self._front_solid_check(obs, scene, prep)
+                or not combined_profile_extrema(combined_profile(
+                    scene, prep, elapsed, use_executable_profile=True, front_stop_decel=brake_gain
+                )).ok(scene.ego, brake_limit=brake_gain))
             escalate_yield = (self.enable_v5_unified_initiation and extended_owned) or escalate_standard
             yield_bank = self.revision_yield_bank or escalate_standard
             allowed = tuple(q for i, q in enumerate(self.grid[1:])
