@@ -1682,6 +1682,9 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._v42_applied_accels.append(accel)
         if self.enable_v5_hidden_physics:
             self._v5_brake_window.append(accel)
+        if self.enable_v52_shared_profile:
+            # Gear feedback can expose a weaker measurement made before the grant.
+            self._latch_brake_decel(self._front_stop_decel())
 
     def _update_track_memory(self, obs, dt):
         """Match live tracks one-to-one, returning only short-lived monitor predictions."""
@@ -1745,19 +1748,21 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             self._measured_brake_decel = estimate if prior is None else .5 * prior + .5 * estimate
             self._measured_brake_gear = applied.gear
             if self.enable_v52_shared_profile:
-                # Only a fresh measured response can relax earlier evidence.
-                # The envelope survives revision, fallback and recovery until
-                # the last BASE command has been arbitrated.
-                prep = self.preparation
-                envelope = prep.execution_envelope if prep else self._recovery_envelope
-                if envelope is not None:
-                    evidence = min(envelope.brake_lower_mps2, self._measured_brake_decel)
-                    if evidence != envelope.available_brake_mps2:
-                        updated = replace(envelope, evidenced_brake_mps2=evidence)
-                        if prep is not None:
-                            self.preparation = replace(prep, execution_envelope=updated)
-                        else:
-                            self._recovery_envelope = updated
+                self._latch_brake_decel(self._front_stop_decel() or self._measured_brake_decel, fresh=True)
+
+    def _latch_brake_decel(self, gain, *, fresh=False):
+        """Only a fresh measured response can relax evidence within the active epoch."""
+        prep = self.preparation
+        envelope = prep.execution_envelope if prep else self._recovery_envelope
+        if envelope is None or gain is None:
+            return
+        evidence = min(gain, envelope.brake_lower_mps2 if fresh else envelope.available_brake_mps2)
+        if evidence != envelope.available_brake_mps2:
+            updated = replace(envelope, evidenced_brake_mps2=evidence)
+            if prep is not None:
+                self.preparation = replace(prep, execution_envelope=updated)
+            else:
+                self._recovery_envelope = updated
 
     def _front_stop_decel(self) -> float | None:
         if not self.enable_v5_hidden_physics:
@@ -2659,9 +2664,6 @@ class UnifiedContingencyExecutor(TrackSContingencyExecutor):
             # Preserve an admissible command exactly. Otherwise try the
             # gentlest joint yield, even if Track S requested full braking.
             i = joint[0]
-        elif reserve_hidden and 0 in front_safe:
-            # No joint solution justifies replacing the certified command.
-            i = 0
         elif front_safe:
             i = max(front_safe, key=lambda k: (rear[k], targets[k]))
         else:

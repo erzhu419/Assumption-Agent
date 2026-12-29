@@ -356,6 +356,47 @@ def test_monitor_rechecks_hidden_stop_before_weakening_full_brake(gap, brake, co
     assert (e.monitor_record["rear_margin_m"] < 0.) is conflict
 
 
+def test_unresolved_monitor_maximizes_rear_margin_among_certified_stops():
+    config = replace(v5._CONFIG, ego_brake_mps2=8.)
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", config, monitor_version="predictive_v1", lane_verifier_version="actual_v1",
+        enable_v52_arrival_window=True, enable_v52_shared_profile=True)
+    obs = v5._observation(v5._track("occluder", 44., 3.85), v5._track("vehicle", 40., 0.), speed_mps=10.)
+    obs = replace(obs, visible_rear_tracks=(v5._track("vehicle", 8.5, 0., 10.),))
+    fast, slow = e._v42_delay_bounds(obs)
+    targets = (-8., -1.5, -3., -4.5)
+    rear = arms._executable_rear_margins(obs, config, targets, slow, (), *e._v42_rear_fifos())
+    assert rear[0] == pytest.approx(-12.85)
+    assert rear[0] < rear[3] < rear[2] < 0. < rear[1]
+    selected = v5._step(e, obs, base=Command(0., 0., 1.)).u_selected
+    assert selected.brake == .375 and e.monitor_record["unresolved_conflict"]
+    assert e.monitor_record["rear_margin_m"] == pytest.approx(rear[2])
+    scene = e._decision_scene(obs, None, owned=False)
+    visible = e._executable_front_margins(
+        obs, scene, targets, fast, slow, horizon=8., include_hidden=False, front_stop_decel=3.65)
+    hidden = e._executable_front_margins(
+        obs, scene, targets, fast, slow, horizon=8., include_hidden=True, hidden_only=True,
+        stop_only=True, front_stop_decel=3.65)
+    assert visible[1] < 0. and (visible[2], hidden[2]) == pytest.approx((4.56293, 29.97994), abs=1.e-5)
+
+    # Compare held pedals over the same interval for each delayed follower.
+    def clearance(brake, gain, delay, ticks):
+        follower = v5.matrix._GapFollower(delay, 10.)
+        speed, gap = 10., 8.5
+        for tick in range(ticks):
+            rear_speed = follower.step(speed, gap)
+            decel = gain * brake if tick >= round(config.ego_delay_s / DT) else 0.
+            end = max(0., speed - decel * DT)
+            gap += DT * (.5 * (speed + end) - rear_speed)
+            speed = end
+        return gap
+
+    assert clearance(1., 3.8, 1.3, 58) == pytest.approx(-.024, abs=.0005)
+    assert clearance(selected.brake, 3.8, 1.3, 58) > 6.
+    assert clearance(1., 8., 1., 52) < 0.
+    assert clearance(selected.brake, 8., 1., 52) == pytest.approx(4.301, abs=.0005)
+
+
 def _executor(**switches):
     return arms.UnifiedContingencyExecutor(
         "HEGEL_TREE", v5._CONFIG, library_version="v3", monitor_version="predictive_v1",
@@ -808,6 +849,26 @@ def test_zero_gap_association_respects_front_sector_before_retirement(gap, remai
         retained, = e._arrival_state.loci
         assert retained.first_seen_ns == fresh.decision_ns
         assert not e._preview_early_handback(absent, _COAST, None, e.preparation)
+
+
+def test_expired_prior_cannot_consume_zero_gap_after_delayed_braking():
+    e = _benign_owner()
+    e._update_arrival_locus(v5._approach(0, 1.5, 3.5, 26., 0.))
+    # Six ticks of actuator delay, then five intervals of weak braking.
+    for tick in range(1, 11):
+        e._update_arrival_locus(v5._observation(
+            tick=tick, speed_mps=26. - 3.65 * DT * max(0, tick - 6), accel_mps2=-3.65 if tick > 6 else 0.))
+    prior, = e._arrival_state.loci
+    travel = DT * (26. - 4.5 * DT * 3.65)
+    assert prior.s_far - travel + 2.4 == pytest.approx(-2.4859375)  # behind the padded rear at -2.35 m
+    fresh = v5._approach(11, 0., 3.5, 26. - 5 * DT * 3.65, -3.65)
+    e._update_arrival_locus(fresh)
+    current, = e._arrival_state.loci
+    assert current.first_seen_ns == fresh.decision_ns and current.gap_censored
+    assert (current.s_near, current.s_far) == pytest.approx((-10.4859375, 7.8))
+    absent = v5._observation(tick=12, speed_mps=26. - 6 * DT * 3.65, accel_mps2=-3.65)
+    e._update_arrival_locus(absent)
+    assert not e._preview_early_handback(absent, _COAST, None, e.preparation)
 
 
 @pytest.mark.parametrize("name", ["enable_v52_shared_profile", "enable_v52_arrival_window",

@@ -601,6 +601,38 @@ def test_brake_authority_can_recover_only_after_a_fresh_measured_response():
     assert e._measured_brake_gear == 1 and e._measured_brake_decel == pytest.approx(4.)
 
 
+def test_rediscovered_pre_grant_brake_measurement_survives_return_to_gear_zero():
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", v5._CONFIG, lane_verifier_version="actual_v1", enable_v52_shared_profile=True)
+    coast = Command(0., 0., 0.)
+    for tick in range(8):
+        obs = v5._observation(tick=tick, speed_mps=10.55 - tick * .15)
+        v5._step(e, obs, base=coast, applied=coast if tick == 7 else Command(0., 0., 1., gear=1))
+    assert (e._measured_brake_gear, e._measured_brake_decel) == (1, 3.2)
+    assert e.preparation is None and e.last_applied.gear == 0
+
+    q = next(q for q in lattice.GRID_V3 if q.contract_id == "dv3/y0/full")
+    prep = arms._Preparation(q, 400_000_000, 9.5, 0., 0.)
+    e.machine.phase = ManeuverPhase.COMMITTED
+    e.preparation = e._with_envelope(prep, e._front_stop_decel(), "nominal")
+    gains = [e._owned_front_stop_decel(e.preparation)]
+    for tick, gear in enumerate((1, 0), 8):
+        obs = v5._approach(tick, 24., 3.85, 9.5, 0.)
+        v5._step(e, obs, base=coast, applied=replace(coast, gear=gear))
+        assert e.machine.phase == ManeuverPhase.COMMITTED
+        gains.append(e._owned_front_stop_decel(e.preparation))
+    assert gains == [3.65, 3.2, 3.2]
+    assert e.preparation.execution_envelope.evidenced_brake_mps2 == 3.2
+
+    obs = v5._approach(10, 11., 3.85, 9.5, 0.)
+    scene = e._decision_scene(obs, e.previous, owned=True)
+    assert e._executable_stop_clear(obs, scene, coast, front_stop_decel=3.65)
+    margin, = e._executable_front_margins(
+        obs, scene, (0.,), *e._v42_delay_bounds(obs), horizon=8., include_hidden=True,
+        stop_only=True, front_stop_decel=gains[-1])
+    assert margin == pytest.approx(-.0265625)
+
+
 @pytest.mark.parametrize("grant", [None, 3.65])
 def test_owned_weaker_measurement_survives_gear_change_fallback_and_recovery(grant):
     e = _shift_after_weak_response(grant)

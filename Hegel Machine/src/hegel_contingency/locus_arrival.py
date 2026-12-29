@@ -163,7 +163,10 @@ class ArrivalState:
         history = (*self.history, tick)[-_HISTORY_TICKS:]
         travel = tick.travel(dt)
         d_max = _age_distance(history, ego.max_decel)
-        loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel) for box in self.loci]
+        # Retire a fully cleared prior before it can absorb a new censored gap.
+        rear, _, left, right = front_box_bounds(ego)
+        loci = [replace(box, s_near=box.s_near - travel, s_far=box.s_far - travel)
+                for box in self.loci if box.s_far - travel + _MAX_REACH_M >= rear - _ROUND_OFF_M]
         observations = []
         if any(p.sensor == "front" and p.capture_ns == now for p in obs.packets):
             for track in obs.visible_front_tracks:
@@ -179,12 +182,8 @@ class ArrivalState:
                     low - d_max - _EDGE_EPS_M, edge + _VAN_LENGTH_M + _EDGE_EPS_M,
                     y - _VAN_RADIUS_M, y + _VAN_RADIUS_M, 1 if y >= 0. else -1, now, now, gap == 0.))
         _associate(loci, observations)
-        # A track disappearing or another actor becoming visible proves
-        # nothing about the hidden zone. Wait for the entire reachable box.
-        rear, _, left, right = front_box_bounds(ego)
-        retained = tuple(box for box in loci if box.s_far + _MAX_REACH_M >= rear - _ROUND_OFF_M)
         band = min(ego.y_min, ego.y0 + left), max(ego.y_max, ego.y0 + right)
-        return ArrivalState(retained, history, d_max, band)
+        return ArrivalState(tuple(loci), history, d_max, band)
 
     @property
     def solids(self) -> tuple[OccluderBox, ...]:
