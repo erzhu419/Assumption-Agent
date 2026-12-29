@@ -1915,3 +1915,164 @@ def test_r8_verify_uses_issue_lane_after_pre_issue_turn():
     assert front == pytest.approx(.024096875, abs=1.e-9)
     assert status == "ADVERSE_BRAKE_VETO"
     _r4_rejected_candidate(run, follower, trace)
+
+
+def _r9_twins(lag, yaw0, turn, width=8., speed=9.981, offset=0.):
+    # The last handoff tick is the first distinction. Keep the lane tape
+    # through the weak stop so completion is the only disputed condition.
+    runs = _twins(release=101, threat=103, rear_threat=103, speed=speed, lag=lag)
+    ds = speed * audit.DT
+    yaw = math.radians(yaw0)
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def heading(station):
+        return turn * math.sin(math.pi * (station - 55.) / 20.)**2 if 55. < station < 75. else 0.
+
+    for run in (runs["N"], runs["E"]):
+        run.update(origin_m=14.5, reference_m=60.)
+        x, y = run["origin_m"], offset
+        van_x = 48.8 - (lag - 2) * ds  # Preserve the sightline at tick 103 for both delays.
+        for i, (snap, step) in enumerate(zip(run["snapshots"], run["decisions"])):
+            ego, van = snap["actors"]
+            obs = step["observation"]
+            van["x"] = run["origin_m"] + van_x
+            dx = van_x - ds * max(0, i - lag)
+            if dx < 3.5:
+                obs["visible_front_tracks"].pop(0)
+            else:
+                obs["visible_front_tracks"][0]["gap_m"] = max(0., dx - 4.)
+
+            # Follow a smooth bend, sampling the lane at the nearest 5 m waypoint.
+            station = run["origin_m"] + i * ds
+            angle = heading(station)
+            lane = heading(5. * round(station / 5.))
+            ego.update(x=x, y=y, yaw=math.degrees(angle), box_offset=[0., -offset, 0.])
+            obs["ego"].update(relative_heading_rad=angle - lane, yaw_rad=yaw + angle,
+                              lateral_offset_m=offset, ego_box_offset_y_m=-offset,
+                              lane_width_m=width, left_boundary_m=-width / 2., right_boundary_m=width / 2.)
+            for actor in snap["actors"]:
+                ax, ay = actor["x"], actor["y"]
+                actor.update(x=c * ax - s * ay, y=s * ax + c * ay, yaw=actor["yaw"] + yaw0)
+            mid = heading(station + ds / 2.)
+            x += ds * math.cos(mid)
+            y += ds * math.sin(mid)
+        _refresh_ipc(run["decisions"])
+    return runs
+
+
+def _r9_matrix_position(run, yaw0, stations, steers):
+    """Integrate actor-origin chords in world coordinates, independently of Sweep."""
+    from types import SimpleNamespace
+    from hegel_contingency.overlay_screen import _scripts
+
+    ego = run["snapshots"][103]["actors"][0]
+    x, y, yaw = ego["x"], ego["y"], math.radians(ego["yaw"])
+    for a, b, steer in zip(stations, stations[1:], steers):
+        ds = b - a
+        half = .5 * ds * math.tan(.65 * steer) / 2.8
+        chord = ds * math.sin(half) / half if half else ds
+        x += chord * math.cos(yaw + half)
+        y += chord * math.sin(yaw + half)
+        yaw += 2. * half
+    route = SimpleNamespace(location=SimpleNamespace(x=0., y=0.), rotation=SimpleNamespace(yaw=yaw0))
+    return _scripts().matrix.fixtures.project(route, SimpleNamespace(x=x, y=y))[0]
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+@pytest.mark.parametrize("yaw0", [0., 37.])
+@pytest.mark.parametrize("sign", [-1., 1.])
+@pytest.mark.parametrize("turn,width,speed,old,actual,gain", [
+    (.020, 8., 9.981, 116.004368, 115.994747, .060548505634),
+    (.008, 3.5, 9.9803, 116.000741, 115.999201, .060558966193),
+])
+def test_r9_completion_rejects_short_route_endpoint(lag, yaw0, sign, turn, width, speed, old, actual, gain):
+    runs = _r9_twins(lag, yaw0, sign * turn, width, speed)
+    run, follower = runs["N"], audit._follower(runs["R"])
+    boxes = audit._boxes(run)
+    trace = audit._plan_at(run, 103, 0).suffix
+    mixed = run["origin_m"] + boxes["ego"][103][0] - boxes["ego"][0][0] + trace.strong_swept.progress
+    endpoint = _r9_matrix_position(run, yaw0, trace.strong, trace.steers)
+    assert mixed == pytest.approx(old, abs=5.e-7)
+    assert endpoint == pytest.approx(actual, abs=5.e-7)
+    assert endpoint < 56. + run["reference_m"] == 116. <= mixed
+    status, front, rear = _verify_terminal(run, follower, trace)
+    assert min(front, rear) > 0. and status == audit.INFEASIBLE
+
+    base = _run(speed=13.)
+    b, motion = map(tree_telemetry.reference_motion, (base, run))
+    trial = audit._candidate(run, boxes, follower, b, motion, 103, trace)
+    incumbent = audit.Estimate(*audit._scores(b, motion, 13.), front, rear)
+    assert incumbent.legacy - trial.legacy == pytest.approx(gain, abs=1.e-12)
+    assert trial.status == audit.INFEASIBLE
+    winner, increments = audit._decomposition(incumbent, {103: trial}, audit.scan_clearance(run["decisions"]), set())
+    assert winner is incumbent and sum(increments.values()) == 0.
+    row = audit.audit_root(base, runs)
+    assert row["frozen_online_causal_policy_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["frozen_online_causal_policy_status"] == row["recovery_status"] == audit.INFEASIBLE
+    assert row["maximum_recoverable_cost"] == row["best_found_admissible_oracle"] == 0.
+    assert audit._summary([row])["gate_verdict"] == "BOUNDED_SEARCH_INCONCLUSIVE"
+
+
+def test_r9_straight_completion_retains_credit():
+    runs = _r9_twins(2, 0., 0.)
+    run = runs["N"]
+    trace = audit._plan_at(run, 103, 0).suffix
+    assert _r9_matrix_position(run, 0., trace.strong, trace.steers) == pytest.approx(116.0053, abs=1.e-9)
+    assert _verify_terminal(run, audit._follower(runs["R"]), trace)[0] == audit.ADMISSIBLE
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["maximum_recoverable_cost"] == pytest.approx(.060548505634, abs=1.e-12)
+    assert audit._summary([row])["gate_verdict"] == "PASS_TO_BOUNDED_MECHANISM"
+
+
+@pytest.mark.parametrize("yaw0", [0., 37., -143.])
+@pytest.mark.parametrize("turn", [-.020, .020])
+@pytest.mark.parametrize("steer", [-.04, .04])
+def test_r9_steered_offset_completion_matches_matrix_projection(yaw0, turn, steer):
+    runs = _r9_twins(2, yaw0, turn, offset=.15)
+    run, follower = runs["N"], audit._follower(runs["R"])
+    run["decisions"][102]["receipt"]["u_selected"]["steer"] = steer
+    trace = audit._plan_at(run, 103, 1).suffix
+    endpoint = _r9_matrix_position(run, yaw0, trace.strong, trace.steers)
+    assert endpoint > 56. + run["reference_m"]
+    assert _verify_terminal(run, follower, trace)[0] == audit.ADMISSIBLE
+    # Bracket the independent endpoint tightly enough to detect either sign
+    # error, a missing lateral term, or credit for only one finishing plant.
+    run["reference_m"] = endpoint - 56. - 1.e-7
+    assert _verify_terminal(run, follower, trace)[0] == audit.ADMISSIBLE
+    for sweep in (trace.strong_swept, trace.swept):
+        assert sweep.lateral_delta * steer > 0.
+        sweep.progress -= 1.e-6
+        assert _verify_terminal(run, follower, trace)[0] == audit.INFEASIBLE
+        sweep.progress += 1.e-6
+
+
+def _r9_rotating_offset(offset):
+    run, follower, _ = _terminal_case()
+    for snap, step in zip(run["snapshots"], run["decisions"]):
+        snap["actors"][0]["box_offset"][1] = offset
+        step["observation"]["ego"]["ego_box_offset_y_m"] = offset
+    _r8_approach(run, 0., .020)
+    return run, follower, audit._plan_at(run, 103, 0).suffix
+
+
+@pytest.mark.parametrize("offset,finish,expected", [
+    (.2, 101.627, audit.INFEASIBLE), (-.2, 101.623, audit.ADMISSIBLE),
+])
+def test_r9_rotating_box_cannot_move_the_finish(offset, finish, expected):
+    run, follower, trace = _r9_rotating_offset(offset)
+    run["reference_m"] = finish - 56.
+    boxes = audit._boxes(run)["ego"]
+    mixed = boxes[103][0] - boxes[0][0] + trace.strong_swept.progress
+    endpoint = _r9_matrix_position(run, 0., trace.strong, trace.steers)
+    assert endpoint == pytest.approx(101.625, abs=1.e-9)
+    assert (mixed >= finish) != (endpoint >= finish)
+    assert _verify_terminal(run, follower, trace)[0] == expected
+
+
+def test_r9_rotating_box_cannot_move_the_red_light_reserve():
+    run, follower, trace = _r9_rotating_offset(-.2)
+    limit = trace.weak_stop - .002
+    run["decisions"][0]["observation"]["ego"]["red_light_stop_dist_m"] = 51.5 + limit + 2.
+    _refresh_ipc(run["decisions"])
+    assert _r4_stop_limit(run, trace) == pytest.approx(limit, abs=1.e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"

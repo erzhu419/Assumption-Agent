@@ -766,6 +766,12 @@ def _corridor_yaw(run, frames, anchor=0):
     return yaw - float(ego.get("relative_heading_rad", 0.))
 
 
+def _origin_progress(first, last, yaw):
+    """Project the displacement of the actor origin onto a fixed axis."""
+    return (math.cos(yaw) * (last["x"] - first["x"])
+            + math.sin(yaw) * (last["y"] - first["y"]))
+
+
 def _boxes(run, anchor=0):
     frames = _snapshot_frames(run)
     yaw = _corridor_yaw(run, frames, anchor)
@@ -889,6 +895,7 @@ class Sweep:
     intervals: list
     progress: float
     rear_loss: float
+    lateral_delta: float = 0.
 
 
 @dataclass
@@ -1132,7 +1139,7 @@ def _sweep(ego, stations, steers):
             x += ds * (math.sin(psi + turn) - s) / turn
             y += ds * (c - math.cos(psi + turn)) / turn
         psi += turn
-    return Sweep(swept, x, rear_loss)
+    return Sweep(swept, x, rear_loss, y - ego["lateral_offset_m"])
 
 
 def _front_limit(obs, suffix, retired):
@@ -1456,7 +1463,7 @@ def _episode_front_limit(run, boxes, t, sweeps, anchor=0):
             projections.append((box, x_loc_snap, lat_snap, (gap_matrix, gap_fixtures, gap_corridor)))
         return projections
 
-    limit = math.inf
+    limit = stop_limit = math.inf
     for i, step in enumerate(steps):
         obs = step.get("observation") or {}
         # run_carla_dev12_matrix delays only visible_front_tracks (and
@@ -1477,7 +1484,9 @@ def _episode_front_limit(run, boxes, t, sweeps, anchor=0):
                 side = min(side, captured)
         stop = obs.get("ego", {}).get("red_light_stop_dist_m")
         if stop is not None:
-            limit = min(limit, poses[ego_cap][0] + stop - 2.)
+            # The fixture measures stop distance from the captured actor origin.
+            travel = _origin_progress(frames[t][ego_id], frames[ego_cap][ego_id], yaw0)
+            stop_limit = min(stop_limit, travel + stop - 2.)
         # Retain stationary obstacles even if they drop out before issue.
         # Moving actors are checked on their own clock by _projected_margin.
         for channel, capture in (("visible_front_tracks", front), ("visible_side_tracks", side)):
@@ -1538,7 +1547,7 @@ def _episode_front_limit(run, boxes, t, sweeps, anchor=0):
                                 min_gap = dx_rot
                 if lo <= y_max + radius and hi >= y_min - radius:
                     limit = min(limit, poses[capture][0] + min_gap - .05)
-    return limit - x0
+    return min(limit - x0, stop_limit)
 
 
 def _verify(run, boxes, follower, motion, t, trace):
@@ -1547,6 +1556,7 @@ def _verify(run, boxes, follower, motion, t, trace):
     ego = steps[t]["observation"]["ego"]
     # The proposed sweep is relative to the lane at issue, even after a bend.
     frames = _snapshot_frames(run, (0, t))
+    ego_id = run.get("actors", {}).get("ego")
     yaw_0, yaw_t = _corridor_yaw(run, frames), _corridor_yaw(run, frames, t)
     anchor, boxes_t = 0, boxes
     if yaw_0 is not None and yaw_t is not None and abs(math.remainder(yaw_t - yaw_0, 2. * math.pi)) > 1.e-9:
@@ -1554,7 +1564,8 @@ def _verify(run, boxes, follower, motion, t, trace):
     front = _projected_margin(boxes_t, t, ego, trace.stations, trace.swept)
     prefix = motion.speed_mps[:t]
     rear = _rear_margin(follower, prefix + trace.speeds) - trace.swept.rear_loss
-    if _preemption_tick(steps, t, trace) is not None:
+    # _corridor_yaw requires the ego ID and its snapshot at each anchor.
+    if yaw_0 is None or yaw_t is None or _preemption_tick(steps, t, trace) is not None:
         return INFEASIBLE, front, rear
     lane_end = boxes_t["ego"][-1][0] - boxes_t["ego"][t][0]
     if trace.weak_stop > lane_end:
@@ -1575,10 +1586,14 @@ def _verify(run, boxes, follower, motion, t, trace):
     rear = min(rear, stop.rear_margin(follower, prefix))
     if furthest >= limit or (front is not None and front <= 0.) or rear <= 0.:
         return "ADVERSE_BRAKE_VETO", front, rear
-    # The witness must finish before braking, by the deadline.
+    # The matrix tests the actor origin on the fixed route axis. Rotate both
+    # pre-braking endpoints from the issue lane before testing completion.
     finish = 56. + run["reference_m"] - run["origin_m"]
-    progress = boxes["ego"][t][0] - boxes["ego"][0][0]
-    if progress + trace.strong_swept.progress < finish:
+    origin_progress = _origin_progress(frames[0][ego_id], frames[t][ego_id], yaw_0)
+    d_yaw = yaw_t - yaw_0
+    suffix_progress = min(math.cos(d_yaw) * sw.progress - math.sin(d_yaw) * sw.lateral_delta
+                          for sw in (trace.strong_swept, trace.swept))
+    if not origin_progress + suffix_progress >= finish:
         return INFEASIBLE, front, rear
     return ADMISSIBLE, front, rear
 
