@@ -136,6 +136,14 @@ def test_discovery_rejects_interior_narrowing_between_five_metre_samples(number)
     assert not extract(lanes='<laneSection s="0"><right>' + lanes + '</right></laneSection>')
 
 
+def test_discovery_checks_pitch_between_samples_only_inside_the_window():
+    profile = (cubic("elevation", 0) + cubic("elevation", 0, 0, .75, -2.5, s=2.3)
+               + cubic("elevation", .01, 0, -.75, 2.5, s=2.5) + cubic("elevation", 0, s=2.7))
+    # Only the window starting at s=5 avoids the steep interval.
+    row, = extract(length=205, pitch=profile)
+    assert row["upstream_extension"]["route"][0][0] == 5.
+
+
 def test_curves_tangents_and_plan_boundaries():
     arc = extract(shape='<arc curvature="0.00001"/>')[0]
     assert arc["route"][-1][0] == pytest.approx(100001.75 * math.sin(.002))
@@ -1119,20 +1127,41 @@ def _submetre_reports(stage, maps, row, obs):
     return candidate, replay[9]
 
 
-def test_direct_road_links_cannot_override_junction_lane_links(stage1b):
+@pytest.mark.parametrize("declared,swapped", [("8", True), ("-1", True), ("-1", False), ("9", False)])
+def test_direct_road_links_cannot_override_junction_lane_links(stage1b, declared, swapped):
     maps, row, obs = _submetre_case(stage1b)
     root = v4._parse(maps["Town13"])
-    root.find("road[@id='4601']").set("junction", "8")
+    root.find("road[@id='4601']").set("junction", declared)
     junction = v4.ET.SubElement(root, "junction", id="8")
     connection = v4.ET.SubElement(junction, "connection", incomingRoad="4600",
                                   connectingRoad="4601", contactPoint="start")
     # Reciprocal direct road links retain -1 -> -1 and -2 -> -2 at 145.3 m.
     for source, target in (("-1", "-2"), ("-2", "-1")):
-        v4.ET.SubElement(connection, "laneLink", {"from": source, "to": target})
+        v4.ET.SubElement(connection, "laneLink", {"from": source, "to": target if swapped else source})
     maps["Town13"] = v4.ET.tostring(root)
     for report in _submetre_reports(stage1b, maps, row, obs):
         assert not report["passed"]
         assert "linked_opendrive_continuity" in report["failures"]
+
+
+def test_connector_ownership_applies_even_without_a_road_transition():
+    connection = ('<connection incomingRoad="4600" connectingRoad="4601" contactPoint="start">'
+                  '<laneLink from="-1" to="-1"/></connection>')
+    data = xml(road(4601), f'<junction id="8">{connection}</junction>')
+    assert not v4.extract_xodr_corridor_candidates("Town13", data)
+    root = v4._parse(data)
+    state = (4601, 0, -1)
+
+    def walk():
+        return v4._DirectedTopology(root).walk((state, 1.), (state, 2.), 1., set())
+
+    with pytest.raises(ValueError, match="junction membership"):
+        walk()
+    root.find("road").set("junction", "8")
+    assert walk() == (3.5, 0.)
+    root.append(v4.ET.fromstring(f'<junction id="9">{connection}</junction>'))
+    with pytest.raises(ValueError, match="junction membership"):
+        walk()
 
 
 @pytest.mark.parametrize("source,target,contact", [("4601", "4602", "start"), ("4602", "4601", "end")])
@@ -1160,6 +1189,11 @@ def test_direct_connector_exit_requires_consistent_junction_lane(stage1b, source
     with pytest.raises(ValueError):
         exit_lane()
     link.set("to", "-1")
+    if target == "4602":
+        # An explicit forward exit also declares 4602 as a connector.
+        with pytest.raises(ValueError):
+            exit_lane()
+        root.find("road[@id='4602']").set("junction", "8")
     assert exit_lane() == (4602, 0, -1)
     incoming = root.find("road[@id='4600']/lanes/laneSection/right/lane[@id='-1']/link/successor")
     incoming.set("id", "-2")
@@ -1185,6 +1219,29 @@ def test_submetre_connector_interior_width_veto(stage1b, lane_id, metric):
         assert not report["passed"] and report["failures"] == [metric]
         assert report["metrics"][metric] == pytest.approx(.1, abs=1e-6)
         assert report["margins"][metric] == pytest.approx(-2.7)
+
+
+def test_submetre_connector_interior_pitch_veto(stage1b):
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+    connector = root.find("road[@id='4601']")
+    length = float(connector.get("length"))
+    assert length == pytest.approx(.4)
+    # Two smooth cubic pieces rise 1 cm then fall. The only nonzero
+    # extrema of the slope are +0.075 at 0.1 m and -0.075 at 0.3 m.
+    profile = connector.find("elevationProfile")
+    profile.append(v4.ET.fromstring(cubic("elevation", 0, 0, .75, -2.5)))
+    profile.append(v4.ET.fromstring(cubic("elevation", .01, 0, -.75, 2.5, s=.2)))
+    records = v4._profile(profile)
+    for s in (0., length):
+        assert v4._evaluate(records, s) == pytest.approx((0., 0.))
+    maps["Town13"] = v4.ET.tostring(root)
+    for report in _submetre_reports(stage1b, maps, row, obs):
+        assert not report["passed"]
+        assert report["failures"] == ["max_adjacent_pitch_deg", "max_pitch_deg"]
+        for metric in report["failures"]:
+            assert report["metrics"][metric] == pytest.approx(math.degrees(math.atan(.075)))
+            assert report["margins"][metric] == pytest.approx(2. - math.degrees(math.atan(.075)))
 
 
 def test_submetre_connector_veto_in_candidate_and_cross_validation(stage1b):
@@ -1279,9 +1336,24 @@ def test_reverse_traversal_clips_each_section_local_width_polynomial():
                 '<laneSection s="100"><left>' + lane(1, width=profile, predecessor=1) + '</left></laneSection>')
     topology = v4._DirectedTopology(v4._parse(xml(road(lanes=sections))))
     state = (3000, 1, 1)
-    assert topology.walk((state, 102.), ((3000, 0, 1), 97.), 5., set()) == pytest.approx(2.65625)
-    assert topology.walk((state, 103.), (state, 102.), 1., set()) == 3.5
-    assert topology.walk((state, 101.5), (state, 101.25), .25, set()) == 3.
+    assert topology.walk((state, 102.), ((3000, 0, 1), 97.), 5., set()) == pytest.approx((2.65625, 0.))
+    assert topology.walk((state, 103.), (state, 102.), 1., set()) == (3.5, 0.)
+    assert topology.walk((state, 101.5), (state, 101.25), .25, set()) == (3., 0.)
+
+
+def test_reverse_traversal_clips_road_relative_pitch_at_both_ends():
+    lanes = ('<laneSection s="0"><left>' + lane(1, successor=1) + '</left></laneSection>'
+             '<laneSection s="100"><left>' + lane(1, predecessor=1) + '</left></laneSection>')
+    profile = (cubic("elevation", 0, .1) + cubic("elevation", 0, 0, -.01, s=99.)
+               + cubic("elevation", 0, 0, .75, -2.5, s=101.))
+    topology = v4._DirectedTopology(v4._parse(xml(road(lanes=lanes, pitch=profile))))
+    state = (3000, 1, 1)
+    # The slope just before s=101 is -0.04. The following cubic starts
+    # flat and reaches its maximum at s=101.1, beyond the clipped walk.
+    _, pitch = topology.walk((state, 101.01), ((3000, 0, 1), 99.5), 1.51, set())
+    assert pitch == pytest.approx(math.degrees(math.atan(.04)))
+    _, pitch = topology.walk((state, 101.2), (state, 101.15), .05, set())
+    assert pitch == pytest.approx(math.degrees(math.atan(.05625)))
 
 
 def test_lane_sign_changes_at_end_to_end_road_contact():

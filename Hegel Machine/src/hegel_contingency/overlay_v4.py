@@ -740,21 +740,28 @@ def _serialize(ledger):
 
 
 def _edge_within_matched_horizon(edge, left, right):
-    limit = min(left["ticks"], right["ticks"])
+    len_a, len_b = left["ticks"], right["ticks"]
+    matched_horizon = min(len_a, len_b)
     prefix, coupling = edge.prefix_end_applied_frame, edge.coupling
-    if prefix is None or not 0 <= prefix <= limit:
+    receipt = edge.strict_receipt
+    source = receipt.get("actuation_source_tick")
+    if prefix is None or not 0 <= prefix <= matched_horizon:
         return False
-    if any(tick is not None and not 0 <= tick < limit for tick in (
-            edge.first_mismatch_tick, coupling.first_divergence_tick, coupling.coupling_failure_tick,
-            edge.strict_receipt.get("actuation_source_tick"))):
+    if coupling.reason == "unmatched_end":
+        # The first missing decision is the exclusive end of the matched prefix.
+        return (len_a != len_b and source is None
+                and receipt.get("divergence_kind") == "observation_divergence"
+                and prefix == edge.first_mismatch_tick == coupling.coupling_failure_tick == matched_horizon)
+    if any(tick is not None and not 0 <= tick < matched_horizon for tick in (
+            edge.first_mismatch_tick, coupling.first_divergence_tick, coupling.coupling_failure_tick, source)):
         return False
     if coupling.diverged:
-        # Decision d applies at frame d+1. A full-length prefix leaves no
-        # matched decision for a divergent application, even with FIFO lag.
-        return (coupling.first_divergence_tick <= prefix < limit
+        # The prefix ends at the physical divergence tick. With FIFO lag the
+        # policy can diverge earlier, and the application frame is tick + 1.
+        return (coupling.first_divergence_tick <= prefix < matched_horizon
                 and coupling.first_divergence_applied_frame == prefix + 1)
-    return coupling.reason != "no_divergence" or all(
-        left[k] == right[k] for k in ("ticks", "completed", "timeout", "legal"))
+    return coupling.reason != "no_divergence" or (
+        prefix == len_a == len_b and all(left[k] == right[k] for k in ("completed", "timeout", "legal")))
 
 
 def _replay_edge(data, left, right):

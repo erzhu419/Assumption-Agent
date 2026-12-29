@@ -145,18 +145,39 @@ def _evaluate(records, s):
     return _cubic(record[1:], s - record[0])
 
 
-def _width_minimum(records, lo, hi):
-    """Minimize every overlapping width polynomial in lane-section coordinates."""
-    first = bisect_right(records, (lo, math.inf)) - 1
-    if first < 0:
-        raise ValueError("missing lane width at start of interval")
-    minimum = math.inf
+def _profile_intervals(records, lo, hi):
+    """Clip each overlapping cubic to the traversal in record-local coordinates."""
+    first = max(0, bisect_right(records, (lo, math.inf)) - 1)
     for i in range(first, len(records)):
-        offset, a, b, c, d = records[i]
+        offset = records[i][0]
         if offset > hi:
             break
         stop = min(hi, records[i+1][0]) if i+1 < len(records) else hi
-        start, end = max(lo - offset, 0.), stop - offset
+        yield records[i][1:], max(lo - offset, 0.), stop - offset
+
+
+def _pitch_maximum(elevations, start, end):
+    """Bound absolute pitch over road stations, including reverse travel."""
+    maximum = 0.
+    for coeffs, lo, hi in _profile_intervals(elevations, *sorted((start, end))):
+        _, _, c, d = coeffs
+        # The quadratic slope has at most one interior extremum.
+        vertex = -c / (3*d) if d else None
+        points = (lo, hi, vertex) if vertex is not None and lo < vertex < hi else (lo, hi)
+        for x in points:
+            slope = _cubic(coeffs, x)[1]
+            if not math.isfinite(slope):
+                raise ValueError("non-finite elevation slope")
+            maximum = max(maximum, abs(slope))
+    return math.degrees(math.atan(maximum))
+
+
+def _width_minimum(records, lo, hi):
+    """Minimize every overlapping width polynomial in lane-section coordinates."""
+    if not records or records[0][0] > lo:
+        raise ValueError("missing lane width at start of interval")
+    minimum = math.inf
+    for (a, b, c, d), start, end in _profile_intervals(records, lo, hi):
         roots = ()
         if d:
             # Solve 3d*x² + 2c*x + b = 0 without cancellation at the smaller root.
@@ -307,10 +328,9 @@ def _lane_centres(lanes, ds, offset):
     return centres
 
 
-def _samples(road, count, section_starts, lanes):
+def _samples(road, count, section_starts, lanes, elevations):
     geometries = sorted(road.iterfind("planView/geometry"), key=lambda g: float(g.attrib["s"]))
     starts = [float(g.attrib["s"]) for g in geometries]
-    elevations = _profile(road.iterfind("elevationProfile/elevation"))
     offsets = _profile(road.iterfind("lanes/laneOffset"))
     paths = {}
     # Negative lanes follow increasing s under RHT. Reversing travel also
@@ -391,13 +411,16 @@ def _windows(town, road, extension):
     sections = sorted(road.iterfind("lanes/laneSection"), key=lambda n: float(n.attrib["s"]))
     starts = [float(n.attrib["s"]) for n in sections]
     lanes = [_lanes(n) for n in sections]
-    for number, direction, samples in _samples(road, count, starts, lanes):
+    elevations = _profile(road.iterfind("elevationProfile/elevation"))
+    for number, direction, samples in _samples(road, count, starts, lanes, elevations):
         for start in range(count - size + 1):
             window = samples[start:start + size]
             if None in window or not _straight(window):
                 continue
             origin = 5. * (start if direction > 0 else count - 1 - start)
-            if not _wide_enough(starts, lanes, number, origin, origin + direction*5.*(size-1)):
+            end = origin + direction*5.*(size-1)
+            if (_pitch_maximum(elevations, origin, end) > _MAXIMUMS["max_pitch_deg"]
+                    or not _wide_enough(starts, lanes, number, origin, end)):
                 continue
             # Continuous pavement over the actor footprints, 20..40 m from
             # the ego launch anchor (base point 9), as in the waypoint search.
@@ -432,9 +455,12 @@ def _parse(raw):
 
 def _roads(root):
     roads = {}
+    connectors = {int(c.attrib["connectingRoad"]) for c in root.iterfind("junction/connection")}
     for road in root.iterfind("road"):
         if road.get("junction") == "-1":
             number = int(road.attrib["id"])
+            if number in connectors:
+                continue  # A junction connection rules out nonjunction discovery.
             if number in roads:
                 raise ValueError("duplicate OpenDRIVE road ID")
             roads[number] = road
@@ -1285,7 +1311,7 @@ _PROJECTION_TOL = .5
 _PROJECTION_ERROR = "probe official projection contradicts OpenDRIVE geometry"
 
 
-def _driving_segments(road, sections, lane_profiles):
+def _driving_segments(road, sections, lane_profiles, elevations):
     """Sample entire driving lanes, including bends, junctions and short lane sections.
 
     The 5 m discovery mesh filters steep and narrow lanes and stops short of
@@ -1294,7 +1320,6 @@ def _driving_segments(road, sections, lane_profiles):
     length, = _numbers(road, "length")
     plan = sorted(road.iterfind("planView/geometry"), key=lambda g: float(g.attrib["s"]))
     starts = [float(g.attrib["s"]) for g in plan]
-    elevations = _profile(road.iterfind("elevationProfile/elevation"))
     offsets = _profile(road.iterfind("lanes/laneOffset"))
     breaks = set(starts) | {r[0] for r in elevations + offsets}
     ends = [float(n.attrib["s"]) for n in sections[1:]] + [length]
@@ -1329,10 +1354,11 @@ class _DrivingRoad:
     def __init__(self, road):
         self.sections = sorted(road.iterfind("lanes/laneSection"), key=lambda n: float(n.attrib["s"]))
         self.lane_profiles = [_lanes(section) for section in self.sections]
+        self.elevations = _profile(road.iterfind("elevationProfile/elevation"))
         self.ends = {}
         lanes = defaultdict(list)
         self.max_half_width = 0.
-        for number, a, b in _driving_segments(road, self.sections, self.lane_profiles):
+        for number, a, b in _driving_segments(road, self.sections, self.lane_profiles, self.elevations):
             ends = self.ends.setdefault((a[5], number), [a, b])
             ends[1] = b
             lanes[number].append((a, b))
@@ -1418,7 +1444,9 @@ class _DirectedTopology:
     def __init__(self, root):
         self.geometry = {}
         self.roads, self.junctions = {}, {}
-        self.connectors = defaultdict(list)
+        self.connectors = defaultdict(set)
+        self.connections_by_road = defaultdict(list)
+        self.connections_by_pair = defaultdict(list)
         self.direct_contacts = Counter()
         for tag, index in (("road", self.roads), ("junction", self.junctions)):
             for node in root.iterfind(tag):
@@ -1429,16 +1457,31 @@ class _DirectedTopology:
                     raise ValueError("duplicate OpenDRIVE " + tag + " ID")
                 index[number] = node
                 if tag == "road" and node.get("junction", "-1") != "-1":
-                    self.connectors[int(node.attrib["junction"])].append(number)
+                    self.connectors[int(node.attrib["junction"])].add(number)
+                if tag == "junction":
+                    for connection in node.iterfind("connection"):
+                        incoming = int(connection.attrib["incomingRoad"])
+                        connector = int(connection.attrib["connectingRoad"])
+                        self.connectors[number].add(connector)
+                        self.connections_by_road[connector].append((number, connection))
+                        self.connections_by_pair[incoming, connector].append(connection)
                 for link in node.iterfind("link/*"):
                     if link.tag in ("predecessor", "successor") and link.get("elementType") == "road":
                         self.direct_contacts[int(link.attrib["elementId"]), link.get("contactPoint")] += 1
+
+    def _junction(self, number):
+        declared = int(self.roads[number].get("junction", "-1"))
+        for owner, _ in self.connections_by_road.get(number, ()):
+            if declared == -1 or declared != owner:
+                raise ValueError("connecting road contradicts junction membership")
+        return declared
 
     def driving(self, number):
         road = self.roads[number]
         if road.get("rule", "RHT") != "RHT":
             raise ValueError("unsupported travel rule")
         if number not in self.geometry:
+            self._junction(number)  # Also check walks entirely inside a connector.
             self.geometry[number] = _DrivingRoad(road)
         return self.geometry[number]
 
@@ -1493,11 +1536,11 @@ class _DirectedTopology:
         if kind == "junction":
             junction = target
             target, mapped, contact = self._connection(junction, number, lane)
-            if target not in self.connectors[junction] or other is not None and other != mapped:
+            if self._junction(target) != junction or other is not None and other != mapped:
                 raise ValueError("lane successor contradicts junction")
             other = mapped
         else:
-            junction = int(self.roads[target].get("junction", "-1"))
+            junction = self._junction(target)
             if junction != -1 and self._connection(junction, number, lane) != (target, other, contact):
                 raise ValueError("direct road link contradicts junction entry")
         if not other or contact != ("start" if other < 0 else "end"):
@@ -1537,15 +1580,15 @@ class _DirectedTopology:
             if self._connection(junction, connector, lane) != (target, other, contact):
                 raise ValueError("contradictory junction exit")
         depart = "end" if lane < 0 else "start"
-        for c in connections:
-            if (int(c.attrib["connectingRoad"]) != connector
-                    or c.attrib["contactPoint"] != depart and int(c.attrib["incomingRoad"]) != target):
+        reverse = self.connections_by_pair.get((target, connector), ())
+        for _, c in self.connections_by_road.get(connector, ()):
+            if c.attrib["contactPoint"] != depart and c not in reverse:
                 continue
             links = c.findall("laneLink")
             if links and all(int(link.attrib["to"])*lane < 0 and int(link.attrib["from"])*other < 0
                              for link in links):
                 continue  # Opposing traffic enters at this end of a two-way connector.
-            if (int(c.attrib["incomingRoad"]) != target or c.attrib["contactPoint"] != depart
+            if (c not in reverse or c.attrib["contactPoint"] != depart
                     or self._connection(junction, target, other) != (connector, lane, depart)):
                 raise ValueError("contradictory reverse junction exit")
         sources = []
@@ -1582,7 +1625,7 @@ class _DirectedTopology:
         reverse = _road_link(self.roads[target], back)
         prior = self._linked_lane(following, back)
         depart = "end" if lane < 0 else "start"
-        junction = int(self.roads[number].get("junction", "-1"))
+        junction = self._junction(number)
         if reverse[0] == "junction" and kind == "road":
             if junction == -1 or reverse[1] != junction or prior is not None and prior != lane:
                 raise ValueError("wrong junction predecessor")
@@ -1595,18 +1638,16 @@ class _DirectedTopology:
             self._unique_exit(junction, state, target, other, contact)
         return following
 
-    def walk(self, start, finish, distance, roads):
+    def _segments(self, start, finish, distance, roads):
         state, s = start
         target, t = finish
         seen, travelled = set(), 0.
-        minimum = math.inf
         while state != target:
             if state in seen or travelled > distance + _PROJECTION_TOL:
                 raise ValueError("cyclic or overlong lane traversal")
             seen.add(state)
             _, end = self._ends(state)
-            number, index, lane = state
-            minimum = min(minimum, self.driving(number).minimum_width(index, lane, s, end[4]))
+            yield state, s, end[4]
             travelled += abs(end[4] - s)
             state = self._next(state)
             roads.add(state[0])
@@ -1617,8 +1658,15 @@ class _DirectedTopology:
         remaining = (t-s) if target[2] < 0 else (s-t)
         if remaining < 0 or abs(travelled + remaining - distance) > _PROJECTION_TOL:
             raise ValueError("inconsistent directed lane distance")
-        number, index, lane = target
-        return min(minimum, self.driving(number).minimum_width(index, lane, s, t))
+        yield target, s, t
+
+    def walk(self, start, finish, distance, roads):
+        minimum, maximum = math.inf, 0.
+        for (number, index, lane), a, b in self._segments(start, finish, distance, roads):
+            road = self.driving(number)
+            minimum = min(minimum, road.minimum_width(index, lane, a, b))
+            maximum = max(maximum, _pitch_maximum(road.elevations, a, b))
+        return minimum, maximum
 
 
 def _official_queries(nodes):
@@ -1733,6 +1781,7 @@ class _Traversal(NamedTuple):
     roads: set
     failures: set
     widths: dict
+    pitches: dict
 
 
 def _traversal(samples, links, topology):
@@ -1746,8 +1795,9 @@ def _traversal(samples, links, topology):
         failures.add("linked_opendrive_continuity")
     if adjacent[0] and samples[28]["waypoint"] and adjacent[0]["lane_id"] * samples[28]["waypoint"]["lane_id"] < 0:
         adjacent.reverse()
-    widths = {}
-    for path, metric in ((points, "min_lane_width_m"), (adjacent, "min_adjacent_width_m")):
+    widths, pitches = {}, {}
+    for path, width_key, pitch_key in ((points, "min_lane_width_m", "max_pitch_deg"),
+                                       (adjacent, "min_adjacent_width_m", "max_adjacent_pitch_deg")):
         previous = None
         for i, wp in enumerate(path):
             try:
@@ -1758,12 +1808,14 @@ def _traversal(samples, links, topology):
                 failures.add("linked_opendrive_lane")
             elif previous is not None:
                 try:
-                    width = topology.walk(previous, current, math.dist(path[i-1]["xyz"], wp["xyz"]), roads)
-                    widths[metric] = min(widths.get(metric, math.inf), width)
+                    distance = math.dist(path[i-1]["xyz"], wp["xyz"])
+                    width, pitch = topology.walk(previous, current, distance, roads)
+                    widths[width_key] = min(widths.get(width_key, math.inf), width)
+                    pitches[pitch_key] = max(pitches.get(pitch_key, 0.), pitch)
                 except (KeyError, ValueError, IndexError):
                     failures.add("linked_opendrive_continuity")
             previous = current
-    return _Traversal(roads, failures, widths)
+    return _Traversal(roads, failures, widths, pitches)
 
 
 def _complete_candidate(row, observation, topology):
@@ -1879,6 +1931,9 @@ def _corridor_report(row, samples, paths, historical, official, official_roads, 
         for key, width in traversal.widths.items():
             if metrics[key] is not None:
                 metrics[key] = min(metrics[key], width)
+        for key, pitch in traversal.pitches.items():
+            if metrics[key] is not None:
+                metrics[key] = max(metrics[key], pitch)
         if sorted(traversal.roads) != row["family_road_ids"]:
             failures.add("linked_road_ids")
         roads.update(traversal.roads)

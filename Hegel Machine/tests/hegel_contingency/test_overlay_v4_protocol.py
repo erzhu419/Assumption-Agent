@@ -1014,14 +1014,14 @@ def test_dev_common_primary_reference_cannot_cover_candidate_secondary_harm():
     assert report["episodes"]["4/E"]["extra_native_harm_atoms"][0]["actor_role"] == "rear"
 
 
-@pytest.mark.parametrize("prefix", [156, 157, 190])
-def test_dev_edge_must_fit_matched_157_tick_horizon(prefix):
+@pytest.mark.parametrize("prefix,applied", [(156, 157), (157, 158), (190, 191)])
+def test_dev_edge_must_fit_matched_157_tick_horizon(prefix, applied):
     cell = _cell("family", hits=(), ticks=157)
     ref, cand = _row(ticks=191), _row(ticks=191)
     _brake(cand, prefix)
     edge = cell["edges"]["emergency_to_candidate"] = matrix._couple_v4(ref, cand)
     assert edge.exposure_verified and edge.prefix_end_applied_frame == prefix
-    assert edge.coupling.first_divergence_applied_frame == prefix + 1
+    assert edge.coupling.first_divergence_applied_frame == applied
     ledger = {"0/E": cell}
     report = v4.diagnose_common_primary_cert_compatibility(ledger, expected_episode_ids=["0/E"])
     assert report == v4.diagnose_common_primary_cert_compatibility(
@@ -1036,6 +1036,47 @@ def test_dev_edge_must_fit_matched_157_tick_horizon(prefix):
         assert report["compatible"] is False and report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE"
         assert report["by_edge"]["emergency_to_candidate"]["incompatible_episodes"] == ["0/E"]
         assert report["by_edge"]["emergency_to_candidate"]["exposure_failure_families"] == ["family"]
+
+
+@pytest.mark.parametrize("len_a,len_b", [(157, 158), (158, 157)])
+def test_dev_common_primary_unmatched_end_at_matched_horizon(len_a, len_b):
+    cell = _cell("family", hits=v4.ROSTER_V4, ticks=len_a)
+    ref, cand = _row(100, [(4, 2)], len_a), _row(300, [(4, 2)], len_b)
+    left, right = cell["arms"][B], cell["arms"][B5]
+    profile = _contact(cand)
+    right.update(ticks=len_b, contact_profile=profile,
+                 censoring=contact_censoring_metadata(profile, last_applied_frame=len_b))
+    edge = cell["edges"]["native_to_b5"] = matrix._couple_v4(ref, cand)
+    assert edge.classification == "COMMON_PRIMARY_ONLY" and edge.common_primary_tick == 4
+    assert edge.coupling.reason == "unmatched_end"
+    assert edge.prefix_end_applied_frame == edge.first_mismatch_tick == edge.coupling.coupling_failure_tick == 157
+    assert v4._replay_edge(edge.to_dict(), left, right) == edge
+    report = v4.diagnose_common_primary_cert_compatibility({"0/E": cell}, expected_episode_ids=["0/E"])
+    assert report["compatible"] and report["diagnostic_status"] == "COMPATIBLE"
+
+    # The exception belongs only to the actual end of an unequal pair.
+    for a, b in ((157, 157), (158, 159)):
+        with pytest.raises(ValueError, match="outside matched"):
+            v4._replay_edge(edge.to_dict(), dict(left, ticks=a), dict(right, ticks=b))
+    short = _redigest(dict(edge.to_dict(), prefix_end_applied_frame=156))
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(short, left, right)
+    contradictory = edge.to_dict()
+    contradictory["strict_receipt"]["divergence_kind"] = "policy_command_divergence"
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(_redigest(contradictory), left, right)
+
+
+def test_dev_rejects_transplanted_one_tick_no_divergence():
+    cell = _cell("family", hits=(), ticks=157)
+    edge = cell["edges"]["emergency_to_candidate"] = matrix._couple_v4(_row(ticks=1), _row(ticks=1))
+    assert edge.coupling.reason == "no_divergence" and edge.prefix_end_applied_frame == 1
+    assert edge.exposure_verified and edge.suffix_verified
+    with pytest.raises(ValueError, match="outside matched"):
+        v4._replay_edge(edge.to_dict(), cell["arms"][M], cell["arms"][V])
+    report = v4.diagnose_common_primary_cert_compatibility({"0/E": cell}, expected_episode_ids=["0/E"])
+    assert report["diagnostic_status"] == "OUT_OF_HORIZON_EDGE" and not report["compatible"]
+    assert report["by_edge"]["emergency_to_candidate"]["exposure_failure_families"] == ["family"]
 
 
 def test_dev_matched_horizon_allows_full_prefix_without_divergence():
@@ -1542,7 +1583,7 @@ def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, mo
         legacy.setattr(v4.selection_v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1")
         legacy.setattr(v4.selection_v4._DrivingRoad, "footprint_distance", legacy_distance)
         legacy.setattr(v4.selection_v4, "_traversal", lambda samples, *args: v4.selection_v4._Traversal(
-            {s["waypoint"]["road_id"] for s in samples}, set(), {}))
+            {s["waypoint"]["road_id"] for s in samples}, set(), widths={}, pitches={}))
         packet = _crossval(stage, probe)
     assert packet["all_15_passed"] is True
     assert packet["sha256"] == "192a2ca903bb1534733b700354f9151fc85661861818840b72d3664eddcef4a0"
@@ -1815,13 +1856,16 @@ def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
 
     # Even a matching signature and recomputed pins cannot qualify bad DEV evidence.
     for gate in ("LostT1", "incremental_harm_atoms", "extra_native_harm_atoms", "c_n", "c_r",
-                 "unsafe", "retry", "short", "burden", "cohort"):
+                 "unsafe", "retry", "short", "short_prefix", "burden", "cohort"):
         bad = deepcopy(reg["dev_qualification_receipts"]["discover"])
         bad.pop("signature")
         if gate == "unsafe":
             bad["episodes"]["0/N/exogenous"]["arms"][V]["safe"] = False
         elif gate == "short":
             bad["episodes"]["0/E/exogenous"]["arms"][V]["ticks"] = 1
+        elif gate == "short_prefix":
+            edges = bad["episodes"]["0/N/exogenous"]["edges"]
+            edges["emergency_to_candidate"] = matrix._couple_v4(_row(ticks=1), _row(ticks=1)).to_dict()
         elif gate == "burden":
             bad["episodes"]["0/R/exogenous"]["burden"]["timeout"] = True
         elif gate in ("retry", "cohort"):
@@ -1839,7 +1883,7 @@ def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
                                                              discover=canonical_digest(bad)),
                        dev_attempt_inventory_digest=canonical_digest(
                            {p: r["attempt_inventory_digest"] for p, r in receipts.items()}))
-        with pytest.raises(ValueError, match="discover"):
+        with pytest.raises(ValueError, match="outside matched" if gate == "short_prefix" else "discover"):
             v4.preflight_overlay_v4("selection_v4", registration=changed)
 
 
