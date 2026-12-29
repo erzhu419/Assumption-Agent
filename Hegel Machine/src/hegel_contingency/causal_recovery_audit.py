@@ -748,11 +748,29 @@ def _box(actor, yaw):
             abs(c) * hx + abs(s) * hy, abs(s) * hx + abs(c) * hy)
 
 
-def _boxes(run):
+def _snapshot_frames(run, ticks=None):
     start = run["timeline"]["observation_start_frame"]
-    frames = {s["frame"] - start: {a["actor_id"]: a for a in s["actors"]}
-              for s in run["snapshots"] if s["frame"] >= start}
-    yaw = math.radians(frames[0][run["actors"]["ego"]]["yaw"])
+    return {s["frame"] - start: {a["actor_id"]: a for a in s["actors"]}
+            for s in run.get("snapshots", ())
+            if s["frame"] >= start and (ticks is None or s["frame"] - start in ticks)}
+
+
+def _corridor_yaw(run, frames, anchor=0):
+    """Lane tangent at the anchor, in the snapshots' world coordinates."""
+    ego_id = run.get("actors", {}).get("ego")
+    if ego_id is None or anchor not in frames or ego_id not in frames[anchor]:
+        return None
+    yaw = math.radians(frames[anchor][ego_id]["yaw"])
+    steps = run.get("decisions") or ()
+    ego = (steps[anchor].get("observation") or {}).get("ego") or {} if anchor < len(steps) else {}
+    return yaw - float(ego.get("relative_heading_rad", 0.))
+
+
+def _boxes(run, anchor=0):
+    frames = _snapshot_frames(run)
+    yaw = _corridor_yaw(run, frames, anchor)
+    if yaw is None:
+        raise ValueError("missing ego snapshot at corridor anchor")
     # The final applied frame can supply one more actor sample even though
     # there is no decision (and hence no lane observation) at that frame.
     return {role: [_box(frames[t][actor_id], yaw) for t in range(
@@ -1351,14 +1369,14 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
     return True
 
 
-def _capture_geometry(run, steps):
+def _capture_geometry(run, steps, anchor=0):
     """Index snapshots and express candidate capture headings in the same corridor."""
-    start = run["timeline"]["observation_start_frame"]
     ego_id = run.get("actors", {}).get("ego")
-    frames = {s["frame"] - start: {a["actor_id"]: a for a in s["actors"]}
-              for s in run.get("snapshots", ()) if s["frame"] >= start}
-    yaw0 = math.radians(frames[0][ego_id]["yaw"]) if (ego_id is not None and 0 in frames and ego_id in frames[0]) else None
-    obs_yaw0 = (steps[0].get("observation") or {}).get("ego", {}).get("yaw_rad") if steps else None
+    frames = _snapshot_frames(run)
+    yaw0 = _corridor_yaw(run, frames, anchor)
+    ego_a = (steps[anchor].get("observation") or {}).get("ego") or {} if anchor < len(steps) else {}
+    obs_yaw0 = (float(ego_a["yaw_rad"]) - float(ego_a.get("relative_heading_rad", 0.))
+                if "yaw_rad" in ego_a else None)
     headings = []
     for k, step in enumerate(steps):
         ego = (step.get("observation") or {}).get("ego") or {}
@@ -1368,18 +1386,18 @@ def _capture_geometry(run, steps):
         if "relative_heading_rad" in ego:
             cands.append(float(ego["relative_heading_rad"]))
         if obs_yaw0 is not None and "yaw_rad" in ego:
-            cands.append(math.remainder(float(ego["yaw_rad"]) - float(obs_yaw0), 2. * math.pi))
+            cands.append(math.remainder(float(ego["yaw_rad"]) - obs_yaw0, 2. * math.pi))
         headings.append(tuple(dict.fromkeys(cands)) or (0.,))
     return headings, frames, yaw0 if yaw0 is not None else 0.
 
 
-def _episode_front_limit(run, boxes, t, sweeps):
+def _episode_front_limit(run, boxes, t, sweeps, anchor=0):
     """Use measured stationary boxes and bound unmatched tracks from their earliest capture."""
     steps, poses = run["decisions"], boxes["ego"]
     delay = run["timeline"].get("obs_delay_ticks")
     if delay is None:
         delay = round(run["criticality_profile"]["obs_delay_s"] / DT)
-    headings, frames, yaw0 = _capture_geometry(run, steps)
+    headings, frames, yaw0 = _capture_geometry(run, steps, anchor)
     actors = run.get("actors", {})
     ego_id, rear_id = actors.get("ego"), actors.get("rear")
     first = steps[t]["observation"]["ego"]
@@ -1407,19 +1425,23 @@ def _episode_front_limit(run, boxes, t, sweeps):
         ego_ox, ego_ex = ego_snap["box_offset"][0], ego_snap["extent"][0]
         ego_yaw_k = yaw0 + theta
         ce, se = math.cos(ego_yaw_k), math.sin(ego_yaw_k)
-        previous = frames.get(k - 1, {})
+        previous, following = frames.get(k - 1, {}), frames.get(k + 1, {})
         projections = []
         for actor_id, other in frame.items():
             if actor_id in (ego_id, rear_id):
                 continue
-            if math.hypot(other.get("vx", 0.), other.get("vy", 0.)) > .1 + 1.e-6:
-                continue
             box = _box(other, yaw0)
             ax, ay, ahx, _ = box
-            if k > 0 and actor_id in previous:
-                px, py, _, _ = _box(previous[actor_id], yaw0)
-                if math.hypot(ax - px, ay - py) > .1 * DT + 1.e-6:
-                    continue
+            if "vx" in other or "vy" in other or "vz" in other:
+                speed = math.hypot(other.get("vx", 0.), other.get("vy", 0.), other.get("vz", 0.))
+                stationary = speed <= .1 + 1.e-6
+            else:
+                # The step into the first stopped frame can still include braking.
+                neighbors = [_box(f[actor_id], yaw0) for f in (previous, following) if actor_id in f]
+                stationary = not neighbors or any(
+                    math.hypot(ax - x, ay - y) <= .1 * DT + 1.e-6 for x, y, _, _ in neighbors)
+            if not stationary:
+                continue
             dx_w, dy_w = other["x"] - ego_snap["x"], other["y"] - ego_snap["y"]
             x_loc_snap = ce * dx_w + se * dy_w
             lat_snap = ce * dy_w - se * dx_w
@@ -1523,26 +1545,32 @@ def _verify(run, boxes, follower, motion, t, trace):
     """Offline witness checks. A failure cannot retime the frozen action."""
     steps = run["decisions"]
     ego = steps[t]["observation"]["ego"]
-    front = _projected_margin(boxes, t, ego, trace.stations, trace.swept)
+    # The proposed sweep is relative to the lane at issue, even after a bend.
+    frames = _snapshot_frames(run, (0, t))
+    yaw_0, yaw_t = _corridor_yaw(run, frames), _corridor_yaw(run, frames, t)
+    anchor, boxes_t = 0, boxes
+    if yaw_0 is not None and yaw_t is not None and abs(math.remainder(yaw_t - yaw_0, 2. * math.pi)) > 1.e-9:
+        anchor, boxes_t = t, _boxes(run, anchor=t)
+    front = _projected_margin(boxes_t, t, ego, trace.stations, trace.swept)
     prefix = motion.speed_mps[:t]
     rear = _rear_margin(follower, prefix + trace.speeds) - trace.swept.rear_loss
     if _preemption_tick(steps, t, trace) is not None:
         return INFEASIBLE, front, rear
-    lane_end = boxes["ego"][-1][0] - boxes["ego"][t][0]
+    lane_end = boxes_t["ego"][-1][0] - boxes_t["ego"][t][0]
     if trace.weak_stop > lane_end:
         return "LANE_GEOMETRY_VETO", front, rear
     stop = trace.terminal or _terminal_paths(trace, ego, dict(_plant(run)[0].limits).get("brake", 1.))
     furthest = max(stations[-1] for stations, _, _ in stop.plants)
     paths = ((trace.stations, trace.swept),) + tuple((stations, sweep) for stations, _, sweep in stop.plants)
-    if furthest > lane_end or not _incumbent_lane_ok(steps, boxes, motion, t, paths, stop.steers):
+    if furthest > lane_end or not _incumbent_lane_ok(steps, boxes_t, motion, t, paths, stop.steers):
         return "LANE_GEOMETRY_VETO", front, rear
-    limit = _episode_front_limit(run, boxes, t, [sweep for _, sweep in paths])
+    limit = _episode_front_limit(run, boxes_t, t, [sweep for _, sweep in paths], anchor=anchor)
     if trace.stations[-1] >= limit or front is not None and front <= 0.:
         return "FRONT_MARGIN_VETO", front, rear
     if rear <= 0.:
         return "REAR_MARGIN_VETO", front, rear
     if front is not None:
-        front = min(front, *(_projected_margin(boxes, t, ego, stations, sweep)
+        front = min(front, *(_projected_margin(boxes_t, t, ego, stations, sweep)
                              for stations, sweep in paths[1:]))
     rear = min(rear, stop.rear_margin(follower, prefix))
     if furthest >= limit or (front is not None and front <= 0.) or rear <= 0.:

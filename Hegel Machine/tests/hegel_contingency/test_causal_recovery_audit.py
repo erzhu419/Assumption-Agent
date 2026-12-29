@@ -1411,10 +1411,10 @@ def test_r4_pedestrian_overlaps_only_the_nominal_terminal_path_at_tick_228():
     assert _r4_rejected_candidate(run, follower, trace).front < 0.
 
 
-def _r4_stop_limit(run, trace):
+def _r4_stop_limit(run, trace, anchor=0):
     stop = trace.terminal
     sweeps = (trace.swept, stop.weak_swept, stop.nominal_swept, stop.strong_swept)
-    return audit._episode_front_limit(run, audit._boxes(run), 103, sweeps)
+    return audit._episode_front_limit(run, audit._boxes(run, anchor=anchor), 103, sweeps, anchor=anchor)
 
 
 def test_r4_delayed_stationary_front_obligation_preserves_capture_time_reserve():
@@ -1707,7 +1707,7 @@ def _r7_matrix_track(ego, other):
     return channel, dict(kind="vehicle", gap_m=max(0., gap), lateral_m=lateral, speed_mps=0.)
 
 
-def _r7_crossing_case(lag, yaw0, crossing, capture_y, heading, exit_y, capture=191):
+def _r7_crossing_case(lag, yaw0, crossing, capture_y, heading, exit_y, capture=191, expected_margin=.024097):
     def shift(x, start, end, y1, y2):
         # Join straight segments with zero slope and curvature at both ends.
         u = max(0., min(1., (x - start) / (end - start)))
@@ -1759,15 +1759,26 @@ def _r7_crossing_case(lag, yaw0, crossing, capture_y, heading, exit_y, capture=1
     stop = trace.terminal
     margin = audit._projected_margin(boxes, 103, run["decisions"][103]["observation"]["ego"],
                                      stop.weak, stop.weak_swept)
-    assert margin == pytest.approx(.024097, abs=1.e-6)
+    assert margin == pytest.approx(expected_margin, abs=1.e-6)
     return run, follower, trace
+
+
+def _d11_crossing(lag, yaw0, offset=.05):
+    crossing = dict(actor_id=3, x=129.23, y=2.30 + offset, yaw=-90.,
+                    box_offset=[offset, 0., 0.], extent=[1.32, .75, .8])
+    return _r7_crossing_case(lag, yaw0, crossing, capture_y=0., heading=0., exit_y=-.2)
+
+
+def _d12_crossing(lag, yaw0):
+    crossing = dict(actor_id=3, x=129.27573124, y=-.35, yaw=-87.994648,
+                    box_offset=[0., 0., 0.], extent=[1.32, .75, .8])
+    return _r7_crossing_case(lag, yaw0, crossing, capture_y=-.4508, heading=.035, exit_y=2.3)
 
 
 @pytest.mark.parametrize("lag", [2, 3])
 @pytest.mark.parametrize("yaw0", [0., 37.])
 def test_r7_crossing_offset_uses_measured_lateral_center(lag, yaw0):
-    crossing = dict(actor_id=3, x=129.23, y=2.35, yaw=-90., box_offset=[.05, 0., 0.], extent=[1.32, .75, .8])
-    run, follower, trace = _r7_crossing_case(lag, yaw0, crossing, capture_y=0., heading=0., exit_y=-.2)
+    run, follower, trace = _d11_crossing(lag, yaw0)
     assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)
     assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
     assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
@@ -1776,9 +1787,7 @@ def test_r7_crossing_offset_uses_measured_lateral_center(lag, yaw0):
 @pytest.mark.parametrize("lag", [2, 3])
 @pytest.mark.parametrize("yaw0", [0., 37.])
 def test_r7_crossing_capture_heading_uses_corridor_near_face(lag, yaw0):
-    crossing = dict(actor_id=3, x=129.27573124, y=-.35, yaw=-87.994648,
-                    box_offset=[0., 0., 0.], extent=[1.32, .75, .8])
-    run, follower, trace = _r7_crossing_case(lag, yaw0, crossing, capture_y=-.4508, heading=.035, exit_y=2.3)
+    run, follower, trace = _d12_crossing(lag, yaw0)
     assert 74.929999 <= _r4_stop_limit(run, trace) <= 74.930001
     assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
     assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
@@ -1795,3 +1804,114 @@ def test_r7_rotated_side_track_matches_actor_origin_and_box_center_independently
     track["lateral_m"] = 2.50
     _refresh_ipc(run["decisions"])
     assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+@pytest.mark.parametrize("velocity", [True, False], ids=["measured", "synthetic"])
+@pytest.mark.parametrize("case", ["D11-zero", "D11-offset", "D12"])
+def test_r8_first_stationary_capture_after_braking(lag, velocity, case):
+    if case == "D12":
+        run, follower, trace = _d12_crossing(lag, 0.)
+    else:
+        run, follower, trace = _d11_crossing(lag, 0., offset=0. if case == "D11-zero" else .05)
+    # Cruise until half a second before the sole capture, then brake to rest
+    # along the vehicle's own heading. The observed pose at k stays unchanged.
+    k = 191
+    for i, snap in enumerate(run["snapshots"]):
+        actor = snap["actors"][-1]
+        yaw = math.radians(actor["yaw"])
+        remaining = max(0., (k - i) * audit.DT)
+        braking = min(.5, remaining)
+        speed = 4.1 * braking
+        distance = speed * (remaining - .5 * braking)
+        actor["x"] -= distance * math.cos(yaw)
+        actor["y"] -= distance * math.sin(yaw)
+        if velocity:
+            actor.update(vx=speed * math.cos(yaw), vy=speed * math.sin(yaw))
+    before, stopped, after = [snap["actors"][-1] for snap in run["snapshots"][k-1:k+2]]
+    assert math.hypot(before["x"] - stopped["x"], before["y"] - stopped["y"]) == pytest.approx(.005125)
+    assert stopped == after
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-8)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    assert _r4_rejected_candidate(run, follower, trace).front == pytest.approx(.024096875, abs=1.e-8)
+
+
+@pytest.mark.parametrize("velocity", [True, False])
+def test_r8_moving_crossing_cannot_supply_a_stationary_box(velocity):
+    run, _, trace = _d11_crossing(2, 0.)
+    # Keep the stationary IPC return to exercise association, not the track speed filter.
+    for i, snap in enumerate(run["snapshots"]):
+        actor = snap["actors"][-1]
+        actor["y"] -= 2. * (i - 191) * audit.DT
+        if velocity:
+            actor.update(vx=0., vy=-2.)
+    assert math.isinf(_r4_stop_limit(run, trace))
+
+
+def test_r8_stationarity_uses_any_measured_velocity_component():
+    run, _, trace = _d11_crossing(2, 0.)
+    actor = run["snapshots"][191]["actors"][-1]
+    actor["vz"] = 2.
+    assert math.isinf(_r4_stop_limit(run, trace))
+    actor["vz"] = 0.
+    for i in (190, 192):
+        run["snapshots"][i]["actors"][-1]["y"] += .01
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1.e-9)
+
+
+def _r8_approach(run, yaw0, deviation, *, lane_turn=False):
+    # y = x tan(deviation) (1 - x/L)^3 joins the straight at L with zero
+    # slope and curvature. Either the ego or the lane itself follows the bend.
+    yaw = math.radians(yaw0)
+    slope = math.tan(deviation)
+    for i, (snap, step) in enumerate(zip(run["snapshots"], run["decisions"])):
+        x = .5 * i
+        if x >= 20.:
+            break
+        u = x / 20.
+        y = x * slope * (1. - u)**3
+        psi = math.atan(slope * (1. - u)**2 * (1. - 4. * u))
+        ego = snap["actors"][0]
+        ego["x"] -= y * math.sin(yaw)
+        ego["y"] += y * math.cos(yaw)
+        ego["yaw"] += math.degrees(psi)
+        step["observation"]["ego"].update(yaw_rad=yaw + psi, relative_heading_rad=0. if lane_turn else psi,
+                                          lateral_offset_m=0. if lane_turn else y)
+    _refresh_ipc(run["decisions"])
+
+
+@pytest.mark.parametrize("lag", [2, 3])
+@pytest.mark.parametrize("yaw0", [0., 37., -143.])
+@pytest.mark.parametrize("deviation", [-.001, .001])
+def test_r8_initial_heading_cannot_hide_terminal_overlap(lag, yaw0, deviation):
+    side = -math.copysign(1., deviation)
+    crossing = dict(actor_id=3, x=129.18, y=side * 2.35, yaw=-side * 90.,
+                    box_offset=[.05, 0., 0.], extent=[1.32, .75, .8])
+    run, follower, _ = _r7_crossing_case(lag, yaw0, crossing, capture_y=0., heading=0.,
+                                         exit_y=-side * .2, expected_margin=-.02)
+    _r8_approach(run, yaw0, deviation)
+    trace = audit._plan_at(run, 103, 0).suffix
+    headings, _, lane_yaw = audit._capture_geometry(run, run["decisions"])
+    assert lane_yaw == pytest.approx(math.radians(yaw0), abs=1.e-12)
+    assert all(abs(theta - deviation) < 1.e-12 for theta in headings[0])
+    assert all(abs(theta) < 1.e-12 for theta in headings[103])
+    boxes = audit._boxes(run)
+    ego = run["decisions"][103]["observation"]["ego"]
+    stop = trace.terminal
+    assert audit._front_margin(boxes, 0, [b[0] for b in boxes["ego"]]) > 0.
+    margin = audit._projected_margin(boxes, 103, ego, stop.weak, stop.weak_swept)
+    assert margin == pytest.approx(-.02, abs=1.e-9)
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.88, abs=1.e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    assert _r4_rejected_candidate(run, follower, trace).front == pytest.approx(-.02, abs=1.e-9)
+
+
+def test_r8_verify_uses_issue_lane_after_pre_issue_turn():
+    run, follower, trace = _d11_crossing(3, 37.)
+    _r8_approach(run, 37., -.001, lane_turn=True)
+    # Positive physical clearance means only the re-anchored stop reserve can veto.
+    assert _r4_stop_limit(run, trace, anchor=103) == pytest.approx(74.93, abs=1.e-9)
+    status, front, _ = _verify_terminal(run, follower, trace)
+    assert front == pytest.approx(.024096875, abs=1.e-9)
+    assert status == "ADVERSE_BRAKE_VETO"
+    _r4_rejected_candidate(run, follower, trace)
