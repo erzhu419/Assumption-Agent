@@ -95,6 +95,142 @@ def _advance_locus(state, tick, *tracks, speed=10., accel=0., fresh=True, **geom
     return state.advance(obs, arms._ego_envelope(obs.ego, v5._CONFIG, "actual_v1"))
 
 
+def _contained(state, tick, *tracks, speed, fresh=True, rho=.30, **geometry):
+    obs = v5._observation(*tracks, tick=tick, speed_mps=speed, **geometry)
+    if not fresh:
+        obs = replace(obs, packets=tuple(p for p in obs.packets if p.sensor != "front"))
+    ego = replace(arms._ego_envelope(obs.ego, v5._CONFIG, "actual_v1"), rho=rho)
+    return state.advance(obs, ego, age_containment=True)
+
+
+@pytest.mark.parametrize("delay_ticks", [0, 3, 6])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_r8_delayed_approach_contains_both_faces_and_unseen_motion(delay_ticks, sign):
+    """Deliver the old range at the decision clock, including the repeated first frame."""
+    from hegel_contingency.locus_arrival import ArrivalState
+
+    states = [ArrivalState(), ArrivalState()]
+    positions = [0.]
+    velocities = []
+    for tick in range(119):
+        speed = 15. - min(max(tick - 45, 0), 40) * .15 + max(0, tick - 85) * .05
+        if tick:
+            positions.append(positions[-1] + .5 * (speed + velocities[-1]) * DT)
+        velocities.append(speed)
+        acquisition = max(0, tick - delay_ticks)
+        captured_gap = 91. - positions[acquisition]
+        tracks = [v5._track("occluder", captured_gap, sign * 3.5)]
+        fresh = tick not in (84, 85, 109)
+        if tick in (86, 110):  # Fresh but empty, with no coverage information.
+            tracks = []
+        states = [_contained(s, tick, *tracks, speed=speed, fresh=fresh, rho=rho)
+                  for s, rho in zip(states, (0., .30), strict=True)]
+        assert states[0] == states[1]
+        state = states[0]
+        box, = state.loci
+        assert box.locus_uid == "0/0" and not state.retirements
+        if fresh and tracks:
+            last_seen = tick
+            last_bound = state.measurement_age_bound_s
+            assert delay_ticks in {lag for lag, _, _ in box.lag_ranges}
+            if 7 <= tick < 84:
+                assert last_bound == pytest.approx(delay_ticks * DT)
+        assert state.measurement_age_bound_s == pytest.approx(last_bound + DT * (tick - last_seen))
+        near = 2.25 + 91. - positions[-1]
+        assert box.s_near <= near <= box.s_far - 6.
+        sweeps = state.hidden_sweeps()
+        assert {abs(s.v_y) for s in sweeps} == {1.5, 2.8, 3.2}
+        for sweep in sweeps:
+            # The measured separation between visible faces at first
+            # emergence reaches 7.78 m, beyond the nominal 7.30 m endpoint.
+            assert sweep.s_lo <= near + 6.5 < near + 7.8 <= sweep.s_hi
+            elapsed = DT * (tick - max(0, last_seen - delay_ticks))
+            for start in (3.5, 4.5):
+                centre = sign * start + sweep.v_y * elapsed
+                assert sweep.y_lo <= centre - .4 and centre + .4 <= sweep.y_hi
+
+
+@pytest.mark.parametrize("delay_ticks", [0, 3, 6])
+def test_r8_late_first_detection_reduces_age_only_with_odometry_evidence(delay_ticks):
+    from hegel_contingency.locus_arrival import ArrivalState
+
+    state = ArrivalState()
+    positions = [0.]
+    previous = 15.
+    for tick in range(70):
+        speed = 15. - .2 * max(0, tick - 32)
+        if tick:
+            positions.append(positions[-1] + .5 * (speed + previous) * DT)
+        previous = speed
+        front = [] if tick < 20 else [v5._track("occluder", 80. - positions[tick - delay_ticks], 3.5)]
+        state = _contained(state, tick, *front, speed=speed)
+        if tick < 20:
+            continue
+        box, = state.loci
+        possible = [lag for lag, _, _ in box.lag_ranges]
+        assert delay_ticks in possible
+        assert box.s_near <= 82.25 - positions[-1] <= box.s_far - 6.
+        if tick <= 32:  # Constant-speed range steps are identical for every lag.
+            assert possible == list(range(7))
+            assert state.measurement_age_bound_s == .30
+    assert possible == [delay_ticks]
+    assert state.measurement_age_bound_s == pytest.approx(delay_ticks * DT)
+
+
+def test_r8_inconsistent_step_reopens_full_age_interval_without_losing_locus():
+    from hegel_contingency.locus_arrival import ArrivalState
+
+    state = ArrivalState()
+    for tick in range(10):
+        state = _contained(state, tick, v5._track("occluder", 24. - .5 * tick, 3.5), speed=10.)
+    assert state.measurement_age_bound_s == 0.
+    old, = state.loci
+    # A sudden repeat after a live stream contradicts the zero-lag fit.
+    changed = _contained(state, 10, v5._track("occluder", 19.5, 3.5), speed=10.)
+    current, = changed.loci
+    assert changed.measurement_age_bound_s == .30
+    assert old.locus_uid == current.locus_uid and not changed.retirements
+    assert current.s_near <= 2.25 + 19.5 - 3. < old.s_near - .5
+    assert current.s_far >= 2.25 + 19.5 + 6. > old.s_far - .5
+
+
+def test_r8_empty_and_censored_scans_retain_shadow_until_rear_clears():
+    from hegel_contingency.locus_arrival import ArrivalState
+
+    state = ArrivalState()
+    for tick in range(38):
+        tracks = [v5._track("occluder", max(0., 5. - .5 * tick), 3.5)] if tick <= 11 else []
+        state = _contained(state, tick, *tracks, speed=10.)
+        if tick < 35:
+            assert len(state.hidden_sweeps()) == 3 and not state.retirements
+        elif tick == 35:
+            assert state.retirements == (("0/0", "physical_clearance"),)
+        else:
+            assert not state.loci and not state.retirements
+
+
+def test_r8_informative_negative_requires_observable_sector_and_positive_return():
+    from hegel_contingency.locus_arrival import ArrivalState
+
+    state = ArrivalState()
+    geometry = dict(ego_half_length_m=3.75)
+    for tick in range(73):
+        tracks = [v5._track("occluder", .35, 2.4)] if tick <= 6 else []
+        state = _contained(state, tick, *tracks, speed=2. if tick <= 65 else 0., **geometry)
+        assert state.hidden_sweeps() and not state.retirements
+    # The camera is past the far face. The entire remaining crossing is
+    # inside its sector and a more distant return confirms a working scan.
+    far = v5._track("vehicle", 26., 0.)
+    clear = _contained(state, 73, far, speed=0., **geometry)
+    assert clear.retirements == (("0/0", "informative_negative"),)
+    assert not clear.hidden_sweeps() and clear.solids == state.solids
+    for other in (_contained(state, 73, speed=0., **geometry),
+                  _contained(state, 73, far, speed=0., fresh=False, **geometry),
+                  _contained(state, 73, far, speed=0., relative_heading_rad=.2, **geometry),
+                  _contained(state, 73, far, v5._track("pedestrian", 2., 0.), speed=0., **geometry)):
+        assert other.hidden_sweeps() and not other.retirements
+
+
 @pytest.mark.parametrize("yaw", [0., .4])
 def test_locus_survives_dropout_and_censored_zero_until_rear_clears(yaw):
     from hegel_contingency.locus_arrival import ArrivalState

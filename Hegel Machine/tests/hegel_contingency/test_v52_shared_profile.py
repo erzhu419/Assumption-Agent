@@ -534,21 +534,28 @@ def test_saturated_revision_replaces_remaining_drop_and_reanchors_once(gain, dur
         assert abs(suffix.v(.25) - profile.v(t+.25)) < 1.e-12
 
 
-def test_switch_default_cli_batch_reset_and_seal(tmp_path):
+@pytest.mark.parametrize("name", [
+    "enable_v52_shared_profile", "enable_v52_certified_recovery", "enable_v52_obligation_monitor",
+])
+def test_switch_default_cli_batch_reset_and_seal(tmp_path, name):
     factory = arms.UnifiedContingencyExecutor.from_reset_config
     parser = v5.matrix._matrix_parser()
-    name = "enable_v52_shared_profile"
     assert getattr(parser.parse_args([]), name) is False
     legacy = v5._batch(tmp_path)
     assert name not in legacy and v5._batch(tmp_path, **{name: False}) == legacy
-    args = parser.parse_args(["--enable-v52-shared-profile"])
+    args = parser.parse_args(["--" + name.replace("_", "-")])
     enabled = v5.matrix._policy_config(args, "HEGEL_TREE")
     assert enabled == v5._batch(tmp_path, **{name: True})
     assert enabled[name] is True and name not in v5.matrix._policy_config(args, "G6")
     with pytest.raises(ValueError, match=name):
         v5._batch(tmp_path, arm="G6", **{name: True})
-    with pytest.raises(ValueError, match=name):
-        factory(dict(legacy, **{name: 1}))
+    for bad in (None, 0, 1, "true"):
+        with pytest.raises(ValueError, match=name):
+            factory(dict(legacy, **{name: bad}))
+        with pytest.raises(ValueError, match=name):
+            v5._batch(tmp_path, **{name: bad})
+        with pytest.raises(ValueError, match=name):
+            v5.matrix.policy_seal("HEGEL_TREE", dict(enabled, **{name: bad}))
     e = factory(enabled)
     assert factory(legacy).settings_digest == factory(dict(legacy, **{name: False})).settings_digest
     assert e.settings_digest != factory(legacy).settings_digest
@@ -564,6 +571,29 @@ def test_switch_default_cli_batch_reset_and_seal(tmp_path):
         v5.matrix._recorded_seal("HEGEL_TREE", dict(run, **{name: False}), manifest)
     with pytest.raises(ValueError, match="incompatible"):
         factory(legacy).restore_state(e.snapshot_state())
+
+
+@pytest.mark.parametrize("name", [None, "enable_v52_certified_recovery", "enable_v52_obligation_monitor"])
+def test_r8_opt_in_worker_diagnostics_on_decision_sidecar(tmp_path, name):
+    matrix = v5.matrix
+    config = v5._tree_config(tmp_path, **asdict(v5._CONFIG), **v5._V5_FULL,
+                             enable_v52_shared_profile=True, **({name: True} if name else {}))
+    worker = matrix._tree_worker()
+    ack = worker.handle(dict(cmd="reset", episode_id="sidecar", mode="contingency", config=config))
+    observation = v5.make_step(0, v5._observation().ego, [v5._track("occluder", 37., 3.85)], [], [], [], [])
+    offer = worker.handle(observation)
+    receipt = worker.handle(dict(cmd="feedback", applied=offer["u_selected"]))
+    ticks = [dict(observation=observation, receipt=receipt, offered_trace=offer["trace_digest"])]
+    v5._round_trip_trace_and_seal(config, ack, ticks, matrix.policy_seal("HEGEL_TREE", config))
+    run = dict(config=config, decisions=ticks)
+    manifest = matrix.telemetry.build_episode_manifest(run=run)
+    decision, = matrix._decision_records(manifest, run, None, None)
+    if name:
+        assert decision["r8"] == offer["r8"] == receipt["r8"]
+        assert decision["r8"] is not receipt["r8"]
+        assert decision["r8"]["front_measurement_age_bound_s"] == .30
+    else:
+        assert all("r8" not in row for row in (offer, receipt, decision))
 
 
 @pytest.mark.parametrize("gear", [0, 1])
@@ -1396,3 +1426,129 @@ def test_residual_release_reserves_jerk_at_negative_anchor_cutoff():
         if row.target.delta_v == 6.5:
             assert residual.jerk(p.anchor_end) < 0.
             assert residual.peak_jerk + abs(p.a_anchor) / DT <= scene.ego.j_max
+
+
+@pytest.mark.parametrize("speed", [4., 6., 8.99, 10.])
+def test_r8_strong_rear_tail_only_changes_the_low_speed_segment(speed):
+    from hegel_contingency.braking_profile import (
+        V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2, strong_stop_distance, strong_stop_speed,
+    )
+
+    low = V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2
+    assert low == 27.
+    cut = min(speed, 6.)
+    high_time = (speed - cut) / 6.
+    stop = high_time + cut / low
+    expected = (speed**2 - cut**2) / 12. + cut**2 / (2. * low)
+    assert strong_stop_distance(speed, 6.) == pytest.approx(expected)
+    assert strong_stop_speed(speed, 6., elapsed=stop) == pytest.approx(0.)
+    times = np.array([0., high_time / 2, high_time, high_time + cut / (2 * low), stop, stop + .1])
+    # The threshold can lie inside a FIFO slot or the full-pedal suffix.
+    motion = arms._LongitudinalMotion.strong_brake(speed, ((.17, -6.), (2., -6.)), 6.)
+    x, v = motion.sample(times)
+    np.testing.assert_allclose(strong_stop_distance(speed, 6., elapsed=times), x, atol=1.e-12)
+    np.testing.assert_allclose(strong_stop_speed(speed, 6., elapsed=times), v, atol=1.e-12)
+    assert x[2] == pytest.approx((speed**2 - cut**2) / 12.)
+    assert x[-1] == pytest.approx(expected)
+    if speed >= 6.:
+        assert speed**2 / 12. - x[-1] == pytest.approx(7. / 3.)
+    # A partial pedal cannot rule out the measured spike during release.
+    partial = arms._LongitudinalMotion.strong_brake(6.1, ((.2, -3.),), 6.)
+    assert partial.sample(.1)[1] == pytest.approx(6. - low * (.1 - .1/3.))
+
+
+def test_r8_strong_tail_rejects_previously_feasible_low_speed_stop():
+    # A one-metre test buffer isolates the low-speed effect from the
+    # delayed controller's 2 m standstill equilibrium.
+    config = replace(v5._CONFIG, rear_buffer_m=1.)
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", config, enable_v52_obligation_monitor=True)
+    obs = v5._approach(86, 15.5, 3.5, 6., 0.)
+    obs = replace(obs, visible_rear_tracks=(v5._track("vehicle", 8.5, 0., 2.),))
+    nominal = arms._rear_monitor_motion(obs, config, -6.)
+    strong = arms._rear_monitor_motion(obs, config, -6., **e._rear_options())
+    assert nominal.x[-1] == pytest.approx(1.8 + 3.)
+    assert strong.x[-1] == pytest.approx(1.8 + 2./3.)
+    before, after = arms._monitor_rear_margins(obs, config, [nominal, strong], ())
+    margin, fifo = e._certified_rear_margin(obs, v5._scene(obs), (), [(.30, 0.)], 13.)
+    assert before > 0. > after and margin == pytest.approx(after)
+    assert fifo == arms.canonical_digest([(.30, 0.)])
+
+
+def test_r8_certified_rear_bank_covers_all_fifo_prefix_and_fractional_switch_clocks():
+    config = replace(v5._CONFIG, ego_delay_s=.22, rear_buffer_m=1.)
+    e = arms.UnifiedContingencyExecutor("HEGEL_TREE", config, enable_v52_certified_recovery=True)
+    e._v42_pending_accels.extend((-2., -1.5, -1., -.5, 0.))
+    e._v42_applied_accels.extend((-.5, -1., -.5, 0., .5))
+    e._queued_accels.extend((.25, .5, .75, 1.))
+    obs = v5._approach(86, 15.5, 3.5, 8.99, .1)
+    obs = replace(obs, visible_rear_tracks=(v5._track("vehicle", 30., 0., 2.), v5._track("vehicle", 40., 0., 3.)))
+    scene = arms.observation_to_scene_geometry(obs, config, lane_verifier_version="actual_v1")
+    scene = replace(scene, ego=replace(scene.ego, sigma=.013))
+    fast, slow = e._v42_delay_bounds(obs)
+    upper = e._front_delay_schedule(obs, fast, 1.)
+    queues = arms._rear_schedules(obs, config, slow, *e._v42_rear_fifos())
+    if upper not in queues:
+        queues.append(upper)
+    assert len(queues) >= 3
+    accels = (.5, 1., .5, 0., -.5, -1.)
+    clocks = sorted([.22 + k*DT for k in range(7)] + [.22 + .013 + k*DT for k in range(6)])
+    with patch.object(arms, "_release_stop", wraps=arms._release_stop) as stop, patch.object(
+            arms, "_monitor_rear_margins", wraps=arms._monitor_rear_margins) as sweep:
+        margin, uid = e._certified_rear_margin(obs, scene, accels, upper, 13.)
+    assert sweep.call_count == 1 and sweep.call_args.kwargs["batch_stops"]
+    assert [c.args[1] for c in stop.call_args_list] == pytest.approx(clocks * len(queues))
+    assert all(c.args[2:] == (6., 27., 6.) for c in stop.call_args_list)
+    profiles = sweep.call_args.args[2]
+    assert all(p.v[-1] == 0. for p in profiles)
+    assert len(profiles) == len(clocks) * len(queues)
+    unbatched = arms._monitor_rear_margins(*sweep.call_args.args)
+    assert margin == pytest.approx(min(unbatched), abs=1.e-12)
+    assert uid == arms.canonical_digest(queues[np.argmin(unbatched) // len(clocks)])
+    bank = arms._rear_stop_knots(profiles)
+    for speed in (6., 10.):
+        analytic = arms._stopped_rear_minima(bank, speed, .22, 4.)
+        for p, minimum in zip(profiles, analytic, strict=True):
+            follower = arms._LongitudinalMotion(speed, ((p.braking_onset + .22, 0.), (speed / 4., -4.)))
+            exact = p.relative_range(follower, 0., max(p.t[-1], follower.t[-1]))[0]
+            assert minimum == pytest.approx(exact, abs=1.e-12)
+
+
+def test_r8_handback_recomputes_reveals_per_physical_continuation():
+    # With a short remaining sightline the slower queue gets its own
+    # later reveal. A switch copied from the fastest queue misses it.
+    scene = v5._scene(v5._approach(94, .25, 3.5, 10., 0.))
+    motions = [arms._LongitudinalMotion(10., ((.3, a), (3.7, 0.))) for a in (3., 0., -6.)]
+    targets = (scene.obstacle,)
+    actual = arms._release_switch_bank(scene, motions, targets)
+    assert actual == tuple(arms._release_switches(scene, motion, targets) for motion in motions)
+    assert actual[0][0] < actual[-1][0]
+    delayed = arms._release_switch_bank(scene, motions, targets, .3)
+    for original, row in zip(actual, delayed, strict=True):
+        assert row == pytest.approx([original[0] + k * DT for k in range(7)])
+
+    e = arms.UnifiedContingencyExecutor(
+        "HEGEL_TREE", replace(v5._CONFIG, rear_buffer_m=1.), lane_verifier_version="actual_v1",
+        enable_v52_shared_profile=True, enable_v52_early_handback=True, enable_v52_certified_recovery=True)
+    q = next(q for q in e.grid if q.contract_id == "dv2/y0/early")
+    e.machine.phase = ManeuverPhase.COMMITTED
+    prep = arms._Preparation(q, 64*arms._TICK_NS, 12., 0., 0., override_s=1.6)
+    e.preparation = e._with_envelope(prep, None, "nominal")
+    for _ in range(6):
+        e.advance(Command(.3, 0., 0., gear=1))
+    e._v42_pending_accels.extend([-5.] * 6)
+    obs = v5._approach(94, 43., 3.5, 9., .9)
+    obs = replace(obs, visible_rear_tracks=(v5._track("vehicle", 30., 0., 2.), v5._track("vehicle", 40., 0., 3.)))
+    with patch.object(arms, "_release_switch_bank", wraps=arms._release_switch_bank) as bank, patch.object(
+            arms, "_monitor_rear_margins", wraps=arms._monitor_rear_margins) as sweep:
+        assert e._preview_early_handback(obs, v5._BASE, v5._scene(obs), e.preparation)
+    prefixes, holds = [call.args[2] for call in sweep.call_args_list]
+    assert all(p.v[-1] == 0. for p in prefixes)
+    assert len(prefixes) >= 2 * 5   # immediate, three ramp slots, BASE, per FIFO
+    assert bank.call_count == 2 and bank.call_args.args[1] == holds
+    clocks = arms._release_switch_bank(*bank.call_args.args)
+    # Cross-check batched knots against the independent scalar STOP replay.
+    clocks = tuple((row[0], row[len(row)//2], row[-1]) for row in clocks)
+    reveals = [arms._release_stop(m, t, 6., 27., 6.) for m, row in zip(holds, clocks, strict=True) for t in row]
+    slow = arms._monitor_rear_margins(obs, e.config, reveals, ())
+    fast = arms._release_rear_margins(obs, e.config, holds, clocks, ())
+    np.testing.assert_allclose(fast, slow, rtol=0., atol=1.e-11)

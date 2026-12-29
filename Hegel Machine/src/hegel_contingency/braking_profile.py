@@ -10,6 +10,9 @@ import math
 
 
 V52_LOW_SPEED_BRAKE_THRESHOLD_MPS = 6.0
+# At low speed a full pedal can stop the ego substantially earlier than
+# its nominal ABS response. This bound belongs only to follower exposure.
+V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2 = 27.0
 
 
 def _scalar(*args):
@@ -56,6 +59,20 @@ def stop_speed(v, br, max_decel, low_speed_brake_threshold_mps=0.0, *, elapsed):
     import numpy as np
     return np.where(elapsed < high_time, v - br * np.maximum(0., elapsed),
                     np.maximum(0., low - max_decel * (elapsed - high_time)))
+
+
+def strong_stop_distance(v, b_high_max, b_low_max=V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2,
+                         low_speed_brake_threshold_mps=V52_LOW_SPEED_BRAKE_THRESHOLD_MPS, *, elapsed=math.inf):
+    """Shortest ego travel under a full brake, for rear clearance only."""
+    return stop_distance(v, b_high_max, max(b_high_max, b_low_max),
+                         low_speed_brake_threshold_mps, elapsed=elapsed)
+
+
+def strong_stop_speed(v, b_high_max, b_low_max=V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2,
+                      low_speed_brake_threshold_mps=V52_LOW_SPEED_BRAKE_THRESHOLD_MPS, *, elapsed):
+    """Speed paired with strong_stop_distance, clamped to zero at rest."""
+    return stop_speed(v, b_high_max, max(b_high_max, b_low_max),
+                      low_speed_brake_threshold_mps, elapsed=elapsed)
 
 
 def preventive_brake_capacity(gain, anchor, max_decel):

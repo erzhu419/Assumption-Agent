@@ -99,7 +99,9 @@ from hegel_contingency.ipc_protocol import (
 # The evaluator cannot import the Python 3.10 trigger implementation.
 WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
 ANCHOR_VERSIONS = ("legacy", "entry_v0", "causal_opportunity_v1", "causal_stopping_v1")
-_V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback")
+_R8_OPT_INS = ("enable_v52_certified_recovery", "enable_v52_obligation_monitor")
+_V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback",
+                *_R8_OPT_INS)
 
 
 def _v52_opt_ins(arm, settings):
@@ -456,8 +458,8 @@ def _recorded_seal(arm, run, manifest):
     config = dict(run["config"])
     opt_ins = _v52_opt_ins(arm, config)
     if opt_ins != _v52_opt_ins(arm, manifest["settings"]) or opt_ins != _v52_opt_ins(arm, run):
-        raise ValueError("worker V5.2 switches (braking profile, arrival window, early handback) "
-                         "disagree with policy manifest")
+        raise ValueError("worker V5.2 switches (braking profile, arrival window, early handback, "
+                         "certified recovery, obligation monitor) disagree with policy manifest")
     support = config.pop("leaf_support_path", None)
     if support:
         assert_no_forbidden_eval_path(support)
@@ -3108,7 +3110,7 @@ def _bank_diagnostics(request):
         last_ns = previous_obs.decision_ns if previous_obs else None
         obs = TrackSObservation.from_step(step, last_ns=last_ns if executor and previous_obs else -1)
         prior = _record_rear_sample(history, obs, last_ns)
-        if executor and executor.enable_v52_arrival_window:
+        if executor and executor._use_arrival:
             # Non-anchor packets can establish the locus or advance its onset clock.
             executor._update_arrival_locus(obs)
         if executor and executor.enable_v5_hidden_physics and previous_obs is not None:
@@ -3135,6 +3137,11 @@ def _decision_records(manifest, run, baseline, worker_python):
         manifest, tick, tracker, b0_applied=controls.get(tick["observation"]["decision_ns"]))
         for tick in run["decisions"]]
     config = run["config"]
+    if any(config.get(key) for key in _R8_OPT_INS):
+        # Only the decision worker has the live ownership and certificate history.
+        for tick, decision in zip(run["decisions"], decisions):
+            if "r8" in tick["receipt"]:
+                decision["r8"] = copy.deepcopy(tick["receipt"]["r8"])
     replay = ["j_base" not in tick["receipt"] or
               (d["is_diagnostic_anchor"] and d["full_bank"] is None)
               for tick, d in zip(run["decisions"], decisions)]
@@ -4709,6 +4716,10 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="verify persistent multi-speed hidden crossing windows on HEGEL_TREE")
     parser.add_argument("--enable-v52-early-handback", action="store_true",
                         help="preview safe early recovery from owned braking on HEGEL_TREE")
+    parser.add_argument("--enable-v52-certified-recovery", action="store_true",
+                        help="verify owned progress pulses and their braking backups on HEGEL_TREE")
+    parser.add_argument("--enable-v52-obligation-monitor", action="store_true",
+                        help="track hidden crossing obligations across ownership changes on HEGEL_TREE")
     parser.add_argument("--revision-cost", type=float, default=0.)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--conditional-recovery", dest="conditional_recovery", action="store_true")
