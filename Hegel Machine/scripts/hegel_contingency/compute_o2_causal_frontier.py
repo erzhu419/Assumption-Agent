@@ -257,6 +257,8 @@ def _emergency_trace(run, mechanism):
     if terminal in snapshots:
         last = snapshots[terminal][ids["ego"]]
         speeds.append(math.hypot(last["vx"], last["vy"], last["vz"]))
+    if len(speeds) > o2.MAX_EPISODE_TICKS:
+        raise ValueError("B0_emg measurements exceed the episode horizon")
     # Express both centres in the launch frame. Retain projected dimensions
     # separately so a lateral intervention cannot silently change box widths.
     x0, y0, _, _ = _box(snapshots[start][ids["ego"]], yaw)
@@ -398,7 +400,8 @@ def _cell(row, arm):
     run, metrics = row["run"], row["metrics"]
     decisions, regime = run["decisions"], row["regime"]
     start = run["timeline"]["observation_start_frame"]
-    if (not decisions or len(decisions) != metrics.get("ticks", len(decisions))
+    if (not 1 <= len(decisions) <= o2.MAX_EPISODE_TICKS
+            or len(decisions) != metrics.get("ticks", len(decisions))
             or any(d["frame"] != start + t or d["applied_frame"] != start + t + 1
                    for t, d in enumerate(decisions))):
         raise ValueError("invalid decision or actuation clock")

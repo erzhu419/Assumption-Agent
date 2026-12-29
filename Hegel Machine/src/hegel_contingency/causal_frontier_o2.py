@@ -63,16 +63,19 @@ EPS = 1.e-10
 INFORMATION_CLOCK_VERSION = "obs_current_applied_feedback_1tick_delayed/1"
 TURN12 = "a7c6ba678401ce7281c5eb985a811c9f35a2db5b"
 ARMS = ("B0", "B0_emg", "empty_v3_T1", "V4.2", "V5_full")
+MAX_EPISODE_TICKS = 310
 
 # Independent DEV-Criticality-21 pins. Turn 14 and Turn 15 agree on the
-# ordered identities and controller points. The remaining pins cover the
-# Turn 15 worlds and the measurements already available before re-extraction.
+# ordered identities and controller points. Turn 15 supplies the base worlds.
 DEV_MANIFEST_DIGEST = "a1c9deb2bf6e785794e9cf50afb260db050545b6aaa2bdfd612a9a8188a62575"
 PANEL_DIGEST = "33a55a822e287bde131b58af2d3cdada9502d015e77103df6445c20503f3cd70"
 DEV_WORLD_DIGEST = "f6649cc45712290faf7c018ebfee49545cdb6202031cd4c2559a3c2563cd2cd0"
 DEV_CONTROLLER_DIGEST = "7792c03111433e239cb7d138fc6ef39f9f9376de3a62fcf5ec2b77b0291fbc24"
-DEV_BRAKE_SAMPLES_DIGEST = "c3955edef33a320515f43065ef51daa258f813a3cb293bb77e7194ae2428d097"
-DEV_DISCREPANCY_DIGEST = "cb97acc03f741daed0383f9fa6e6cba413a00c28b1116b7e5dd9923fa127321c"
+# TURN12 crit_v1, ordered by root ID. The 22f366120 export has 30 channels.
+# Re-extraction with ba09830b0 adds the selected brake command as channel 31.
+DEV_ARM_TAGGED_BRAKE_SAMPLES_DIGEST = "cee59324c74b699b836653c49a63fcf53f02bd2d87f5d64509cb1068524dce3d"
+DEV_MEASURED_CHANNELS_DIGEST = "10a1c64e45e01d4bc53a575752d27b02d866b730af080b1bf6190c618afaec9e"
+DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST = "10b3c09f8f6884f026dd0aab277069ff687653e1167d3152748dc9e3440190c5"
 
 _FORBIDDEN_DEV = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
@@ -859,7 +862,7 @@ def calibrate_braking(roots):
                 continue
             if (sample.get("arm") not in ARMS or sample.get("root_uid") != root.root_uid
                     or type(sample.get("interval_end_tick")) is not int
-                    or sample["interval_end_tick"] < 1):
+                    or not 1 <= sample["interval_end_tick"] < MAX_EPISODE_TICKS):
                 raise ValueError("unbound brake calibration sample")
             interval = sample["arm"], sample["interval_end_tick"]
             v, decel = sample["speed_mps"], sample["decel_mps2"]
@@ -2384,20 +2387,38 @@ def _braking_sensitivity(roots, calibration):
                      for k, (lo, hi, n) in calibration.items()])
 
 
-def _verify_measured_channels(root):
+def _verify_measured_channels(root, *, pinned_turn12=False):
     """Reconcile newly extracted state and command tapes with archived observations."""
     trace = root.b0_emg_trace
     speeds = trace.get("actual_speed_by_tick_mps")
     response = trace["brake_response_by_tick_mps2"]
-    if not _valid_response(speeds) or len(speeds) != len(response):
+    if (not _valid_response(speeds) or not 1 <= len(speeds) <= MAX_EPISODE_TICKS
+            or len(speeds) != len(response)):
         raise ValueError("missing or misaligned measured speeds")
+    minimum = trace.get("actual_min_speed_mps")
+    if (max(speeds) > root.v_ref + 2.5 or abs(speeds[0] - root.b0_motion.speed_mps[0]) > .5
+            or type(minimum) not in (int, float) or not abs(minimum - min(speeds)) <= EPS):
+        raise ValueError("inconsistent measured speeds or minimum speed")
+    length = trace.get("actual_ego_length_m")
+    if type(length) not in (int, float) or not abs(length - root.ego_length_m) <= .15:
+        raise ValueError("measured ego length disagrees with archived geometry")
+    # The pinned launch-frame projections include 0.187679 m pedestrian
+    # half-extents and cut-in half-widths up to 2.145949 m during rotation.
+    hazard_min = .187679 if pinned_turn12 and root.mechanism == "occ_ped_dart" else .2
+    width_max = 2.145949 if pinned_turn12 and root.mechanism == "adj_cut_in" else 2.
     pedals = trace["actual_applied_brake_by_tick"]
     samples = {s["interval_end_tick"]: s for s in root.brake_samples if s["arm"] == "B0_emg"}
+    if any(t >= len(speeds) for t in samples):
+        raise ValueError("B0_emg calibration interval outside measured speeds")
+    centres = trace["actual_ego_center_by_tick_m"]
     for t, speed in enumerate(speeds):
-        x, y = trace["actual_ego_center_by_tick_m"][t]
+        x, y = centres[t]
         ox, oy = trace["actual_hazard_center_by_tick_m"][t]
         hx, hy = trace["actual_ego_half_extents_by_tick_m"][t]
         rx, ry = trace["actual_hazard_half_extents_by_tick_m"][t]
+        if (abs(2 * hx - root.ego_length_m) > .15 or not .5 <= hy <= 1.5
+                or not hazard_min <= rx <= 6. or not hazard_min <= ry <= width_max):
+            raise ValueError("nonphysical measured ego or hazard half-extents")
         lateral = abs(y - oy) - hy - ry
         gap = max(abs(x - ox) - hx - rx, lateral)
         # Centres have been translated into the launch frame.
@@ -2405,6 +2426,9 @@ def _verify_measured_channels(root):
                 or abs(gap - trace["actual_front_gap_by_tick_m"][t]) > EPS):
             raise ValueError("measured boxes disagree with archived clearances")
         if t:
+            travel = .5 * DT * (speeds[t - 1] + speed)
+            if abs(x - centres[t - 1][0] - travel) > .35:
+                raise ValueError("measured longitudinal motion disagrees with speed")
             pressed = pedals[t - 1] > .01
             drop = max(0., (speeds[t - 1] - speed) / DT) if pressed else 0.
             if abs(drop - response[t]) > EPS:
@@ -2421,7 +2445,8 @@ def _verify_measured_channels(root):
         raise ValueError("unexpected B0_emg calibration intervals")
 
 
-def _verify_publication_evidence(receipt, roots, audit, calibration):
+def _verify_publication_evidence(receipt, roots, audit, calibration, *,
+                                 expected_arm_samples_digest=None, expected_measured_channels_digest=None):
     controllers = receipt["achieved_controller_points"]
     for arm in ARMS:
         k, cost = controllers[arm]["K"], controllers[arm]["c_n"]
@@ -2443,22 +2468,31 @@ def _verify_publication_evidence(receipt, roots, audit, calibration):
         raise ValueError("publication requires nonempty, arm-tagged brake calibration")
     if canonical_digest(receipt["braking_sensitivity"]) != canonical_digest(braking):
         raise ValueError("inconsistent brake calibration report")
-    samples = [[{k: v for k, v in s.items() if k not in ("arm", "root_uid", "interval_end_tick")}
-                for s in r.brake_samples] for r in roots]
-    if canonical_digest(samples) != DEV_BRAKE_SAMPLES_DIGEST:
+    # _verify_provenance has already required TURN12 and its DEV manifest.
+    if expected_arm_samples_digest is None:
+        expected_arm_samples_digest = DEV_ARM_TAGGED_BRAKE_SAMPLES_DIGEST
+    samples = [r.brake_samples for r in sorted(roots, key=lambda r: r.root_id)]
+    if canonical_digest(samples) != expected_arm_samples_digest:
         raise ValueError("brake calibration samples differ from the DEV archive")
 
     by_id = {r.root_id: r for r in roots}
-    measurements = []
-    for row in audit["roots"]:
-        trace = by_id[row["root_id"]].b0_emg_trace
-        measurements.append((row["root_id"], trace["first_emergency_decision_tick"],
-                             trace["actuation_delay_ticks"], trace["brake_response_by_tick_mps2"],
-                             trace["lateral_clearance_by_tick_m"], trace["actual_front_gap_by_tick_m"]))
-    if canonical_digest(measurements) != DEV_DISCREPANCY_DIGEST:
+    ids = sorted(row["root_id"] for row in audit["roots"])
+    measurements = [(rid, by_id[rid].b0_emg_trace) for rid in ids]
+    digest = canonical_digest(measurements)
+    if expected_measured_channels_digest is None:
+        expected_measured_channels_digest = DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST
+    if digest != expected_measured_channels_digest:
         raise ValueError("measured factorial inputs differ from the DEV archive")
-    for row in audit["roots"]:
-        _verify_measured_channels(by_id[row["root_id"]])
+    pinned_turn12 = digest == DEV_MEASURED_CHANNELS_WITH_COMMANDS_DIGEST
+    if pinned_turn12:
+        # Independently reconcile the original export after binding every
+        # channel, including the additional command tape, above.
+        original = [(rid, {k: v for k, v in trace.items() if k != "actual_brake_cmd_by_tick"})
+                    for rid, trace in measurements]
+        if canonical_digest(original) != DEV_MEASURED_CHANNELS_DIGEST:
+            raise ValueError("measured channels differ from the original DEV export")
+    for rid in ids:
+        _verify_measured_channels(by_id[rid], pinned_turn12=pinned_turn12)
 
 
 def _verify_bank_replay(receipt, roots, bank, calibration):
@@ -2485,12 +2519,14 @@ def _verify_bank_replay(receipt, roots, bank, calibration):
 def verify_o2_v2_receipt_consistency(
         receipt, *, strict_publication: bool = False, expected_archive_commit: str | None = None,
         expected_analysis_commit: str | None = None, expected_world_digest: str | None = None,
-        expected_bank_digest: str | None = None, require_clean_commit_blob: bool = False):
+        expected_bank_digest: str | None = None, require_clean_commit_blob: bool = False,
+        expected_arm_samples_digest: str | None = None, expected_measured_channels_digest: str | None = None):
     """Replay serialized policies and independently check omitted feasible counts.
 
     Publication requires an independent analysis commit pin, the full DEV panel,
     complete measured evidence and the canonical bank. Set require_clean_commit_blob
     to disallow local edits against HEAD, as the publication CLI does.
+    The arm-sample and full-channel pin overrides are for synthetic tests only.
     """
     if (receipt.get("schema") != "o2-causal-frontier/2"
             or receipt.get("version") != "o2-longitudinal/2"):
@@ -2507,7 +2543,9 @@ def verify_o2_v2_receipt_consistency(
         calibration = calibrate_braking(roots)
         audit = m_safe_discrepancy_audit(roots)
         if strict_publication:
-            _verify_publication_evidence(receipt, roots, audit, calibration)
+            _verify_publication_evidence(
+                receipt, roots, audit, calibration, expected_arm_samples_digest=expected_arm_samples_digest,
+                expected_measured_channels_digest=expected_measured_channels_digest)
         if canonical_digest(receipt["m_safe_discrepancy_audit"]) != canonical_digest(audit):
             raise ValueError("inconsistent factorial discrepancy audit")
         start = min((a.onset_tick for a in bank if a.dv), default=ONSET_TICKS[0])

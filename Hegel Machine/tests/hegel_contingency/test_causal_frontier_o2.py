@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from unittest.mock import patch
@@ -800,24 +801,52 @@ def test_publication_requires_real_replays_even_with_forged_counts(publication_i
         _publish(publication_input)
 
 
+def _synthetic_emergency_trace(root):
+    """Use the producer's complete schema with a short, high-speed brake pulse."""
+    run = dict(_episode_run("E", 0.), collisions=[])
+    x, speed = 0., root.b0_motion.speed_mps[0]
+    for t, snapshot in enumerate(run["snapshots"]):
+        ego = snapshot["actors"][0]
+        ego.update(x=x, vx=speed, pitch=0.)
+        ego["extent"][0] = root.half
+        if t < len(run["decisions"]):
+            step = run["decisions"][t]
+            step["observation"]["ego"]["speed_mps"] = speed
+            pedal = float(95 <= t < 105)
+            receipt = step["receipt"]
+            receipt["u_applied"]["brake"] = pedal
+            receipt.update(u_selected=receipt["u_applied"].copy(), emergency_active=bool(pedal))
+            x += speed * o2.DT
+            speed -= .25 * pedal
+    return cli._emergency_trace(run, "occ_ped_dart")
+
+
 @pytest.fixture
 def controlled_publication_input(publication_input):
-    # Supply synthetic commands and boxes to exercise the remaining gates.
-    # No synthetic result is used as an archived CARLA measurement.
+    # Synthetic identities and traces are never treated as archived observations.
     records = publication_input["roots"]
     roots = [o2.root_from_receipt(r) for r in records]
     ids = {r["root_id"] for r in o2.m_safe_discrepancy_audit(roots)["roots"]}
     for i, root in enumerate(roots):
-        if root.root_id in ids:
-            root = _controlled_geometry(root)
-        records[i] = dict(records[i], b0_emg_trace=root.b0_emg_trace, brake_samples=[
-            dict(s, arm="V5_full", root_uid=root.root_uid, interval_end_tick=t)
-            for t, s in enumerate(root.brake_samples, 1)])
+        trace = _synthetic_emergency_trace(root) if root.root_id in ids else root.b0_emg_trace
+        # r77 alone has 350 samples, more than one arm can supply.
+        records[i] = dict(records[i], b0_emg_trace=trace, brake_samples=[
+            dict(s, arm=("V4.2", "V5_full")[j % 2], root_uid=root.root_uid, interval_end_tick=j // 2 + 1)
+            for j, s in enumerate(root.brake_samples)])
     roots = [o2.root_from_receipt(r) for r in records]
     publication_input["provenance"]["input_world_digest"] = o2.canonical_digest(records)
     publication_input["m_safe_discrepancy_audit"] = o2.m_safe_discrepancy_audit(roots)
     publication_input["braking_sensitivity"] = o2._braking_sensitivity(roots, o2.calibrate_braking(roots))
     return publication_input
+
+
+def _synthetic_pins(receipt):
+    records = {r["root_id"]: r for r in receipt["roots"]}
+    ids = sorted(row["root_id"] for row in receipt["m_safe_discrepancy_audit"]["roots"])
+    return dict(expected_arm_samples_digest=o2.canonical_digest(
+                    [records[i]["brake_samples"] for i in sorted(records)]),
+                expected_measured_channels_digest=o2.canonical_digest(
+                    [(i, records[i]["b0_emg_trace"]) for i in ids]))
 
 
 @pytest.mark.parametrize("field", ["actual_applied_brake_by_tick", "actual_brake_cmd_by_tick"])
@@ -860,13 +889,140 @@ def test_publication_recomputes_arm_tagged_calibration(controlled_publication_in
 def test_publication_rejects_synthetic_replays_and_changed_observations(controlled_publication_input):
     receipt = controlled_publication_input
     assert receipt["m_safe_discrepancy_audit"]["factorial_attribution_summary"]["total_replays"] == 320
-    with pytest.raises(ValueError, match="measured speeds"):
+    pins = _synthetic_pins(receipt)
+    with pytest.raises(ValueError, match="calibration samples differ"):
         _publish(receipt)
+    with pytest.raises(ValueError, match="factorial inputs differ"):
+        _publish(receipt, expected_arm_samples_digest=pins["expected_arm_samples_digest"])
     trace = receipt["roots"][0]["b0_emg_trace"]
+    speeds = trace.pop("actual_speed_by_tick_mps")
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match="measured speeds"):
+        _publish(receipt, **_synthetic_pins(receipt))
+    trace["actual_speed_by_tick_mps"] = speeds
     trace["actual_front_gap_by_tick_m"] = [0.] * len(trace["actual_front_gap_by_tick_m"])
     receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
     with pytest.raises(ValueError, match="factorial inputs differ"):
-        _publish(receipt)
+        _publish(receipt, **pins)
+
+
+@pytest.mark.parametrize("tick", [True, 1., 0, 310, 10_000])
+def test_calibration_tick_must_be_an_integer_inside_the_episode(archived_v2, tick):
+    root = o2.root_from_receipt(archived_v2["roots"][0])
+    sample = dict(root.brake_samples[0], arm="V5_full", root_uid=root.root_uid, interval_end_tick=309)
+    assert o2.calibrate_braking([replace(root, brake_samples=[sample])])
+    sample["interval_end_tick"] = tick
+    with pytest.raises(ValueError, match="unbound brake calibration"):
+        o2.calibrate_braking([replace(root, brake_samples=[sample])])
+
+
+def test_measured_horizon_and_emergency_sample_endpoint(archived_v2):
+    root = o2.root_from_receipt(archived_v2["roots"][0])
+    trace = _synthetic_emergency_trace(root)
+    end = len(trace["actual_speed_by_tick_mps"])
+    sample = dict(root.brake_samples[0], arm="B0_emg", root_uid=root.root_uid, interval_end_tick=end)
+    with pytest.raises(ValueError, match="B0_emg calibration interval outside"):
+        o2._verify_measured_channels(replace(root, b0_emg_trace=trace, brake_samples=[sample]))
+    trace.update(actual_speed_by_tick_mps=[root.b0_motion.speed_mps[0]] * 311,
+                 brake_response_by_tick_mps2=[0.] * 311)
+    with pytest.raises(ValueError, match="misaligned measured speeds"):
+        o2._verify_measured_channels(replace(root, b0_emg_trace=trace, brake_samples=[]))
+
+
+@pytest.mark.parametrize("change", ["impossible_ticks", "all_v5", "arm", "tick"])
+def test_publication_binds_all_1559_sample_identities(controlled_publication_input, change):
+    receipt = controlled_publication_input
+    pins = _synthetic_pins(receipt)
+    samples = [s for r in receipt["roots"] for s in r["brake_samples"]]
+    assert len(samples) == 1559
+    if change == "impossible_ticks":
+        for j, sample in enumerate(samples):
+            sample.update(arm="V5_full", interval_end_tick=10_000 + j)
+    elif change == "all_v5":
+        for sample in samples:
+            sample["arm"] = "V5_full"
+    elif change == "arm":
+        samples[0]["arm"] = "B0"
+    else:
+        samples[0]["interval_end_tick"] ^= 128  # Still unique and in range.
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    reason = {"impossible_ticks": "unbound brake calibration", "all_v5": "duplicate"}.get(
+        change, "calibration samples differ")
+    with pytest.raises(ValueError, match=reason):
+        _publish(receipt, **pins)
+
+
+def test_publication_binds_every_measured_channel(controlled_publication_input):
+    receipt = controlled_publication_input
+    roots = [o2.root_from_receipt(r) for r in receipt["roots"]]
+    args = receipt, roots, receipt["m_safe_discrepancy_audit"], o2.calibrate_braking(roots)
+    pins = _synthetic_pins(receipt)
+    o2._verify_publication_evidence(*args, **pins)
+
+    def flip(value):
+        if isinstance(value, tuple):
+            return (flip(value[0]), *value[1:])
+        if isinstance(value, float):
+            bits, = struct.unpack(">Q", struct.pack(">d", value))
+            return struct.unpack(">d", struct.pack(">Q", bits ^ 1))[0]
+        return 0 if value is None else value ^ 1
+
+    trace = roots[0].b0_emg_trace
+    assert len(trace) == 31 and "actual_brake_cmd_by_tick" in trace
+    for field, original in trace.items():
+        trace[field] = flip(original)
+        with pytest.raises(ValueError, match="factorial inputs differ"):
+            o2._verify_publication_evidence(*args, **pins)
+        trace[field] = original
+
+
+def test_round3_r0_preserved_clearances_and_response_cannot_authorize_fabricated_mask(archived_v2):
+    root = _controlled_geometry(o2.root_from_receipt(archived_v2["roots"][0]))
+    trace = root.b0_emg_trace
+    speeds = [30.]
+    for decel in trace["brake_response_by_tick_mps2"][1:]:
+        speeds.append(speeds[-1] - o2.DT * decel)
+    assert min(speeds) == pytest.approx(19.856371)
+    trace.update(actual_speed_by_tick_mps=speeds, actual_min_speed_mps=min(speeds))
+    # Keep the archived unsigned gaps fixed as the two boxes move apart.
+    for length, mask in ((trace["actual_ego_length_m"], 45984), (40., 13088)):
+        hx = length / 2
+        trace.update(actual_ego_length_m=length,
+                     actual_ego_half_extents_by_tick_m=[(hx, 1.)] * len(speeds),
+                     actual_hazard_half_extents_by_tick_m=[(.4, 1.6)] * len(speeds),
+                     actual_hazard_center_by_tick_m=[
+                         (gap + hx + .4, lateral + 1. + 1.6) for gap, lateral in zip(
+                             trace["actual_front_gap_by_tick_m"], trace["lateral_clearance_by_tick_m"])])
+        row, = o2.m_safe_discrepancy_audit([root])["roots"]
+        assert row["factorial_attribution"]["combinations_safe_mask"] == mask
+        with pytest.raises(ValueError, match="measured speeds"):
+            o2._verify_measured_channels(replace(root, brake_samples=()))
+
+
+@pytest.mark.parametrize("field,value,reason", [
+    ("actual_ego_length_m", 40., "ego length"),
+    ("actual_ego_half_extents_by_tick_m", (20., 1.), "half-extents"),
+    ("actual_ego_half_extents_by_tick_m", (2.4, 1.51), "half-extents"),
+    ("actual_hazard_half_extents_by_tick_m", (.19, .4), "half-extents"),
+    ("actual_hazard_half_extents_by_tick_m", (.4, 2.01), "half-extents"),
+    ("actual_min_speed_mps", 19.856371, "minimum speed"),
+    ("actual_speed_by_tick_mps", 13.3, "measured speeds"),
+    ("actual_ego_center_by_tick_m", (1., 0.), "longitudinal motion"),
+])
+def test_measured_limits_even_with_matching_test_pins(controlled_publication_input, field, value, reason):
+    receipt = controlled_publication_input
+    trace = receipt["roots"][0]["b0_emg_trace"]
+    if isinstance(trace[field], tuple):
+        trace[field] = (value, *trace[field][1:])
+    else:
+        trace[field] = value
+    if field == "actual_ego_center_by_tick_m":
+        # Preserve the relative gap, but shift only the first tick.
+        centres = trace["actual_hazard_center_by_tick_m"]
+        trace["actual_hazard_center_by_tick_m"] = ((centres[0][0] + 1., centres[0][1]), *centres[1:])
+    receipt["provenance"]["input_world_digest"] = o2.canonical_digest(receipt["roots"])
+    with pytest.raises(ValueError, match=reason):
+        _publish(receipt, **_synthetic_pins(receipt))
 
 
 @pytest.mark.parametrize("name", ["without_ER", "with_ER"])
