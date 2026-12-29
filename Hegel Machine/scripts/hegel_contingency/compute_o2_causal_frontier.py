@@ -39,8 +39,8 @@ HAZARD_ROLE = {"occ_ped_dart": "pedestrian", "occ_cross_emerg": "cross",
                "lead_hard_brake": "lead", "adj_cut_in": "cut_in"}
 FORBIDDEN = re.compile(
     r"replication[\W_]*sealed|unopened[\W_]*confirmation|cert[\W_]*cohort|"
-    r"fresh[\W_]*selection|town[\W_]*0*11|halos_eval_only|halos-366|"
-    r"bench2drive220|bench2drive_0\.0\.4_val", re.I)
+    r"fresh[\W_]*selection|town[\W_]*0*11|sealed[\W_]*t\b|track[\W_]*n\b|"
+    r"bench2drive[\W_]*220|bench2drive[\W_]*0\.0\.4[\W_]*val|halos", re.I)
 
 
 @lru_cache(maxsize=4096)
@@ -78,13 +78,15 @@ def _check_document(doc, partition, *, episode=False):
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
+            if item.get("partition", partition) != partition:
+                raise ValueError("FIREWALL_VIOLATION: inconsistent DEV partition")
+            if item.get("regime") == "T":
+                raise ValueError("FIREWALL_VIOLATION: regime T is not DEV")
             for key, value in item.items():
                 if (item is sources and key == "cert_cohort_adapter.py"
                         and value == "c04b87ce1d3b227b1a1c4e2a07d904970d1fcc9b848eae4ac2ec27e30cba5c5b"):
                     continue
                 _check_text(key)
-                if key == "partition" and value != partition:
-                    raise ValueError("FIREWALL_VIOLATION: inconsistent DEV partition")
                 if key.endswith("_path") and isinstance(value, str):
                     validate_dev_path(value)
                 if isinstance(value, (str, list, dict)):

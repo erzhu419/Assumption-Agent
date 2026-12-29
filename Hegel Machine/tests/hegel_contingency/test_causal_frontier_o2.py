@@ -31,10 +31,29 @@ def test_dev_firewall_rejects_direct_and_resolved_names(tmp_path, marker):
             cli.validate_dev_path(name)
 
 
+@pytest.mark.parametrize("marker", [
+    "sealed_T", "Track N", "Bench2Drive 220", "Bench2Drive-0.0.4 val", "HALOS",
+], ids=["sealed", "track", "benchmark", "validation", "evaluation"])
+def test_dev_firewall_rejects_paths_and_manifest_metadata_before_shard_open(tmp_path, marker):
+    missing = tmp_path / "missing.jsonl"
+    with pytest.raises(ValueError, match="FIREWALL"):
+        list(cli.read_dev_episodes([missing, tmp_path / (marker + ".jsonl")]))
+    manifest = dict(scenarios=[dict(root_id=0, partition="dev_criticality", tag=marker)])
+    with pytest.raises(ValueError, match="FIREWALL"):
+        cli.analyze_episodes(cli.read_dev_episodes([missing]), manifest=manifest)
+
+
+@pytest.mark.parametrize("metadata", [{"regime": "T"}, {"partition": "unknown"}])
+def test_dev_firewall_rejects_row_metadata_before_pairing(metadata):
+    row = dict(root=dict(partition="dev_criticality"), **metadata)
+    with pytest.raises(ValueError, match="FIREWALL"):
+        cli.analyze_episodes([row])
+
+
 @pytest.mark.parametrize("contamination", [
     {"partition": "replication_sealed"}, {"key": ["unopened_confirmation"]},
     {"cert_cohort": False}, {"tag": "fresh_selection"}, {"town": "/Game/Maps/Town11"},
-    {"partition": "unknown"},
+    {"partition": "unknown"}, {"regime": "T"},
 ])
 def test_dev_firewall_inspects_nested_content(tmp_path, contamination):
     path = tmp_path / "dev_criticality.jsonl.gz"

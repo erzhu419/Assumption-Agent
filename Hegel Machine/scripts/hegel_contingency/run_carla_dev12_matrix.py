@@ -35,6 +35,8 @@ takes the unopened partition of the original --manifest-v2 (also accepted via
 Both Confirmation and certification require --replication-report-json.
 Supply --signing-key-file for each v3 aggregate. The isolated worker reads
 the seed locally, and receives only its path on the command line.
+For v4 Stage 1, use --partition selection_v4 and --manifest-v4. Supply all
+registered arm shards and --signing-key-file when aggregating.
 
 Use a .jsonl.gz suffix for compressed shards. --arm-batch-json accepts an
 arm-batch/1 document with label, arm and out_jsonl per entry. For CPU runs,
@@ -59,7 +61,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 import gzip
 import hashlib
-from itertools import product
+from itertools import product, zip_longest
 import json
 import math
 import os
@@ -784,8 +786,9 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
             certification = stage == "certification"
             if certification and not allow_certification:
                 raise ValueError("certification rows require a bound certification manifest")
-            if certification or "criticality_profile" in scenario or stage in (*criticality.PARTITIONS, "selection_v3"):
-                if not certification and stage != "selection_v3":
+            if (certification or "criticality_profile" in scenario
+                    or stage in (*criticality.PARTITIONS, *VERSIONED_SELECTIONS)):
+                if not certification and stage not in VERSIONED_SELECTIONS:
                     criticality.assert_partition_allowed(stage, allow_sealed_replication=allow_sealed_replication)
                 if not _root_physics(scenario)["is_criticality"]:
                     raise ValueError("invalid criticality regime or profile")
@@ -1005,12 +1008,18 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
 
 
 def _overlay_protocol(registration, requested=None):
-    """Do not let a v3 registration fall through to a historical evaluator."""
+    """Do not let a prospective registration fall through to a historical evaluator."""
     if isinstance(registration, (str, Path)):
         assert_no_forbidden_eval_path(registration)
         registration = decode_msg(Path(registration).read_bytes())
-    v3 = isinstance(registration, Mapping) and registration.get("schema") == "turn10-overlay-registration-v3/1"
-    detected = "v3" if v3 else "v2"
+    detected = "v2"
+    if isinstance(registration, Mapping):
+        # Mirror OVERLAY_PROTOCOL_V4_VERSION without importing tree_promotion on Python 3.8.
+        if (registration.get("schema") == "overlay-registration-v4/1"
+                or registration.get("protocol_version") in ("v4", "overlay-protocol-v4/1")):
+            detected = "v4"
+        elif registration.get("schema") == "turn10-overlay-registration-v3/1":
+            detected = "v3"
     if requested is not None and requested != detected:
         raise ValueError("--protocol-version conflicts with --registration-json")
     return detected
@@ -1018,7 +1027,27 @@ def _overlay_protocol(registration, requested=None):
 
 def _allowed_regimes(partition, protocol_version=None):
     # Keep the historical six-partition enumeration stable for v2 callers.
-    return ALLOWED_REGIMES.get("selection" if partition == "selection_v3" else partition)
+    return ALLOWED_REGIMES.get("selection" if partition in VERSIONED_SELECTIONS else partition)
+
+
+def _selection_episodes_v4(paths, registration):
+    """Interleave arm shards and identify each tree by its registered policy seal."""
+    names = {digest: name for name, digest in registration["active_seals"].items()}
+    pending = {}
+    for rows in zip_longest(*(iter_jsonl(path) for path in paths)):
+        for row in rows:
+            if row is None:
+                continue
+            name = names.get(_recorded_seal(row["arm"], row["run"], row["seal"]).digest())
+            key = "%s/%s/%s" % (row["root_id"], row["regime"], row["timing"])
+            panel = pending.setdefault(key, {})
+            if name is None or name in panel:
+                raise ValueError("unregistered or duplicate v4 arm")
+            panel[name] = row
+            if len(panel) == len(names):
+                yield key, pending.pop(key)
+    if pending:
+        raise ValueError("incomplete v4 arm panel")
 
 
 def _v3_cohort_pins(registration, file_digest):
@@ -1112,41 +1141,48 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         JOINT_95_CERT_ALLOCATION, REGIMES, SEPARATE_99_95_CERT_ALLOCATION, certify_composed_policy,
     )
 
-    v3 = _overlay_protocol(registration_json, protocol_version) == "v3"
-    if v3:
-        from hegel_contingency.overlay_screen import aggregate_overlay_v3, preflight_overlay_v3
-
-        if partition == "selection_v3":
+    protocol = _overlay_protocol(registration_json, protocol_version)
+    v3, v4 = protocol == "v3", protocol == "v4"
+    if v3 or v4:
+        if v3 and partition == "selection_v3":
             raise ValueError("Selection-24 requires the five-arm evaluate_overlay_selection_v3()")
-        allowed = _allowed_regimes(partition, "v3")
+        allowed = _allowed_regimes(partition, protocol)
+        stages = ("selection_v4",) if v4 else ("replication_sealed", "unopened_confirmation", "certification")
         if (incremental_overlay is not True or cert_allocation != "joint_95" or expected_manifest is None
-                or partition not in ("replication_sealed", "unopened_confirmation", "certification")
+                or partition not in stages
                 or dual_dev_evidence_json is not None or expected_episode_ids is not None
                 or timings not in (None, "exogenous", ["exogenous"], ("exogenous",))
                 or regimes is not None and set(_csv(regimes, allowed) if isinstance(regimes, str) else regimes) != allowed):
-            raise ValueError("v3 aggregation requires the full registered exogenous stage and joint_95")
+            raise ValueError(protocol + " aggregation requires the full registered exogenous stage and joint_95")
         if summary_json:
             inputs = (registration_json, selection_lock_json, replication_report_json, confirmation_report_json,
                       tree_json, leaf_support_json, expected_manifest, source_cert_cohort, discover_manifest,
                       dev_criticality_manifest, excluded_family_uids_json, signing_key_file)
             if any(Path(p).resolve() == Path(summary_json).resolve() for p in inputs if isinstance(p, (str, Path))):
-                raise ValueError("v3 summary cannot overwrite a prerequisite or manifest")
-        prerequisites = dict(registration=registration_json, selection_lock=selection_lock_json,
-                             expected_lock_digest=expected_selection_lock_digest,
-                             replication_report=replication_report_json, confirmation_report=confirmation_report_json)
-        preflight_overlay_v3(partition, follower_cohort=follower_cohort, **prerequisites)
+                raise ValueError(protocol + " summary cannot overwrite a prerequisite or manifest")
+        if v3:
+            from hegel_contingency.overlay_screen import aggregate_overlay_v3, preflight_overlay_v3
+
+            prerequisites = dict(registration=registration_json, selection_lock=selection_lock_json,
+                                 expected_lock_digest=expected_selection_lock_digest,
+                                 replication_report=replication_report_json, confirmation_report=confirmation_report_json)
+            preflight_overlay_v3(partition, follower_cohort=follower_cohort, **prerequisites)
+        elif any(p is not None for p in (selection_lock_json, expected_selection_lock_digest, replication_report_json)):
+            raise ValueError("v4 Selection cannot consume post-Selection receipts")
         if signing_key_file is None:
-            raise ValueError("v3 aggregation requires --signing-key-file")
+            raise ValueError(protocol + " aggregation requires --signing-key-file")
         assert_no_forbidden_eval_path(signing_key_file)
         signing_key = Path(signing_key_file).read_bytes()
         if len(signing_key) != 32:
             signing_key = signing_key.decode("ascii").strip()
+    elif partition == "selection_v4":
+        raise ValueError("selection_v4 requires a v4 registration")
     elif signing_key_file is not None or replication_report_json is not None or partition == "selection_v3":
         raise ValueError("Fresh Selection and replication receipts require a v3 registration")
     if partition == "selection" and (incremental_overlay or expected_manifest is None):
         raise ValueError("Selection-16 must be adjudicated across all three frozen entrants via "
                          "evaluate_overlay_selection_only()")
-    if (incremental_overlay and partition in SEALED_PARTITIONS
+    if (incremental_overlay and partition in SEALED_PARTITIONS and not v4
             and (not registration_json or not selection_lock_json)):
         raise ValueError("post-Selection aggregation requires registration and a verified Selection lock")
     if partition == "certification" and incremental_overlay and not confirmation_report_json:
@@ -1175,7 +1211,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         if expected_manifest is None:
             raise ValueError("criticality aggregation requires a sealed manifest")
     if expected_manifest is not None:
-        if v3 and not certification:
+        if (v3 or v4) and not certification:
             from hegel_contingency.overlay_screen import read_document
 
             manifest = read_document(expected_manifest)
@@ -1201,6 +1237,13 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                 manifest = (criticality.load_manifest_criticality_v1(expected_manifest) if is_criticality
                             else dev2.load_manifest_v2(expected_manifest))
         _check_manifest_digest(manifest, require_manifest_sha256)
+        if v4:
+            from hegel_contingency.overlay_v4 import evaluate_overlay_selection_v4, validate_overlay_registration_v4
+
+            reg = validate_overlay_registration_v4(registration_json, manifest)
+            summary = evaluate_overlay_selection_v4(reg, manifest, _selection_episodes_v4(paths, reg),
+                                                    signing_key=signing_key)
+            return _write_summary(summary, summary_json, paths)
         if v3:
             summary = aggregate_overlay_v3(paths, manifest, partition, **prerequisites,
                                            tree_and_support_paths=(tree_json, leaf_support_json),
@@ -1371,10 +1414,11 @@ V5_SWITCH_ARMS = {
     **dict.fromkeys(_V52_OPT_INS, ("HEGEL_TREE",)),
 }
 DEFAULT_REGIMES = "E,N,R,E_R,T"
-SEALED_PARTITIONS = frozenset({"selection", "selection_v3", "replication_sealed", "unopened_confirmation",
+VERSIONED_SELECTIONS = ("selection_v3", "selection_v4")
+SEALED_PARTITIONS = frozenset({"selection", *VERSIONED_SELECTIONS, "replication_sealed", "unopened_confirmation",
                                "certification"})
 # The legacy v2 API enumerates only the four historical stages.
-SEALED_STAGES = tuple(sorted(SEALED_PARTITIONS - {"selection_v3"}))
+SEALED_STAGES = tuple(sorted(SEALED_PARTITIONS.difference(VERSIONED_SELECTIONS)))
 V3_DEFAULT_FOLLOWER = "continuous_gap_delayed"
 ALLOWED_REGIMES = {
     "discover": frozenset({"E", "N", "R", "E_R"}),
@@ -3529,6 +3573,11 @@ def _verify_shared_prefix(rows, allow_certification, allow_sealed_replication,
         panels, _, _, _ = _load_panels([rows], **options)
         ref_panel, = panels.values()
         cand_panel = ref_panel
+    if rows[0]["root"].get("partition") == "selection_v4":
+        edge = _couple_v4(*rows)
+        if edge.classification != "STRICT_CAUSAL" or edge.coupling.diverged:
+            raise ValueError("shared prefix failed direct v4 coupling")
+        return
     direct = _couple(ref_panel[ref_arm], cand_panel[cand_arm])
     if direct.coupled_through_divergence is not True or direct.first_divergence_tick is not None:
         raise ValueError("shared prefix failed direct %s coupling" % ref_arm)
@@ -3983,8 +4032,8 @@ def _load_arm_batch(args):
                   or (name in switches and type(value) is not bool)):
                 raise ValueError("invalid arm batch option " + name)
             setattr(entry, name, value)
-        if getattr(args, "protocol_version", None) == "v3" and entry.include_lane_geometry is not True:
-            raise ValueError("v3 requires include_lane_geometry for every arm")
+        if getattr(args, "protocol_version", None) in ("v3", "v4") and entry.include_lane_geometry is not True:
+            raise ValueError(args.protocol_version + " requires include_lane_geometry for every arm")
         _validate_revision_yield_bank(entry, (row["arm"],))
         _enabled_v5_switches(entry, (row["arm"],))
         if row.get("wait_mode") is not None:
@@ -4028,7 +4077,18 @@ def _stage_regimes(args):
     v3 = protocol == "v3"
     fresh = args.partition == "selection_v3"
     design_v3 = getattr(args, "manifest_v3", None)
-    if v3:
+    design_v4 = getattr(args, "manifest_v4", None)
+    if protocol == "v4":
+        if (not args.incremental_overlay or args.partition != "selection_v4" or not design_v4
+                or args.roots_cache or args.manifest_v2 or design_v3 or args.manifest_criticality_v1
+                or replication or args.dual_dev_evidence_json or args.export_corridor_triggers_cache):
+            raise ValueError("v4 requires --incremental-overlay, --partition selection_v4 and --manifest-v4")
+        if args.summary_json and not args.signing_key_file:
+            raise ValueError("v4 aggregation requires --signing-key-file")
+        args.include_lane_geometry = True
+    elif design_v4 or args.partition == "selection_v4":
+        raise ValueError("--manifest-v4 and selection_v4 require a v4 registration")
+    elif v3:
         if (not args.incremental_overlay or args.partition not in (
                 "selection_v3", "replication_sealed", "unopened_confirmation", "certification")
                 or getattr(args, "dual_dev_evidence_json", None) or getattr(args, "export_corridor_triggers_cache", None)):
@@ -4085,11 +4145,12 @@ def _stage_regimes(args):
             raise ValueError("sealed preflight requires --registration-json")
         if set(regimes) != allowed:
             raise ValueError("sealed preflight requires the complete stage regime set")
-        if args.partition not in ("selection", "selection_v3") and not lock:
+        if args.partition not in ("selection", *VERSIONED_SELECTIONS) and not lock:
             raise ValueError("post-Selection stages require --selection-lock-json")
     if lock or pin is not None:
         if (not lock or not registered or args.partition not in SEALED_PARTITIONS
-                or args.partition in ("selection", "selection_v3") or not re.fullmatch("[0-9a-f]{64}", pin or "")):
+                or args.partition in ("selection", *VERSIONED_SELECTIONS)
+                or not re.fullmatch("[0-9a-f]{64}", pin or "")):
             raise ValueError("expected --selection-lock-json with --expected-selection-lock-digest "
                              "for a registered post-Selection stage")
     if getattr(args, "incremental_overlay", False):
@@ -4138,7 +4199,10 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                      protocol_version=None, manifest=None, official_xmls=None, xodr_by_town=None,
                      follower_cohort=V3_DEFAULT_FOLLOWER):
     """Rebuild the requested full worker seals without connecting to CARLA."""
-    v3 = _overlay_protocol(registration, protocol_version) == "v3"
+    protocol = _overlay_protocol(registration, protocol_version)
+    v3, v4 = protocol == "v3", protocol == "v4"
+    if v4 != (partition == "selection_v4"):
+        raise ValueError("v4 requires a registered selection_v4 stage")
     if not v3 and (replication_report is not None or partition == "selection_v3"):
         raise ValueError("Fresh Selection and replication receipts require a v3 registration")
     if not _same_worker_runtime(worker_python):
@@ -4146,8 +4210,8 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                        registration=registration, confirmation=confirmation, selection_lock=selection_lock,
                        expected_lock_digest=expected_lock_digest, dual_dev_evidence_json=dual_dev_evidence_json,
                        selection_manifest=selection_manifest)
-        if v3:
-            request.update(protocol_version="v3", replication_report=replication_report, manifest=manifest,
+        if v3 or v4:
+            request.update(protocol_version=protocol, replication_report=replication_report, manifest=manifest,
                            follower_cohort=follower_cohort, xodr_by_town=xodr_by_town,
                            official_xmls=list(map(str, official_xmls)) if official_xmls else None)
         try:
@@ -4155,8 +4219,8 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                             "--verify-overlay-preflight"], input=encode_msg(request), text=True, check=True,
                            env=worker_environment())
         except subprocess.CalledProcessError as exc:
-            if v3:
-                raise ValueError("v3 worker rejected overlay preflight") from exc
+            if v3 or v4:
+                raise ValueError(protocol + " worker rejected overlay preflight") from exc
             raise
         return
     if v3:
@@ -4181,17 +4245,24 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                    if isinstance(registration, Mapping) and key in registration]
     for expected in native_pins:
         verify_native_backend_seal(expected)
-    reg = validate_overlay_registration(registration) if registration or partition in SEALED_PARTITIONS else None
-    if reg:
-        check_stage_pin(reg, partition, manifest_digest)
-    if partition in SEALED_PARTITIONS:
+    if v4:
+        from hegel_contingency.overlay_v4 import validate_overlay_registration_v4
+
+        reg = validate_overlay_registration_v4(registration, manifest)
+        if manifest is None or reg["manifest_sha256"] != manifest_digest:
+            raise ValueError("missing or unregistered v4 manifest")
+    else:
+        reg = validate_overlay_registration(registration) if registration or partition in SEALED_PARTITIONS else None
+        if reg:
+            check_stage_pin(reg, partition, manifest_digest)
+    if partition in SEALED_PARTITIONS and not v4:
         if not dual_dev_evidence_json:
             raise ValueError("sealed collection requires --dual-dev-evidence-json")
         validate_dual_dev_evidence(dual_dev_evidence_json, reg, selection_manifest=selection_manifest)
     if partition == "certification" and not confirmation:
         raise ValueError("certification requires --confirmation-report-json")
     winner = None
-    if partition in SEALED_PARTITIONS and partition != "selection":
+    if partition in SEALED_PARTITIONS and partition != "selection" and not v4:
         if not selection_lock or not expected_lock_digest:
             raise ValueError("post-Selection preflight requires an independently pinned Selection lock")
         lock = read_document(selection_lock)
@@ -4228,7 +4299,10 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
             run["native_backend"] = seal["native_backend"]
         digest = _recorded_seal(arm, run, seal).digest()
         if reg:
-            if arm == "HEGEL_TREE":
+            if v4 and arm == "HEGEL_TREE":
+                if digest not in (reg["active_seals"][n] for n in reg["roster"] if n not in ("B0", "B0_emg", "B5")):
+                    raise ValueError("unregistered v4 tree")
+            elif arm == "HEGEL_TREE":
                 names = [k for k in reg["entrants"] if reg["active_seals"][k] == digest]
                 if len(names) != 1 or winner is not None and names[0] != winner:
                     raise ValueError("unregistered candidate or substituted winner")
@@ -4237,7 +4311,7 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                 raise ValueError("unregistered comparator seal: " + arm)
 
 
-def _v3_preflight_request(args):
+def _registered_preflight_request(args):
     def path(value):
         return str(value) if isinstance(value, Path) else value
 
@@ -4246,7 +4320,7 @@ def _v3_preflight_request(args):
     if isinstance(registration, (str, Path)):
         assert_no_forbidden_eval_path(registration)
         registration = decode_msg(Path(registration).read_bytes())
-    return dict(partition=args.partition, protocol_version="v3", worker_python=args.worker_python,
+    return dict(partition=args.partition, protocol_version=args.protocol_version, worker_python=args.worker_python,
                 follower_cohort=args.follower_cohort,
                 registration=registration, selection_lock=path(args.selection_lock_json),
                 expected_lock_digest=args.expected_selection_lock_digest,
@@ -4263,11 +4337,13 @@ def _plan_seals(entry, arms):
 def _collect_matrix(args, shards, *, batch=False):
     regimes = _stage_regimes(args)
     v3 = args.protocol_version == "v3"
-    if v3:
+    registered_worker = v3 or args.protocol_version == "v4"
+    if registered_worker:
         # Check the chain and the existing native cache in the actual worker
         # interpreter before loading a design or allowing policy_seal to build.
-        receipt_request = _v3_preflight_request(args)
-        _preflight_seals(plans=None, manifest_digest=None, **receipt_request)
+        receipt_request = _registered_preflight_request(args)
+        if v3:
+            _preflight_seals(plans=None, manifest_digest=None, **receipt_request)
         if batch:
             protected = {Path(p).resolve() for k in _OVERLAY_PATHS if (p := getattr(args, k, None))}
             for entry, _ in shards:
@@ -4275,10 +4351,10 @@ def _collect_matrix(args, shards, *, batch=False):
                 if entry.telemetry_dir:
                     outputs.extend(entry.telemetry_dir / name for name in SIDECARS)
                 if protected.intersection(p.resolve() for p in outputs):
-                    raise ValueError("batch output cannot overwrite a registered v3 input")
+                    raise ValueError("batch output cannot overwrite a registered %s input" % args.protocol_version)
     preflight = getattr(args, "preflight_only", False)
     design = (getattr(args, "manifest_cert_cohort", None) or getattr(args, "manifest_criticality_v1", None)
-              or getattr(args, "manifest_v3", None) or args.manifest_v2)
+              or getattr(args, "manifest_v4", None) or getattr(args, "manifest_v3", None) or args.manifest_v2)
     # V2 checks file existence and registration in _v2_manifest. The other
     # two loaders validate their own design pins before the registration check.
     external_sealed = args.partition in ("replication_sealed", "certification")
@@ -4305,7 +4381,7 @@ def _collect_matrix(args, shards, *, batch=False):
         if not v3:  # V3 checks all four stage geometries in _verify_manifest.
             for root in partition:
                 _check_cert_geometry(root)
-    elif v3:
+    elif registered_worker:
         if args.partition == "replication_sealed":
             criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         assert_no_forbidden_eval_path(design)
@@ -4313,9 +4389,9 @@ def _collect_matrix(args, shards, *, batch=False):
         try:
             partition = _partition_roots(manifest, args.partition)
             if not manifest.get("sha256"):
-                raise ValueError("missing v3 manifest digest")
+                raise ValueError("missing %s manifest digest" % args.protocol_version)
         except (TypeError, KeyError) as exc:
-            raise ValueError("incomplete v3 stage manifest") from exc
+            raise ValueError("incomplete %s stage manifest" % args.protocol_version) from exc
     elif critical_path:
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls or None)
@@ -4331,7 +4407,7 @@ def _collect_matrix(args, shards, *, batch=False):
             raise ValueError("empty DEV partition: " + args.partition)
     if external_sealed and not getattr(args, "registration_json", None):
         raise ValueError("sealed collection requires --registration-json")
-    if v3:
+    if registered_worker:
         # Only a fully registered stage and its exact worker policies may
         # inspect a resumed shard or use a reference trajectory.
         checked = [_plan_seals(entry, arms) for entry, arms in shards]
@@ -4341,6 +4417,7 @@ def _collect_matrix(args, shards, *, batch=False):
             xodrs = {town: str(_xodr_path(args.xodr_root, town)) for town in manifest["opendrive_sha256_by_town"]}
         _preflight_seals(plans=planned, manifest_digest=manifest["sha256"], manifest=manifest,
                          xodr_by_town=xodrs, official_xmls=args.official_xmls or None, **receipt_request)
+    if v3:
         reg = receipt_request["registration"]
         for (entry, _), (_, seals) in zip(shards, checked):
             if (entry.protocol_version != "v3" or entry.include_lane_geometry is not True
@@ -4371,7 +4448,7 @@ def _collect_matrix(args, shards, *, batch=False):
             stabilized=t0_ref_stabilized, ref_rows=t0_ref_b0_rows)
     plans, old_roots = [], {}
     for index, (entry, arms) in enumerate(shards):
-        configs, seals = checked[index] if v3 else _plan_seals(entry, arms)
+        configs, seals = checked[index] if registered_worker else _plan_seals(entry, arms)
         done, previous = set(), {}
         if entry.out_jsonl:
             done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
@@ -4393,7 +4470,7 @@ def _collect_matrix(args, shards, *, batch=False):
         if any(by_id.get(uid) != root for uid, root in old_roots.items()):
             raise ValueError("resumed shard outside registered partition")
         parse_roots(args.roots or ":", len(partition))
-        if not v3:
+        if not registered_worker:
             selection_manifest = args.manifest_v2 or args.discover_manifest
             request = dict(plans=[(p.arm, p.config, p.seal) for p in plans], partition=args.partition,
                            manifest_digest=manifest["sha256"],
@@ -4611,7 +4688,7 @@ _CERT_DIGESTS = ("require_cert_file_sha256", "require_cert_canonical_sha256", "r
 _CERT_PATHS = ("excluded_family_uids_json", "source_cert_cohort", "discover_manifest", "dev_criticality_manifest")
 _CERT_INPUTS = ("require_cert_manifest_sha256", *_CERT_DIGESTS, *_CERT_PATHS)
 _OVERLAY_PATHS = ("registration_json", "confirmation_report_json", "selection_lock_json", "dual_dev_evidence_json",
-                  "replication_report_json", "manifest_v3", "signing_key_file", *_CERT_PATHS)
+                  "replication_report_json", "manifest_v3", "manifest_v4", "signing_key_file", *_CERT_PATHS)
 
 
 def _aggregation_options(args):
@@ -4621,7 +4698,7 @@ def _aggregation_options(args):
         "selection_lock_json", "expected_selection_lock_digest", "dual_dev_evidence_json",
         "require_manifest_sha256", "tree_json", "leaf_support_json", "partition", "allow_sealed_replication",
         "regimes")}
-    if args.protocol_version == "v3" or args.replication_report_json:
+    if args.protocol_version in ("v3", "v4") or args.replication_report_json:
         options.update(protocol_version=args.protocol_version, replication_report_json=args.replication_report_json,
                        official_xmls=args.official_xmls, signing_key_file=args.signing_key_file,
                        follower_cohort=args.follower_cohort)
@@ -4633,7 +4710,8 @@ def _aggregation_command(args, paths):
            "--aggregate-only", "--aggregation-worker", "--in-jsonl", *map(str, paths)]
     options = dict(_aggregation_options(args), timing_twins=args.timing_twins, summary_json=args.summary_json,
                    manifest_v2=args.manifest_v2, manifest_criticality_v1=args.manifest_criticality_v1,
-                   manifest_cert_cohort=args.manifest_cert_cohort, manifest_v3=args.manifest_v3)
+                   manifest_cert_cohort=args.manifest_cert_cohort, manifest_v3=args.manifest_v3,
+                   manifest_v4=args.manifest_v4)
     official = options.pop("official_xmls", None)
     if official:
         cmd.extend(["--official-xmls", *map(str, official)])
@@ -4666,8 +4744,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="read a sealed dev-criticality/1 design")
     parser.add_argument("--preflight-only", action="store_true", help="verify design and policy seals offline")
     parser.add_argument("--incremental-overlay", action="store_true")
-    parser.add_argument("--protocol-version", choices=("v2", "v3"),
-                        help="require a matching registration protocol (default: detect from schema)")
+    parser.add_argument("--protocol-version", choices=("v2", "v3", "v4"),
+                        help="require a matching protocol (default: detect from registration)")
     parser.add_argument("--expected-selection-lock-digest", metavar="SHA256")
     parser.add_argument("--require-manifest-sha256")
     parser.add_argument("--excluded-dev-digests", nargs=2, metavar=("DEV_V2", "DEV_CRIT_V1"))
@@ -4697,7 +4775,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
         parser.add_argument("--allow-sealed-replication", action="store_true")
         parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
                             help="prior smoke shards to pin in discover when creating --manifest-v2")
-        parser.add_argument("--partition", choices=(*ALLOWED_REGIMES, "selection_v3"), default="discover")
+        parser.add_argument("--partition", choices=(*ALLOWED_REGIMES, *VERSIONED_SELECTIONS), default="discover")
         parser.add_argument("--prehistory-s", type=float, default=0.,
                             help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
         parser.add_argument("--discover-prior-probe", action="store_true")
@@ -4846,7 +4924,8 @@ def _run_cli(parser, args):
         parser.error("legacy --roots-cache has no upstream extension, use --manifest-v2")
     if args.smoke_jsonl and not args.manifest_v2:
         parser.error("--smoke-jsonl requires --manifest-v2")
-    design_path = args.manifest_v3 or args.manifest_v2 or args.manifest_criticality_v1 or args.manifest_cert_cohort
+    design_path = (args.manifest_v4 or args.manifest_v3 or args.manifest_v2
+                   or args.manifest_criticality_v1 or args.manifest_cert_cohort)
     if args.partition != "discover" and not design_path:
         parser.error("selection and confirmation require --manifest-v2")
     if args.export_corridor_triggers_cache:
@@ -4896,9 +4975,10 @@ def _run_cli(parser, args):
         paths = [args.out_jsonl]
         _run_matrix(args)
     if args.summary_json:
-        v3 = args.protocol_version == "v3"
+        registered_worker = args.protocol_version in ("v3", "v4")
         in_worker = args.aggregation_worker and os.environ.get("HC_V3_AGG_IN_WORKER") == "1"
-        if v3 and not in_worker and (getattr(args, "worker_python_explicit", False) or sys.version_info < (3, 10)):
+        if (registered_worker and not in_worker
+                and (getattr(args, "worker_python_explicit", False) or sys.version_info < (3, 10))):
             subprocess.run(_aggregation_command(args, paths), check=True,
                            env=dict(worker_environment(), HC_V3_AGG_IN_WORKER="1"))
         elif sys.version_info < (3, 10):

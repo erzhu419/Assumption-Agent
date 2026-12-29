@@ -13,6 +13,7 @@ from math import fsum
 
 from . import dev_criticality_v1 as critical
 from . import overlay_screen as screen
+from . import selection_v4
 from ._ed25519_v3 import ed25519_valid_public_key
 from .canonical import canonical_digest
 from .contact_adjudication import contact_censoring_metadata, extract_harm_atoms, serialize_harm_atoms
@@ -41,16 +42,14 @@ _HEADROOM, _PASS = "INCONCLUSIVE_PARENT_HEADROOM", "PASSED_SELECTION_V4"
 def project_selection_manifest_v4(manifest, *, stage):
     """Pin a complete 1A or 1B assignment without renumbering any scenario."""
     doc = screen.read_document(manifest)
-    if (stage not in _SELECTION["strata"] or doc.get("stage", stage) != stage
+    if (stage not in _SELECTION["strata"] or not isinstance(doc, Mapping) or doc.get("stage", stage) != stage
             or doc.get("eligible_for_promotion", True) is not True
             or doc.get("eligible_for_reselection", True) is not True
-            or doc.get("schema") == "fresh-selection-v3/1"):
-        raise ValueError("expected a prospective Stage 1A or 1B manifest")
-    source = make_packet_digest({k: v for k, v in doc.items() if k != "sha256"})
-    if doc.get("sha256", source) != source:
-        raise ValueError("selection manifest digest mismatch")
-    geometry = {r["corridor_uid"]: r for r in doc.get("corridors", ())}
-    if len(geometry) != len(doc.get("corridors", ())):
+            or doc.get("dry_run") or not doc.get("sha256")):
+        raise ValueError("expected a sealed Stage 1A or 1B Selection-v4 manifest")
+    selection_v4.verify_selection_v4_manifest(doc)
+    geometry = {r["corridor_uid"]: r for r in doc["corridors"]}
+    if len(geometry) != len(doc["corridors"]):
         raise ValueError("duplicate registered corridor geometry")
     roots, families, corridors = {}, {}, {}
     mechanisms = defaultdict(set)
@@ -66,16 +65,15 @@ def project_selection_manifest_v4(manifest, *, stage):
             raise ValueError("duplicate, mixed or invalid selection assignment")
         critical.validate_criticality_profile(s["criticality_profile"], stratum)
         mechanisms[family].add(mechanism)
-        corridor_row = geometry.get(corridor, {})
-        if ("corridors" in doc and corridor not in geometry
-                or any(corridor_row[k] != s[k] for k in corridor_row.keys() & s.keys())):
+        corridor_row = geometry.get(corridor)
+        if corridor_row is None or any(corridor_row[k] != s[k] for k in corridor_row.keys() & s.keys()):
             raise ValueError("unregistered or mismatched corridor geometry")
         roots[str(uid)] = deepcopy(dict(corridor_row, **s))
     strata = Counter(stratum for _, stratum in families.values())
     if (strata != _SELECTION["strata"][stage]
             or any(group != set(critical.MECHANISMS) for group in mechanisms.values())):
         raise ValueError("incomplete Stage 1 family, stratum or mechanism coverage")
-    projection = dict(schema="stage-manifest-v4/1", stage=stage, source_sha256=source,
+    projection = dict(schema="stage-manifest-v4/1", stage=stage, source_sha256=doc["sha256"],
                       assignment_digest=canonical_digest(roots), family_count=len(families),
                       root_count=len(roots), cells_per_arm=len(roots) * len(_SELECTION["regimes"]))
     return dict(projection, stage_manifest_digest=canonical_digest(projection), roots=roots)

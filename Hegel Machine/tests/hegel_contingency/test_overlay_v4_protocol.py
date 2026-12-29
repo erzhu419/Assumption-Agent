@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from hegel_contingency import _ed25519_v3 as ed, certification as cert, dev_criticality_v1 as critical
+from hegel_contingency import _ed25519_v3 as ed, certification as cert
 from hegel_contingency import overlay_screen as screen, overlay_v4 as v4
 from hegel_contingency import tree_promotion as promotion, tree_telemetry as telemetry
 from hegel_contingency.canonical import canonical_digest
@@ -13,6 +13,8 @@ from hegel_contingency.contact_adjudication import contact_censoring_metadata
 from hegel_contingency.contact_adjudication import HarmAtom, extract_contact_profile
 from hegel_contingency.receipts import DirectEdgeEvidenceV4, EpisodeCouplingOutcome, build_direct_edge_evidence_v4
 from hegel_contingency.seal import PARTS, PolicySeal
+from test_selection_v3_geometry import reseal
+from test_selection_v4_geometry import build as build_manifest, sources
 import test_turn8_overlay_wiring as historical
 
 matrix = historical.matrix
@@ -330,21 +332,42 @@ def test_final_row_requires_exact_completion_and_reports_unmatched_ticks():
     assert telemetry.paired_observed_horizon_burden_diagnostics(base, trial)["C_completion"] == 1.
 
 
-def _manifest(stage="1B"):
-    scenarios = []
-    for stratum in critical.STRATA:
-        for family in range(8 if stage == "1A" else 5):
-            name = f"{stratum}-{family}"
-            for mechanism in critical.MECHANISMS:
-                scenarios.append(dict(root_id=len(scenarios), family_uid=name, corridor_uid="road-"+name,
-                                      partition="selection_v4", criticality_stratum=stratum,
-                                      criticality_profile=dict(critical.STRATA[stratum]), mechanism=mechanism))
-    return dict(stage=stage, scenarios=scenarios)
+def test_matrix_cli_and_registration_protocol_detection(tmp_path):
+    args = matrix._matrix_parser().parse_args(["--protocol-version", "v4", "--partition", "selection_v4"])
+    assert args.protocol_version == "v4"
+    path = tmp_path / "registration.json"
+    for reg in (dict(schema="overlay-registration-v4/1"), dict(protocol_version="v4"),
+                dict(protocol_version=promotion.OVERLAY_PROTOCOL_V4_VERSION)):
+        path.write_text(json.dumps(reg))
+        assert matrix._overlay_protocol(path) == "v4"
+        assert matrix._overlay_protocol(reg, args.protocol_version) == "v4"
+        with pytest.raises(ValueError, match="conflicts"):
+            matrix._overlay_protocol(reg, "v2")
+    assert matrix._overlay_protocol(dict(schema="turn10-overlay-registration-v3/1")) == "v3"
+    assert matrix._overlay_protocol(dict(schema="turn8-overlay-registration/1")) == "v2"
+
+
+def test_registration_rejects_stage_1b_drafts_and_incomplete_geometry(sources):
+    manifest = build_manifest(sources, stage_mode="stage_1b_15")
+    options = dict(stage="1B", selection_public_key=PUBLIC_KEY,
+                   active_seals={n: canonical_digest(n) for n in v4.ROSTER_V4})
+    reg = v4.build_overlay_registration_v4(manifest, **options)
+    unsigned = {k: v for k, v in manifest.items() if k != "sha256"}
+    draft = dict(unsigned, dry_run=True)
+    # Recompute the outer digest so missing geometry must fail design verification.
+    invalid = [draft, unsigned, reseal(dict(draft)), reseal(dict(stage="1B", scenarios=manifest["scenarios"]))]
+    for field in ("corridors", "exclusion_proof"):
+        invalid.append(reseal({k: v for k, v in unsigned.items() if k != field}))
+    for doc in invalid:
+        with pytest.raises(ValueError, match="Selection-v4"):
+            v4.build_overlay_registration_v4(doc, **options)
+        with pytest.raises(ValueError, match="Selection-v4"):
+            v4.validate_overlay_registration_v4(reg, doc)
 
 
 @pytest.mark.parametrize("stage,families", [("1A", 24), ("1B", 15)])
-def test_prospective_registration_and_matched_roster(stage, families):
-    manifest = _manifest(stage)
+def test_prospective_registration_and_matched_roster(sources, stage, families):
+    manifest = build_manifest(sources, stage_mode=f"stage_{stage.lower()}_{families}")
     names = (*v4.ROSTER_V4, "V4.2", "V5_full")
     reg = v4.build_overlay_registration_v4(manifest, stage=stage, selection_public_key=PUBLIC_KEY,
                                             active_seals={n: canonical_digest(n) for n in names})
@@ -373,13 +396,13 @@ def test_prospective_registration_and_matched_roster(stage, families):
         v4.project_selection_manifest_v4(manifest, stage=stage)
 
 
-def _registered_worker_panel(tmp_path, monkeypatch):
+def _registered_worker_panel(tmp_path, monkeypatch, sources):
     """Reuse five genuine worker traces across 240 independent assignment cells."""
     workers = {name: historical._synthetic_policy(tmp_path, name) for name in (B, M, B5, P)}
     workers[V] = historical._synthetic_policy(tmp_path, "video_v3_cand0", added_brake=.1)
     seals = {name: matrix._recorded_seal(run["arm"], run, seal).digest()
              for name, (run, seal, _) in workers.items()}
-    manifest = _manifest()
+    manifest = build_manifest(sources, stage_mode="stage_1b_15")
     reg = v4.build_overlay_registration_v4(manifest, stage="1B", active_seals=seals,
                                            selection_public_key=PUBLIC_KEY)
     # Replay each shared immutable decision list once. Rebuild all contacts,
@@ -394,7 +417,7 @@ def _registered_worker_panel(tmp_path, monkeypatch):
 
     monkeypatch.setattr(matrix, "_trace", cached)
     episodes = {}
-    for root in manifest["scenarios"]:
+    for root in matrix._partition_roots(manifest, "selection_v4"):
         uid = root["root_id"]
         for regime in ("E", "E_R", "N", "R"):
             key = f"{uid}/{regime}/exogenous"
@@ -417,18 +440,33 @@ def _registered_worker_panel(tmp_path, monkeypatch):
     return reg, manifest, episodes
 
 
-def test_matched_worker_panel_signed_selection_and_replay(tmp_path, monkeypatch):
-    reg, manifest, episodes = _registered_worker_panel(tmp_path, monkeypatch)
+def test_matched_worker_panel_signed_selection_and_replay(tmp_path, monkeypatch, sources):
+    reg, manifest, episodes = _registered_worker_panel(tmp_path, monkeypatch, sources)
     first = episodes["0/E/exogenous"]
     first[B]["metrics"]["completed"] = 1
     assert v4.adjudicate_stage1_v4(reg, manifest, episodes)["status"] == "STOP_INVALID_PANEL"
     first[B]["metrics"]["completed"] = True
-    report = v4.evaluate_overlay_selection_v4(reg, manifest, episodes, signing_key=KEY)
+    registration, design = tmp_path / "registration.json", tmp_path / "design.json"
+    key, summary = tmp_path / "seed.bin", tmp_path / "summary.json"
+    registration.write_text(json.dumps(reg))
+    design.write_text(json.dumps(manifest))
+    key.write_bytes(KEY)
+    flags = ["--incremental-overlay", "--partition", "selection_v4", "--registration-json", str(registration),
+             "--manifest-v4", str(design)]
+    # The synthetic policy seals were built in this interpreter.
+    monkeypatch.setattr(matrix, "_same_worker_runtime", lambda _: True)
+    assert matrix.main([*flags, "--protocol-version", "v4", "--preflight-only",
+                        "--arms", "B0", "--library-version", "v3"]) == 0
+    # Dispatch all five matched shards with automatic protocol detection.
+    monkeypatch.setattr(matrix, "iter_jsonl", lambda path: (panel[path.stem] for panel in episodes.values()))
+    assert matrix.main([*flags, "--aggregate-only", "--signing-key-file", str(key), "--summary-json", str(summary),
+                        "--in-jsonl", *(str(tmp_path / f"{name}.jsonl") for name in reg["roster"])]) == 0
+    report = json.loads(summary.read_text())
     assert report["status"] == "PASSED_SELECTION_V4", report["invalid_evidence"]
     assert report["winner_name"] == V and report["LostT1"] == 0
     assert report["git_shas"] == {n: r["seal"]["code_commit"] for n, r in first.items()}
     assert len(report["parent_improvement_families"]) == 15
-    assert report["restored_emergency_safe_families"] == ["S0-0"]
+    assert report["restored_emergency_safe_families"] == [manifest["scenarios"][0]["family_uid"]]
     assert len(report["verified_dual_reference_rescue_families"]) == 14
     assert all(counts["STRICT_CAUSAL"] == 240 for counts in report["direct_pair_couplings"].values())
     options = dict(selection_manifest=manifest, episodes=episodes, expected_lock_digest=report["selection_lock_digest"])
