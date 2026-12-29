@@ -8,7 +8,7 @@ affect speed before t + FIFO + 1 in the specified recovery model.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from functools import lru_cache
 import gzip
 from hashlib import sha256
@@ -20,11 +20,12 @@ from types import SimpleNamespace
 from urllib.parse import unquote
 
 from . import tree_telemetry as telemetry
-from .braking_profile import stop_distance, stop_speed
+from .braking_profile import (V52_REAR_STRONG_LOW_SPEED_BRAKE_MPS2 as STRONG_LOW,
+                              stop_distance, stop_duration, stop_speed)
 from .canonical import _canonical, canonical_digest
-from .causal_frontier_o2 import ACCEL, BRAKE, FIFO, GEAR_ZERO_BRAKE, LOW, SLEW, _backup, _ramp_limit, _rear
+from .causal_frontier_o2 import ACCEL, BRAKE, FIFO, GEAR_ZERO_BRAKE, LOW, SLEW, _ramp_limit, _rear
 from .firewall import assert_no_forbidden_eval_path
-from .ipc_protocol import decode_msg, encode_msg, validate_step
+from .ipc_protocol import decode_msg, encode_msg
 from .receipts import ActuationFIFOV4
 from .tree_telemetry import DT
 
@@ -32,7 +33,7 @@ SCHEMA = "v5-causal-recovery-audit/1"
 REQUIRED_RECOVERY = 0.052301909185
 PREHISTORY, HORIZON, DEADLINE = 70, 157, 310
 MAX_ONLINE_OBS_LAG_TICKS = round(.30 / DT)
-STRONG_LOW = 8.5
+PARTIAL_BRAKE_SPIKE = 8.5
 HANDOFF_TICKS = 3
 MATCHED, CONSERVATIVE = "matched_plant_fifo", "conservative_6tick_fifo"
 SIGHTLINE = "verified_sightline_cleared_no_threat"
@@ -169,6 +170,67 @@ def _decode_stream(path, stream):
             yield row
 
 
+def _actuation(row):
+    """Resolve the episode FIFO before discarding any declaration sources."""
+    run = row["run"]
+    initial, timeline = run["decisions"][0], run["timeline"]
+    delay = initial.get("actuation_delay_ticks", initial["receipt"].get("actuation_delay_ticks"))
+    # Some timelines carry a zero placeholder alongside the measured delay
+    # on decision zero. Preserve all other cross-source consistency checks.
+    ticks = timeline.get("actuation_delay_ticks", 0)
+    if type(delay) is int and delay > 0 and type(ticks) is int and ticks == 0:
+        timeline = dict(timeline)
+        timeline.pop("actuation_delay_ticks", None)
+        if timeline.get("actuation_delay_s") == 0.:
+            del timeline["actuation_delay_s"]
+        row = dict(row, run=dict(run, timeline=timeline))
+    return ActuationFIFOV4.from_row(row)
+
+
+@dataclass(frozen=True)
+class _VerifiedTranscript:
+    fifo: ActuationFIFOV4
+    commands: tuple
+
+
+def _verified_v5_commands(run, fifo):
+    """Check both worker seals, then independently replay PID and delivered front history."""
+    from .overlay_screen import _scripts
+    from .track_s import TrackSConfig, TrackSObservation, TrackSPlanner
+
+    config, decisions = run["config"], run["decisions"]
+    # The matrix verifier rebuilds CommandReceipt for both the offer and
+    # feedback. It binds routing, observation, actuator FIFO and next memory.
+    try:
+        trace = _scripts().matrix._trace(
+            decisions, "HEGEL_TREE", run["prior_sha256"], run["tree_sha256"],
+            settings_digest=run["settings_digest"], wait_mode=config.get("wait_mode", "full_wait"), fifo=fifo)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("incomplete V5 command transcript") from exc
+    params = {f.name: config[f.name] for f in fields(TrackSConfig) if f.name in config}
+    planner = TrackSPlanner(TrackSConfig(**params))
+    history, verified = [], []
+    for t, (step, tick) in enumerate(zip(decisions, trace)):
+        obs = TrackSObservation.from_step(step["observation"])
+        if obs.decision_ns != t * 50_000_000:
+            raise ValueError("non-contiguous observation clock")
+        if any(p.sensor == "front" and p.capture_ns == obs.decision_ns for p in obs.packets):
+            history.append((obs.decision_ns, dict(visible_front_tracks=obs.visible_front_tracks,
+                                                  front_cues=obs.front_cues)))
+        while history and history[0][0] < obs.decision_ns - 2_000_000_000:
+            history.pop(0)
+        receipt = tick.receipt
+        base = planner.propose(obs)
+        planner.apply_feedback(receipt.u_applied)
+        front = canonical_digest(history)
+        memory = canonical_digest(dict(planner=planner.controller_memory_digest, front_history_digest=front))
+        if (base != receipt.u_base or receipt.arbitration_reason == "base" and receipt.u_selected != base
+                or front != step["receipt"]["front_history_digest"] or memory != tick.controller_memory_digest):
+            raise ValueError(f"V5 causal state divergence at {t}")
+        verified.append((receipt.u_selected, receipt.u_applied))
+    return _VerifiedTranscript(fifo, tuple(verified))
+
+
 def _validate_episode(row, arm):
     root, run = row["root"], row["run"]
     expected = "HEGEL_TREE" if arm in ("V4.2", "V5_full") else arm
@@ -199,19 +261,18 @@ def _validate_episode(row, arm):
     if row["safe"] is not safe:
         raise ValueError("contradictory safety outcome")
     if arm == "V5_full":
-        ActuationFIFOV4.from_row(row).verify(decisions)
-        for t, step in enumerate(decisions):
-            validate_step(step["observation"], last_ns=(t - 1) * 50_000_000)
-            if step["observation"]["decision_ns"] != t * 50_000_000:
-                raise ValueError("non-contiguous observation clock")
+        return _verified_v5_commands(run, _actuation(row))
 
 
-def gate_verdict(frozen, envelope, strict=0., *, premature=0, unsafe_credits=0):
+def gate_verdict(frozen, envelope, strict=0., *, upper_bound=None, premature=0, unsafe_credits=0):
+    """Only the independent relaxation can establish insufficient opportunity."""
     if frozen >= REQUIRED_RECOVERY and not premature and not unsafe_credits:
         return "PASS_TO_BOUNDED_MECHANISM"
     if max(strict, envelope) >= REQUIRED_RECOVERY:
         return "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
-    return "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
+    if upper_bound is not None and max(0., strict, envelope) <= upper_bound < REQUIRED_RECOVERY:
+        return "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
+    return "BOUNDED_SEARCH_INCONCLUSIVE"
 
 
 @dataclass
@@ -274,33 +335,57 @@ def _fresh(obs):
 @dataclass
 class _Locus:
     ranges: dict = field(default_factory=dict)
-    lateral: float | None = None
-    inner: float = math.inf
-    outer: float = 0.
+    lateral: tuple[float, float] | None = None
+    y_lo: float = math.inf
+    y_hi: float = -math.inf
     blocked: bool = False
     censored: bool = False
     unresolved: bool = False
 
-    def cover_lateral(self, y, error):
-        self.inner = min(self.inner, max(0., abs(y) - 1. - error))
-        self.outer = max(self.outer, abs(y) + 1.4 + error)
+    def cover_lateral(self, van, poses):
+        # Enclose the centre in lane coordinates at every possible capture
+        # pose. A live side scan has only the current pose as a candidate.
+        y = van["lateral_m"]
+        lo, hi = math.inf, -math.inf
+        for ego in poses:
+            centre = ego["lateral_offset_m"] + y
+            error = abs(ego["relative_heading_rad"]) * (
+                van["gap_m"] + 6. + ego["ego_half_length_m"] + abs(y) + 1.)
+            lo, hi = min(lo, centre - error), max(hi, centre + error)
+        if self.lateral is None:
+            self.lateral = lo, hi
+        elif lo > self.lateral[1] + .5 or hi < self.lateral[0] - .5:
+            self.blocked = True
+        self.y_lo = min(self.y_lo, lo - 1.)
+        self.y_hi = max(self.y_hi, hi + 1.)
 
-    def advance(self, history, vans):
+    def advance(self, history, vans, side_vans):
         if self.blocked:
             return
-        if len(vans) > 1 or any(v["speed_mps"] or "lateral_m" not in v for v in vans):
+        if (len(vans) > 1 or len(side_vans) > 1
+                or any(v["speed_mps"] or "lateral_m" not in v for v in vans + side_vans)):
             self.blocked = True
             return
+        if len(history) > 1:
+            # Continue accumulating heading uncertainty through dropouts.
+            a, b = history[-2:]
+            drift = DT * max(a["speed_mps"], b["speed_mps"]) * max(
+                abs(a["relative_heading_rad"]), abs(b["relative_heading_rad"]))
+            self.y_lo -= drift
+            self.y_hi += drift
         van = vans[0] if vans else None
         gap = van["gap_m"] if van else None
         if van:
-            y = van.get("lateral_m", 0.)
-            if self.lateral is None:
-                self.lateral = y
-            if abs(y - self.lateral) > .5 or (self.censored and gap > 0.):
+            self.cover_lateral(van, history[-1-MAX_ONLINE_OBS_LAG_TICKS:])
+            if self.censored and gap > 0.:
                 self.blocked = True
                 return
             self.censored |= gap <= 0.
+        if side_vans:
+            if self.lateral is None:
+                self.blocked = True
+                return
+            self.cover_lateral(side_vans[0], history[-1:])
         if not self.ranges:
             if gap is not None and gap > 0.:
                 self.ranges = {k: (gap - .05, gap + .05) for k in range(MAX_ONLINE_OBS_LAG_TICKS + 1)}
@@ -310,7 +395,7 @@ class _Locus:
             q = max(0, len(history) - 1 - k)
             if q:
                 # The front FIFO repeats frame zero until filled.
-                a, b = history[q-1:q+1]
+                a, b = (e["speed_mps"] * math.cos(e["relative_heading_rad"]) for e in history[q-1:q+1])
                 lo -= DT * max(a, b) + 1.e-9
                 hi -= DT * min(a, b) - 1.e-9
             if gap is not None and gap > 0.:
@@ -318,7 +403,7 @@ class _Locus:
             if lo <= hi:
                 possible[k] = (lo, hi)
         # Never discard an outstanding obligation to explain a new return.
-        self.blocked = not possible
+        self.blocked |= not possible
         self.ranges = possible
 
     def visible(self, ego, *, positive=None):
@@ -332,12 +417,19 @@ class _Locus:
         if self.blocked or not self.ranges:
             return False
         half = ego["ego_half_length_m"]
-        inner = self.inner
-        outer = max(self.outer, ego["ego_half_width_m"])
+        # Subtracting the current offset from the lane-fixed interval
+        # applies the entire displacement since acquisition on every tick.
+        y_lo = self.y_lo - ego["lateral_offset_m"]
+        y_hi = self.y_hi - ego["lateral_offset_m"]
+        extent = max(abs(y_lo), abs(y_hi))
         for lo, hi in self.ranges.values():
-            if inner <= ego["ego_half_width_m"] and hi + 6. + 2. * half >= 0.:
+            far = hi + 6.
+            error = abs(ego["relative_heading_rad"]) * (max(abs(lo), abs(far)) + half + extent)
+            inner = max(0., y_lo - error, -y_hi - error)
+            outer = max(extent + error + .4, ego["ego_half_width_m"])
+            if inner <= ego["ego_half_width_m"] and far + 2. * half >= 0.:
                 return False  # The solid itself can still occupy the ego corridor.
-            if hi + 6. - .5 * inner / (outer - inner) >= .1:
+            if far >= .1 and outer * (far - .1) / (far + .5 - .1) >= inner:
                 return False
             if positive is not None:
                 near = half + ego.get("ego_box_offset_x_m", 0.) + lo + 6.5
@@ -392,12 +484,11 @@ class _Crossing:
         return abs(y) > lane + radius + reach
 
 
-def scan_clearance(decisions):
+def scan_clearance(decisions, *, brake_cap=1.):
     """Forward-only delivered IPC scan of the first maneuver and its handoff."""
     result, locus, history = Clearance(), _Locus(), []
     crossing = None
     closed = False
-    lateral_min, lateral_max = math.inf, -math.inf
     max_heading = 0.
     for t, step in enumerate(decisions):
         result.rules.append(frozenset())
@@ -415,14 +506,11 @@ def scan_clearance(decisions):
             locus.blocked = True
             if crossing:
                 crossing.invalid = True
-            history.append(0.)
             continue
         ego = obs["ego"]
         heading = ego.get("relative_heading_rad", 0.)
-        lateral = ego.get("lateral_offset_m", 0.)
-        lateral_min, lateral_max = min(lateral_min, lateral), max(lateral_max, lateral)
         max_heading = max(max_heading, abs(heading))
-        history.append(ego["speed_mps"] * math.cos(heading))
+        history.append(ego)
         if not closed and result.owned is not None and not _preempted(receipt):
             if phase == "RECOVERING":
                 result.handoff.append(t)
@@ -430,26 +518,17 @@ def scan_clearance(decisions):
                 result.holding.append(t)
         front, side = obs["visible_front_tracks"], obs["visible_side_tracks"]
         vans = [tr for tr in front if tr.get("kind") == "occluder"]
-        locus.advance(history, vans)
+        side_vans = [tr for tr in side if tr.get("kind") == "occluder"]
+        geometry = all(k in ego for k in ("ego_half_length_m", "ego_half_width_m", "lane_width_m",
+                                           "lateral_offset_m", "relative_heading_rad"))
+        if not geometry:
+            locus.blocked = True
+        locus.advance(history, vans, side_vans)
         if locus.censored and result.passed is None:
             result.passed = t
-        # A live side scan may see the same parked van as the delayed front.
-        # An unassociated solid or missing geometry cannot certify the fan.
-        side_vans = [tr for tr in side if tr.get("kind") == "occluder"]
-        if (len(side_vans) > 1 or any(locus.lateral is None or v["speed_mps"] or "lateral_m" not in v
-                or abs(v.get("lateral_m", 0.) - locus.lateral) > .5 for v in side_vans)):
-            locus.blocked = True
-        for van in vans + side_vans:
-            # The IPC lateral coordinate is ego-relative. Enclose the
-            # change of camera position and yaw across acquisition poses.
-            error = lateral_max - lateral_min + max_heading * (
-                van["gap_m"] + 6. + ego.get("ego_half_length_m", 0.))
-            locus.cover_lateral(van.get("lateral_m", 0.), error)
         if any(c["kind"] in ("hazard", "crossing") and c["score"] > 0. for c in obs.get("front_cues", ())):
             locus.blocked = True
         others = [tr for tr in front + side if tr.get("kind") != "occluder"]
-        geometry = all(k in ego for k in ("ego_half_length_m", "ego_half_width_m", "lane_width_m",
-                                           "lateral_offset_m", "relative_heading_rad"))
         ray = geometry and locus.visible(ego)
         if ray and result.sightline is None:
             result.sightline = t
@@ -471,7 +550,7 @@ def scan_clearance(decisions):
             # was beyond even a full-speed run and terminal emergency stop.
             cap = ego.get("speed_limit_mps", math.inf)
             if not negative or not math.isfinite(cap) or min(tr["gap_m"] for tr in others) <= (
-                    (DEADLINE - t + MAX_ONLINE_OBS_LAG_TICKS) * DT * cap + _backup(cap, 0., GEAR_ZERO_BRAKE)):
+                    (DEADLINE - t + MAX_ONLINE_OBS_LAG_TICKS) * DT * cap + _weak_backup(cap, 0., brake_cap)):
                 locus.unresolved = True
         retired = crossing and geometry and crossing.update(others, ego, bool(others and others[0] in front))
         if closed or result.owned is None or locus.blocked or not geometry:
@@ -479,7 +558,7 @@ def scan_clearance(decisions):
         if result.threat is not None:
             if retired and not locus.unresolved and (ray or locus.lateral is None):
                 result.rules[t] = frozenset([RETIREMENT])
-        elif negative:
+        elif negative and not locus.unresolved:
             result.rules[t] = frozenset([NEGATIVE])
         elif ray and not others and not locus.unresolved:
             result.rules[t] = frozenset([SIGHTLINE])
@@ -510,7 +589,10 @@ class Evidence:
 
 
 def _evidence(runs):
-    scans = {w: scan_clearance(runs[w]["decisions"]) for w in WORLDS}
+    scans = {}
+    for w in WORLDS:
+        fifo, _ = _plant(runs[w])
+        scans[w] = scan_clearance(runs[w]["decisions"], brake_cap=dict(fifo.limits).get("brake", 1.))
     split, channels = _distinction(runs["N"]["decisions"], runs["E"]["decisions"])
     rear_split, _ = _distinction(runs["R"]["decisions"], runs["E_R"]["decisions"])
     premature = {}
@@ -643,10 +725,13 @@ class Suffix:
     stations: list
     speeds: list
     accelerations: list
+    speed_cap: float
     steers: list = field(default_factory=list)
     weak: list = field(default_factory=list)
+    weak_speed: float = 0.
     strong: list = field(default_factory=list)
     strong_speeds: list = field(default_factory=list)
+    weak_stop: float = 0.
     swept: Sweep | None = None
     weak_swept: Sweep | None = None
     strong_swept: Sweep | None = None
@@ -668,36 +753,77 @@ def _brake_step(v, a, *, strong):
     if a >= 0.:
         return DT * (v + .5 * DT * a), v + DT * a
     high = -a if strong else -a * GEAR_ZERO_BRAKE / BRAKE
-    # The adverse rear spike can occur even while releasing a partial pedal.
-    low = STRONG_LOW if strong else -a
+    # Preserve the partial-pedal spike floor while covering the full V5.2
+    # bound at full pedal and the proportional response during release.
+    low = max(PARTIAL_BRAKE_SPIKE, -a * STRONG_LOW / BRAKE) if strong else -a
     return (stop_distance(v, high, low, LOW, elapsed=DT),
             stop_speed(v, high, low, LOW, elapsed=DT))
 
 
-def _ramp(prefix, speed, station, v_ref, completion, delay, launch=None):
+@lru_cache(maxsize=8192)
+def _weak_backup(v, previous, brake_cap=1.):
+    """Slew the nominal pedal to a stop, applying the weak plant each tick."""
+    if brake_cap <= 0.:
+        return math.inf
+    peak = BRAKE * brake_cap
+    distance = 0.
+    while v > 0. or previous > 0.:
+        a = max(previous - SLEW, -peak, -_ramp_limit(v))
+        if a > previous + SLEW + 1.e-10:
+            return math.inf
+        if a == -peak and peak <= SLEW:
+            # Arbitrarily small clips can require millions of identical
+            # slots. Only the final slot needs a partial pedal to reach
+            # rest exactly at the sample boundary.
+            high = GEAR_ZERO_BRAKE * brake_cap
+            duration = stop_duration(v, high, peak, LOW)
+            if not math.isfinite(duration) or duration / DT >= 2**52:
+                return math.inf
+            elapsed = max(0, math.ceil(duration / DT) - 1) * DT
+            distance += stop_distance(v, high, peak, LOW, elapsed=elapsed)
+            return distance + .5 * DT * stop_speed(v, high, peak, LOW, elapsed=elapsed)
+        ds, after = _brake_step(v, a, strong=False)
+        if a < 0. and after >= v:
+            return math.inf
+        v = after
+        distance += ds
+        previous = a
+    return distance
+
+
+def _ramp(prefix, speed, station, v_ref, completion, delay, launch=None, *, limits=()):
     """Keep pending offers immutable. Limit acceleration by the fastest
     (weak brake) speed and require even the slowest plant to finish.
     """
-    if (type(delay) is not int or delay < 0 or not prefix or not 0. <= speed <= v_ref
+    if (type(delay) is not int or not 0 <= delay < DEADLINE - len(prefix) or not prefix or not 0. <= speed <= v_ref
             or (len(prefix) < delay and launch is None)):
         return Plan(INFEASIBLE)
     pending = [launch] * max(0, delay - len(prefix))
     pending += [step["receipt"]["u_selected"] for step in prefix[max(0, len(prefix) - delay):]]
+    # The slew boundary compares actual applications, including the plant's
+    # clipping of queued offers. Never rewrite the historical selections.
+    caps = dict(limits)
+    if caps:
+        pending = [dict(u, **{k: min(cap, max(-cap, u[k])) for k, cap in caps.items()})
+                   for u in pending]
+    max_accel = ACCEL * caps.get("throttle", 1.)
+    max_brake = BRAKE * caps.get("brake", 1.)
     previous = _accel(prefix[-1]["receipt"]["u_applied"])
     if pending and abs(_accel(pending[0]) - previous) > SLEW + 1.e-10:
         return Plan(INFEASIBLE, boundary=True)
-    trace = Suffix([station], [speed], [], weak=[station], strong=[station], strong_speeds=[speed])
+    trace = Suffix([station], [speed], [], v_ref, weak=[station], strong=[station], strong_speeds=[speed])
     weak_speed = speed
     for i in range(DEADLINE - len(prefix)):
         if i < delay:
             control = pending[i]
-            if control.get("reverse") or control.get("hand_brake"):
+            if (control.get("reverse") or control.get("hand_brake")
+                    or (control["throttle"] and control["brake"])):
                 return Plan(INFEASIBLE)
             a, steer = _accel(control), control["steer"]
         else:
-            a = min(ACCEL, previous + SLEW, _ramp_limit(v_ref - weak_speed))
+            a = min(max_accel, previous + SLEW, _ramp_limit(v_ref - weak_speed))
             steer = 0.  # Straight continuation after the committed steering queue.
-        if not (-BRAKE <= a <= ACCEL and abs(a - previous) <= SLEW + 1.e-10):
+        if not (-max_brake <= a <= max_accel and abs(a - previous) <= SLEW + 1.e-10):
             return Plan(INFEASIBLE, boundary=i == 0)
         after = speed + DT * a
         if not -1.e-10 <= after <= v_ref + 1.e-10:
@@ -718,12 +844,18 @@ def _ramp(prefix, speed, station, v_ref, completion, delay, launch=None):
         speed, previous = after, a
         if (i >= delay and len(prefix) + i + 1 >= HORIZON
                 and trace.strong[-1] >= completion and abs(a) <= 1.e-10 and slow > 0.):
+            trace.weak_speed = weak_speed
             return Plan(ADMISSIBLE, trace)
     return Plan(INFEASIBLE)
 
 
 def fastest_release(prefix, speed, station, v_ref, completion, delay=FIFO):
     return _ramp(prefix, speed, station, v_ref, completion, delay).suffix
+
+
+def _lane_edges(ego):
+    return (ego.get("left_boundary_m", -.5 * ego["lane_width_m"]),
+            ego.get("right_boundary_m", .5 * ego["lane_width_m"]))
 
 
 def _sweep(ego, stations, steers):
@@ -737,8 +869,7 @@ def _sweep(ego, stations, steers):
     hx, hy = ego["ego_half_length_m"], ego["ego_half_width_m"]
     dx, dy = ego.get("ego_box_offset_x_m", 0.), ego.get("ego_box_offset_y_m", 0.)
     box_yaw = ego.get("ego_box_yaw_rad", 0.)
-    left = ego.get("left_boundary_m", -.5 * ego["lane_width_m"])
-    right = ego.get("right_boundary_m", .5 * ego["lane_width_m"])
+    left, right = _lane_edges(ego)
     radius = math.hypot(hx, hy) + math.hypot(dx, dy)
     x = 0.
     swept, rear_loss = [], 0.
@@ -790,20 +921,23 @@ def _front_limit(obs, suffix, retired):
     return limit
 
 
-def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None):
+def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None, limits=()):
     """Online feasibility. No snapshots, future decisions, twins or costs."""
     ego = obs["ego"]
     if (not _fresh(obs) or not all(k in ego for k in ("relative_heading_rad", "ego_half_length_m",
             "ego_half_width_m", "lateral_offset_m", "lane_width_m"))):
         return Plan("LANE_GEOMETRY_VETO")
-    plan = _ramp(prefix, ego["speed_mps"], 0., v_ref, distance, delay, launch)
+    plan = _ramp(prefix, ego["speed_mps"], 0., v_ref, distance, delay, launch, limits=limits)
     trace = plan.suffix
     if trace is None:
         return plan
     trace.swept = _sweep(ego, trace.stations, trace.steers)
     trace.strong_swept = _sweep(ego, trace.strong, trace.steers)
-    weak_speed = (trace.weak[-1] - trace.weak[-2]) / DT
-    backup = trace.weak[-1] + _backup(weak_speed, 0., GEAR_ZERO_BRAKE)
+    backup = trace.weak[-1] + _weak_backup(trace.weak_speed, trace.accelerations[-1],
+                                           dict(limits).get("brake", 1.))
+    if not math.isfinite(backup):
+        return Plan("ADVERSE_BRAKE_VETO")
+    trace.weak_stop = backup
     trace.weak_swept = _sweep(ego, [*trace.weak, backup], [*trace.steers, 0.])
     if not trace.swept or not trace.weak_swept or not trace.strong_swept:
         return Plan("LANE_GEOMETRY_VETO")
@@ -842,13 +976,17 @@ class Estimate:
     start: int | None = None
     suffix: Suffix | None = None
     status: str = ADMISSIBLE
+    preempted_at: int | None = None
 
 
-def _plan_at(run, t, delay, *, retired=False, launch=None):
+def _plan_at(run, t, delay, *, retired=False, launch=None, limits=(), v_cap=None):
     """Only the current IPC, the prefix and fixed protocol constants."""
     steps = run["decisions"]
     prefix, obs = steps[:t], steps[t]["observation"]
-    cap = obs["ego"]["speed_limit_mps"]
+    reference = obs["ego"]["speed_limit_mps"]
+    cap = min(reference, run["controller_speed_limit_mps"])
+    if v_cap is not None:
+        cap = min(cap, v_cap)
     # The fixed route is 3.5 seconds of approach plus 56 m downstream.
     # Use delivered odometry, never a snapshot or a completion timestamp.
     egos = [(s.get("observation") or {}).get("ego", {}) for s in steps[:t+1]]
@@ -856,19 +994,24 @@ def _plan_at(run, t, delay, *, retired=False, launch=None):
         return Plan("LANE_GEOMETRY_VETO")
     speeds = [ego["speed_mps"] * math.cos(ego["relative_heading_rad"]) for ego in egos]
     progress = DT * math.fsum(min(a, b) for a, b in zip(speeds, speeds[1:]))
-    return _release(prefix, obs, cap, 3.5 * cap + 56. - progress, delay,
-                    retired=retired, launch=launch)
+    return _release(prefix, obs, cap, 3.5 * reference + 56. - progress, delay,
+                    retired=retired, launch=launch, limits=limits)
+
+
+def _plant(run):
+    fifo = run.get("verified_fifo") or _actuation({"run": run})
+    return fifo, asdict(fifo.launch) if fifo.launch is not None else None
 
 
 def _plans(run, signal, banned, model):
     """Freeze the first online-feasible issue without twin or scoring inputs."""
-    delay = run["timeline"].get("actuation_delay_ticks", 0) if model == MATCHED else FIFO
-    launch = run["decisions"][0].get("launch_control") if model == MATCHED else None
+    fifo, launch = _plant(run)
+    delay = fifo.delay if model == MATCHED else FIFO
     plans, chosen = {}, None
     for t in signal.domain:
         rules = signal.rules[t] - banned
         if rules:
-            plan = _plan_at(run, t, delay, retired=RETIREMENT in rules, launch=launch)
+            plan = _plan_at(run, t, delay, retired=RETIREMENT in rules, launch=launch, limits=fifo.limits)
             plans[t] = plan
             if chosen is None and plan.suffix is not None:
                 chosen = t
@@ -889,12 +1032,73 @@ def _projected_margin(boxes, t, ego, stations, swept):
     return _front_margin(boxes, t, stations, absolute)
 
 
+def _incumbent_lane_ok(steps, boxes, motion, t, trace):
+    """Offline stress test of all three speed profiles against the measured lane.
+
+    Replay the incumbent applied steering at the changed travel distances.
+    Independently enclose the measured lateral and yaw motion, including
+    changes in the lane edges between consecutive observations.
+    """
+    n = len(trace.accelerations)
+    poses = [(d.get("observation") or {}).get("ego", {}) for d in steps[t:t+n+1]]
+    if any(not e.get("geometry_valid") or "relative_heading_rad" not in e or "lane_width_m" not in e
+           or "lateral_offset_m" not in e for e in poses):
+        return False
+    first = poses[0]
+    hx, hy = first["ego_half_length_m"], first["ego_half_width_m"]
+    dx, dy = first.get("ego_box_offset_x_m", 0.), first.get("ego_box_offset_y_m", 0.)
+    radius = math.hypot(hx, hy) + math.hypot(dx, dy)
+    psi = first["relative_heading_rad"]
+    lane_yaw = first.get("yaw_rad", 0.) - psi
+    origin = boxes["ego"][t][1] - first["lateral_offset_m"] - dx * math.sin(psi) - dy * math.cos(psi)
+    # Extend only the last available lane and pose beyond the recorded run.
+    poses.extend([poses[-1]] * (n + 2 - len(poses)))
+    steers = motion.steer[t:t+n]
+    steers.extend([0.] * (n + 1 - len(steers)))
+    paths = ((trace.stations, trace.swept), (trace.strong, trace.strong_swept),
+             ([*trace.weak, trace.weak_stop], trace.weak_swept))
+    for stations, planned in paths:
+        driven = planned if steers[:n] == trace.steers else _sweep(first, stations, steers)
+        if driven is None:
+            return False
+        y_lo = y_hi = first["lateral_offset_m"]
+        for i, (s0, s1) in enumerate(zip(stations, stations[1:])):
+            a, b = poses[i], poses[i+1]
+            left, right = _lane_edges(a)
+            next_left, next_right = _lane_edges(b)
+            _, by, _, bh = boxes["ego"][min(t + i + 1, len(boxes["ego"]) - 1)]
+            psi = a["relative_heading_rad"]
+            yaw = math.remainder(a["yaw_rad"] - lane_yaw, 2. * math.pi) if "yaw_rad" in a else psi
+            yaw_change = math.remainder(b.get("yaw_rad", 0.) - a.get("yaw_rad", 0.), 2. * math.pi)
+            turn = max(abs(b["relative_heading_rad"] - psi), abs(yaw - psi) + abs(yaw_change))
+            if abs(psi) + turn >= math.pi / 2:
+                return False
+            ds = s1 - s0
+            end_lo = y_lo + ds * math.sin(min(yaw, psi))
+            end_hi = y_hi + ds * math.sin(max(yaw, psi))
+            angle = psi + a.get("ego_box_yaw_rad", 0.)
+            offset = dx * math.sin(psi) + dy * math.cos(psi)
+            reach = hx * abs(math.sin(angle)) + hy * abs(math.cos(angle)) + turn * (radius + .5 * ds)
+            lo = min(y_lo, end_lo, a["lateral_offset_m"], b["lateral_offset_m"]) + offset - reach
+            hi = max(y_hi, end_hi, a["lateral_offset_m"], b["lateral_offset_m"]) + offset + reach
+            lo = min(lo, planned.intervals[i][2], driven.intervals[i][2], by - origin - bh)
+            hi = max(hi, planned.intervals[i][3], driven.intervals[i][3], by - origin + bh)
+            if lo <= max(left, next_left) or hi >= min(right, next_right):
+                return False
+            y_lo, y_hi = end_lo, end_hi
+    return True
+
+
 def _verify(run, boxes, follower, motion, t, trace):
     """Offline witness checks. A failure cannot retime the frozen action."""
     steps = run["decisions"]
     ego = steps[t]["observation"]["ego"]
     front = _projected_margin(boxes, t, ego, trace.stations, trace.swept)
     rear = _rear_margin(follower, motion.speed_mps[:t] + trace.speeds) - trace.swept.rear_loss
+    if _preemption_tick(steps, t, trace) is not None:
+        return INFEASIBLE, front, rear
+    if not _incumbent_lane_ok(steps, boxes, motion, t, trace):
+        return "LANE_GEOMETRY_VETO", front, rear
     if front is not None and front <= 0.:
         return "FRONT_MARGIN_VETO", front, rear
     if rear <= 0.:
@@ -907,25 +1111,80 @@ def _verify(run, boxes, follower, motion, t, trace):
     rear = min(rear, strong)
     if (front is not None and front <= 0.) or strong <= 0.:
         return "ADVERSE_BRAKE_VETO", front, rear
-    # The witness must finish by the deadline and cannot overwrite a later
-    # emergency, fallback, lost observation or monitor intervention.
+    # The witness must finish by the deadline.
     finish = 56. + run["reference_m"] - run["origin_m"]
     progress = boxes["ego"][t][0] - boxes["ego"][0][0]
-    if (progress + trace.strong_swept.progress < finish or
-            any(_preempted(d["receipt"]) or not _fresh(d["observation"])
-                for d in steps[t+1:t+len(trace.accelerations)])):
+    if progress + trace.strong_swept.progress < finish:
         return INFEASIBLE, front, rear
     return ADMISSIBLE, front, rear
 
 
+def _preemption_tick(steps, t, suffix):
+    end = min(len(steps), t + len(suffix.accelerations))
+    return next((i for i in range(t + 1, end)
+                 if _preempted(steps[i]["receipt"]) or not _fresh(steps[i]["observation"])), None)
+
+
 def _candidate(run, boxes, follower, base, motion, t, suffix):
     status, front, rear = _verify(run, boxes, follower, motion, t, suffix)
-    decisions = run["decisions"][:t]
+    steps = run["decisions"]
+    stop = _preemption_tick(steps, t, suffix) if status == INFEASIBLE else None
+    decisions = steps[:t]
     for a, v, steer in zip(suffix.accelerations, suffix.speeds, suffix.steers):
+        if len(decisions) == stop:
+            break
         decisions.append(dict(observation=dict(ego=dict(speed_mps=v, accel_mps2=a)),
                               receipt=dict(u_applied=dict(brake=max(0., -a / BRAKE), steer=steer))))
+    if stop is not None:
+        # As in _replay, authority reverts permanently at the interrupt.
+        # Keep its measured motion and controls for the entire remaining tape.
+        decisions.extend(steps[stop:])
     recovered = telemetry.reference_motion(dict(decisions=decisions, prehistory_s=3.5, completed=True))
-    return Estimate(*_scores(base, recovered, run["controller_speed_limit_mps"]), front, rear, t, suffix, status)
+    return Estimate(*_scores(base, recovered, run["controller_speed_limit_mps"]), front, rear, t, suffix, status, stop)
+
+
+def _search_caps(speed, limit, evaluate):
+    """Probe descending caps, then refine the highest passing bracket.
+
+    Completion changes in whole ticks, so global feasibility need not be
+    monotone. A missed interval cannot establish infeasibility.
+    """
+    if speed >= limit:
+        return None
+    count = min(128, max(8, math.ceil((limit - speed) * 10)))
+    high = limit
+    for i in range(1, count + 1):
+        low = max(speed, limit - (limit - speed) * i / count)
+        trial = evaluate(low)
+        if trial is None or trial.status != ADMISSIBLE:
+            high = low
+            continue
+        for _ in range(10):
+            mid = .5 * (low + high)
+            refined = evaluate(mid)
+            if refined is not None and refined.status == ADMISSIBLE:
+                low, trial = mid, refined
+            else:
+                high = mid
+        return trial
+    return None
+
+
+def _upper_bound(base, motion, steps, split, v_ref, incumbent):
+    """Relax every post-distinction tick to free effort and immediate cruise.
+
+    Keep the irrevocable prefix. Even an overspeed incumbent can be retained
+    pointwise. The resulting legacy burden is no larger than that for any
+    bounded-speed suffix, irrespective of FIFO, slew, clearance or vetoes.
+    """
+    if split is None or split >= HORIZON:
+        return 0.
+    decisions = steps[:split]
+    for t in range(split, HORIZON):
+        ego = dict(speed_mps=max(v_ref, motion.speed_mps[t]), accel_mps2=0.)
+        decisions.append(dict(observation=dict(ego=ego), receipt=dict(u_applied=dict(brake=0., steer=base.steer[t]))))
+    relaxed = telemetry.reference_motion(dict(decisions=decisions, prehistory_s=3.5))
+    return incumbent - telemetry.compute_legacy_profile_burden(base, relaxed, v_ref=v_ref)
 
 
 def _best(incumbent, candidate):
@@ -938,7 +1197,14 @@ def _best(incumbent, candidate):
 def _replay(steps, tick, suffix, delay):
     """Replay the frozen pass-through policy, including actual applied feedback."""
     for t, step in enumerate(steps):
-        commands = {k: dict(step["receipt"][k]) for k in ("u_selected", "u_applied")}
+        verified = step.get("verified_commands")
+        if verified is not None:
+            commands = dict(u_selected=asdict(verified[0]), u_applied=asdict(verified[1]))
+        elif "offered_trace" in step or "trace_digest" in step["receipt"]:
+            raise ValueError(f"unverified V5 command transcript at {t}")
+        else:
+            # Bare, unsealed synthetic fixtures are never admitted by _validate_episode.
+            commands = {k: dict(step["receipt"][k]) for k in ("u_selected", "u_applied")}
         if tick is not None and t >= tick and (_preempted(step["receipt"]) or not _fresh(step["observation"])):
             tick = None
         if tick is not None and t >= tick:
@@ -997,6 +1263,9 @@ def _decomposition(incumbent, candidates, nominal, banned):
     holding = [t for t in nominal.holding if nominal.rules[t] - banned - {RETIREMENT}]
     handoff = [t for t in nominal.handoff if nominal.rules[t] - banned - {RETIREMENT}]
     retired = [t for t in nominal.domain if RETIREMENT in nominal.rules[t] - banned]
+    opportunities = holding + handoff + retired
+    if len(set(opportunities)) != len(opportunities):
+        raise AssertionError("duplicate recovery opportunity within root")
     for key, ticks in (("corrected_first_eligible", holding[:1]), ("later_causal_retry_increment", holding[1:]),
                        ("recovering_handoff_increment", handoff), ("positive_retirement_increment", retired)):
         previous = best
@@ -1026,11 +1295,11 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
     # All actions have now been chosen. Only this offline grading stage can
     # access the B0 reference, future operating margins or physical tapes.
     plans = plans.copy()
+    fifo, launch = _plant(n)
     if split is not None:
-        launch = steps[0].get("launch_control") if model == MATCHED else None
         for t in nominal.domain:
             if t >= split and t not in plans:
-                plans[t] = _plan_at(n, t, delay, launch=launch)
+                plans[t] = _plan_at(n, t, delay, launch=launch, limits=fifo.limits)
     base, motion, r_motion = map(telemetry.reference_motion, (base_run, n, r))
     if min(base.ticks, motion.ticks) < HORIZON:
         raise ValueError("incomplete nominal scoring horizon")
@@ -1039,10 +1308,31 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
     measured = [box[0] for box in boxes["ego"]]
     incumbent = Estimate(*_scores(base, motion, v_ref), _front_margin(boxes, 0, measured),
                          _rear_margin(follower, motion.speed_mps))
+    upper_bound = _upper_bound(base, motion, steps, split, v_ref, incumbent.legacy)
     remaining, remaining_full = _remaining(base, motion, v_ref, eligible)
     released, released_full = _remaining(base, motion, v_ref, nominal.release)
     candidates = {t: _candidate(n, boxes, follower, base, motion, t, p.suffix)
                   for t, p in plans.items() if p.suffix is not None}
+    frozen = incumbent if chosen is None else candidates[chosen]
+
+    # Retrospective alternatives can improve the opportunity estimates only.
+    # Do not replace the frozen issue or use the cap to shorten the route.
+    for t, plan in plans.items():
+        status = candidates[t].status if t in candidates else plan.status
+        if status not in ("FRONT_MARGIN_VETO", "ADVERSE_BRAKE_VETO", "REAR_MARGIN_VETO"):
+            continue
+
+        def evaluate(cap, t=t):
+            retry = _plan_at(n, t, delay, retired=RETIREMENT in nominal.rules[t] - banned,
+                             launch=launch, limits=fifo.limits, v_cap=cap)
+            if retry.suffix is not None:
+                return _candidate(n, boxes, follower, base, motion, t, retry.suffix)
+            return None
+
+        ego = steps[t]["observation"]["ego"]
+        found = _search_caps(ego["speed_mps"], min(v_ref, ego["speed_limit_mps"]), evaluate)
+        if found is not None:
+            candidates[t] = found
     strict, increments = _decomposition(incumbent, candidates, nominal, banned)
     oracle = threat_oracle = incumbent
     for t, candidate in candidates.items():
@@ -1052,7 +1342,8 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
                 threat_oracle = _best(threat_oracle, candidate)
     if strict.legacy < oracle.legacy:
         raise AssertionError("strict witness outside admissible oracle domain")
-    frozen = incumbent if chosen is None else candidates[chosen]
+    if incumbent.legacy - oracle.legacy > upper_bound:
+        raise AssertionError("admissible witness exceeds relaxed recovery bound")
     r_before = r_after = _rear_margin(follower, r_motion.speed_mps)
     r_boxes = _boxes(r)
     r_start = None
@@ -1102,7 +1393,7 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
     return dict(
         plant_model=model, recovery_fifo_ticks=delay,
         obs_delay_ticks=n["timeline"].get("obs_delay_ticks", 0),
-        actuation_delay_ticks=n["timeline"].get("actuation_delay_ticks", 0),
+        actuation_delay_ticks=fifo.delay, actuation_limits=dict(fifo.limits),
         fifo_boundary_infeasibility_count=sum(p.boundary for p in plans.values()) +
                                           sum(p.boundary for p in r_plans.values()),
         fifo_boundary_infeasible_ticks={w: sorted(t for t, p in trials.items() if p.boundary)
@@ -1127,6 +1418,7 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
         false_early_clear_on_E_R=bool(evidence.premature["E_R"]),
         oracle_distinction_tick=split, oracle_distinction_channels=evidence.channels,
         r_e_r_distinction_tick=evidence.rear_split, oracle_recovery_tick=oracle.start,
+        oracle_speed_cap_mps=oracle.suffix.speed_cap if oracle.suffix else None,
         v5_legacy_cost=incumbent.legacy, v5_full_horizon_cost=incumbent.full,
         remaining_legacy_cost=remaining, remaining_full_horizon_cost=remaining_full,
         remaining_legacy_cost_after_incumbent_release=released,
@@ -1137,9 +1429,12 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
         maximum_recoverable_cost=incumbent.legacy - strict.legacy,
         maximum_recoverable_full_horizon_cost=incumbent.full - strict.full,
         optimistic_oracle_recoverable_cost=incumbent.legacy - oracle.legacy,
+        best_found_admissible_oracle=incumbent.legacy - oracle.legacy,
+        unconstrained_envelope_upper_bound=upper_bound,
         optimistic_oracle_full_horizon_recoverable_cost=incumbent.full - oracle.full,
         threat_delivery_oracle_recoverable_cost=incumbent.legacy - threat_oracle.legacy,
         frozen_online_causal_policy_tick=chosen, frozen_online_causal_policy_signed=incumbent.legacy - frozen.legacy,
+        frozen_online_causal_policy_preempted_tick=frozen.preempted_at,
         frozen_online_causal_policy_status=frozen.status if chosen is not None else "NOT_ELIGIBLE",
         frozen_online_causal_policy_accelerations_mps2=frozen.suffix.accelerations if frozen.suffix else [],
         frozen_policy_unverified=any(p.get("status", ADMISSIBLE) != ADMISSIBLE for p in proofs.values()),
@@ -1194,10 +1489,20 @@ def _summary(ledger):
     retry = total("later_causal_retry_increment")
     handoff = total("recovering_handoff_increment")
     retired = total("positive_retirement_increment")
-    strict = first + retry + handoff + retired
-    oracle = total("optimistic_oracle_recoverable_cost")
+    for row in ledger:
+        parts = (row["corrected_first_eligible"], row["later_causal_retry_increment"],
+                 row["recovering_handoff_increment"], row["positive_retirement_increment"])
+        gain = row["maximum_recoverable_cost"]
+        if (min(parts) < 0. or math.fsum(parts) != gain
+                or gain != row["v5_legacy_cost"] - row["best_verified_recovery_cost"]):
+            raise AssertionError("opportunity increments do not reconcile within root")
+        if not gain <= row["best_found_admissible_oracle"] <= row["unconstrained_envelope_upper_bound"]:
+            raise AssertionError("inconsistent oracle recovery bounds")
+    strict = total("maximum_recoverable_cost")
+    oracle = total("best_found_admissible_oracle")
+    upper_bound = total("unconstrained_envelope_upper_bound")
     signed = total("frozen_online_causal_policy_signed")
-    if strict != total("maximum_recoverable_cost"):
+    if not math.isclose(first + retry + handoff + retired, strict, abs_tol=1e-12, rel_tol=0.0):
         raise AssertionError("opportunity increments do not reconcile")
     early = sum(r["false_early_clear_on_E"] for r in ledger)
     early_rear = sum(r["false_early_clear_on_E_R"] for r in ledger)
@@ -1210,11 +1515,12 @@ def _summary(ledger):
     signed_values = [r["frozen_online_causal_policy_signed"] for r in ledger]
     return dict(
         roots=len(ledger), required_recovery=REQUIRED_RECOVERY, plant_model=ledger[0]["plant_model"],
-        gate_verdict=gate_verdict(signed, oracle, strict, premature=early + early_rear,
+        gate_verdict=gate_verdict(signed, oracle, strict, upper_bound=upper_bound, premature=early + early_rear,
                                   unsafe_credits=unsafe + unverified),
         corrected_first_eligible_sum=first, later_causal_retry_increment=retry,
         recovering_handoff_increment=handoff, positive_retirement_increment=retired,
         strict_admissible_opportunity_sum=strict, admissible_optimistic_envelope_sum=oracle,
+        best_found_admissible_oracle_sum=oracle, unconstrained_envelope_upper_bound_sum=upper_bound,
         threat_delivery_oracle_sum=total("threat_delivery_oracle_recoverable_cost"),
         frozen_online_causal_policy_signed_sum=signed,
         frozen_online_causal_policy_improved_roots=sum(x > 0. for x in signed_values),
@@ -1239,7 +1545,7 @@ def _summary(ledger):
         excluded_unsafe_clearances=sum(r["recovery_status"] == "E_UNSAFE_CLEARANCE" for r in ledger))
 
 
-def _compact_cell(row, arm, world):
+def _compact_cell(row, arm, world, *, verified=None):
     """Retain neither raw ray logs nor unrelated worlds' sensor histories."""
     cell = dict(safe=row["safe"])
     if arm == "V5_full" or world == "N" or (arm, world) == ("B0", "E"):
@@ -1247,12 +1553,16 @@ def _compact_cell(row, arm, world):
         cell["run"] = {k: run[k] for k in ("timeline", "decisions", "prehistory_s", "controller_speed_limit_mps",
                                            "criticality_profile", "follower_response_delay_s", "reference_m",
                                            "origin_m", "actors")}
+        if arm == "V5_full":
+            if verified is None and "offered_trace" in run["decisions"][0]:
+                verified = _validate_episode(row, arm)
+            cell["run"]["verified_fifo"] = verified.fifo if verified else _actuation(row)
         keys = ("u_applied", "u_selected", "phase", "emergency_active", "arbitration_reason",
                 "trigger_reason", "protective_handoff_mode", "monitor_record")
         cell["run"]["decisions"] = [
             dict(observation=d["observation"] if arm == "V5_full" else {"ego": d["observation"]["ego"]},
                  receipt={k: d["receipt"][k] for k in keys if k in d["receipt"]},
-                 launch_control=d.get("launch_control")) for d in run["decisions"]]
+                 verified_commands=verified.commands[t] if verified else None) for t, d in enumerate(run["decisions"])]
         if arm == "V5_full" or (arm == "B0" and world in ("E", "N")):
             cell["run"]["snapshots"] = run["snapshots"]
     if (arm, world) == ("V5_full", "R"):
@@ -1289,9 +1599,9 @@ def _audit_episodes(episodes):
         seen.add((rid, arm, world))
         if arm not in ARMS:
             continue
-        _validate_episode(row, arm)
+        verified = _validate_episode(row, arm)
         cells = pending.setdefault(rid, {})
-        cells[arm, world] = _compact_cell(row, arm, world)
+        cells[arm, world] = _compact_cell(row, arm, world, verified=verified)
         if len(cells) == len(ARMS) * len(WORLDS):
             records = pending.pop(rid)
             evidence = _evidence({w: records["V5_full", w]["run"] for w in WORLDS})
@@ -1324,14 +1634,16 @@ def _audit_episodes(episodes):
                               max_online_obs_lag_ticks=MAX_ONLINE_OBS_LAG_TICKS, handoff_ticks=HANDOFF_TICKS,
                               prehistory_ticks=PREHISTORY, acceleration_limits_mps2=[-BRAKE, ACCEL],
                               weak_brake_mps2=[GEAR_ZERO_BRAKE, BRAKE], strong_brake_mps2=[BRAKE, STRONG_LOW],
+                              partial_brake_spike_floor_mps2=PARTIAL_BRAKE_SPIKE,
                               low_speed_threshold_mps=LOW, slew_mps2=SLEW,
                               slew_scope="previous applied through pending queue and terminal continuation",
-                              steering="pending steering then straight, swept Track S bicycle geometry",
-                              fifo={MATCHED: "configured delay or zero", CONSERVATIVE: FIFO},
+                              steering="pending steering then straight, offline incumbent steering and lane sweep",
+                              fifo={MATCHED: "verified episode delay, launch and clipping", CONSERVATIVE: FIFO},
                               frozen_policy="first online-feasible issue with an active panel-approved rule",
                               rear="measured if R unchanged, modeled for R recovery and N follower stress check",
                               full_horizon="paired progress, brake and steer for the legacy-optimal choice",
-                              oracle="best admissible hold or bounded handoff after first N/E IPC difference",
+                              oracle="best verified ramp after N/E distinction, including bounded cap search",
+                              upper_bound="free effort and immediate cruise from first N/E IPC difference",
                               threat_delivery_oracle="sensitivity requiring a delivered E threat as well",
                               retrospective_e_proxy_clear_tick="offline E geometry reference only"))
     return dict(receipt, sha256=canonical_digest(receipt))

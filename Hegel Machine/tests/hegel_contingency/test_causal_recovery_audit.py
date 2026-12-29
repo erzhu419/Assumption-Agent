@@ -11,8 +11,9 @@ PROJECT = Path(__file__).resolve().parents[2]
 with patch.object(sys, "path", [str(PROJECT / "src"), str(PROJECT / "scripts/hegel_contingency"), *sys.path]):
     import audit_v5_causal_recovery as cli
     from hegel_contingency import causal_recovery_audit as audit, tree_telemetry
+    from hegel_contingency.causal_frontier_o2 import _backup as longitudinal_backup
     from hegel_contingency.canonical import canonical_digest
-    from hegel_contingency.ipc_protocol import make_step
+    from hegel_contingency.ipc_protocol import make_step, validate_step
 
 
 def _actor(key, x, y):
@@ -190,7 +191,9 @@ def test_exact_gate_and_summary_seal():
     below = math.nextafter(gate, 0.)
     assert audit.gate_verdict(gate, gate) == "PASS_TO_BOUNDED_MECHANISM"
     assert audit.gate_verdict(below, gate) == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
-    assert audit.gate_verdict(0., below) == "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
+    assert audit.gate_verdict(0., below, upper_bound=below) == "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
+    assert audit.gate_verdict(0., below, upper_bound=gate) == "BOUNDED_SEARCH_INCONCLUSIVE"
+    assert audit.gate_verdict(0., below) == "BOUNDED_SEARCH_INCONCLUSIVE"
     receipt = dict(ledger=[dict(root_id=i, maximum_recoverable_cost=i * .001, optimistic_oracle_recoverable_cost=.1)
                            for i in range(86)],
                    archive={}, summary={}, sha256="sample")
@@ -218,6 +221,10 @@ def test_fifo_and_speed_violations_cannot_be_repaired_by_clipping():
         step["receipt"]["u_selected"].update(brake=0., throttle=1.)
     assert audit.fastest_release(prefix, 12.8, 0., 13., 50.) is None
     assert audit.fastest_release(prefix, 13.1, 0., 13., 50.) is None
+    # Netting a simultaneous pedal pair to zero would hide the brake exposure.
+    for step in prefix[-6:]:
+        step["receipt"]["u_selected"]["brake"] = .5
+    assert audit.fastest_release(prefix, 10., 0., 13., 50.) is None
 
 
 def test_oracle_can_wait_for_a_feasible_fifo_and_reports_nonhazard_split():
@@ -362,6 +369,80 @@ def _crossing(steps):
         steps[t]["observation"]["visible_front_tracks"].append(actor)
 
 
+def _refresh_ipc(steps):
+    """Bind edited synthetic payloads to the same wire checks as archived IPC."""
+    for t, step in enumerate(steps):
+        obs = step["observation"]
+        for name, value in (("yaw_rad", 0.), ("curvature_inv_m", 0.), ("red_light_stop_dist_m", None)):
+            obs["ego"].setdefault(name, value)
+        step["observation"] = make_step(obs["decision_ns"], obs["ego"], obs["visible_front_tracks"],
+                                        obs["visible_rear_tracks"], obs["visible_side_tracks"],
+                                        obs["route_waypoints_local"], obs["front_cues"])
+        validate_step(step["observation"], last_ns=(t - 1) * 50_000_000)
+
+
+@pytest.mark.parametrize("side", [1., -1.])
+def test_sightline_moves_with_ego_after_last_van_return(side):
+    runs = _twins(lag=0, release=99)
+    for run in runs.values():
+        steps = run["decisions"]
+        for t, step in enumerate(steps):
+            tracks = step["observation"]["visible_front_tracks"]
+            run["snapshots"][t]["actors"][1]["y"] = side * 3.5
+            if t <= 10:
+                tracks[0]["lateral_m"] = side * 3.5
+            else:
+                tracks.pop(0)
+        _refresh_ipc(steps)
+    steps = runs["N"]["decisions"]
+    assert audit.scan_clearance(steps).eligible == 101
+    baseline = audit.audit_root(_run(speed=13.), runs)
+    assert baseline["maximum_recoverable_cost"] == pytest.approx(.063204311612)
+    for run in runs.values():
+        for t, step in enumerate(run["decisions"]):
+            offset = side * .6 * max(0, min(t - 10, 90)) / 90.
+            step["observation"]["ego"]["lateral_offset_m"] = offset
+            run["snapshots"][t]["actors"][0]["y"] = offset
+        _refresh_ipc(run["decisions"])
+    ray = 4.3 * (.55 - .1) / (1.05 - .1)
+    assert ray == pytest.approx(2.0368421) and 1.9 < ray < 3.9
+    signal = audit.scan_clearance(steps)
+    assert not signal.rules[101] and signal.eligible is None
+    assert audit.audit_root(_run(speed=13.), runs)["maximum_recoverable_cost"] == 0.
+
+
+def test_sightline_accumulates_heading_drift_without_new_returns():
+    steps = _run(lag=0)["decisions"]
+    for t, step in enumerate(steps[11:], 11):
+        step["observation"]["visible_front_tracks"] = []
+        if t < 101:
+            step["observation"]["ego"]["relative_heading_rad"] = .01
+    _refresh_ipc(steps)
+    assert not audit.scan_clearance(steps).rules[101]
+
+
+def test_stationary_pedestrian_dropout_cannot_be_retired_by_distant_vehicle():
+    steps = _run()["decisions"]
+    _positive(steps)
+    _refresh_ipc(steps)
+    assert audit.scan_clearance(steps).rules[103] == {audit.NEGATIVE}
+    steps[102]["observation"]["visible_front_tracks"].append(
+        dict(kind="pedestrian", gap_m=5., lateral_m=2.8, speed_mps=0.))
+    _refresh_ipc(steps)
+    signal = audit.scan_clearance(steps)
+    assert not signal.rules[103] and signal.eligible is None
+
+
+def test_clipped_brake_keeps_a_dropped_vehicle_within_the_stopping_obligation():
+    runs = _twins()
+    steps = runs["N"]["decisions"]
+    _positive(steps)
+    _refresh_ipc(steps)
+    assert audit._evidence(runs).scans["N"].rules[103] == {audit.NEGATIVE}
+    steps[0]["actuation_limits"] = {"brake": .05}
+    assert audit._evidence(runs).scans["N"].eligible is None
+
+
 def test_positive_retirement_requires_continuous_track_and_reachable_set_exclusion():
     runs = _twins(threat=45, rear_threat=45)
     steps = runs["N"]["decisions"]
@@ -435,6 +516,49 @@ def test_zero_delay_starts_at_applied_boundary_without_replaying_old_offers():
     assert audit.fastest_release(prefix, 10., 0., 13., 50.) is None
 
 
+@pytest.mark.parametrize("timeline_delay", [None, 0])
+def test_matched_fifo_preserves_initial_delay_and_clipped_queue_through_compaction(timeline_delay):
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for world, run in runs.items():
+        steps = run["decisions"]
+        if timeline_delay is not None:
+            run["timeline"].update(actuation_delay_ticks=timeline_delay, actuation_delay_s=0.)
+        steps[0].update(actuation_delay_ticks=2, launch_control=steps[0]["receipt"]["u_applied"].copy(),
+                        actuation_limits={"brake": .05, "throttle": .25})
+        steps[101]["receipt"]["u_selected"]["brake"] = 1.
+        steps[103]["receipt"]["u_applied"]["brake"] = .05
+        _refresh_ipc(steps)
+        row = dict(run=run, safe=True, metrics={})
+        fifo = audit._actuation(row)
+        fifo.verify(steps)
+        assert fifo.delay == 2
+        assert dict(fifo.limits) == {"brake": .05, "throttle": .25}
+        if world == "N":
+            plans, chosen, delay = audit._plans(run, audit.scan_clearance(steps), frozenset(), audit.MATCHED)
+            assert chosen == 103 and delay == 2
+            assert plans[chosen].suffix.accelerations[:3] == pytest.approx([-.3, 0., .5])
+        runs[world] = audit._compact_cell(row, "V5_full", world)["run"]
+    result = audit.audit_root(_run(speed=13.), runs)
+    assert result["actuation_delay_ticks"] == result["recovery_fifo_ticks"] == 2
+    for key in ("recovery_accelerations_mps2", "oracle_accelerations_mps2",
+                "frozen_online_causal_policy_accelerations_mps2"):
+        assert result[key][:3] == pytest.approx([-.3, 0., .5])
+        assert max(result[key]) == .75
+    assert runs["N"]["decisions"][101]["receipt"]["u_selected"]["brake"] == 1.
+
+
+def test_matched_fifo_rejects_conflicting_nonzero_delay_and_clipping():
+    run = _run()
+    run["decisions"][0].update(actuation_delay_ticks=2, actuation_limits={"brake": .05})
+    run["timeline"]["actuation_delay_ticks"] = 3
+    with pytest.raises(ValueError, match="FIFO"):
+        audit._actuation({"run": run})
+    run["timeline"]["actuation_delay_ticks"] = 2
+    run["decisions"][-1]["receipt"]["actuation_limits"] = {"brake": .25}
+    with pytest.raises(ValueError, match="asymmetric_actuation_limits"):
+        audit._actuation({"run": run})
+
+
 @pytest.mark.parametrize("geometry", [
     {"relative_heading_rad": .5},
     {"relative_heading_rad": .04},  # Fits initially, leaves the lane during the suffix.
@@ -470,9 +594,9 @@ def test_weak_front_and_low_speed_strong_rear_are_independent_vetoes():
     assert good.suffix.strong_speeds[1] == pytest.approx(5. - 8.5 * .05)
     assert audit._brake_step(10., -6., strong=False)[1] == pytest.approx(10. - 3.65 * .05)
     assert audit._brake_step(5., -6., strong=False)[1] == pytest.approx(5. - 6. * .05)
-    assert audit._brake_step(6.15, -6., strong=True)[1] == pytest.approx(6. - 8.5 * .025)
+    assert audit._brake_step(6.15, -6., strong=True)[1] == pytest.approx(6. - 27. * .025)
     obs["ego"]["red_light_stop_dist_m"] = 51.
-    assert good.suffix.stations[-1] + audit._backup(13., 0., 6.) < 49.
+    assert good.suffix.stations[-1] + longitudinal_backup(13., 0., 6.) < 49.
     assert audit._release(prefix, obs, 13., 20., 6).status == "ADVERSE_BRAKE_VETO"
     obs["ego"]["red_light_stop_dist_m"] = 5.
     assert audit._release(prefix, obs, 13., 20., 6).status == "FRONT_MARGIN_VETO"
@@ -481,6 +605,65 @@ def test_weak_front_and_low_speed_strong_rear_are_independent_vetoes():
     assert audit._release(prefix, obs, 13., 20., 6).status == "ADVERSE_BRAKE_VETO"
     obs["visible_rear_tracks"][0]["gap_m"] = .1
     assert audit._release(prefix, obs, 13., 20., 6).status == "REAR_MARGIN_VETO"
+
+
+def test_weak_terminal_stop_slews_the_pedal_through_the_low_speed_transition():
+    steps = _run()["decisions"]
+    prefix, obs = steps[:103], steps[103]["observation"]
+    trace = audit._release(prefix, obs, 13., 50., 0).suffix
+    assert trace.weak[-1] == pytest.approx(50.125)
+    assert trace.weak_speed == 13.
+    assert longitudinal_backup(13., 0., 3.65) == pytest.approx(23.606438, abs=1.e-6)
+    assert audit._weak_backup(13., 0.) == pytest.approx(24.830903, abs=1.e-6)
+    assert trace.weak_stop == pytest.approx(74.955903, abs=1.e-6)
+    obs["ego"]["red_light_stop_dist_m"] = 75.831438
+    _refresh_ipc(steps)
+    assert audit._release(prefix, steps[103]["observation"], 13., 50., 0).status == "ADVERSE_BRAKE_VETO"
+    assert audit._weak_backup(13., 0., brake_cap=.05) == pytest.approx(424.383602, abs=1.e-6)
+    assert math.isinf(audit._weak_backup(13., 0., brake_cap=0.))
+
+
+def test_six_pending_full_pedals_expose_low_speed_follower_to_27_mps2_stop():
+    run = _run(speed=5., rear=True)
+    steps = run["decisions"]
+    for d in steps[97:103]:
+        d["receipt"]["u_selected"]["brake"] = 1.
+    steps[102]["receipt"]["u_applied"]["brake"] = 1.
+    run["criticality_profile"]["rear_speed_mps"] = 5.
+    for step in steps:
+        step["observation"]["visible_rear_tracks"][0].update(speed_mps=5., gap_m=6.)
+    _refresh_ipc(steps)
+    trace = audit.fastest_release(steps[:103], 5., 0., 13., 20., delay=6)
+    assert trace.strong_speeds[:5] == pytest.approx([5., 3.65, 2.3, .95, 0.])
+    follower = audit._follower(run)
+    assert audit._rear_margin(follower, trace.speeds) > 0.
+    assert audit._rear_margin(follower, trace.strong_speeds) == pytest.approx(-.930625)
+    assert audit._release(steps[:103], steps[103]["observation"], 13., 20., 6).status == "ADVERSE_BRAKE_VETO"
+
+
+@pytest.mark.parametrize("change", ["offset", "yaw_rad", "relative_heading_rad", "steering", "boundary", "snapshot"])
+def test_offline_lane_sweep_rejects_motion_after_last_handoff_without_retiming(change):
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    steps = runs["N"]["decisions"]
+    ego = steps[120]["observation"]["ego"]
+    if change == "offset":
+        ego["lateral_offset_m"] = 1.
+        assert ego["right_boundary_m"] - ego["lateral_offset_m"] - ego["ego_half_width_m"] == -.25
+    elif change in ("yaw_rad", "relative_heading_rad"):
+        for d in steps[120:]:
+            d["observation"]["ego"][change] = .025
+    elif change == "steering":
+        for key in ("u_selected", "u_applied"):
+            steps[120]["receipt"][key]["steer"] = .5
+    elif change == "boundary":
+        ego.update(left_boundary_m=-.75, right_boundary_m=2.75)
+    else:
+        runs["N"]["snapshots"][120]["actors"][0]["y"] = 1.
+    _refresh_ipc(steps)
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["frozen_online_causal_policy_tick"] == 103
+    assert row["first_eligible_status"] == row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == 0.
 
 
 def test_frozen_choice_does_not_depend_on_future_scores_and_keeps_regressions():
@@ -512,7 +695,115 @@ def test_future_margin_and_preemption_cannot_reselect_frozen_issue():
     assert after["first_eligible_status"] == audit.INFEASIBLE
     assert before["frozen_online_causal_policy_tick"] == after["frozen_online_causal_policy_tick"] == 103
     assert after["frozen_policy_unverified"]
+    assert after["frozen_online_causal_policy_preempted_tick"] == 120
+    # Only the modeled speeds at ticks 103..119 survive. Starting with
+    # emergency tick 120 the replay passes through the archived trajectory.
+    v = 10.
+    gain = 0.
+    for i in range(120 - 103):
+        gain += v - 10.
+        v += .05 * min(3., .5 * (i + 1))
+    assert after["frozen_online_causal_policy_signed"] == pytest.approx(gain / (157 * 13))
+    assert 0. < after["frozen_online_causal_policy_signed"] < before["frozen_online_causal_policy_signed"]
     assert audit._summary([after])["gate_verdict"] != "PASS_TO_BOUNDED_MECHANISM"
+
+
+def test_preemption_before_first_delayed_application_scores_no_recovery():
+    runs = _twins()
+    runs["N"]["decisions"][104]["receipt"]["monitor_record"] = {"override_applied": True}
+    row = audit.audit_root(_run(speed=13.), runs, audit.CONSERVATIVE)
+    assert row["frozen_online_causal_policy_tick"] == 103
+    assert row["frozen_online_causal_policy_preempted_tick"] == 104
+    assert row["frozen_online_causal_policy_signed"] == 0.
+    assert row["frozen_policy_unverified"]
+
+
+def _v5_transcript(*, delayed=False):
+    from hegel_contingency.overlay_screen import _scripts
+
+    config = dict(arm="HEGEL_TREE", library_version="v3", lane_verifier_version="actual_v1",
+                  monitor_version="predictive_v1", enable_owned_revision=True, enable_protective_handoff=True,
+                  enable_track_memory=True, enable_v5_hidden_physics=True, enable_v5_locus_latch=True,
+                  enable_v5_unified_initiation=True)
+    worker = _scripts().matrix._tree_worker()
+    ack = worker.handle(dict(cmd="reset", mode="contingency", episode_id="no-evidence", config=config))
+    run = _run(start=None, lag=0)
+    ego = dict(run["decisions"][0]["observation"]["ego"], yaw_rad=0., curvature_inv_m=0.,
+               red_light_stop_dist_m=None)
+    run.update(ack, config=config, decisions=[], source_manifest_digest=audit.MANIFEST, collisions=[],
+               follower_cohort="continuous_gap_delayed", versions=dict(client="0.9.15", server="0.9.15"))
+    run["criticality_profile"].update(ego_speed_mps=13., obs_delay_s=0.)
+    if delayed:
+        ego["speed_mps"] = 14.  # The PID offers more brake than the actuator permits.
+        launch = dict(throttle=0., brake=0., steer=0., hand_brake=False,
+                      reverse=False, manual_gear_shift=False, gear=0)
+        pending = [launch, launch]
+        run["timeline"]["actuation_delay_ticks"] = 0
+    for t in range(12):
+        obs = make_step(t * 50_000_000, ego, [], [], [], [], [])
+        offer = worker.handle(obs)
+        applied = offer["u_selected"]
+        if delayed:
+            pending.append(applied)
+            queued = pending.pop(0)
+            applied = dict(queued, brake=min(.05, queued["brake"]))
+        final = worker.handle(dict(cmd="feedback", applied=applied))
+        run["decisions"].append(dict(frame=5 + t, applied_frame=6 + t, observation=obs,
+                                     offered_trace=offer["trace_digest"], receipt=final))
+    if delayed:
+        run["decisions"][0].update(actuation_delay_ticks=2, actuation_limits={"brake": .05}, launch_control=launch)
+    root = dict(source_manifest_digest=audit.MANIFEST, criticality_profile=run["criticality_profile"],
+                prehistory_s=3.5)
+    metrics = dict(ticks=12, timeout=False, completed=True, legal=True, script_executed=True,
+                   follower_tracking_ok=True)
+    return dict(run=run, root=root, arm="HEGEL_TREE", seal=dict(settings=config), metrics=metrics, safe=True)
+
+
+def test_signed_v5_feedback_and_compacted_planning_share_the_verified_fifo():
+    row = _v5_transcript(delayed=True)
+    verified = audit._validate_episode(row, "V5_full")
+    run = audit._compact_cell(row, "V5_full", "N", verified=verified)["run"]
+    fifo, launch = audit._plant(run)
+    assert fifo is verified.fifo and fifo.delay == 2
+    assert launch["brake"] == 0. and dict(fifo.limits) == {"brake": .05}
+    steps = run["decisions"]
+    assert steps[0]["receipt"]["u_selected"]["brake"] > .05
+    assert [d["receipt"]["u_applied"]["brake"] for d in steps[:3]] == [0., 0., .05]
+    audit._prefix_proof(steps, audit._replay(steps, None, None, 2), len(steps))
+
+
+def test_no_evidence_archive_rejects_joint_steering_mutation_and_prefix_divergence():
+    row = _v5_transcript()
+    verified = audit._validate_episode(row, "V5_full")
+    steps = audit._compact_cell(row, "V5_full", "N", verified=verified)["run"]["decisions"]
+    assert audit.scan_clearance(steps).clear is None
+    audit._prefix_proof(steps, audit._replay(steps, None, None, 0), len(steps))
+    raw = row["run"]["decisions"]
+    for key in ("u_selected", "u_applied"):
+        raw[11]["receipt"][key]["steer"] = .9
+        steps[11]["receipt"][key]["steer"] = .9
+    audit.ActuationFIFOV4.from_row(row).verify(raw)
+    with pytest.raises(ValueError, match="worker trace"):
+        audit._validate_episode(row, "V5_full")
+    with pytest.raises(AssertionError, match="divergence at 11"):
+        audit._prefix_proof(steps, audit._replay(steps, None, None, 0), len(steps))
+
+
+def test_causal_state_replay_rejects_resealed_feedback_memory():
+    from hegel_contingency.contracts import Command
+    from hegel_contingency.receipts import CommandReceipt
+
+    row = _v5_transcript()
+    step = row["run"]["decisions"][11]
+    final = step["receipt"]
+    final["controller_memory_digest"] = "0" * 64
+    state = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256", "settings_digest")}
+    state.update(decision=step["offered_trace"], memory_after=final["controller_memory_digest"])
+    controls = [Command(**final[k]) for k in ("u_base", "u_proposed", "u_selected", "u_applied")]
+    final["trace_digest"] = CommandReceipt.create(
+        *controls, final["arbitration_reason"], final["guard_state"], causal_state=state).trace_digest
+    with pytest.raises(ValueError, match="causal state divergence at 11"):
+        audit._validate_episode(row, "V5_full")
 
 
 def test_no_evidence_replay_checks_every_historical_command_and_full_trajectory():
@@ -544,11 +835,98 @@ def test_summary_reconciliation_and_safety_gate(capsys):
     cli.print_report(receipt)
     text = capsys.readouterr().out
     assert all(m in text for m in summaries)
+    assert "best_found_admissible_oracle_sum" in text and "unconstrained_envelope_upper_bound_sum" in text
     assert cli.build_summary(receipt)["conservative_6tick_fifo_requested_roots"] == ledgers[audit.CONSERVATIVE]
     gate = audit.REQUIRED_RECOVERY
     assert audit.gate_verdict(0., gate, gate) == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
     for key in ("premature", "unsafe_credits"):
         assert audit.gate_verdict(gate, gate, gate, **{key: 1}) != "PASS_TO_BOUNDED_MECHANISM"
+
+
+def test_round2_red_light_search_recovers_the_last_handoff_and_keeps_the_stop_bound_independent():
+    base, runs = _run(speed=13.), _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        run["reference_m"] = 45.5
+        run["decisions"][103]["observation"]["ego"]["red_light_stop_dist_m"] = 75.6
+        _refresh_ipc(run["decisions"])
+    n = runs["N"]
+    assert audit._plan_at(n, 103, 0).status == "ADVERSE_BRAKE_VETO"
+    slow = audit._plan_at(n, 103, 0, v_cap=12.6)
+    assert slow.status == audit.ADMISSIBLE
+    assert slow.suffix.stations[-1] == pytest.approx(50.2075)
+    assert slow.suffix.weak_stop == pytest.approx(73.524974, abs=1.e-6)
+    b, motion = map(tree_telemetry.reference_motion, (base, n))
+    trial = audit._candidate(n, audit._boxes(n), audit._follower(runs["R"]), b, motion, 103, slow.suffix)
+    assert trial.status == audit.ADMISSIBLE
+    assert trial.front == pytest.approx(1.5) and trial.rear == pytest.approx(18.569271)
+    gain = audit._scores(b, motion, 13.)[0] - trial.legacy
+    assert gain == pytest.approx(.053919647232, abs=1.e-12)
+    row = audit.audit_root(base, runs)
+    assert row["first_actual_recovery_tick"] == 101
+    assert row["oracle_distinction_tick"] == row["oracle_recovery_tick"] == 103
+    assert 12.6 <= row["oracle_speed_cap_mps"] < 13.
+    assert row["recovering_handoff_increment"] >= gain > audit.REQUIRED_RECOVERY
+    assert row["frozen_online_causal_policy_tick"] is None
+    summary = audit._summary([row])
+    assert summary["best_found_admissible_oracle_sum"] >= gain
+    assert summary["unconstrained_envelope_upper_bound_sum"] == pytest.approx(54 * 3 / (157 * 13))
+    assert summary["gate_verdict"] == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
+
+    # Even a search that misses every feasible cap cannot justify STOP.
+    with patch.object(audit, "_search_caps", return_value=None):
+        missed = audit._summary([audit.audit_root(base, runs)])
+    assert missed["best_found_admissible_oracle_sum"] == 0.
+    assert missed["unconstrained_envelope_upper_bound_sum"] == summary["unconstrained_envelope_upper_bound_sum"]
+    assert missed["gate_verdict"] == "BOUNDED_SEARCH_INCONCLUSIVE"
+
+
+def test_offline_front_constraint_can_improve_the_oracle_without_replacing_the_frozen_issue():
+    base, runs = _run(speed=13.), _twins(release=101, threat=103, rear_threat=103)
+    original = audit.audit_root(base, runs)
+    n = runs["N"]
+    n["actors"]["obstacle"] = 3
+    for snapshot in n["snapshots"]:
+        # A 73.6 m clear distance at tick 103, disclosed only in offline geometry.
+        snapshot["actors"].append(_actor(3, 51.5 + 4. + 73.6, 0.))
+    row = audit.audit_root(base, runs)
+    for key in ("tick", "accelerations_mps2", "signed"):
+        field = "frozen_online_causal_policy_" + key
+        assert row[field] == original[field]
+    assert row["frozen_online_causal_policy_status"] == "ADVERSE_BRAKE_VETO"
+    assert row["frozen_policy_unverified"]
+    assert 12.6 <= row["oracle_speed_cap_mps"] < 13.
+    assert row["oracle_front_margin_min"] > 0.
+    assert row["best_found_admissible_oracle"] > audit.REQUIRED_RECOVERY
+    assert audit._summary([row])["gate_verdict"] == "OPPORTUNITY_ONLY_OR_ORACLE_FEASIBLE"
+
+
+def test_no_distinction_or_a_late_distinction_can_prove_insufficient_burden():
+    for t in (None, 140):
+        row = audit.audit_root(_run(speed=13.), _twins(threat=t, rear_threat=t))
+        summary = audit._summary([row])
+        assert summary["unconstrained_envelope_upper_bound_sum"] < audit.REQUIRED_RECOVERY
+        assert summary["gate_verdict"] == "STOP_INSUFFICIENT_RECOVERABLE_BURDEN"
+
+
+def test_round2_three_root_retry_totals_reconcile_across_one_ulp_only_after_grouping():
+    ledger = []
+    for speed in (9., 9.5, 11.5):
+        runs = _twins(speed=speed, lag=0)
+        first = audit.scan_clearance(runs["N"]["decisions"]).eligible
+        for run in runs.values():
+            run["decisions"][first - 1]["receipt"]["u_applied"]["brake"] = 1.
+            _refresh_ipc(run["decisions"])
+        row = audit.audit_root(_run(speed=13.), runs)
+        assert row["recovery_tick"] == first + 1
+        assert row["corrected_first_eligible"] + row["later_causal_retry_increment"] == row["maximum_recoverable_cost"]
+        ledger.append(row)
+    summary = audit._summary(ledger)
+    grouped = summary["corrected_first_eligible_sum"] + summary["later_causal_retry_increment"]
+    assert grouped == .1552180303772662
+    assert summary["strict_admissible_opportunity_sum"] == math.nextafter(grouped, math.inf)
+    ledger[0]["recovering_handoff_increment"] = 1.e-14
+    with pytest.raises(AssertionError, match="within root"):
+        audit._summary(ledger)
 
 
 def test_every_intermediate_fifo_hash_matches_canonical_digest():
