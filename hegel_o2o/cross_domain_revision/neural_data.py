@@ -258,8 +258,24 @@ class _Preflight(_TokenAudit):
                 self.stress_max = max(self.stress_max, len(prefix))
 
 
-def preflight_xpsr_tokenizer(tokenizer, *, seed=1001):
+def _shard_rank(shard):
+    rank, size = (0, 1) if shard is None else shard
+    if type(rank) is not int or type(size) is not int or not 0 <= rank < size:
+        raise ValueError("Invalid XPSR shard")
+    return rank, size
+
+
+def _ordered_shards(shards):
+    parts = sorted(shards, key=lambda part: part["shard"])
+    if not parts or any(part["shard"] != (i, len(parts)) for i, part in enumerate(parts)):
+        raise ValueError("Incomplete or duplicate XPSR shards")
+    return parts
+
+
+def preflight_xpsr_tokenizer(tokenizer, *, seed=1001, shard: tuple[int, int] | None = None):
+    rank, size = _shard_rank(shard)
     train, dev = _train_worlds(32, seed), generate_xpsr96_worlds()
+    train, dev = train[rank::size], dev[rank::size]
     audit = _Preflight(tokenizer)
     for w in (*train, *dev):
         for arm in NEURAL_ARMS:
@@ -273,11 +289,30 @@ def preflight_xpsr_tokenizer(tokenizer, *, seed=1001):
         audit.max_action = max(audit.max_action, len(audit.action(text)))
     reserved = max(audit.reachable, audit.max_prompt) + MAX_NEW_TOKENS
     complete = audit.stress_worlds == {"xpsr_train": len(train), "xpsr96_dev": len(dev)}
-    return dict(passed=complete and reserved <= MAX_MODEL_WINDOW and audit.stress_max > 0,
-                train_worlds=len(train), dev_worlds=len(dev), prompt_overflows=0,
-                bounded_max_worlds=sum(audit.stress_worlds.values()), bounded_max_tokens=audit.stress_max,
-                max_reachable_tokens=audit.reachable, max_reserved_tokens=reserved,
-                template_overhead_tokens=audit.overhead, **audit.report())
+    report = dict(passed=complete and reserved <= MAX_MODEL_WINDOW and audit.stress_max > 0,
+                  train_worlds=len(train), dev_worlds=len(dev), prompt_overflows=0,
+                  bounded_max_worlds=sum(audit.stress_worlds.values()), bounded_max_tokens=audit.stress_max,
+                  max_reachable_tokens=audit.reachable, max_reserved_tokens=reserved,
+                  template_overhead_tokens=audit.overhead, **audit.report())
+    if shard is not None:
+        report["shard"] = shard
+    return report
+
+
+def merge_preflight_shards(shards):
+    """Combine disjoint world counts and worst-case token lengths in the serial report format."""
+    parts = _ordered_shards(shards)
+    if len({p["template_overhead_tokens"] for p in parts}) != 1:
+        raise ValueError("Tokenizer template overhead differs across ranks")
+    report = dict(parts[0])
+    del report["shard"]
+    report["passed"] = all(p["passed"] is True for p in parts)
+    for key in ("train_worlds", "dev_worlds", "prompt_overflows", "bounded_max_worlds"):
+        report[key] = sum(p[key] for p in parts)
+    for key in ("bounded_max_tokens", "max_reachable_tokens", "max_reserved_tokens",
+                "max_prompt_tokens", "max_action_tokens", "max_total_tokens"):
+        report[key] = max(p[key] for p in parts)
+    return report
 
 
 def generic_stress_prompts(tokenizer, width: int) -> list[str]:
@@ -353,10 +388,15 @@ def _flip_history(env, flips):
     return branch
 
 
-def build_pin_orbit_tasks(worlds=None):
+def _shard_block(items, shard):
+    rank, size = _shard_rank(shard)
+    return items[len(items) * rank // size:len(items) * (rank + 1) // size]
+
+
+def build_pin_orbit_tasks(worlds=None, *, shard=None):
     """One independently prepared prefix per task. The first two bits target T at 5, Q at 6."""
     tasks = []
-    for w in select_pin_orbit_anchors(worlds):
+    for w in _shard_block(select_pin_orbit_anchors(worlds), shard):
         for t in (5, 6):
             env = common_prefix(w, t)
             for flips in product((0, 1), repeat=4):
@@ -369,10 +409,11 @@ def build_pin_orbit_tasks(worlds=None):
 
 
 @lru_cache(maxsize=1)
-def _teacher_actions():
+def _teacher_actions(shard=None):
     """Keep each trajectory intact, in the order supplied to the nine rollouts."""
     worlds = generate_xpsr96_worlds()
-    tasks = build_pin_orbit_tasks(worlds)
+    tasks = build_pin_orbit_tasks(worlds, shard=shard)
+    worlds = _shard_block(worlds, shard)
     rollouts = defaultdict(list)
 
     def play(session, teacher, end):
@@ -441,15 +482,32 @@ def _teacher_budget(rollouts, eval_batch_size, world_size):
     return dict(totals, by_battery=counts)
 
 
-def route_a_teacher_budget(tokenizer, eval_batch_size=16, world_size=PROD_WORLD_SIZE) -> dict:
-    """Price the public teacher actions including EOS, with no prompt-cache discount."""
+def teacher_length_shard(tokenizer, *, shard: tuple[int, int]):
+    """Replay contiguous blocks of worlds and pin anchors, sharing each ordinary/fork prefix."""
     action = _TokenAudit(tokenizer).action
+    rollouts = [(battery, [tuple(len(action(wire)) for wire in path) for path in paths])
+                for battery, paths in _teacher_actions(shard)]
+    return dict(shard=shard, rollouts=rollouts)
+
+
+def merge_teacher_budget_shards(shards, eval_batch_size=16, world_size=PROD_WORLD_SIZE) -> dict:
+    """Restore each rollout's original ordering before pricing rank-strided evaluation."""
+    parts = _ordered_shards(shards)
 
     def lengths():
-        for battery, paths in _teacher_actions():
-            yield battery, [tuple(len(action(wire)) for wire in path) for path in paths]
+        for rollout in zip(*(p["rollouts"] for p in parts), strict=True):
+            batteries, blocks = zip(*rollout, strict=True)
+            if len(set(batteries)) != 1:
+                raise ValueError("Teacher rollout order differs across ranks")
+            yield batteries[0], [path for block in blocks for path in block]
 
     return _teacher_budget(lengths(), eval_batch_size, world_size)
+
+
+def route_a_teacher_budget(tokenizer, eval_batch_size=16, world_size=PROD_WORLD_SIZE) -> dict:
+    """Price the public teacher actions including EOS, with no prompt-cache discount."""
+    lengths = teacher_length_shard(tokenizer, shard=(0, 1))
+    return _teacher_budget(lengths["rollouts"], eval_batch_size, world_size)
 
 
 @lru_cache(maxsize=1)

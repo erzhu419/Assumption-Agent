@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import math
 import os
@@ -23,7 +24,8 @@ from .certify import PINNED_QWEN3_4B_ASSET_SHA256
 from .families import generate_xpsr96_worlds
 from .neural_data import (
     build_xpsr_sft_dataset, dataset_path, generic_stress_prompts, load_xpsr_dataset,
-    pinned_teacher_budget, preflight_xpsr_tokenizer, route_a_teacher_budget, validate_xpsr_dataset,
+    merge_preflight_shards, merge_teacher_budget_shards, pinned_teacher_budget,
+    preflight_xpsr_tokenizer, teacher_length_shard, validate_xpsr_dataset,
 )
 from .neural_protocol import (
     MAX_MODEL_WINDOW, MAX_NEW_TOKENS, NEURAL_ARMS, PROD_BATCH_SIZE, PROD_LR, PROD_PRECISION,
@@ -216,9 +218,11 @@ def xpsr_choose_terminal_sa_batch(bundle: ModelBundle, prompts: Sequence[str]) -
     choices = [encode_xpsr_action(tok, wire) for wire in ('["S"]', '["A"]')]
     prefixes = [encode_xpsr_prompt(tok, p)[1] for p in prompts]
     with _inference(bundle):
-        scores = _actor_scores(bundle, [(p, a) for p in prefixes for a in choices])
-        totals = torch.stack([s.sum() for s in scores]).view(-1, 2)
-        return [["S"] if submit else ["A"] for submit in (totals[:, 0] >= totals[:, 1]).tolist()]
+        # Bound eager attention to one sequence per prompt in each forward.
+        submit = _actor_scores(bundle, [(p, choices[0]) for p in prefixes])
+        abstain = _actor_scores(bundle, [(p, choices[1]) for p in prefixes])
+        prefer_submit = torch.stack([s.sum() >= a.sum() for s, a in zip(submit, abstain, strict=True)])
+        return [["S"] if prefer_s else ["A"] for prefer_s in prefer_submit.tolist()]
 
 
 def load_xpsr_model(model, *, precision="fp16", require_pinned=True) -> ModelBundle:
@@ -791,8 +795,8 @@ def _benchmark(bundle, eval_batch_size):
         prompts = [common_prefix(w, t).prompt("generic") for t in (6, 7)
                    for w in worlds[training.rank()::size]]
         timed = [[prompts[(i * width + j) % len(prompts)] for j in range(width)] for i in range(batches)]
-        budget = route_a_teacher_budget(bundle.tokenizer, width, size) if training.rank() == 0 else None
-    teacher = training.gather(budget)[0]
+        lengths = teacher_length_shard(bundle.tokenizer, shard=(training.rank(), size))
+    teacher = merge_teacher_budget_shards(training.gather(lengths), width, size)
 
     def measure(length):
         training.barrier()
@@ -861,11 +865,11 @@ def run_xpsr_canary(*, model, datasets_dir, out_dir, eval_batch_size=16, micro_b
                         expected = build_xpsr_sft_dataset(arm, seed=bank["seed"], tokenizer=tok)
                         if expected["dataset_sha256"] != banks[arm]["dataset_sha256"]:
                             raise ValueError("TRAIN bank does not replay the public teacher")
-                    preflight = (preflight_xpsr_tokenizer(tok, seed=bank["seed"])
-                                 if training.rank() == 0 else None)
+                    preflight = preflight_xpsr_tokenizer(
+                        tok, seed=bank["seed"], shard=(training.rank(), PROD_WORLD_SIZE))
                 if any(d != report["datasets"] for d in training.gather(report["datasets"])):
                     raise ValueError("Canary datasets disagree across ranks")
-                report["preflight"] = training.gather(preflight)[0]
+                report["preflight"] = merge_preflight_shards(training.gather(preflight))
                 if not report["preflight"]["passed"]:
                     raise ValueError("Tokenizer preflight failed")
                 path = Path(out_dir) / "canary_adapter.pt"
@@ -887,6 +891,11 @@ def run_xpsr_canary(*, model, datasets_dir, out_dir, eval_batch_size=16, micro_b
                     after = xpsr_generate_batch(bundle, probes)
                 report["greedy_parity"] = all(training.gather(before == after))
                 report["reload_sha256"] = restored["adapter_sha256"]
+                # Production eval starts in a fresh process, without the SFT allocator cache.
+                with training.sync_errors():
+                    gc.collect()
+                    if training.device().type == "cuda":
+                        torch.cuda.empty_cache()
                 report.update(_benchmark(bundle, eval_batch_size))
             if training.rank() == 0:
                 ticket["metadata"] = finalize

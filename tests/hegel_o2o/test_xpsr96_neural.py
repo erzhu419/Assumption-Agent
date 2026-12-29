@@ -134,6 +134,10 @@ def test_local_pinned_template_entire_population_and_6o_6a(tmp_path, monkeypatch
     assert audit["train_worlds"] == 384 and audit["dev_worlds"] == 96
     assert audit["bounded_max_worlds"] == 480 and audit["bounded_max_tokens"] > 0
     assert audit["max_action_tokens"] <= 128 and audit["max_total_tokens"] < 1792
+    shards = [data.preflight_xpsr_tokenizer(tokenizer, shard=(rank, 4)) for rank in range(4)]
+    assert all((p["train_worlds"], p["dev_worlds"], p["bounded_max_worlds"]) == (96, 24, 120)
+               for p in shards)
+    assert data.merge_preflight_shards(shards) == audit
     long_prompts = data.generic_stress_prompts(tokenizer, 16)
     assert min(len(encode_xpsr_prompt(tokenizer, p)[1]) for p in long_prompts) >= 750
     budget = data.route_a_teacher_budget(tokenizer)
@@ -166,6 +170,35 @@ def test_local_pinned_template_entire_population_and_6o_6a(tmp_path, monkeypatch
     bundle.digests = dict(LOCKED_G0_DIGESTS, snapshot_sha256="0" * 64)
     with pytest.raises(ValueError, match="snapshot"):
         train.load_xpsr_model(directory)
+
+
+def test_four_rank_preflight_preserves_failures_and_coverage(monkeypatch):
+    train_worlds = generate_train_worlds(seed=42)[:8]
+    monkeypatch.setattr(data, "_train_worlds", lambda n, seed: train_worlds)
+    monkeypatch.setattr(data, "generate_xpsr96_worlds", lambda: DEV[-4:])
+    tok = data._BytePairs()
+    serial = data.preflight_xpsr_tokenizer(tok, seed=42)
+    parts = [data.preflight_xpsr_tokenizer(tok, seed=42, shard=(i, 4)) for i in range(4)]
+    assert data.merge_preflight_shards(parts) == serial
+    with pytest.raises(ValueError, match="duplicate"):
+        data.merge_preflight_shards([*parts[:3], parts[0]])
+    parts[2]["passed"] = False
+    assert not data.merge_preflight_shards(parts)["passed"]
+
+
+@pytest.fixture(scope="module")
+def teacher_shards():
+    return [data.teacher_length_shard(data._BytePairs(), shard=(rank, 4)) for rank in range(4)]
+
+
+def test_four_rank_teacher_budget_matches_serial(teacher_shards):
+    for part in teacher_shards:
+        assert len(part["rollouts"]) == 9
+        assert all(len(paths) == (192 if name == "pin_orbit" else 24)
+                   for name, paths in part["rollouts"])
+    for width in (7, 8, 16):
+        serial = data.route_a_teacher_budget(data._BytePairs(), width, 4)
+        assert data.merge_teacher_budget_shards(teacher_shards, width, 4) == serial
 
 
 @pytest.fixture(scope="module")
@@ -530,6 +563,36 @@ def _bundle():
     return ModelBundle(model, trainable, _Tokenizer(), {"synthetic": True}, torch.float32)
 
 
+@pytest.mark.parametrize("a_logit, winner", [(0, "S"), (7, "S"), (8, "A")])
+def test_split_terminal_scores_match_combined_forward(monkeypatch, a_logit, winner):
+    bundle = _bundle()
+    bundle.model.logits[14, ord("A")] = a_logit  # S has logit 7, including the tie case.
+    prompts = ["short", "!", "a much longer request"]
+    prefixes = [encode_xpsr_prompt(bundle.tokenizer, p)[1] for p in prompts]
+    choices = [encode_xpsr_action(bundle.tokenizer, w) for w in ('["S"]', '["A"]')]
+    pairs = [(p, a) for p in prefixes for a in choices]
+    score = train._actor_scores
+    with train._inference(bundle):
+        combined = score(bundle, pairs)
+        totals = torch.stack([s.sum() for s in combined]).view(-1, 2)
+        expected = [["S"] if s >= a else ["A"] for s, a in totals]
+    assert expected == [[winner]] * len(prompts)
+    calls = []
+
+    def bounded_score(model, batch):
+        assert len(batch) <= len(prompts)
+        index = len(calls)
+        assert batch == pairs[index::2]
+        calls.append(len(batch))
+        scores = score(model, batch)
+        assert all(torch.equal(x, y) for x, y in zip(scores, combined[index::2], strict=True))
+        return scores
+
+    monkeypatch.setattr(train, "_actor_scores", bounded_score)
+    assert train.xpsr_choose_terminal_sa_batch(bundle, prompts) == expected
+    assert calls == [len(prompts), len(prompts)]
+
+
 def test_cpu_sft_scoring_checkpoint_greedy_and_rollouts(banks, tmp_path):
     bundle = _bundle()
     prompts = ["abc", "!", "a much longer request"]
@@ -680,7 +743,8 @@ def canary(banks):
                                  asset_sha256=PINNED_QWEN3_4B_ASSET_SHA256),
                   preflight=dict(passed=True, train_worlds=384, dev_worlds=96, bounded_max_worlds=480,
                                  prompt_overflows=0, max_action_tokens=100, bounded_max_tokens=700,
-                                 max_prompt_tokens=720, max_reachable_tokens=1477, max_reserved_tokens=1605))
+                                 max_prompt_tokens=720, max_reachable_tokens=1477, max_reserved_tokens=1605,
+                                 max_total_tokens=780, template_overhead_tokens=8))
     return _recompute_canary(report)
 
 
@@ -796,7 +860,7 @@ def test_decimal_nvml_byte_limit_and_real_card_profile(canary, monkeypatch):
             pytest.fail("Duplicate physical card admitted")
 
 
-def test_canary_long_generic_double_scoring_and_mature_decode(monkeypatch):
+def test_canary_long_generic_double_scoring_and_mature_decode(monkeypatch, teacher_shards):
     bundle = _bundle()
     # At the normal EOS the toy model must keep decoding, with every row active.
     bundle.model.logits[15, 20] = bundle.model.logits[20, 20] = 1.
@@ -813,23 +877,30 @@ def test_canary_long_generic_double_scoring_and_mature_decode(monkeypatch):
         return [SimpleNamespace(actor_ids=range(min_new_tokens)) for _ in prompts]
 
     def score(model, pairs):
-        scored.extend(pairs)
+        scored.append(pairs)
         return [torch.zeros(1) for _ in pairs]
+
+    def gather(value):
+        if isinstance(value, dict):
+            assert value == teacher_shards[0]
+            return [value, *teacher_shards[1:]]
+        return [value] * 4
 
     monkeypatch.setattr(train, "xpsr_generate_batch", generate)
     monkeypatch.setattr(train, "_actor_scores", score)
     monkeypatch.setattr(training, "world_size", lambda: 4)
-    monkeypatch.setattr(training, "gather", lambda v: [v] * 4)
+    monkeypatch.setattr(training, "gather", gather)
     monkeypatch.setattr(training, "barrier", lambda: None)
     result = train._benchmark(bundle, 16)
     assert [n for n, _ in generated] == [128, 1, 1, 1, 48, 48, 48]
-    assert len(scored) == result["terminal_scoring_batch_size"] == 32
+    assert list(map(len, scored)) == [16, 16]
+    assert sum(map(len, scored)) == result["terminal_scoring_batch_size"] == 32
     for i, prompt in enumerate(generated[0][1]):
         view = memory.decode_prompt(prompt)
         assert view["t"] == 7 and len(view["events"]) == 12
         assert Counter(f["kind"] for f in view["fact_events"]) == {"OBS": 6, "ADM": 6}
-        assert scored[2*i][0] == scored[2*i+1][0] == encode_xpsr_prompt(bundle.tokenizer, prompt)[1]
-        assert scored[2*i][1] != scored[2*i+1][1]
+        assert scored[0][i][0] == scored[1][i][0] == encode_xpsr_prompt(bundle.tokenizer, prompt)[1]
+        assert scored[0][i][1] != scored[1][i][1]
     assert all(memory.decode_prompt(p)["fact_events"] for _, prompts in generated[4:] for p in prompts)
     assert result["canary_timed_turns"] == 192 and result["canary_decode_tokens"] == 192 * 48
     assert result["eval_wall_seconds"] > 0 and result["prefill_wall_seconds"] > 0
@@ -900,10 +971,14 @@ def campaign(tmp_path, monkeypatch, banks, canary):
     clock = SimpleNamespace(perf_counter=lambda: seconds[0])
     monkeypatch.setattr(protocol, "time", clock)
     monkeypatch.setattr(train, "time", clock)
+    events = []
 
     def gather(value):
         if isinstance(value, dict) and value.get("source") == "NVML":
             return [dict(value, uuid=u) for u in canary["gpu_uuids"]]
+        if isinstance(value, dict) and "shard" in value:
+            assert value["shard"] == (0, 4)
+            return [dict(value, shard=(rank, 4)) for rank in range(4)]
         return [value] * 4
 
     @contextmanager
@@ -921,8 +996,18 @@ def campaign(tmp_path, monkeypatch, banks, canary):
         seconds[0] += 4
         return 1., 0
 
+    def preflight(tok, *, seed, shard):
+        assert tok is bundle.tokenizer and seed == banks["hegel"]["seed"]
+        return dict(canary["preflight"], shard=shard, train_worlds=96, dev_worlds=24,
+                    bounded_max_worlds=120)
+
+    def generate(model, probes):
+        events.append("greedy")
+        return list(probes)
+
     def benchmark(model, width):
         assert model is bundle and width == 16
+        events.append("benchmark")
         seconds[0] += 98
         return {k: canary[k] for k in (
             "teacher_budget", "canary_timed_turns", "canary_decode_tokens", "min_new_tokens",
@@ -938,11 +1023,13 @@ def campaign(tmp_path, monkeypatch, banks, canary):
     monkeypatch.setattr(ev, "load_xpsr_model", load)
     monkeypatch.setattr(train, "verify_xpsr_tokenizer", lambda *a, **kw: canary["tokenizer"])
     monkeypatch.setattr(train, "tokenizer_provenance", lambda tok: banks["hegel"]["tokenizer"])
-    monkeypatch.setattr(train, "preflight_xpsr_tokenizer", lambda *a, **kw: canary["preflight"])
+    monkeypatch.setattr(train, "preflight_xpsr_tokenizer", preflight)
     monkeypatch.setattr(train, "load_xpsr_dataset", lambda path: banks[path.stem.split("_")[1]])
     monkeypatch.setattr(train, "build_xpsr_sft_dataset", lambda arm, **kw: banks[arm])
     monkeypatch.setattr(train, "_step", step)
-    monkeypatch.setattr(train, "xpsr_generate_batch", lambda model, probes: list(probes))
+    monkeypatch.setattr(train, "xpsr_generate_batch", generate)
+    monkeypatch.setattr(train, "gc", SimpleNamespace(collect=lambda: events.append("gc")))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: events.append("empty_cache"))
     monkeypatch.setattr(train, "_benchmark", benchmark)
     monkeypatch.setattr(ev, "build_pin_orbit_tasks", lambda worlds: ())
     monkeypatch.setattr(ev, "evaluate_worlds_batched",
@@ -950,6 +1037,8 @@ def campaign(tmp_path, monkeypatch, banks, canary):
     report = train.run_xpsr_canary(model="m", datasets_dir=tmp_path, out_dir=tmp_path)
     path = tmp_path / "xpsr96_canary_report.json"
     assert report["passed"], report
+    assert report["preflight"] == canary["preflight"]
+    assert events == ["greedy", "greedy", "gc", "empty_cache", "benchmark"]
     assert train.require_canary(path) == report
     assert report["completed_updates"] == 8 and report["canary_wall_seconds"] == 142
     assert report["nvml_peak_bytes"] == 9_500_000_000 and report["nvml_peak_gb"] == 9.5
