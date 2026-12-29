@@ -1129,6 +1129,86 @@ def test_v42_edge_clipped_away_first_offer_does_not_explain_a_later_application(
     assert edge.coupling.first_divergence_applied_frame == 5
 
 
+def _assert_asymmetric_clipping(edge):
+    assert edge.classification == "UNRESOLVED"
+    assert edge.coupling.reason == "asymmetric_actuation_limits"
+    assert edge.strict_receipt["actuation_source_tick"] is None
+    assert not (edge.rescue_credit_allowed or edge.retention_credit_allowed or edge.exposure_verified)
+
+
+def test_v42_identical_source_offers_with_asymmetric_first_decision_caps():
+    ref, cand = _row(100, [(5, 2)]), _row(900)
+    _steps(ref)[0]["actuation_limits"] = {"brake": .4}
+    for tick in (1, 3):
+        _steps(ref)[tick]["receipt"]["u_selected"]["brake"] = .8
+        _steps(ref)[tick]["receipt"]["u_applied"]["brake"] = .4
+        for command in ("u_selected", "u_applied"):
+            _steps(cand)[tick]["receipt"][command]["brake"] = .4 if tick == 1 else .8
+    _assert_asymmetric_clipping(screen.reconstruct_direct_edge_v4(ref, cand))
+
+
+def test_v42_authenticated_workers_cannot_credit_asymmetric_clipping(tmp_path, monkeypatch):
+    """Each worker and FIFO is individually valid. The two effective caps differ."""
+    from hegel_contingency.track_s import TrackSPlanner
+
+    monkeypatch.setenv("HC_REQUIRE_NATIVE_BACKEND", "0")
+    monkeypatch.setenv("HC_LATTICE_BACKEND", "python_reference")
+    root = dict(root_id=1, mechanism="occ_ped_dart", source_manifest_digest="1"*64)
+    propose, control = TrackSPlanner.propose, historical.v4.control
+
+    def worker(name, selected, applied):
+        def offer(planner, observation):
+            base = propose(planner, observation)
+            return replace(base, brake=selected.get(observation.decision_ns // 50_000_000, 0.))
+
+        ticks = iter(range(157))
+        with monkeypatch.context() as patch:
+            patch.setattr(TrackSPlanner, "propose", offer)
+            patch.setattr(historical.v4, "control", lambda _: control(applied.get(next(ticks), 0.)))
+            run, seal, _ = historical._synthetic_policy(tmp_path, name)
+        start = run["decisions"][0]["frame"]
+        if name == B:
+            run["decisions"][0]["actuation_limits"] = {"brake": .4}
+        row = _row(start, [(5, 2)] if name == B else [])
+        run.update(seed=matrix.fixtures.SEED + 1, source_manifest_digest=root["source_manifest_digest"],
+                   timeline=dict(observation_start_frame=start, follower_cohort=run["follower_cohort"]),
+                   snapshots=[dict(frame=start+157)], collisions=row["run"]["collisions"], scene_contacts=[])
+        row.update(root=root, mechanism=root["mechanism"], run=run, arm=name, seal=seal,
+                   status="PASS", attempt_uid=name)
+        return row
+
+    ref = worker(B, {1: .8, 3: .8}, {1: .4, 3: .4})
+    cand = worker(M, {1: .4, 3: .8}, {1: .4, 3: .8})
+    seals = {r["arm"]: matrix._recorded_seal(r["arm"], r["run"], r["seal"]).digest() for r in (ref, cand)}
+    reg = dict(active_seals=seals, executable_commit=ref["seal"]["code_commit"],
+               native_backend_seal=ref["run"]["native_backend"], follower_cohort=ref["run"]["follower_cohort"])
+    observed = []
+    for row in (ref, cand):
+        obs, arm, _ = v4._arm_evidence(matrix, reg, row["arm"], row, root, "E")
+        assert arm["ticks"] == 157
+        observed.append(obs)
+    delta = telemetry.classify_trace_divergence_v4(_steps(ref), _steps(cand))
+    assert (delta["first_policy_divergence_tick"], delta["first_physical_divergence_tick"]) == (1, 3)
+    assert _steps(ref)[3]["receipt"]["u_selected"] == _steps(cand)[3]["receipt"]["u_selected"]
+    assert observed[0].profile.first_tick == 5
+    _assert_asymmetric_clipping(screen._reconstruct_validated_edge_v4(ref, cand, *observed))
+    _assert_asymmetric_clipping(screen.reconstruct_direct_edge_v4(ref, cand))
+
+
+@pytest.mark.parametrize("location", ["row", "run", "timeline", "first", "late"])
+def test_v42_effective_caps_must_match_even_without_feedback_divergence(location):
+    ref, cand = _row(), _row()
+    source = dict(row=ref, run=ref["run"], timeline=ref["run"]["timeline"],
+                  first=_steps(ref)[0], late=_steps(ref)[-1])[location]
+    source["actuation_limits"] = {"brake": 1., "steer": 1}
+    assert screen.reconstruct_direct_edge_v4(ref, cand).exposure_verified
+    source["actuation_limits"]["steer"] = .6
+    _assert_asymmetric_clipping(screen.reconstruct_direct_edge_v4(ref, cand))
+    if location != "late":
+        _steps(cand)[0]["actuation_limits"] = {"steer": .6}
+        assert screen.reconstruct_direct_edge_v4(ref, cand).exposure_verified
+
+
 def test_v42_registration_rejects_failed_missing_and_unbound_geometry(stage1b, qualified):
     options = dict(qualified[0], stage="1B")
     valid = options.pop("external_geometry_replay_receipt")
@@ -1166,6 +1246,60 @@ def test_v42_registration_rejects_failed_missing_and_unbound_geometry(stage1b, q
             v4.verify_overlay_registration_v4(changed)
     with pytest.raises(ValueError, match="geometry"):
         v4.preflight_overlay_v4("selection_v4", registration=dict(reg, external_geometry_replay_digest="a"*64))
+
+
+def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(stage1b, qualified):
+    options = dict(qualified[0], stage="1B")
+    valid = options.pop("external_geometry_replay_receipt")
+    manifest = stage1b.manifest
+    reg = v4.build_overlay_registration_v4(manifest, **options, external_geometry_replay_receipt=valid)
+    z = "max_adjacent_z_error_m"
+
+    def digest(record):
+        return canonical_digest({k: v for k, v in record.items() if k != "sha256"})
+
+    def reject(receipt):
+        receipt["sha256"] = digest(receipt)
+        with pytest.raises(ValueError, match="geometry"):
+            v4.build_overlay_registration_v4(manifest, **options, external_geometry_replay_receipt=receipt)
+        with pytest.raises(ValueError, match="geometry"):
+            v4.verify_overlay_registration_v4(dict(reg, external_geometry_replay_receipt=receipt,
+                                                  external_geometry_replay_digest=receipt["sha256"]))
+
+    assert valid["sha256"] == digest(valid)
+    assert all(row["sha256"] == digest(row) for row in valid["corridors"])
+    # af0ec71e1 used the same schema and 15 passing flags. Isolate the missing
+    # elevation and attribution evidence, even with valid seals at both levels.
+    for missing in ("elevation", "official_shared_vertex_road_ids", "official_shared_infill_road_ids"):
+        obsolete = deepcopy(valid)
+        if missing == "elevation":
+            del obsolete["maximums"][z]
+        for report in obsolete["corridors"]:
+            if missing == "elevation":
+                del report["metrics"][z], report["margins"][z]
+            else:
+                del report[missing]
+            report["sha256"] = digest(report)
+        assert obsolete["all_15_passed"] is True
+        reject(obsolete)
+        for report in obsolete["corridors"]:
+            reseal(report)
+        with pytest.raises(ValueError, match="geometry"):
+            v4.canonical_geometry_receipt_v4(reseal(obsolete))
+
+    for field, value in (("metrics", 500.), ("margins", -.01), ("metrics", False),
+                         ("official_shared_vertex_road_ids", [269]), ("official_shared_infill_road_ids", [269]),
+                         ("shared_road_ids", dict(excluded=[], official=[], peers=[269])),
+                         ("failures", ["shared_road_ids"]), ("sha256", "a"*64)):
+        changed = deepcopy(valid)
+        report = changed["corridors"][-1]
+        if field in ("metrics", "margins"):
+            report[field][z] = value
+        else:
+            report[field] = value
+        if field != "sha256":
+            report["sha256"] = digest(report)
+        reject(changed)
 
 
 def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
@@ -1350,7 +1484,7 @@ def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
                        decisions=[] if row["status"] == "DISCARDED" else _steps(_row(ticks=1)))
             for tick in run["decisions"]:
                 tick["observation"]["decision_ns"] = 0
-                tick["receipt"]["j_base"] = 0.
+                tick["receipt"].update(phase="BASE", j_base=0., protective_handoff_mode=None)
             matrix._publish_attempt_v4(entry, stream, row, None)
     manifest = matrix.read_attempt_manifest_v4(shard)
     rows = list(matrix.iter_jsonl(shard))
@@ -1359,12 +1493,24 @@ def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
         return screen.reconcile_attempt_history_v4(reversed(rows), cells, attempt_manifest=manifest)
 
     assert replay()[0].keys() == cells
-    # Internally sealed rows and unmodified sidecars must also agree on worker feedback.
-    changed = deepcopy(rows)
-    _steps(changed[0])[0]["receipt"]["u_applied"]["brake"] = .4
-    second = matrix._AttemptLedgerV4(tmp_path)
-    with pytest.raises(ValueError, match="sidecar"):
-        screen.reconcile_attempt_history_v4(changed, cells, attempt_manifest=[second.record(r) for r in changed])
+    # Regenerate a valid producer ledger for each mutation, keeping the independent
+    # sidecars fixed. Check interrupted and completed decisions separately.
+    for index in (0, -1):
+        for field, value in (("phase", "PHYSICAL_FALLBACK"), ("j_base", 42.),
+                             ("protective_handoff_mode", "BRAKE"), ("selected_contract_id", "other"),
+                             ("arbitration_reason", "other"), ("u_selected", .4), ("u_applied", .4),
+                             ("tick_phase", "PHYSICAL_FALLBACK")):
+            changed = deepcopy(rows)
+            receipt = _steps(changed[index])[0]["receipt"]
+            if field in ("u_selected", "u_applied"):
+                receipt[field]["brake"] = value
+            elif field == "tick_phase":
+                _steps(changed[index])[0]["phase"] = value
+            else:
+                receipt[field] = value
+            second = matrix._AttemptLedgerV4(tmp_path)
+            with pytest.raises(screen.InvalidAttemptHistoryV4, match="sidecar"):
+                screen.reconcile_attempt_history_v4(changed, cells, attempt_manifest=[second.record(r) for r in changed])
     episodes, decisions, outcomes = (tmp_path / name for name in matrix.SIDECARS)
     for path, index, change in (
         (episodes, 0, dict(attempt_uid="another-failure")),

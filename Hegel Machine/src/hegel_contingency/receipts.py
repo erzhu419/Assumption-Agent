@@ -177,13 +177,22 @@ _GEAR_ONLY = "autonomous_transmission_state_divergence"
 _UNEXPLAINED = "unexplained_physical_divergence"
 _LAUNCH_MISMATCH = "launch_queue_mismatch"
 _POST_DIVERGENCE = "unexplained_post_divergence_actuation"
-_UNATTRIBUTED = (_GEAR_ONLY, _UNEXPLAINED, _LAUNCH_MISMATCH, _POST_DIVERGENCE)
+_ASYMMETRIC_LIMITS = "asymmetric_actuation_limits"
+_UNATTRIBUTED = (_GEAR_ONLY, _UNEXPLAINED, _LAUNCH_MISMATCH, _POST_DIVERGENCE, _ASYMMETRIC_LIMITS)
 
 
 class ActuationMismatchV4(ValueError):
     def __init__(self, tick, reason):
         self.tick, self.reason = tick, reason
         super().__init__(f"{reason} at FIFO tick {tick}")
+
+
+def _effective_limits_v4(limits, tick=0):
+    """A unit cap is the identity on every normalized Command channel."""
+    if (not isinstance(limits, Mapping) or limits.keys() - {"brake", "throttle", "steer"}
+            or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in limits.values())):
+        raise ActuationMismatchV4(tick, _UNEXPLAINED)
+    return tuple(sorted((key, float(cap)) for key, cap in limits.items() if cap < 1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,22 +214,22 @@ class ActuationFIFOV4:
             return next((s[key] for s in sources if key in s), default)
 
         delay = first("actuation_delay_ticks", 0)
-        limits = first("actuation_limits", {})
+        limits = _effective_limits_v4(first("actuation_limits", {}))
         launch = first("launch_control", None)
-        if (type(delay) is not int or delay < 0 or not isinstance(limits, Mapping)
-                or limits.keys() - {"brake", "throttle", "steer"}
-                or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in limits.values())):
+        if type(delay) is not int or delay < 0:
             raise ActuationMismatchV4(0, _UNEXPLAINED)
         for source in sources:
             ticks = source.get("actuation_delay_ticks", delay)
             seconds = source.get("actuation_delay_s", delay * DT)
-            if (source.get("actuation_limits", limits) != limits or type(ticks) is not int or ticks != delay
+            if "actuation_limits" in source and _effective_limits_v4(source["actuation_limits"]) != limits:
+                raise ActuationMismatchV4(0, _ASYMMETRIC_LIMITS)
+            if (type(ticks) is not int or ticks != delay
                     or type(seconds) not in (int, float) or not abs(seconds - delay * DT) <= 1e-9):
                 raise ActuationMismatchV4(0, _UNEXPLAINED)
             if source.get("launch_control", launch) != launch:
                 raise ActuationMismatchV4(0, _LAUNCH_MISMATCH)
         try:
-            return cls(delay, tuple(sorted(limits.items())), None if launch is None else Command(**launch))
+            return cls(delay, limits, None if launch is None else Command(**launch))
         except (TypeError, ValueError) as exc:
             raise ActuationMismatchV4(0, _LAUNCH_MISMATCH) from exc
 
@@ -229,8 +238,22 @@ class ActuationFIFOV4:
         run = row["run"]
         if not run["decisions"]:
             raise ValueError("empty episode")
-        return cls.from_sources(run["timeline"], run, row, run.get("criticality_profile") or {},
-                                run["decisions"][0])
+        initial = run["decisions"][0]
+        fifo = cls.from_sources(run["timeline"], run, row, run.get("criticality_profile") or {},
+                                initial, initial["receipt"])
+        # Clipping is fixed for the episode, including any declarations after contact.
+        for tick, step in enumerate(run["decisions"]):
+            for record in (step, step["receipt"]):
+                if ("actuation_limits" in record
+                        and _effective_limits_v4(record["actuation_limits"], tick) != fifo.limits):
+                    raise ActuationMismatchV4(tick, _ASYMMETRIC_LIMITS)
+        return fifo
+
+    def require_symmetric(self, other):
+        if self.limits != other.limits:
+            raise ActuationMismatchV4(0, _ASYMMETRIC_LIMITS)
+        if self.delay != other.delay or self.delay and self.launch != other.launch:
+            raise ActuationMismatchV4(0, _LAUNCH_MISMATCH)
 
     def verify(self, decisions, *, physical=None, contact=None):
         """Retain the first change's source while checking every application through contact."""

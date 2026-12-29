@@ -133,10 +133,10 @@ def _arm_evidence(matrix, reg, name, row, root, regime):
     matrix._trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
                   settings_digest=run.get("settings_digest"), wait_mode=run["config"].get("wait_mode", "full_wait"),
                   fifo=fifo)
-    observed = screen._clocked_row_v4(row)
-    profile = observed[0]
+    observed = screen._clocked_row_v4(row, fifo=fifo)
+    profile = observed.profile
     start, end = run["timeline"]["observation_start_frame"], decisions[-1]["applied_frame"]
-    if observed[2] is not None:
+    if observed.missing_gear is not None:
         raise ValueError("missing applied gear")
     if (not 1 <= len(decisions) <= 310 or row["safe"] and len(decisions) < 157
             or not run["snapshots"] or run["snapshots"][-1]["frame"] != end
@@ -365,19 +365,93 @@ def _execution(reg):
                 native_backend_seal=reg["native_backend_seal"], **_policy_pins(reg["active_seals"]))
 
 
-def canonical_geometry_receipt_v4(receipt):
-    """Import a sealed offline selection-v4 wire receipt into the v4/2 digest format.
+def _check_geometry_corridor_v4(row, minimums, maximums):
+    """Replay the passing conditions of selection_v4._corridor_report."""
+    metrics, margins = row.get("metrics"), row.get("margins")
+    if (not isinstance(metrics, dict) or not isinstance(margins, dict)
+            or row.get("failures") != [] or row.get("passed") is not True
+            or row.get("shared_road_ids") != dict(excluded=[], official=[], peers=[])
+            or row.get("official_shared_vertex_road_ids") != []
+            or row.get("official_shared_infill_road_ids") != []
+            or row.get("official_min_projection_distance_m_by_road") != {}):
+        raise ValueError("incomplete or failed geometry corridor")
+    counts = dict(waypoints=41, matched_successors=40, extension_points=15,
+                  adjacent_waypoints=5, matched_adjacent_successors=4)
+    checks = ("excluded_checked", "official_routes_checked", "peers_checked", "traffic_lights_checked")
+    if (any(type(metrics.get(k)) is not int or metrics[k] != n for k, n in counts.items())
+            or any(type(row.get(k)) is not int or row[k] < 0 for k in checks)
+            or not row["traffic_lights_checked"] or not row["peers_checked"]):
+        raise ValueError("incomplete geometry observations")
+    # Only these clearances may be absent, in towns with no corresponding routes.
+    optional = {"excluded_clearance_m": "excluded_checked", "official_clearance_m": "official_routes_checked"}
+    for limits, sign in ((minimums, 1), (maximums, -1)):
+        for key, limit in limits.items():
+            if key not in metrics or key not in margins:
+                raise ValueError("missing geometry metric or margin")
+            value, margin = metrics[key], margins[key]
+            if key in optional and row[optional[key]] == 0:
+                if value is not None or margin is not None:
+                    raise ValueError("geometry clearance without corresponding routes")
+                continue
+            if (type(value) not in (int, float) or not isfinite(value) or value < 0
+                    or type(margin) not in (int, float) or not isfinite(margin) or margin < 0
+                    or margin != sign * (value - limit)):
+                raise ValueError("invalid geometry metric or margin: " + key)
 
-    The map CLI uses JSON packet hashes. Verify that seal before converting the
-    outer hash to the canonical array and binary64 encoding used by v4/2.
-    Registration checks the resulting seal and the geometry outcome separately.
-    """
+
+def _convert_geometry_receipt_v4(receipt, *, from_wire):
+    """Verify both incoming seals before translating the corridor hash encoding."""
     if not isinstance(receipt, dict) or receipt.get("schema") != selection_v4.CROSSVAL_SCHEMA:
         raise ValueError("missing Stage 1B geometry replay receipt")
+    source, target = (make_packet_digest, canonical_digest) if from_wire else (canonical_digest, make_packet_digest)
     body = deepcopy({k: v for k, v in receipt.items() if k != "sha256"})
-    if receipt.get("sha256") != make_packet_digest(body):
-        raise ValueError("invalid geometry replay packet seal")
+    if receipt.get("sha256") != source(body):
+        raise ValueError("invalid geometry replay packet seal" if from_wire else "invalid geometry replay seal")
+    rows, minimums, maximums = body.get("corridors"), body.get("minimums"), body.get("maximums")
+    z = "max_adjacent_z_error_m"
+    if (body.get("stage_mode") != "stage_1b_15" or type(body.get("simulator_rollouts_executed")) is not int
+            or body["simulator_rollouts_executed"] != 0 or not isinstance(rows, list) or len(rows) != 15
+            or minimums != selection_v4._MINIMUMS or not isinstance(maximums, dict)
+            or type(maximums.get(z)) not in (int, float) or not 0 <= maximums[z] <= .75
+            or maximums != dict(selection_v4._MAXIMUMS, max_adjacent_z_error_m=maximums[z])):
+        raise ValueError("invalid Stage 1B geometry replay or thresholds")
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("missing geometry corridor")
+        report = {k: v for k, v in row.items() if k != "sha256"}
+        if row.get("sha256") != source(report):
+            raise ValueError("invalid geometry corridor seal")
+        # Preserve sealed negative producer receipts for diagnostics only.
+        if from_wire and row.get("passed") is False:
+            if not isinstance(row.get("failures"), list) or not row["failures"]:
+                raise ValueError("missing geometry corridor failure evidence")
+        else:
+            try:
+                _check_geometry_corridor_v4(row, minimums, maximums)
+            except OverflowError as exc:
+                raise ValueError("out-of-range geometry metric") from exc
+        row["sha256"] = target(report)
+    if body.get("all_15_passed") is not all(row["passed"] for row in rows):
+        raise ValueError("inconsistent geometry replay outcome")
     return dict(body, sha256=canonical_digest(body))
+
+
+def canonical_geometry_receipt_v4(receipt):
+    """Import the map CLI packet with canonical v4/2 seals on both receipt and corridors."""
+    return _convert_geometry_receipt_v4(receipt, from_wire=True)
+
+
+def _certification_registration_v4(reg):
+    """Adapt authenticated v4/2 data to certification's wire-sealed corridor format.
+
+    Only the temporary view uses the producer's corridor encoding. The signed
+    registration and its external digest always bind the canonical receipt.
+    """
+    receipt = reg["external_geometry_replay_receipt"]
+    if not isinstance(receipt, dict) or receipt.get("sha256") != reg["external_geometry_replay_digest"]:
+        raise ValueError("mismatched external geometry replay digest")
+    replay = _convert_geometry_receipt_v4(receipt, from_wire=False)
+    return dict(reg, external_geometry_replay_receipt=replay, external_geometry_replay_digest=replay["sha256"])
 
 
 def build_overlay_registration_v4(
@@ -407,7 +481,7 @@ def build_overlay_registration_v4(
                executable_commit=executable_commit, runtime_dependency_digest=runtime_dependency_digest,
                native_backend_seal=backend, external_geometry_replay_receipt=geometry,
                external_geometry_replay_digest=external_geometry_replay_digest, **_geometry_bindings(doc, projection))
-    certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
+    certification.verify_geometry_replay_v4(_certification_registration_v4(reg), selection_manifest=doc)
     if not set(ROSTER_V4) <= reg["active_seals"].keys():
         raise ValueError("incomplete v4/2 policy roster")
     reg.update(_policy_pins(active_seals))
@@ -475,7 +549,7 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
                 or set(Counter(mapping.values()).values()) != {4} or seen.intersection(mapping.values())):
             raise ValueError("overlapping or incomplete stage families")
         seen.update(mapping.values())
-    certification.verify_geometry_replay_v4(reg)
+    certification.verify_geometry_replay_v4(_certification_registration_v4(reg))
     if any(reg[k] != v for k, v in _dev_bindings(reg).items()):
         raise ValueError("unregistered DEV receipt or attempt inventory")
     if selection_manifest is not None:
@@ -496,7 +570,7 @@ def _stage_roots(reg, partition, doc, *, official_xmls=None, xodr_by_town=None, 
                                                   expected_excluded_digests=expected_excluded_digests)
         if any(reg[k] != v for k, v in _geometry_bindings(doc, projection).items()):
             raise ValueError("unregistered v4/2 manifest projection")
-        certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
+        certification.verify_geometry_replay_v4(_certification_registration_v4(reg), selection_manifest=doc)
     elif partition in (_REPLICATE, _CONFIRM):
         (critical if partition == _REPLICATE else dev_manifest_v2)._verify(doc, official_xmls=official_xmls)
     elif partition == _CERT:
@@ -573,6 +647,9 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
             identity = screen._scenario_identity_v4(panel[_B][0])
             if not identity or any(screen._scenario_identity_v4(r) != identity for r, _, _ in panel.values()):
                 raise ValueError("unmatched scenario or exogenous world")
+            # Optional comparators have no scored edge on which to report a mismatch.
+            for extra in panel.keys() - ROSTER_V4:
+                panel[_B][1].fifo.require_symmetric(panel[extra][1].fifo)
             edges = {k: screen._reconstruct_validated_edge_v4(panel[a][0], panel[b][0], panel[a][1], panel[b][1])
                      for k, (a, b) in _pairs(partition).items()}
             burden = (paired_observed_horizon_burden_diagnostics(panel[_B][0], panel[_V][0])
@@ -819,7 +896,8 @@ def _certificate(reg, doc, roots, ledger, seal, score):
         seal, screen._dual_rows(panels, couplings, seal.digest(), roots), direct_edges=direct,
         expected_assignment_map=build_cert_expected_assignment_map(doc),
         delta_by_regime=dict.fromkeys(certification.REGIMES, .05),
-        protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION, registration=reg, **certification.JOINT_95_CERT_ALLOCATION)
+        protocol_version=OVERLAY_PROTOCOL_V4_2_VERSION, registration=_certification_registration_v4(reg),
+        **certification.JOINT_95_CERT_ALLOCATION)
     e = certificate.regime_reports["E"]
     net = len(e.newly_protected) - len(e.newly_lost)
     if (not certificate.approved or net != score["net_verified_E"]

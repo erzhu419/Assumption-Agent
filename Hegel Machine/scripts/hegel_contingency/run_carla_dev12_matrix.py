@@ -3431,7 +3431,7 @@ def _bank_diagnostics(request):
         previous, previous_obs, previous_receipt = step, obs, entry.get("receipt")
 
 
-def _decision_records(manifest, run, baseline, worker_python):
+def _decision_records(manifest, run, baseline, worker_python, *, retained=False):
     """Keep the evaluator truth out of both the decision log and diagnostic replay."""
     tracker = telemetry.DiagnosticAnchorTracker()
     controls = baseline["controls"] if baseline else {}
@@ -3464,9 +3464,44 @@ def _decision_records(manifest, run, baseline, worker_python):
         for decision, diagnostic, tick in zip(decisions, results, run["decisions"]):
             # Never overwrite an observed policy value, including a null j_imm
             # when the tree did not request a maneuver.
-            decision.update({k: v for k, v in diagnostic.items()
-                             if decision.get(k) is None and (k not in tick["receipt"] or k == "full_bank")})
+            decision.update({k: v for k, v in diagnostic.items() if decision.get(k) is None
+                             and (k == "full_bank" or k not in tick["receipt"] and (not retained or k not in tick))})
+    if retained:
+        for decision, tick in zip(decisions, run["decisions"]):
+            _retained_decision_v4(decision, tick, replay=True)
     return decisions
+
+
+_BANK_REPLAY_FIELDS_V4 = {"diagnostic_scope", "mask", "j_base", "j_imm", "j_000", "j_025", "j_050",
+                          "w_wait_full", *telemetry._WAIT_FIELDS}
+
+
+def _retained_decision_v4(decision, tick, *, replay=False):
+    """Include worker-only fields absent from the historical telemetry projection."""
+    receipt = tick.get("receipt", {})
+    # The projection recomputes the leaf from the route. Do not let that
+    # canonicalization conceal a disagreement with an explicitly logged UID.
+    if any("leaf_uid" in source and source["leaf_uid"] != decision["leaf_uid"] for source in (receipt, tick)):
+        raise ValueError("inconsistent v4/2 sidecar leaf UID")
+    for key in ("protective_handoff_mode", "r8"):
+        if key in receipt or key in tick:
+            decision[key] = receipt.get(key, tick.get(key))
+    # The builder accepts policy fields on either level. Its precedence must
+    # not hide a second, contradictory copy in the same episode decision.
+    for key in tick.keys() & receipt.keys() & decision.keys():
+        if canonical_digest(tick[key]) != canonical_digest(receipt[key]):
+            raise ValueError("conflicting v4/2 sidecar decision field " + key)
+    if "decision_ns" in tick and tick["decision_ns"] != decision["decision_ns"]:
+        raise ValueError("conflicting v4/2 sidecar decision clock")
+    # A bank replay can fill gaps but cannot replace worker values, even explicit
+    # nulls. Bind the eligible fields to the raw tick on both sides of the join.
+    missing_bank = "full_bank" in decision and receipt.get("full_bank", tick.get("full_bank")) is None
+    if replay and ("j_base" not in receipt or missing_bank):
+        eligible = _BANK_REPLAY_FIELDS_V4.difference(receipt, tick)
+        if missing_bank:
+            eligible.add("full_bank")
+        decision["bank_replay_eligible"] = sorted(eligible)
+    return decision
 
 
 def _write_telemetry(directory, manifest, row, baseline, worker_python, *, retained=False):
@@ -3499,32 +3534,44 @@ def _write_telemetry(directory, manifest, row, baseline, worker_python, *, retai
         if interrupted:
             tracker = telemetry.DiagnosticAnchorTracker()
             for tick in row["run"].get("decisions", ()):
-                emit(stream, telemetry.build_decision_sidecar(manifest, tick, tracker))
+                emit(stream, _retained_decision_v4(telemetry.build_decision_sidecar(manifest, tick, tracker), tick))
         else:
-            for record in _decision_records(manifest, row["run"], baseline, worker_python):
+            for record in _decision_records(manifest, row["run"], baseline, worker_python, retained=retained):
                 emit(stream, record)
     if retained:
         return digest.hexdigest()
 
 
 def _sidecar_observations_v4(record):
-    """Replay facts available from this shard. The producer also seals all B0-dependent diagnostics."""
+    """Compare the complete projection before offline bank fills and the cross-shard B0 anchor."""
     if record["schema"] == "hc-decision/1":
-        fields = (*telemetry.JOIN_KEYS, "schema", "frame", "decision_ns", "tick", "u_base", "u_proposed",
-                  "u_selected", "u_applied", "observation_digest", "settings_digest", "trace_digest",
-                  "controller_memory_digest", "decision_state_digest", "front_history_digest")
-        record = {k: record[k] for k in fields}
+        record = dict(record)
+        fields = record.get("bank_replay_eligible", [])
+        if (not isinstance(fields, list)
+                or any(type(k) is not str or k != "full_bank" and k not in _BANK_REPLAY_FIELDS_V4 for k in fields)):
+            raise ValueError("invalid v4/2 sidecar bank replay fields")
+        for key in fields:
+            if key in telemetry._WAIT_FIELDS:
+                record.pop(key, None)  # Optional wait fields are absent until replay.
+            elif key in record:
+                record[key] = None
+        reasons = record["anchor_reasons"]
+        if not isinstance(reasons, list) or record["is_diagnostic_anchor"] is not bool(reasons):
+            raise ValueError("invalid v4/2 sidecar anchor")
+        if "first_divergence_from_b0" in reasons:
+            reasons = [r for r in reasons if r != "first_divergence_from_b0"]
+            record.update(anchor_reasons=reasons, is_diagnostic_anchor=bool(reasons))
     elif record["schema"] == "hc-outcome/1":
         record = {k: v for k, v in record.items() if k != "fixed_horizon_burden"}
     return encode_msg(record).encode("utf-8")
 
 
 class _SidecarVerifierV4:
-    """Index per-attempt hashes only, so shard interleaving cannot affect the join."""
+    """Index hashes and the optional B0 anchor per attempt, independent of shard order."""
 
     def __init__(self, directory):
         episode, decision, outcome = (Path(directory) / name for name in SIDECARS)
-        self.pending = {}
+        self.pending, self.b0_anchors = {}, {}
         outcomes = set()
         for path, schema in ((episode, "hc-episode-manifest/1"), (outcome, "hc-outcome/1"),
                              (decision, "hc-decision/1")):
@@ -3543,6 +3590,10 @@ class _SidecarVerifierV4:
                 full.update(encode_msg(record).encode("utf-8"))
                 try:
                     observed.update(_sidecar_observations_v4(record))
+                    if path == decision and "first_divergence_from_b0" in record["anchor_reasons"]:
+                        if uid in self.b0_anchors or record["anchor_reasons"].count("first_divergence_from_b0") != 1:
+                            raise ValueError("duplicate v4/2 sidecar B0 anchor")
+                        self.b0_anchors[uid] = record["decision_ns"]
                 except KeyError as exc:
                     raise ValueError("missing v4/2 telemetry sidecar field") from exc
         if outcomes != self.pending.keys():
@@ -3554,11 +3605,21 @@ class _SidecarVerifierV4:
             raise ValueError("missing v4/2 telemetry sidecar or join key")
         full, observed = self.pending.pop(uid)
         manifest = telemetry.build_episode_manifest(row)
-        expected = hashlib.sha256(_sidecar_observations_v4(manifest))
-        expected.update(_sidecar_observations_v4(telemetry.build_outcome_sidecar(manifest, row)))
+        tags = {"probe": row["probe"]} if "probe" in row else {}
+        expected = hashlib.sha256(_sidecar_observations_v4(dict(manifest, **tags)))
+        outcome = telemetry.build_outcome_sidecar(manifest, row)
+        expected.update(_sidecar_observations_v4(dict(outcome, **tags)))
+        b0_anchor = self.b0_anchors.pop(uid, None)
+        if b0_anchor is not None and (row["status"] != "PASS" or row["arm"] == "B0"):
+            raise ValueError("unexpected v4/2 sidecar B0 anchor")
         tracker = telemetry.DiagnosticAnchorTracker()
         for tick in row["run"].get("decisions", ()):
-            expected.update(_sidecar_observations_v4(telemetry.build_decision_sidecar(manifest, tick, tracker)))
+            decision = telemetry.build_decision_sidecar(manifest, tick, tracker)
+            if decision["decision_ns"] == b0_anchor:
+                # The other shard determines this anchor, but any supplied bank is still observable.
+                decision["full_bank"] = tick.get("receipt", {}).get("full_bank", tick.get("full_bank"))
+            _retained_decision_v4(decision, tick, replay=row["status"] == "PASS")
+            expected.update(_sidecar_observations_v4(dict(decision, **tags)))
         if full.hexdigest() != row.get("telemetry_digest") or observed.digest() != expected.digest():
             raise ValueError("v4/2 telemetry sidecar mismatch for " + uid)
 

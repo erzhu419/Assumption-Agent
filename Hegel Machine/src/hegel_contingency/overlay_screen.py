@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 from types import MappingProxyType
+from typing import NamedTuple
 
 from . import dev_criticality_v1, dev_manifest_v2
 from .canonical import canonical_digest
@@ -23,10 +24,11 @@ from .certification import (
     IncrementalOverlayCertificationVerdict, PairedEpisodeOutcome,
     _verified_win, assignment_map_digest, certify_incremental_overlay_policy,
 )
-from .contact_adjudication import deserialize_harm_atoms, extract_harm_atoms
+from .contact_adjudication import ContactProfile, deserialize_harm_atoms, extract_harm_atoms
 from .contracts import _digest
 from .firewall import assert_no_forbidden_eval_path
 from .ipc_protocol import decode_msg, make_packet_digest
+from .receipts import ActuationFIFOV4
 from .tree_promotion import (
     OVERLAY_PROTOCOL_V2_DIGEST, DevEpisodeOutcome, PromotionStatus, RetentionReport,
     compute_overlay_retention_report, qualify_standalone_overlay,
@@ -703,7 +705,7 @@ def _scenario_identity_v4(row):
               "follower_cohort", "follower_control", "follower_response_delay_s", "prehistory_s",
               "origin_m", "start_m", "reference_m", "verified_transparent_triggers",
               "initial_condition_digest", "initial_state_digest", "scenario_digest", "exogenous_world_digest",
-              "actuation_delay_ticks", "actuation_delay_s", "actuation_limits",
+              "actuation_delay_ticks", "actuation_delay_s",
               "obs_delay_ticks", "rear_response_delay_s")
     timeline = run["timeline"]
     launch = timeline.get("launch_frame")
@@ -713,7 +715,14 @@ def _scenario_identity_v4(row):
         launch_tick=None if launch is None else launch - timeline["observation_start_frame"]))
 
 
-def _clocked_row_v4(row):
+class _ClockedRowV4(NamedTuple):
+    profile: ContactProfile
+    occupied: set
+    missing_gear: int | None
+    fifo: ActuationFIFOV4 | None
+
+
+def _clocked_row_v4(row, *, fifo=None):
     """Validate both clocks and preserve every occupied contact role-frame."""
     from .contact_adjudication import extract_contact_profile, validate_trajectory_frames
     from .contracts import Command
@@ -759,7 +768,7 @@ def _clocked_row_v4(row):
             ns = step["observation"]["decision_ns"]
             if type(ns) is not int or ns != tick * 50_000_000:
                 raise ValueError("inconsistent v4 decision clock")
-    return profile, occupied, missing_gear
+    return _ClockedRowV4(profile, occupied, missing_gear, fifo)
 
 
 def reconstruct_direct_edge_v4(ref_row, cand_row):
@@ -767,22 +776,16 @@ def reconstruct_direct_edge_v4(ref_row, cand_row):
     return _reconstruct_validated_edge_v4(ref_row, cand_row, _clocked_row_v4(ref_row), _clocked_row_v4(cand_row))
 
 
-def _actuation_source_v4(row, physical, *, contact=None) -> tuple[int, dict] | None:
-    """Prove the whole FIFO history even when the two arms never diverge."""
-    from .receipts import ActuationFIFOV4
-
-    return ActuationFIFOV4.from_row(row).verify(row["run"]["decisions"], physical=physical, contact=contact)
-
-
 def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidence):
     """Reuse one validated contact log per arm across direct comparisons."""
     from .receipts import (
-        _GEAR_ONLY, _UNEXPLAINED, ActuationMismatchV4, EpisodeCouplingOutcome, build_direct_edge_evidence_v4,
+        _ASYMMETRIC_LIMITS, _GEAR_ONLY, _UNEXPLAINED, ActuationMismatchV4,
+        EpisodeCouplingOutcome, build_direct_edge_evidence_v4,
     )
     from .tree_telemetry import classify_trace_divergence_v4, control_diverged
 
-    ref, ref_events, ref_missing = ref_evidence
-    cand, cand_events, cand_missing = cand_evidence
+    ref, ref_events, ref_missing, ref_fifo = ref_evidence
+    cand, cand_events, cand_missing, cand_fifo = cand_evidence
     identity = _scenario_identity_v4(ref_row)
     matched = identity is not None and identity == _scenario_identity_v4(cand_row)
     left, right = ref_row["run"]["decisions"], cand_row["run"]["decisions"]
@@ -809,11 +812,20 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
     source = attribution_error = None
     failure_tick = first if matched else 0
     try:
-        ref_source = _actuation_source_v4(ref_row, physical, contact=ref.first_tick)
-        cand_source = _actuation_source_v4(cand_row, physical, contact=ref.first_tick)
+        # Worker replay already resolved all declarations, including the first
+        # decision. Direct callers must establish the same episode-wide limits.
+        ref_fifo = ref_fifo or ActuationFIFOV4.from_row(ref_row)
+        cand_fifo = cand_fifo or ActuationFIFOV4.from_row(cand_row)
+        ref_fifo.require_symmetric(cand_fifo)
+        ref_source = ref_fifo.verify(left, physical=physical, contact=ref.first_tick)
+        cand_source = cand_fifo.verify(right, physical=physical, contact=ref.first_tick)
+        # At the credited FIFO source both the raw offers and their clipped
+        # commands must differ. A previous clipped-away offer is insufficient.
         if (ref_source and cand_source and policy is not None and policy <= ref_source[0] == cand_source[0]
                 and control_diverged(ref_source[1], cand_source[1])):
-            source = ref_source[0]
+            tick = ref_source[0]
+            if control_diverged(left[tick]["receipt"]["u_selected"], right[tick]["receipt"]["u_selected"]):
+                source = tick
     except ActuationMismatchV4 as exc:
         attribution_error = exc
         first = min(first, exc.tick) if first is not None else exc.tick
@@ -823,7 +835,9 @@ def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidenc
         failures.append((observed, "observation_mismatch"))
     if contact is not None and (applied is None or contact < applied):
         failures.append((contact, "pre_divergence_contact_mismatch"))
-    if not matched:
+    if attribution_error and attribution_error.reason == _ASYMMETRIC_LIMITS:
+        reason, failure_tick = attribution_error.reason, attribution_error.tick
+    elif not matched:
         reason = "scenario_identity_mismatch"
     elif missing is not None:
         reason = "missing_applied_gear"
