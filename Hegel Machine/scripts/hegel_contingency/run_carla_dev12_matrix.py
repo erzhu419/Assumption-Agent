@@ -43,7 +43,9 @@ the signed Confirmation report at certification. Each aggregate requires
 all registered stage arms, every attempt and --signing-key-file.
 The registration must embed the passing Stage 1B geometry receipt. Use
 overlay_v4.canonical_geometry_receipt_v4 on the offline map CLI receipt
-before building the registration. Preflight rechecks this evidence at every stage.
+before building the registration. Preflight checks the independently committed
+geometry_evidence_bundle at every stage. Only the complete certification matrix
+and its producer attempt manifests can yield a v4/2 approval.
 Use --retain-dev-retries when collecting the DEV inputs for v4/2 qualification.
 DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
 Qualification seals the same runnable roots as the matrix and reports common-primary

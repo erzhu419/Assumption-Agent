@@ -28,7 +28,7 @@ PUBLIC_KEY = ed.ed25519_public_key_from_seed(KEY).hex()
 COHORT = "continuous_gap_delayed"
 
 
-def _certification_evidence(seal, assignments=None):
+def _certification_evidence(seal, assignments=None, *, unsafe_benign=False):
     edges = {name: {} for name in ("native_to_candidate", "emergency_to_candidate",
                                     "native_to_b5", "native_to_emergency")}
     rows = {}
@@ -37,10 +37,11 @@ def _certification_evidence(seal, assignments=None):
             episode = f"{i}/{regime}" if assignments is None else f"{i}/{regime}/exogenous"
             identity = None if assignments is None else assignments[episode]
             failure = regime == "E"
+            unsafe = unsafe_benign and regime in ("N", "R")
             tick = 4 if failure else None
 
             def pair(name):
-                safe = name != "native_to_emergency" or not failure
+                safe = not unsafe and (name != "native_to_emergency" or not failure)
                 edge = build_direct_edge_evidence_v4(
                     strict_receipt=EpisodeCouplingOutcome(True, True, 1, None, "applied_divergence", 2),
                     divergence_kind="policy_command_divergence", actuation_source_tick=1,
@@ -49,7 +50,7 @@ def _certification_evidence(seal, assignments=None):
                     first_mismatch_tick=1, cand_safe=safe)
                 edges[name][episode] = edge.to_dict() if i == 1 else edge
                 return cert.PairedEpisodeOutcome(
-                    episode, str(i), regime, not failure, safe, name == "native_to_b5" and failure,
+                    episode, str(i), regime, not (failure or unsafe), safe, name == "native_to_b5" and failure,
                     edge.coupling, rescue_eligible=failure, ref_first_contact_tick=tick)
 
             rows[episode] = cert.DualReferenceEpisodeOutcome(
@@ -696,6 +697,9 @@ def qualified(tmp_path_factory, stage1b):
                 panel, doc, episodes, attempt_manifest=_panel_manifests(episodes), signing_key=KEY, **options)
             assert receipts[panel]["status"] == "QUALIFIED_STANDALONE_OVERLAY"
         receipt = v4.canonical_geometry_receipt_v4(_crossval(stage1b, stage1b.probe))
+        # Keep the trust anchor independent of mutations to the registration.
+        pin = v4.selection_v4.geometry_evidence_bundle_v4(receipt)
+        patch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
         yield dict(options, dev_qualification_receipts=receipts, external_geometry_replay_receipt=receipt), workers
 
 
@@ -832,7 +836,7 @@ def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None):
         for u in _steps(row)[0]["receipt"].values():
             u["brake"] = index / 10
         profile = _contact(row)
-        arms[name] = dict(safe=row["safe"], legal=True, timeout=timeout == name,
+        arms[name] = dict(safe=row["safe"], legal=True, timeout=timeout == name, follower_tracking_ok=True,
                           completed=row["metrics"]["completed"], contact_profile=profile,
                           rescue_eligible=bool(profile.event_count),
                           censoring=contact_censoring_metadata(profile, last_applied_frame=10))
@@ -985,8 +989,12 @@ def test_dev_common_primary_replays_certification_uncertainty_by_edge(edge, comp
     cell["edges"][edge] = matrix._couple_v4(ref, cand)
     assert cell["edges"][edge].classification == "COMMON_PRIMARY_ONLY"
     ledger = {"0/E": cell, "1/E": deepcopy(cell)}
-    report = v4.diagnose_common_primary_cert_compatibility(ledger)
-    assert report == v4.diagnose_common_primary_cert_compatibility(v4._serialize(deepcopy(ledger)))
+    expected = ["0/E", "1/E"]
+    report = v4.diagnose_common_primary_cert_compatibility(ledger, expected_episode_ids=expected)
+    assert report == v4.diagnose_common_primary_cert_compatibility(
+        v4._serialize(deepcopy(ledger)), expected_episode_ids=expected)
+    assert report["certification_ready"] is False
+    assert report["diagnostic_status"] == ("COMPATIBLE" if compatible else "UNRESOLVED")
     assert report["compatible"] is compatible
     assert report["by_edge"][edge]["episodes"] == ["0/E", "1/E"]
     assert report["by_edge"][edge]["exposure_failure_families"] == (
@@ -1000,10 +1008,49 @@ def test_dev_common_primary_reference_cannot_cover_candidate_secondary_harm():
     for arm, row in ((B, a), (M, b), (V, b)):
         cell["arms"][arm]["contact_profile"] = _contact(row)
     cell["edges"]["native_to_emergency"] = matrix._couple_v4(a, b)
-    report = v4.diagnose_common_primary_cert_compatibility({"4/E": cell})
+    report = v4.diagnose_common_primary_cert_compatibility({"4/E": cell}, expected_episode_ids=["4/E"])
     assert report["by_edge"]["native_to_emergency"]["incompatible_episodes"] == ["4/E"]
     assert report["episodes"]["4/E"]["containment"] == "UNRESOLVED"
     assert report["episodes"]["4/E"]["extra_native_harm_atoms"][0]["actor_role"] == "rear"
+
+
+@pytest.mark.parametrize("defect", ["missing_edge", "extra_edge", "missing_episode", "extra_episode",
+                                    "no_inventory", "invalid_exposure", "transplanted_exposure", "unresolved"])
+def test_common_primary_diagnostic_requires_complete_resolved_evidence(defect):
+    cell = _cell("family", hits=v4.ROSTER_V4)
+    ledger, expected = {"0/E": cell}, ["0/E"]
+    if defect == "missing_edge":
+        del cell["edges"]["native_to_candidate"]
+    elif defect == "extra_edge":
+        cell["edges"]["unknown"] = cell["edges"]["native_to_b5"]
+    elif defect == "missing_episode":
+        expected.append("1/E")
+    elif defect == "extra_episode":
+        ledger["1/E"] = deepcopy(cell)
+    elif defect == "no_inventory":
+        expected = None
+    elif defect == "transplanted_exposure":
+        # A genuine no-contact edge cannot verify this episode's reference contact.
+        other = _cell("family", hits=())["edges"]["emergency_to_candidate"]
+        assert other.exposure_verified and other.strict_receipt["ref_first_contact_tick"] is None
+        cell["edges"]["emergency_to_candidate"] = other
+    elif defect == "invalid_exposure":
+        edge = cell["edges"]["emergency_to_candidate"].to_dict()
+        cell["edges"]["emergency_to_candidate"] = _redigest(dict(edge, exposure_verified=False))
+    else:
+        ref, cand = _row(100, [(4, 2)]), _row(300, [(4, 2)])
+        _steps(cand)[4]["observation"]["ego"]["speed_mps"] += .001
+        cell["edges"]["native_to_b5"] = matrix._couple_v4(ref, cand)
+        _steps(cand)[0]["receipt"]["u_applied"]["gear"] = 2
+        cell["edges"]["emergency_to_candidate"] = matrix._couple_v4(ref, cand)
+        assert cell["edges"]["emergency_to_candidate"].classification == "UNRESOLVED"
+    report = v4.diagnose_common_primary_cert_compatibility(ledger, expected_episode_ids=expected)
+    assert report["compatible"] is report["certification_ready"] is False
+    if defect in ("unresolved", "invalid_exposure", "transplanted_exposure"):
+        assert report["diagnostic_status"] == report["episodes"]["0/E"]["containment"] == "UNRESOLVED"
+        assert report["by_edge"]["emergency_to_candidate"]["exposure_failure_families"] == ["family"]
+    else:
+        assert report["diagnostic_status"] == "INVALID_EVIDENCE" and report["invalid_evidence"]
 
 
 def test_rollout_summary_uses_actual_arm_commits(monkeypatch):
@@ -1350,11 +1397,81 @@ def _reject_geometry_at_all_gates(stage, options, reg, receipt, certify, reason)
         certify(changed, protocol_version=promotion.OVERLAY_PROTOCOL_V4_VERSION)
 
 
+def test_archived_road_269_cannot_be_resealed_into_a_prospective_pass(
+        qualified, direct_registration, direct_certify_v42):
+    from hashlib import sha256
+    from pathlib import Path
+
+    archive = Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn15_receipts"
+    raw = (archive / "t15_stage1b_pure_xodr_15fam_manifest.json").read_bytes()
+    assert sha256(raw).hexdigest() == "821c3c986ac9803bc625db4a0182c3be9f97b3a96d1cfbf41966bedcfb0d71bb"
+    doc = json.loads(raw)
+    packet = json.loads((archive / "t15_stage1b_offline_carla_map_crossval_receipt.json").read_bytes())
+    assert doc["sha256"] == packet["manifest_sha256"] == promotion.OVERLAY_PROTOCOL_V4_2_SPEC[
+        "historical_only_manifest_sha256"]
+    assert not v4.canonical_geometry_receipt_v4(packet)["all_15_passed"]
+    row = packet["corridors"][4]
+    assert row["shared_road_ids"]["official"] == row["official_shared_vertex_road_ids"] == [269]
+    row.update(shared_road_ids=dict(official=[], excluded=[], peers=[]), official_shared_vertex_road_ids=[],
+               official_shared_infill_road_ids=[], official_min_projection_distance_m_by_road={},
+               failures=[], passed=True)
+    reseal(row)
+    packet.update(all_15_passed=True, all_passed=True)
+    with pytest.raises(ValueError, match="historical-only"):
+        v4.canonical_geometry_receipt_v4(reseal(packet))
+    for row in packet["corridors"]:
+        _canonical_seal(row)
+    forged = _canonical_seal(packet)
+    changed = dict(direct_registration, selection_manifest=doc, manifest_sha256=doc["sha256"],
+                   geometry_manifest_digest=doc["sha256"], external_geometry_replay_receipt=forged,
+                   external_geometry_replay_digest=forged["sha256"])
+    options = dict(qualified[0], external_geometry_replay_receipt=forged)
+    for check in (lambda: v4.selection_v4.verify_canonical_geometry_receipt_v4(forged),
+                  lambda: cert.verify_geometry_replay_v4(changed),
+                  lambda: v4.build_overlay_registration_v4(doc, stage="1B", **options),
+                  lambda: v4.validate_overlay_registration_v4(changed),
+                  lambda: direct_certify_v42(changed)):
+        with pytest.raises(ValueError, match="historical-only"):
+            check()
+
+
+@pytest.mark.parametrize("mutation", ["margin", "probe", "census"])
+def test_independent_geometry_commitment_rejects_jointly_resealed_inputs(
+        mutation, direct_registration, direct_certify_v42, qualified):
+    receipt = deepcopy(direct_registration["external_geometry_replay_receipt"])
+    if mutation == "margin":
+        row = receipt["corridors"][0]
+        row["metrics"]["traffic_light_clearance_m"] = 140.
+        row["margins"]["traffic_light_clearance_m"] = 100.
+        _canonical_seal(row)
+    else:
+        receipt["carla_map_probe_sha256" if mutation == "probe" else "census_sha256"] = "a"*64
+    _canonical_seal(receipt)
+    forged = v4.selection_v4.geometry_evidence_bundle_v4(receipt)
+    changed = dict(direct_registration, external_geometry_replay_receipt=receipt,
+                   external_geometry_replay_digest=receipt["sha256"], geometry_evidence_bundle=forged)
+    options = dict(qualified[0], external_geometry_replay_receipt=receipt)
+    with pytest.raises(ValueError, match="committed raw"):
+        v4.build_overlay_registration_v4(changed["selection_manifest"], stage="1B", **options)
+    for check in (cert.verify_geometry_replay_v4, v4.validate_overlay_registration_v4, direct_certify_v42):
+        with pytest.raises(ValueError, match="committed raw"):
+            check(changed)
+
+
 def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, monkeypatch, qualified,
                                                    direct_certify_v42):
     # Reproduce the exact 8a55f18a1 packet without depending on local Git history.
     candidate, alternative = -50000. + 2.30, -50000. + 2.70
-    stage, probe = _stage1b_600m_road(stage1b, sources, tmp_path, candidate_y=candidate, alternative_y=alternative)
+    from types import SimpleNamespace
+
+    # This packet predates directed lane links in the synthetic Town13 XML.
+    town13 = tmp_path / "Town13.xodr"
+    xml = stage1b.maps["Town13"].read_text()
+    for side in ("predecessor", "successor"):
+        xml = xml.replace(f'<link><{side} id="-1"/></link>', "")
+    town13.write_text(xml)
+    fixture = SimpleNamespace(**dict(vars(stage1b), maps=dict(stage1b.maps, Town13=town13)))
+    stage, probe = _stage1b_600m_road(fixture, sources, tmp_path, candidate_y=candidate, alternative_y=alternative)
     for route in probe["official_road_ids"]["Town12"]:
         for observation in route:
             observation["road_id"] = 999
@@ -1368,8 +1485,13 @@ def test_v42_rejects_round3_legacy_false_positive(stage1b, sources, tmp_path, mo
         return min((d for d, width in road._nearby(point, radius) if d <= width + .5), default=None)
 
     with monkeypatch.context() as legacy:
+        from hegel_contingency.firewall import _distance
+        # Reproduce the historical packet's platform-dependent hypot rounding.
+        legacy.setattr(v4.selection_v4, "_segment_clearance", _distance)
         legacy.setattr(v4.selection_v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1")
         legacy.setattr(v4.selection_v4._DrivingRoad, "footprint_distance", legacy_distance)
+        legacy.setattr(v4.selection_v4, "_traversal", lambda samples, *args: (
+            {s["waypoint"]["road_id"] for s in samples}, set()))
         packet = _crossval(stage, probe)
     assert packet["all_15_passed"] is True
     assert packet["sha256"] == "192a2ca903bb1534733b700354f9151fc85661861818840b72d3664eddcef4a0"
@@ -1579,10 +1701,13 @@ def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(st
 
 
 @pytest.mark.parametrize("command,n", [("build-2c", 15), ("build-2a", 12)])
-def test_revised_stage1b_registration_binds_sparse_original_slots(archived_stage1b, qualified, tmp_path, command, n):
-    flags = _extract_town13(archived_stage1b, tmp_path) if n == 15 else []
+def test_revised_stage1b_registration_binds_sparse_original_slots(
+        archived_stage1b, qualified, tmp_path, command, n, monkeypatch):
+    flags = _extract_town13(archived_stage1b, tmp_path, rejected_only=n == 12)
     doc, _, replay = _replacement_roundtrip(archived_stage1b, tmp_path, command, *flags)
     options = dict(qualified[0], external_geometry_replay_receipt=v4.canonical_geometry_receipt_v4(replay))
+    pin = v4.selection_v4.geometry_evidence_bundle_v4(options["external_geometry_replay_receipt"])
+    monkeypatch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
     reg = v4.build_overlay_registration_v4(doc, stage="1B", **options)
     assert v4.validate_overlay_registration_v4(reg)["stage_mode"] == doc["stage_mode"]
     roots = v4._stage_roots(reg, "selection_v4", doc)
@@ -1667,7 +1792,13 @@ def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
             v4.preflight_overlay_v4("selection_v4", registration=changed)
 
 
-def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified, direct_certify_v42):
+@pytest.fixture(scope="module")
+def signed_matrix_chain(tmp_path_factory, stage1b, qualified):
+    with pytest.MonkeyPatch.context() as patch:
+        return _signed_matrix_chain(tmp_path_factory.mktemp("signed_chain"), patch, stage1b, qualified)
+
+
+def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
     """Full sealed 15/12/12/120 family ladder using generated inputs only."""
     from hegel_contingency import cert_cohort_adapter
 
@@ -1768,22 +1899,32 @@ def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qual
             assert report["retention_report"]["incremental_B_pass"]
         if partition in ("unopened_confirmation", "certification"):
             assert sum(c["regime"] == "T" for c in report["episodes"].values()) == count // 5
-    verdict = report["incremental_certification"]
-    assert verdict["approved"] and verdict["status"] == "APPROVED"
-    assert verdict["protocol_digest"] == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
-    assert verdict["policy_digest"] == reg["candidate_policy_seal"]
-    assert verdict["exposure_bound"]["n_total"] == 120
-    assert verdict["regime_reports"]["E"]["n_episodes"] == report["W_net"] == 480
-    assert report["direct_edge_count"] == 9600
-    # The public direct API independently verifies all three signed ancestors.
     prior = dict(selection_lock=tmp_path / "selection_v4-receipt.json",
                  expected_lock_digest=ancestry["selection_lock_digest"],
                  replication_report=tmp_path / "replication_sealed-receipt.json",
                  confirmation_report=tmp_path / "unopened_confirmation-receipt.json")
-    direct = direct_certify_v42(reg, **prior)
-    assert direct.approved and direct.policy_digest == reg["candidate_policy_seal"]
-    assert direct.protocol_digest == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
-    assert direct.assignment_map_digest == reg["cert_assignment_map_digest"]
+    return reg, prior, report
+
+
+def test_v42_four_stage_signed_matrix_chain(signed_matrix_chain, direct_certify_v42):
+    reg, prior, report = signed_matrix_chain
+    verdict = report["incremental_certification"]
+    assert verdict["approved"] and verdict["status"] == "APPROVED"
+    assert verdict["protocol_digest"] == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
+    assert verdict["policy_digest"] == reg["candidate_policy_seal"]
+    assert verdict["assignment_map_digest"] == reg["cert_assignment_map_digest"]
+    assert verdict["exposure_bound"]["n_total"] == 120
+    assert verdict["regime_reports"]["E"]["n_episodes"] == report["W_net"] == 480
+    assert report["direct_edge_count"] == 9600
+    # Signed ancestors alone cannot authorize even apparently safe final pairs.
+    with pytest.raises(ValueError, match="final matrix adjudication"):
+        direct_certify_v42(reg, **prior)
+    cohort = v4.certification_projection_v3(reg["selection_manifest"]["exclusion_sources"]["cert_cohort_n120_v1"])
+    missing = v4.evaluate_overlay_stage_v4("certification", cohort, [], registration=reg,
+                                          signing_key=KEY, attempt_manifest=[], **prior)
+    assert missing["status"] == "STOP_INVALID_PANEL" and missing["winner_name"] is None
+    assert "missing producer attempt_manifest" in missing["invalid_evidence"]
+    assert "incremental_certification" not in missing
     for key in ("selection_lock", "replication_report", "confirmation_report"):
         with pytest.raises(ValueError, match="missing"):
             direct_certify_v42(reg, **dict(prior, **{key: None}))
@@ -1792,6 +1933,45 @@ def test_v42_four_stage_signed_matrix_chain(tmp_path, monkeypatch, stage1b, qual
             direct_certify_v42(reg, **dict(prior, **{key: changed}))
     with pytest.raises(ValueError, match="selection_lock_digest"):
         direct_certify_v42(reg, **dict(prior, expected_lock_digest="a"*64))
+
+
+def test_v42_direct_rejects_960_unsafe_benign_cells_with_valid_signed_ancestry(signed_matrix_chain, qualified):
+    """The Tier-L counterexample has no losses relative to either failed reference."""
+    from hegel_contingency.cert_cohort_adapter import build_cert_expected_assignment_map
+
+    reg, prior, _ = signed_matrix_chain
+    run, plan, _ = qualified[1][V]
+    seal = matrix._recorded_seal(run["arm"], run, plan)
+    assignments = build_cert_expected_assignment_map(geometry.source_documents()["cert_cohort_n120_v1"])
+    rows, edges = _certification_evidence(seal, assignments, unsafe_benign=True)
+    benign = [row for row in rows.values() if row.native_pair.regime in ("N", "R")]
+    assert len(rows) == 2400 and len(benign) == 960
+    for row in benign:
+        for pair in (row.native_pair, row.emergency_pair):
+            assert not pair.parent_safe and not pair.candidate_safe
+            assert pair.ref_first_contact_tick is None and pair.rescue_eligible is False
+    options = dict(direct_edges=edges, expected_assignment_map=assignments,
+                   delta_by_regime=dict.fromkeys(cert.REGIMES, .05))
+    stats = cert.compute_incremental_overlay_statistics_v4(seal, rows.values(), **options)
+    assert not stats["failed_gates"] and "approved" not in stats and "protocol_digest" not in stats
+    with pytest.raises(ValueError, match="final matrix adjudication"):
+        cert.certify_incremental_overlay_policy_v4(
+            seal, rows.values(), protocol_version=promotion.OVERLAY_PROTOCOL_V4_2_VERSION,
+            registration=reg, **prior, **options)
+
+
+@pytest.mark.parametrize("arm,field,value", [
+    (B, "legal", False), (B5, "completed", False), (M, "timeout", True),
+    (V, "follower_tracking_ok", False), (V, "completed", False), (V, "timeout", True),
+])
+def test_v42_final_matrix_rejects_incomplete_or_untracked_runs(arm, field, value):
+    ledger = {regime: _cell("a", hits=(B, M) if regime == "E" else (), regime=regime)
+              for regime in cert.REGIMES}
+    for cell in ledger.values():
+        del cell["arms"][P], cell["edges"]["parent_to_candidate"]
+    assert v4._score(ledger, "certification")["status"] == "PASSED_OVERLAY_CERTIFICATION_V4"
+    ledger["E"]["arms"][arm][field] = value
+    assert v4._score(ledger, "certification")["status"] == "STOP_INVALID_PANEL"
 
 
 def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):

@@ -1,15 +1,19 @@
 """Build, probe-carla-map (3.8 + CARLA), then verify-crossval (3.11).
 
 For a replacement, run extract-town13-candidates (3.8 + CARLA), then
-build-2c (3.11) against the archived manifest and failed receipt. build-2a
-constructs the reduced design from the same archives. Re-probe and verify
-the new manifest in both cases. No command uses a CARLA server.
+build-2c (3.11) against the archived manifest and failed receipt. Pin the
+extraction SHA independently for both build-2c and build-2a. The reduced
+design requires a replay proving all eight candidates were rejected.
+Re-probe and verify the new manifest in both cases. No command uses a CARLA server.
 
 Each command takes the same OpenDRIVE directory and both official route XMLs
 in census order. The default trust anchor is the Turn-14 pure-Python census.
 Supply an independently trusted canonical census SHA-256 for any other design.
 All outputs must be new files. A failed geometry check writes a diagnostic
-receipt and exits 1. Only a passing receipt supplies a digest for pre-lock use.
+receipt and exits 1. A passing verify-crossval prints the packet SHA and the
+canonical registration digest. Independently review and commit its
+geometry_evidence_bundle under docs/hegel_contingency/geometry_evidence_v4/
+as <manifest_sha256>.json before registration.
 """
 import argparse
 from collections import Counter
@@ -27,9 +31,23 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CENSUS = (_ROOT / "docs/hegel_contingency/turn14_receipts"
            / "t14_selection_v4_offline_geometry_census_receipt.json")
 _CENSUS_SHA256 = "f421f6b01b2cbf6592f79d17c027b507f1a26f689cd59cc374d907631205339b"
+_CARLA_CENSUS = _CENSUS.with_name("t14_selection_v4_carla_map_offline_census_receipt.json")
+_CARLA_CENSUS_FILE_SHA256 = "0f8672b990ac812e7880bdb261b3aa0101b527cfdc26a300fa81f9875639cb82"
+TURN14_CARLA_CENSUS_SHA256 = "ba3105a0a156e6cbe7c668190921147bd98ae098a733cd891aff823f8ada97c4"
+TURN14_CARLA_SOURCE = "carla_map_v2_candidates_offline"
+TURN14_TOWN13_UIDS = (
+    "corridor-caa96124a0f2087565b417610febbd0e30ba6ebca05dbd6a8a688fab622ee1e9",
+    "corridor-28552913b03386bc4f96e9d8cf2c72b503bfd523d2bf3845bded00aa64165340",
+    "corridor-040bf94cc68863ac800e688adda33e1ca3f822363e5bc68552d4d8fa644e25ec",
+    "corridor-c099545e08794e958a67d3c22af07bc6d651377325c35311d173f5ca83b0a6d5",
+    "corridor-29b0949bc2b8c393ba89b9d1437f8e72fb05e0eebc86b873f41f8ab85c87caa0",
+    "corridor-b8d5d3b4cfb032ac35c13673e3a8dcc5f5c53fb034a7dc640f2822fee35ac363",
+    "corridor-962578ab7162906d4a79a4fb2d45128b72cb810717c9649a7cd6c93ce8a07ac5",
+    "corridor-5d31e306f0402ff1aa45025da6f02fbe6cd93adcff1608053d267938d5a4a5d3",
+)
 _PROBE_SCHEMA = "selection-v4-carla-map-probe/2"
 _CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/2"
-_CANDIDATE_SCHEMA = "selection-v4-carla-map-town13-candidates/1"
+_CANDIDATE_SCHEMA = "selection-v4-carla-map-town13-candidates/2"
 _TOWNS = {"Town11": 7, "Town12": 2, "Town13": 6}
 _DESIGNS = {
     "stage_1b_15": ("selection-v4/1", "opendrive", _TOWNS),
@@ -187,11 +205,6 @@ def _sample(carla, wp, index, sign):
                 adjacent=_record(carla, adjacent), adjacent_next=adjacent_next)
 
 
-def _waypoint_key(wp):
-    p = wp.transform.location
-    return wp.road_id, wp.lane_id, p.x, p.y, p.z
-
-
 def _angle(a, b=0.):
     return abs((a - b + 180.) % 360. - 180.)
 
@@ -243,91 +256,89 @@ def _link(carla, start, end):
 
 
 def _windows(carla, road_map):
-    """Start at extension point zero as in the v2 generator. Explore every straight branch."""
-    def extend(path, origin):
-        if len(path) == 41:
-            yield path
-            return
-        for wp in sorted(path[-1].next(5.), key=_waypoint_key):
-            if _straight(origin, _record(carla, wp), 5.*len(path)):
-                yield from extend(path + [wp], origin)
+    """Replay the Turn-14 _v2_candidates producer with a 15-point extension.
 
-    for start in sorted(road_map.generate_waypoints(5.), key=_waypoint_key):
-        first = _record(carla, start)
-        if _driving(first):
-            yield from extend([start], first)
-
-
-def _paved(footprint, sign):
-    """The base 13..17 footprint may also border oncoming traffic."""
-    direction = None
-    for i, sample in enumerate(footprint):
-        wp, adj = sample["waypoint"], sample["adjacent"]
-        if not _driving(adj) or adj["road_id"] != wp["road_id"]:
-            return False
-        step = -1 if adj["lane_id"] * wp["lane_id"] < 0 else 1
-        if abs(adj["lane_id"] - wp["lane_id"]) != (2 if step < 0 else 1):
-            return False
-        along, across = _offset(wp, adj)
-        if (direction not in (None, step) or not 2.9 <= sign * across <= 4.5 or abs(along) > .45
-                or abs(adj["xyz"][2] - wp["xyz"][2]) > .75
-                or _angle(adj["yaw_deg"], wp["yaw_deg"] + (180. if step < 0 else 0.)) > 1.5):
-            return False
-        direction = step
-        if 0 <= i + step < len(footprint):
-            target = footprint[i+step]["adjacent"]
-            if target is None or not any(_matches(p, target) for p in sample["adjacent_next"]):
-                return False
-    return True
+    Follow its heading/road/lane/station tie break and paved-footprint test.
+    Strict linked-road checks come later so they cannot hide a census row.
+    """
+    for start in road_map.generate_waypoints(5.):
+        origin = _record(carla, start)
+        if not _driving(origin):
+            continue
+        path = [start]
+        for i in range(1, 41):
+            choices = path[-1].next(5.)
+            if not choices:
+                break
+            wp = min(choices, key=lambda w: (_angle(w.transform.rotation.yaw, origin["yaw_deg"]),
+                                             w.road_id, w.lane_id, w.s))
+            if not _straight(origin, _record(carla, wp), 5.*i):
+                break
+            path.append(wp)
+        if len(path) != 41:
+            continue
+        for sign in (-1, 1):
+            for wp in path[28:33]:
+                adj = wp.get_right_lane() if sign > 0 else wp.get_left_lane()
+                if not adj or adj.lane_type != carla.LaneType.Driving or adj.lane_width < 2.8:
+                    break
+                _, across = _offset(_record(carla, wp), _record(carla, adj))
+                if not 2.9 <= sign * across <= 4.5:
+                    break
+            else:
+                yield path, sign
 
 
 def _raw_candidates(carla, road_map):
-    # Tens of thousands of overlapping windows share almost all observations.
-    # Intern samples and chains separately, keeping every candidate and fork.
-    samples, links, candidates = [], [], []
-    sample_ids, link_ids, seen = {}, {}, set()
-    for path in _windows(carla, road_map):
-        keys = list(map(_waypoint_key, path))
-        chain = []
-        for i, wp in enumerate(path[:-1]):
-            key = keys[i], keys[i+1]
-            if key not in link_ids:
-                segment = _link(carla, wp, path[i+1])
-                link_ids[key] = len(links) if segment else None
-                if segment:
-                    links.append(segment)
-            if link_ids[key] is None:
-                break
-            chain.append(link_ids[key])
-        if len(chain) != 40:
+    found = {}
+    count = 0
+    for path, sign in _windows(carla, road_map):
+        count += 1
+        route = [_record(carla, wp)["xyz"] for wp in path[15:]]
+        uid = "corridor-" + _digest(["Town13", route, sign])
+        if uid not in TURN14_TOWN13_UIDS:
             continue
-        for sign in (-1, 1):
-            footprint = [_sample(carla, path[i], i, sign) for i in range(28, 33)]
-            if not _paved(footprint, sign):
-                continue
-            ids = []
-            for i, wp in enumerate(path):
-                # The last point has no next observations. In the footprint
-                # also distinguish side and whether the neighbour continues.
-                side = footprint[i-28] if 28 <= i <= 32 else None
-                key = keys[i], i == 40, (sign, bool(side["adjacent_next"])) if side else None
-                if key not in sample_ids:
-                    sample_ids[key] = len(samples)
-                    samples.append(side or _sample(carla, wp, i, sign))
-                ids.append(sample_ids[key])
-            identity = (sign, tuple(ids), tuple(chain))
-            if identity not in seen:
-                seen.add(identity)
-                candidates.append(dict(sign=sign, samples=ids, links=chain))
-    return dict(candidates=candidates, sample_table=samples, link_table=links)
+        observation = dict(sign=sign, samples=[_sample(carla, wp, i, sign) for i, wp in enumerate(path)],
+                           links=[_link(carla, a, b) for a, b in zip(path, path[1:])])
+        if found.setdefault(uid, observation) != observation:
+            raise ValueError("ambiguous Turn-14 reconstruction of " + uid)
+    if set(found) != set(TURN14_TOWN13_UIDS):
+        raise ValueError("missing Turn-14 Town13 observations: " + str(sorted(set(TURN14_TOWN13_UIDS)-set(found))))
+    audit = [dict(corridor_uid=uid, observation_sha256=_digest(found[uid]),
+                  missing_link_intervals=[i for i, link in enumerate(found[uid]["links"]) if not link])
+             for uid in TURN14_TOWN13_UIDS]
+    return dict(candidates=[found[uid] for uid in TURN14_TOWN13_UIDS], turn14_audit=audit, candidate_windows=count)
+
+
+def _turn14_carla_census():
+    # The Turn-14 map producer used canonical_digest, unlike the pure-XODR
+    # packet. Authenticate the archived bytes and canonical field together.
+    _check_path(_CARLA_CENSUS, ".json")
+    raw = _CARLA_CENSUS.read_bytes()
+    if sha256(raw).hexdigest() != _CARLA_CENSUS_FILE_SHA256:
+        raise ValueError("unexpected Turn-14 CARLA census bytes")
+    historical = json.loads(raw, object_pairs_hook=_object)
+    if (historical["schema"] != "selection-v4-carla-map-offline-census/1"
+            or type(historical["simulator_rollouts_executed"]) is not int
+            or historical["simulator_rollouts_executed"] != 0
+            or historical["sha256"] != TURN14_CARLA_CENSUS_SHA256
+            or historical["candidate_source"] != TURN14_CARLA_SOURCE
+            or tuple(historical["per_town"]["Town13"]["corridor_uids"]) != TURN14_TOWN13_UIDS):
+        raise ValueError("wrong Turn-14 CARLA census or producer")
+    return historical
 
 
 def _extract(census, maps, official_xmls):
     import carla
 
     town = "Town13"
-    raw = maps[town].read_bytes()
+    historical = _turn14_carla_census()
     pin = census["opendrive_sha256_by_town"][town]
+    stats = historical["per_town"][town]
+    if (historical["opendrive_sha256_by_town"][town] != pin
+            or any(historical[k] != census[k] for k in ("official_xml_sha256", "excluded_manifests"))):
+        raise ValueError("wrong Turn-14 CARLA external pins")
+    raw = maps[town].read_bytes()
     if sha256(raw).hexdigest() != pin:
         raise ValueError("OpenDRIVE pin mismatch for Town13")
     points = _official_points(official_xmls, census["official_xml_sha256"])[town]
@@ -335,7 +346,10 @@ def _extract(census, maps, official_xmls):
     projections = [[_official_projection(carla, road_map, p, vertex) for p, vertex in route] for route in points]
     data = dict(schema=_CANDIDATE_SCHEMA, town=town, simulator_rollouts_executed=0, opendrive_sha256=pin,
                 official_xml_sha256=census["official_xml_sha256"], official_road_ids=projections,
+                turn14_census_sha256=historical["sha256"], candidate_source=historical["candidate_source"],
                 **_raw_candidates(carla, road_map))
+    if data["candidate_windows"] != stats["candidate_windows"]:
+        raise ValueError("incomplete Turn-14 candidate enumeration")
     data["sha256"] = _digest(data)
     return data
 
@@ -443,10 +457,11 @@ def _run(args):
         return design.build_stage1b_manifest(**options)
     options.update(archived_manifest=_read_sealed(args.archived_manifest_json, "selection-v4/1"),
                    failed_crossval=_read_sealed(args.failed_crossval_json, _CROSSVAL_SCHEMA))
+    options.update(candidates=_read_sealed(args.candidates_json, _CANDIDATE_SCHEMA),
+                   expected_candidates_sha256=args.expected_candidates_sha256)
     if args.command == "build-2a":
         return design.build_stage1b_manifest_2a(**options)
-    return design.build_stage1b_manifest_2c(candidates=_read_sealed(args.candidates_json, _CANDIDATE_SCHEMA),
-                                            auto_fallback=args.auto_fallback, **options)
+    return design.build_stage1b_manifest_2c(auto_fallback=args.auto_fallback, **options)
 
 
 def main(argv=None):
@@ -481,7 +496,9 @@ def main(argv=None):
     for command in (build_2c, build_2a):
         command.add_argument("--archived-manifest-json", type=Path, required=True)
         command.add_argument("--failed-crossval-json", type=Path, required=True)
-    build_2c.add_argument("--candidates-json", type=Path, required=True)
+        command.add_argument("--candidates-json", type=Path, required=True)
+        command.add_argument("--expected-candidates-sha256", required=True,
+                             help="independently committed extraction digest for the eight Turn-14 windows")
     build_2c.add_argument("--auto-fallback", action="store_true",
                           help="build 2A only when no eligible Town13 candidate survives")
     for command in (probe, verify):
@@ -492,6 +509,22 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         data = _run(args)
+        summary = {k: data[k] for k in ("schema", "sha256", "simulator_rollouts_executed")}
+        if args.command == "extract-town13-candidates":
+            summary["n_candidates"] = len(data["candidates"])
+        if "stage_mode" in data:
+            summary["stage_mode"] = data["stage_mode"]
+        if args.command == "verify-crossval":
+            from hegel_contingency import selection_v4 as design
+
+            summary["packet_sha256"] = data["sha256"]
+            summary["all_passed"] = data.get("all_passed") is True
+            if "all_15_passed" in data:
+                summary["all_15_passed"] = data["all_15_passed"]
+            if summary["all_passed"]:
+                canonical = design.canonical_geometry_receipt_v4(data)
+                summary["canonical_registration_digest"] = canonical["sha256"]
+                summary["geometry_evidence_bundle"] = design.geometry_evidence_bundle_v4(canonical)
         encoded = _canonical(data)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:
@@ -499,17 +532,6 @@ def main(argv=None):
     except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError, ImportError, RuntimeError,
             ET.ParseError) as exc:
         parser.error(str(exc))
-    summary = {k: data[k] for k in ("schema", "sha256", "simulator_rollouts_executed")}
-    if args.command == "extract-town13-candidates":
-        summary["n_candidates"] = len(data["candidates"])
-    if "stage_mode" in data:
-        summary["stage_mode"] = data["stage_mode"]
-    if args.command == "verify-crossval":
-        summary["all_passed"] = data.get("all_passed", data.get("all_15_passed")) is True
-        if "all_15_passed" in data:
-            summary["all_15_passed"] = data["all_15_passed"]
-        if summary["all_passed"]:
-            summary["external_geometry_replay_digest"] = data["sha256"]
     print(_canonical(summary))
     return 0 if summary.get("all_passed", True) else 1
 

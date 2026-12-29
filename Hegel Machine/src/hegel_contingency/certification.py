@@ -1026,12 +1026,16 @@ def verify_geometry_replay_v4(registration, *, selection_manifest=None):
     """Check the complete Stage 1B cross-validation receipt at every v4/2 gate."""
     from .ipc_protocol import decode_msg, encode_msg
     from .overlay_v4 import _verified_selection_bindings
-    from .selection_v4 import geometry_inventory_v4, verify_canonical_geometry_receipt_v4
+    from .selection_v4 import (
+        _committed_geometry_evidence_v4, geometry_evidence_bundle_v4, geometry_inventory_v4,
+        require_prospective_geometry_v4,
+    )
 
     receipt = registration.get("external_geometry_replay_receipt") if isinstance(registration, Mapping) else None
     if not isinstance(receipt, dict):
         raise ValueError("missing v4/2 external geometry replay receipt")
-    verify_canonical_geometry_receipt_v4(receipt)
+    require_prospective_geometry_v4(registration.get("manifest_sha256"))
+    expected = geometry_evidence_bundle_v4(receipt)
     rows = receipt["corridors"]
     proof_fields = ("excluded_manifest_digests", "total_unique_excluded_corridor_uids", "borrowed_cert_reserves")
     map_fields = ("opendrive_sha256_by_town", "official_xml_sha256")
@@ -1058,6 +1062,12 @@ def verify_geometry_replay_v4(registration, *, selection_manifest=None):
     if (any(receipt[k] != doc[k] for k in ("stage_mode", *map_fields))
             or any(receipt[k] != doc["exclusion_proof"][k] for k in proof_fields)):
         raise ValueError("geometry replay disagrees with the Selection-v4 manifest")
+    # Bind every reconstructed margin and road intersection, not just the
+    # inventory. No registration field can nominate the independent pin.
+    if (expected.get("candidates_sha256") != doc.get("revision", {}).get("candidates_sha256")
+            or canonical_digest(registration.get("geometry_evidence_bundle")) != canonical_digest(expected)
+            or canonical_digest(_committed_geometry_evidence_v4(doc["sha256"])) != canonical_digest(expected)):
+        raise ValueError("geometry replay differs from committed raw cross-validation evidence")
 
 
 def _cert_containment_v4(native, inherited, inherited_lower, uncertain_edges):
@@ -1083,17 +1093,14 @@ def certify_incremental_overlay_policy_v4(
     registration: Mapping | None = None,
     selection_lock=None, expected_lock_digest=None, replication_report=None, confirmation_report=None,
 ) -> IncrementalOverlayCertificationVerdictV4:
-    """Apply Option B to four direct evidence maps keyed by comparator then episode.
+    """Certify historical v4/1 pairs. Prospective v4/2 requires matrix adjudication.
 
-    The emergency edge controls superiority and exposure. The three native
-    edges control B5 retention. An observed common collision cannot be a
-    rescue on either arm, and its suffix cannot establish inherited harm.
-    Prospective authorization requires the original signed predecessors and
-    the independent selection lock pin, just as for the matrix preflight.
+    Paired summaries omit final trajectories and independently recorded attempts.
+    Even valid signed ancestors cannot authorize the current panel. Use
+    overlay_v4.evaluate_overlay_stage_v4("certification", ...) for a v4/2 verdict.
     """
     from .tree_promotion import (
         OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION, OVERLAY_PROTOCOL_V4_2_VERSION,
-        OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_2_SPEC, compute_overlay_retention_report,
     )
 
     prospective = protocol_version == OVERLAY_PROTOCOL_V4_2_VERSION
@@ -1116,10 +1123,39 @@ def certify_incremental_overlay_policy_v4(
         if canonical_digest(assignments) != reg["cert_assignment_map_digest"]:
             raise ValueError("assignment map differs from the registered certification cohort")
         overlay_v4._chain(reg, "certification", *ancestors)
-    elif protocol_version != OVERLAY_PROTOCOL_V4_VERSION or any(a is not None for a in ancestors):
+        raise ValueError("v4/2 requires final matrix adjudication of raw trajectories and producer attempt inventory")
+    if protocol_version != OVERLAY_PROTOCOL_V4_VERSION or any(a is not None for a in ancestors):
         raise ValueError("unknown v4 certification protocol")
-    else:
-        assignments = _checked_assignments(expected_assignment_map) if expected_assignment_map is not None else None
+    statistics = compute_incremental_overlay_statistics_v4(
+        seal, episodes, direct_edges=direct_edges, delta_by_regime=delta_by_regime, discovery_roots=discovery_roots,
+        expected_episode_ids=expected_episode_ids, expected_assignment_map=expected_assignment_map,
+        harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm)
+    return IncrementalOverlayCertificationVerdictV4(
+        approved=not statistics["failed_gates"], protocol_digest=OVERLAY_PROTOCOL_V4_DIGEST, **statistics)
+
+
+def compute_incremental_overlay_statistics_v4(
+    seal: PolicySeal, episodes: Iterable[DualReferenceEpisodeOutcome], *,
+    direct_edges: Mapping[str, Mapping[str, DirectEdgeEvidenceV4 | Mapping]],
+    delta_by_regime: Mapping[str, float], discovery_roots: Collection[str] = (),
+    expected_episode_ids: Collection[str] | None = None,
+    expected_assignment_map: Mapping[str, tuple | Mapping] | None = None,
+    harm_confidence: float = .995, efficacy_confidence: float = .975,
+    exposure_confidence: float = .95, max_exposure_harm: float | None = None,
+) -> dict:
+    """Compute paired statistics only, without approval or a release protocol.
+
+    The emergency edge controls superiority and exposure. The three native
+    edges control B5 retention. A common collision cannot establish a rescue
+    or inherited harm. Absolute safety and completion require the raw ledger.
+    """
+    from .tree_promotion import compute_overlay_retention_report
+
+    if type(seal) is not PolicySeal:
+        raise TypeError("confirmation requires a complete policy seal")
+    digest = seal.digest()
+    assignments = _checked_assignments(expected_assignment_map) if expected_assignment_map is not None else None
     if dict(harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
             exposure_confidence=exposure_confidence) != JOINT_95_CERT_ALLOCATION:
         raise ValueError("v4 requires the registered joint-95 certification allocation")
@@ -1250,19 +1286,14 @@ def certify_incremental_overlay_policy_v4(
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
         exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
         coupling_guaranteed_by_design=False)
-    if prospective:
-        e = stats.regime_reports["E"]
-        if len(e.newly_protected) - len(e.newly_lost) < OVERLAY_PROTOCOL_V4_2_SPEC["certification_min_net_E"]:
-            vetoes.add("certification_min_net_E")
-        if not retention.pooled_denominator or not retention.incremental_B_pass:
-            vetoes.add("option_b")
     failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
-    return IncrementalOverlayCertificationVerdictV4(
-        not failed, digest, failed, stats.regime_reports, stats.exposure_bound, stats.b5_retention,
-        OVERLAY_PROTOCOL_V4_2_DIGEST if prospective else OVERLAY_PROTOCOL_V4_DIGEST,
-        canonical_digest(assignments) if assignments is not None else None,
-        canonical_digest(evidence), retention, frozenset(incremental), frozenset(native), frozenset(inherited),
-        containment["extra_atoms"], tuple(sorted(common)), tuple(sorted(unresolved)))
+    return dict(policy_digest=digest, failed_gates=failed, regime_reports=stats.regime_reports,
+                exposure_bound=stats.exposure_bound, b5_retention=stats.b5_retention,
+                assignment_map_digest=canonical_digest(assignments) if assignments is not None else None,
+                direct_edge_digest=canonical_digest(evidence), retention_report=retention,
+                incremental_harm_atoms=frozenset(incremental), native_harm_atoms=frozenset(native),
+                m_native_harm_atoms=frozenset(inherited), extra_native_harm_atoms=containment["extra_atoms"],
+                common_primary_only_edges=tuple(sorted(common)), unresolved_edges=tuple(sorted(unresolved)))
 
 
 class PolicyRegistry:

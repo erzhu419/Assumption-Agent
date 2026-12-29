@@ -21,8 +21,12 @@ def cubic(tag, a, b=0, c=0, d=0, s=0):
     return f'<{tag} {key}="{s}" a="{a}" b="{b}" c="{c}" d="{d}"/>'
 
 
-def lane(number, kind="driving", width=3.5):
+def lane(number, kind="driving", width=3.5, *, predecessor=None, successor=None):
     profile = width if isinstance(width, str) else cubic("width", width)
+    links = "".join(f'<{key} id="{target}"/>' for key, target in
+                    (("predecessor", predecessor), ("successor", successor)) if target is not None)
+    if links:
+        profile = f"<link>{links}</link>{profile}"
     return f'<lane type="{kind}" id="{number}">{profile}</lane>'
 
 
@@ -515,9 +519,11 @@ def stage1b(tmp_path_factory):
             center = y + 150.*j
             if town == "Town13" and j in (4, 5):
                 # An oncoming left lane and a parallel right lane, both starting at base point 13.
-                side = ("<left>" + lane(1) + "</left><right>" + lane(-1) + "</right>" if j == 4
-                        else "<right>" + lane(-1) + lane(-2) + "</right>")
-                sections = single + '<laneSection s="140">' + side + '</laneSection>'
+                continuation = lane(-1, predecessor=-1)
+                side = ("<left>" + lane(1) + "</left><right>" + continuation + "</right>" if j == 4
+                        else "<right>" + continuation + lane(-2) + "</right>")
+                sections = (single.replace(lane(-1), lane(-1, successor=-1))
+                            + '<laneSection s="140">' + side + '</laneSection>')
                 roads.append(road(3000+j, center + 3.5, lanes=sections))
             else:
                 roads.append(road(3000+j, center, lanes=lanes))
@@ -567,7 +573,13 @@ def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
     assert path.read_text() == encode_msg(receipt)
     assert receipt["schema"] == v4.CROSSVAL_SCHEMA == "selection-v4-carla-map-crossval/2"
     assert receipt["all_15_passed"] is True
-    assert decode_msg(capsys.readouterr().out)["external_geometry_replay_digest"] == receipt["sha256"]
+    from hegel_contingency import overlay_v4
+    summary = decode_msg(capsys.readouterr().out)
+    canonical = overlay_v4.canonical_geometry_receipt_v4(receipt)
+    assert summary["packet_sha256"] == receipt["sha256"] != canonical["sha256"]
+    assert summary["canonical_registration_digest"] == canonical["sha256"]
+    assert summary["geometry_evidence_bundle"] == v4.geometry_evidence_bundle_v4(canonical)
+    assert "external_geometry_replay_digest" not in summary
     assert receipt["manifest_sha256"] == manifest["sha256"]
     assert receipt["carla_map_probe_sha256"] == probe["sha256"]
     assert receipt["census_sha256"] == stage1b.census["sha256"]
@@ -593,6 +605,30 @@ def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
         _verify_cli(stage1b, path)  # Receipts are immutable.
 
 
+def test_geometry_commitment_uses_reviewed_git_object_only(stage1b, tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    # A newly produced or locally rewritten bundle cannot authorize itself.
+    git("init", "--quiet")
+    monkeypatch.setattr(v4, "__file__", str(tmp_path / "src/hegel_contingency/selection_v4.py"))
+    canonical = v4.canonical_geometry_receipt_v4(_crossval(stage1b, stage1b.probe))
+    pin = v4.geometry_evidence_bundle_v4(canonical)
+    digest = pin["manifest_sha256"]
+    path = tmp_path / v4.GEOMETRY_EVIDENCE_DIRECTORY / (digest + ".json")
+    path.parent.mkdir(parents=True)
+    path.write_text(encode_msg(pin))
+    git("add", str(path))
+    with pytest.raises(ValueError, match="independently committed"):
+        v4._committed_geometry_evidence_v4(digest)
+    git("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture",
+        "commit", "--no-gpg-sign", "-m", "Pin reconstructed offline geometry")
+    path.write_text(encode_msg(dict(pin, canonical_registration_digest="0"*64)))
+    assert v4._committed_geometry_evidence_v4(digest) == pin
+    with pytest.raises(ValueError, match="independently committed"):
+        v4._committed_geometry_evidence_v4("f"*64)
+
+
 def test_stage1b_cli_rejects_obsolete_crossval_producer(stage1b, tmp_path, capsys):
     output = tmp_path / "receipt.json"
     with patch.object(v4, "CROSSVAL_SCHEMA", "selection-v4-carla-map-crossval/1"), pytest.raises(SystemExit):
@@ -611,7 +647,10 @@ def test_stage1b_cli_fails_last_lane_and_records_failure(stage1b, tmp_path, caps
     assert receipt["all_15_passed"] is False and receipt["simulator_rollouts_executed"] == 0
     assert [r["passed"] for r in receipt["corridors"]] == [True]*14 + [False]
     assert receipt["corridors"][-1]["margins"]["min_lane_width_m"] == pytest.approx(-.01)
-    assert "external_geometry_replay_digest" not in decode_msg(capsys.readouterr().out)
+    summary = decode_msg(capsys.readouterr().out)
+    assert summary["packet_sha256"] == receipt["sha256"]
+    assert not {"external_geometry_replay_digest", "canonical_registration_digest",
+                "geometry_evidence_bundle"}.intersection(summary)
     assert receipt["sha256"] == make_packet_digest({k: v for k, v in receipt.items() if k != "sha256"})
 
 
@@ -895,6 +934,9 @@ def test_crossval_distances_include_interiors_and_road_relative_signals():
     line = [(0., 0.), (5., 0.)]
     assert v4._continuous_minimum([line], [[(2.5, 149.99), (2.5, 200.)]]) == 149.99
     assert v4._continuous_minimum([line], [[(2.5, -200.), (2.5, 200.)]]) == 0.
+    # These oblique clearances formerly changed the revision seal between Python 3.8 and 3.10.
+    for dy in (590.5, 140.5, 2384.):
+        assert v4._continuous_minimum([line], [[(-299., dy)]]) == math.sqrt(299.**2 + dy**2)
     lights = ('<signal type="1000002" s="2.5" t="-40"/>'
               '<signal type="F"><positionInertial x="1" y="9"/></signal><signal type="206"/>')
     assert list(v4._replay_lights(v4._parse(xml(road(y=0, signals=lights))))) == [(2.5, 40.), (1., -9.)]
@@ -1001,14 +1043,21 @@ _LINKED = {
 }
 
 
-def _linked_xml(single, double):
+def _linked_xml(single, double, *, boundaries=(146., 149.)):
     yield road(9998, 8320.-1.75, length=10, lanes=single,
                signals='<signal type="F" x="2.5" y="-7759.99"/>')
     yield road(9999, 8660.-1.75, x=-300., length=10, lanes=single)
     for y, ids in _LINKED.items():
         start = -300. if ids[0] == 4500 else 0.
-        for i, (x, end) in enumerate(((start, 146.), (146., 149.), (149., 200.))):
-            lanes = single + double.replace('s="0"', 's="440"') if x < 0 else double
+        for i, (x, end) in enumerate(zip((start, *boundaries), (*boundaries, 200.))):
+            lanes = double
+            for number in (-1, -2):
+                prior = number if i or x < 0 and number == -1 else None
+                following = number if i < 2 else None
+                lanes = lanes.replace(lane(number), lane(number, predecessor=prior, successor=following))
+            if x < 0:
+                lanes = (single.replace(lane(-1), lane(-1, successor=-1))
+                         + lanes.replace('s="0"', 's="440"'))
             links = ""
             if i:
                 links += f'<predecessor elementType="road" elementId="{ids[i-1]}" contactPoint="end"/>'
@@ -1016,6 +1065,129 @@ def _linked_xml(single, double):
                 links += f'<successor elementType="road" elementId="{ids[i+1]}" contactPoint="start"/>'
             fragment = road(ids[i], y-1.75, x=x, length=end-x, lanes=lanes)
             yield fragment.replace("<planView>", f"<link>{links}</link><planView>")
+
+
+def _submetre_case(stage):
+    # The directed traversal crosses road 4601 at [145.3, 145.7]. Neither
+    # the five-metre CARLA probe nor any of its one-metre links sees it.
+    single = '<laneSection s="0"><right>' + lane(-1) + '</right></laneSection>'
+    double = '<laneSection s="0"><right>' + lane(-1) + lane(-2) + '</right></laneSection>'
+    fragments = _linked_xml(single, double, boundaries=(145.3, 145.7))
+    maps = {k: path.read_bytes() for k, path in stage.maps.items()}
+    maps["Town13"] = maps["Town13"].replace(b"</OpenDRIVE>", "".join(fragments).encode() + b"</OpenDRIVE>")
+
+    def substep(wp):
+        wp.road_id = 4600 if wp.s < 145.3 else 4601 if wp.s < 145.7 else 4602
+
+    fake = _linked_carla(stage.maps, alter_waypoint=substep)
+    town = fake.Map("Town13", stage.maps["Town13"].read_text())
+    start = town.get_waypoint(fake.Location(x=0., y=9000.))
+    path = [start]
+    while len(path) < 41:
+        path.append(path[-1].next(5.)[0])
+    obs = dict(sign=1, samples=[stage.cli._sample(fake, wp, i, 1) for i, wp in enumerate(path)],
+               links=[stage.cli._link(fake, a, b) for a, b in zip(path, path[1:])])
+    row = v4._linked_candidate(obs, stage.manifest)
+    assert row["family_road_ids"] == [4600, 4602]
+    return maps, row, obs
+
+
+def test_submetre_connector_veto_in_candidate_and_cross_validation(stage1b):
+    from types import SimpleNamespace
+
+    maps, row, obs = _submetre_case(stage1b)
+    official = [path.read_bytes() for path in stage1b.official]
+    # The official route and retired corridor are both geometrically distant.
+    # Only the reconstructed road identity can establish these conflicts.
+    route = b'<route town="Town13"><waypoint x="1" y="-50000" road_id="4601"/></route>'
+    official[0] = official[0].replace(b"</routes>", route + b"</routes>")
+    projections = [[dict(road_id=999, lane_id=-1, xyz=[1., -50000., 0.], dist_m=0., is_vertex=True)]]
+    excluded = dict(history.corridor(4601, 20000., "Town13"), corridor_uid="retired")
+    candidates = v4._candidate_reports([(row, obs)], stage1b.manifest, SimpleNamespace(paths=[v3._path(excluded)]),
+                                       maps, official, projections)
+    rejected = candidates[row["corridor_uid"]]
+    assert not rejected["passed"]
+    assert rejected["traversed_road_ids"] == [4600, 4601, 4602]
+    assert rejected["shared_road_ids"] == dict(official=[4601], excluded=[4601], peers=[])
+    assert rejected["failures"] == ["shared_road_ids"]
+
+    manifest, probe = deepcopy(stage1b.manifest), deepcopy(stage1b.probe)
+    # Even a manifest omitting the connector cannot hide it during fresh replay.
+    manifest["corridors"][9] = row
+    manifest["exclusion_geometry"]["fresh_selection_v3"].append(excluded)
+    probe["official_road_ids"]["Town13"] = projections
+    probe["corridors"][9] = dict(town="Town13", corridor_uid=row["corridor_uid"],
+                                  samples=obs["samples"], links=obs["links"])
+    report = v4._crossval_reports(manifest, history.reseal(probe), maps, official)[9]
+    assert report["traversed_road_ids"] == [4600, 4601, 4602]
+    assert report["shared_road_ids"] == rejected["shared_road_ids"]
+    assert report["failures"] == ["linked_road_ids", "shared_road_ids"]
+
+
+def test_inconsistent_directed_lane_succession_and_junction_fork(stage1b):
+    maps, row, obs = _submetre_case(stage1b)
+    root = v4._parse(maps["Town13"])
+
+    def check():
+        return v4._complete_candidate(row, obs, v4._DirectedTopology(root))
+
+    source = root.find("road[@id='4600']")
+    connector = root.find("road[@id='4601']")
+    target = root.find("road[@id='4602']")
+    successor = source.find("lanes/laneSection/right/lane[@id='-1']/link/successor")
+    successor.set("id", "-2")
+    assert "linked_opendrive_continuity" in check()[1]
+    successor.set("id", "-1")
+    source.find("link/successor").set("contactPoint", "end")
+    assert "linked_opendrive_continuity" in check()[1]
+    source.find("link/successor").attrib = dict(elementType="junction", elementId="8")
+    connector.set("junction", "8")
+    target.find("link/predecessor").attrib = dict(elementType="junction", elementId="8")
+    junction = v4.ET.SubElement(root, "junction", id="8")
+    connection = v4.ET.SubElement(junction, "connection", incomingRoad="4600",
+                                  connectingRoad="4601", contactPoint="start")
+    for number in ("-1", "-2"):
+        v4.ET.SubElement(connection, "laneLink", {"from": number, "to": number})
+    complete, failures = check()
+    assert not failures and complete["family_road_ids"] == [4600, 4601, 4602]
+    # A second connector from a different incoming lane merges into the same exit.
+    parallel = deepcopy(connector)
+    parallel.set("id", "4603")
+    root.append(parallel)
+    assert "linked_opendrive_continuity" in check()[1]
+    root.remove(parallel)
+    # A fork can rejoin within the sub-metre interval before any next() query.
+    v4.ET.SubElement(connection, "laneLink", {"from": "-1", "to": "-2"})
+    assert "linked_opendrive_continuity" in check()[1]
+
+
+def test_positive_lane_traverses_sections_in_decreasing_station_order():
+    sections = ('<laneSection s="0"><left>' + lane(1, successor=1) + '</left></laneSection>'
+                '<laneSection s="100"><left>' + lane(1, predecessor=1) + '</left></laneSection>')
+    topology = v4._DirectedTopology(v4._parse(xml(road(lanes=sections))))
+    a = topology.locate(dict(road_id=3000, lane_id=1, xyz=[102., 4998.25, 0.], yaw_deg=180.))
+    b = topology.locate(dict(road_id=3000, lane_id=1, xyz=[97., 4998.25, 0.], yaw_deg=180.))
+    topology.walk(a, b, 5., set())
+    with pytest.raises(ValueError):
+        topology.walk(b, a, 5., set())
+    with pytest.raises(ValueError):
+        topology.locate(dict(road_id=3000, lane_id=1, xyz=[102., 4998.25, 0.], yaw_deg=0.))
+
+
+def test_lane_sign_changes_at_end_to_end_road_contact():
+    outgoing = '<laneSection s="0"><right>' + lane(-1, successor=1) + '</right></laneSection>'
+    incoming = '<laneSection s="0"><left>' + lane(1, successor=-1) + '</left></laneSection>'
+    root = v4._parse(xml(road(1, length=5., lanes=outgoing),
+                         road(2, x=10., length=5., hdg=math.pi, lanes=incoming)))
+    for node, target in zip(root.findall("road"), ("2", "1")):
+        v4.ET.SubElement(v4.ET.SubElement(node, "link"), "successor", elementType="road",
+                         elementId=target, contactPoint="end")
+    topology = v4._DirectedTopology(root)
+    a = topology.locate(dict(road_id=1, lane_id=-1, xyz=[4., 5001.75, 0.], yaw_deg=0.))
+    b = topology.locate(dict(road_id=2, lane_id=1, xyz=[6., 5001.75, 0.], yaw_deg=0.))
+    roads = {1}
+    topology.walk(a, b, 2., roads)
+    assert roads == {1, 2}
 
 
 def _linked_carla(maps, *, rejected_only=False, alter_waypoint=None):
@@ -1029,6 +1201,11 @@ def _linked_carla(maps, *, rejected_only=False, alter_waypoint=None):
             self.s = x
             number = _LINKED[y][int(x >= 146.) + int(x >= 149.)]
             super().__init__(number, lane_id, x, y if lane_id == -1 else y+3.5)
+            self.transform.rotation.roll = 0.
+            # Exhaustion needs the same eight UIDs. Reject both otherwise
+            # eligible rows via a real, independently measured footprint defect.
+            if rejected_only and lane_id == -2 and y in (7000., 9000.) and x == 150.:
+                self.transform.location.z = .751
             if alter_waypoint:
                 alter_waypoint(self)
 
@@ -1052,8 +1229,7 @@ def _linked_carla(maps, *, rejected_only=False, alter_waypoint=None):
     class Map(fake.Map):
         def generate_waypoints(self, distance):
             assert self.town == "Town13" and distance == 5.
-            return [LinkedWaypoint(x, y) for x in (0., 75.) for y in _LINKED
-                    if not rejected_only or y not in (7000., 9000.)]
+            return [LinkedWaypoint(x, y) for x in (0., 75.) for y in _LINKED]
 
         def get_waypoint(self, location, **kwargs):
             x, y = location.x, location.y
@@ -1072,6 +1248,41 @@ def _linked_carla(maps, *, rejected_only=False, alter_waypoint=None):
 
     fake.Map = Map
     return fake
+
+
+def _historical_uids():
+    return tuple("corridor-" + make_packet_digest(["Town13", [[5.*i, y, 0.] for i in range(15, 41)], 1])
+                 for y in _LINKED)
+
+
+def test_turn14_carla_census_pins_and_producer(stage1b):
+    cli = stage1b.cli
+    historical = cli._turn14_carla_census()
+    assert historical["sha256"] == v4.canonical_digest({k: v for k, v in historical.items() if k != "sha256"})
+    assert historical["sha256"] == cli.TURN14_CARLA_CENSUS_SHA256 == v4.TURN14_CARLA_CENSUS_SHA256
+    assert historical["candidate_source"] == cli.TURN14_CARLA_SOURCE == v4.TURN14_CARLA_SOURCE
+    town = historical["per_town"]["Town13"]
+    assert tuple(town["corridor_uids"]) == cli.TURN14_TOWN13_UIDS == v4.TURN14_TOWN13_UIDS
+    assert len(set(town["corridor_uids"])) == 8
+    assert town["candidate_windows"] == v4.TURN14_TOWN13_WINDOWS
+    pure = cli._read_sealed(cli._CENSUS, v4.CENSUS_SCHEMA)
+    assert historical["official_xml_sha256"] == pure["official_xml_sha256"]
+    assert historical["excluded_manifests"] == pure["excluded_manifests"]
+    for name, digest in historical["opendrive_sha256_by_town"].items():
+        assert pure["opendrive_sha256_by_town"][name] == digest
+
+
+def test_town13_producer_matches_turn14_v2_candidate_identities(stage1b):
+    from test_turn8_overlay_wiring import matrix
+
+    fake = _linked_carla(stage1b.maps)
+    road_map = fake.Map("Town13", stage1b.maps["Town13"].read_text())
+    uids = [dev2._corridor_uid(dict(row, town="Town13")) for row in matrix._v2_candidates(road_map, 15)]
+    assert sorted(uids) == sorted(_historical_uids())
+    with patch.object(stage1b.cli, "TURN14_TOWN13_UIDS", tuple(uids)):
+        raw = stage1b.cli._raw_candidates(fake, road_map)
+    assert len(uids) == raw["candidate_windows"] == 8
+    assert uids == [r["corridor_uid"] for r in raw["turn14_audit"]]
 
 
 def test_town13_extractor_rejects_invalid_linked_windows_before_sealing(stage1b):
@@ -1098,7 +1309,9 @@ def test_town13_extractor_rejects_invalid_linked_windows_before_sealing(stage1b)
 
     fake = _linked_carla(stage1b.maps, alter_waypoint=invalidate)
     road_map = fake.Map("Town13", stage1b.maps["Town13"].read_text())
-    assert stage1b.cli._raw_candidates(fake, road_map)["candidates"] == []
+    with patch.object(stage1b.cli, "TURN14_TOWN13_UIDS", _historical_uids()), pytest.raises(
+            ValueError, match="missing Turn-14"):
+        stage1b.cli._raw_candidates(fake, road_map)
 
 
 @pytest.fixture(scope="module")
@@ -1155,7 +1368,19 @@ def archived_stage1b(stage1b, tmp_path_factory):
     assert receipt["corridors"][4]["shared_road_ids"]["official"] == [269]
     failed.write_text(encode_msg(receipt))
     stage.files = [*files, "--archived-manifest-json", str(manifest_path), "--failed-crossval-json", str(failed)]
-    with patch.multiple(v4, ARCHIVED_MANIFEST_SHA256=manifest["sha256"], FAILED_CROSSVAL_SHA256=receipt["sha256"]):
+    # Pin a synthetic historical CARLA producer independently of each new extraction.
+    uids = _historical_uids()
+    historical = dict(census, schema="selection-v4-carla-map-offline-census/1",
+                      candidate_source="carla_map_v2_candidates_offline",
+                      per_town={"Town13": dict(corridor_uids=uids, candidate_windows=8)})
+    historical_path = folder / "historical_carla_census.json"
+    historical["sha256"] = v4.canonical_digest({k: v for k, v in historical.items() if k != "sha256"})
+    historical_path.write_text(encode_msg(historical))
+    historical_file_sha = sha256(historical_path.read_bytes()).hexdigest()
+    pins = dict(TURN14_CARLA_CENSUS_SHA256=historical["sha256"], TURN14_TOWN13_UIDS=uids)
+    with patch.multiple(v4, ARCHIVED_MANIFEST_SHA256=manifest["sha256"], FAILED_CROSSVAL_SHA256=receipt["sha256"],
+                        TURN14_TOWN13_WINDOWS=8, **pins), patch.multiple(
+            cli, _CARLA_CENSUS=historical_path, _CARLA_CENSUS_FILE_SHA256=historical_file_sha, **pins):
         yield stage
 
 
@@ -1165,12 +1390,13 @@ def _extract_town13(stage, folder, *, rejected_only=False):
     with patch.dict(sys.modules, carla=fake, hegel_contingency=None):
         assert stage.cli.main(["extract-town13-candidates", *stage.common, "--output-candidates-json", str(path)]) == 0
     raw = decode_msg(path.read_bytes())
-    assert raw["schema"] == "selection-v4-carla-map-town13-candidates/1"
+    assert raw["schema"] == "selection-v4-carla-map-town13-candidates/2"
     assert raw["sha256"] == make_packet_digest({k: v for k, v in raw.items() if k != "sha256"})
     assert raw["simulator_rollouts_executed"] == 0
-    assert len(raw["candidates"]) == (6 if rejected_only else 8)
+    assert len(raw["candidates"]) == 8
+    assert [r["corridor_uid"] for r in raw["turn14_audit"]] == list(v4.TURN14_TOWN13_UIDS)
     assert fake.calls["step"] > 0 and fake.calls["previous"] > 0
-    return ["--candidates-json", str(path)]
+    return ["--candidates-json", str(path), "--expected-candidates-sha256", raw["sha256"]]
 
 
 def _replacement_roundtrip(stage, folder, command, *extra):
@@ -1198,13 +1424,15 @@ def _replacement_roundtrip(stage, folder, command, *extra):
         assert doc["simulator_rollouts_executed"] == 0
         assert doc["sha256"] == make_packet_digest({k: v for k, v in doc.items() if k != "sha256"})
     canonical = overlay_v4.canonical_geometry_receipt_v4(receipt)
-    projection = overlay_v4.project_selection_manifest_v4(manifest, stage="1B")
-    assert projection["stage_mode"] == manifest["stage_mode"]
-    assert projection["cells_per_arm"] == manifest["episodes_per_arm"]
-    assert set(projection["roots"]) == {str(s["root_id"]) for s in manifest["scenarios"]}
-    certification.verify_geometry_replay_v4(dict(
-        stage="1B", selection_manifest=manifest, external_geometry_replay_receipt=canonical,
-        external_geometry_replay_digest=canonical["sha256"], **overlay_v4._geometry_bindings(manifest, projection)))
+    pin = v4.geometry_evidence_bundle_v4(canonical)
+    with patch.object(v4, "_committed_geometry_evidence_v4", return_value=pin):
+        projection = overlay_v4.project_selection_manifest_v4(manifest, stage="1B")
+        assert projection["stage_mode"] == manifest["stage_mode"]
+        assert projection["cells_per_arm"] == manifest["episodes_per_arm"]
+        assert set(projection["roots"]) == {str(s["root_id"]) for s in manifest["scenarios"]}
+        certification.verify_geometry_replay_v4(dict(
+            stage="1B", selection_manifest=manifest, geometry_evidence_bundle=pin, external_geometry_replay_receipt=canonical,
+            external_geometry_replay_digest=canonical["sha256"], **overlay_v4._geometry_bindings(manifest, projection)))
     inventory = v4.geometry_inventory_v4(manifest)
     assert [r["corridor_uid"] for r in receipt["corridors"]] == list(inventory)
     for row in receipt["corridors"]:
@@ -1223,12 +1451,27 @@ def _assert_retained(original, rebuilt, omitted):
 
 def test_stage1b_2c_linked_replacement_preserves_slot_order_and_all_other_roots(archived_stage1b, tmp_path):
     stage = archived_stage1b
-    flag, path = _extract_town13(stage, tmp_path)
-    raw = decode_msg(Path(path).read_bytes())
-    raw["candidates"].reverse()  # Present rank #2 before rank #1.
-    flipped = tmp_path / "reversed.json"
-    flipped.write_text(encode_msg(history.reseal(raw)))
-    manifest, probe, receipt = _replacement_roundtrip(stage, tmp_path, "build-2c", flag, str(flipped))
+    flags = _extract_town13(stage, tmp_path)
+    # The historical ordering puts an eligible candidate before the real winner.
+    manifest, probe, receipt = _replacement_roundtrip(stage, tmp_path, "build-2c", *flags)
+    revision = manifest["revision"]
+    assert revision["candidates_sha256"] == flags[-1] == revision["candidate_evidence"]["sha256"]
+    audit = revision["turn14_audit"]
+    assert [r["corridor_uid"] for r in audit] == list(v4.TURN14_TOWN13_UIDS)
+    assert audit[1]["shared_road_ids"]["excluded"] == [1000]
+    assert audit[6]["shared_road_ids"]["official"] == [4500]
+    assert [r["rank"] for r in revision["ranked_summary"]] == list(range(1, 9))
+    assert [r["report_sha256"] for r in revision["ranked_summary"] if r["eligible"]] == [
+        audit[-1]["sha256"], audit[0]["sha256"]]
+    for mutate in (lambda rev: rev.update(candidates_sha256="0"*64),
+                   lambda rev: rev["ranked_summary"].reverse(),
+                   lambda rev: rev["turn14_audit"].pop(),
+                   lambda rev: rev["candidate_evidence"]["candidates"].pop()):
+        altered = deepcopy(manifest)
+        mutate(altered["revision"])
+        with pytest.raises(ValueError):
+            v4.verify_selection_v4_manifest(history.reseal(altered), official_xmls=stage.official,
+                                            xodr_by_town=stage.maps)
     assert manifest["stage_mode"] == "stage_1b_15_2c"
     assert manifest["candidate_source"] == "opendrive+carla_map_linked"
     assert Counter(r["town"] for r in manifest["corridors"]) == dict(Town11=6, Town12=2, Town13=7)
@@ -1269,7 +1512,20 @@ def test_stage1b_2c_linked_replacement_preserves_slot_order_and_all_other_roots(
 
 def test_stage1b_2a_preserves_sparse_root_ids_and_matches_automatic_fallback(archived_stage1b, tmp_path):
     stage = archived_stage1b
-    manifest, _, receipt = _replacement_roundtrip(stage, tmp_path, "build-2a")
+    flags = _extract_town13(stage, tmp_path, rejected_only=True)
+    manifest, _, receipt = _replacement_roundtrip(stage, tmp_path, "build-2a", *flags)
+    revision = manifest["revision"]
+    report = revision["exhaustion_report"]
+    assert v4._seal_matches(report, report["sha256"])
+    assert report["ranked_sha256"] == make_packet_digest(revision["ranked_summary"])
+    assert report["candidates_sha256"] == flags[-1]
+    assert set(report["rejections"]) == set(v4.TURN14_TOWN13_UIDS)
+    assert all(report["rejections"].values()) and not any(r["passed"] for r in revision["turn14_audit"])
+    assert "max_adjacent_z_error_m" in report["rejections"][v4.TURN14_TOWN13_UIDS[0]]
+    altered = deepcopy(manifest)
+    altered["revision"].pop("exhaustion_report")
+    with pytest.raises(ValueError):
+        v4.verify_selection_v4_manifest(history.reseal(altered), official_xmls=stage.official, xodr_by_town=stage.maps)
     assert manifest["stage_mode"] == "stage_1b_12_2a" and manifest["candidate_source"] == "opendrive"
     assert Counter(r["town"] for r in manifest["corridors"]) == dict(Town11=6, Town12=2, Town13=4)
     assert Counter(r["criticality_stratum"] for r in manifest["corridors"]) == dict(S0=4, S1=4, S2=4)
@@ -1277,7 +1533,6 @@ def test_stage1b_2a_preserves_sparse_root_ids_and_matches_automatic_fallback(arc
             manifest["logical_arm_cells"]) == (12, 48, 192, 960)
     _assert_retained(stage.manifest, manifest, {4, 12, 14})
     assert len(receipt["corridors"]) == 12 and not receipt.get("all_15_passed")
-    flags = _extract_town13(stage, tmp_path, rejected_only=True)
     path = tmp_path / "fallback.json"
     args = ["build-2c", *stage.common, *stage.files, *flags, "--output-manifest-json", str(path)]
     with pytest.raises(SystemExit):
@@ -1296,26 +1551,54 @@ def test_stage1b_2a_rejects_substituted_archive_receipt(archived_stage1b, tmp_pa
     history.reseal(altered["corridors"][0])
     files[index] = str(tmp_path / "altered.json")
     Path(files[index]).write_text(encode_msg(history.reseal(altered)))
+    flags = _extract_town13(stage, tmp_path, rejected_only=True)
     output = tmp_path / "manifest.json"
     with pytest.raises(SystemExit):
-        stage.cli.main(["build-2a", *stage.common, *files, "--output-manifest-json", str(output)])
+        stage.cli.main(["build-2a", *stage.common, *files, *flags, "--output-manifest-json", str(output)])
     assert not output.exists()
     with patch.object(v4, "FAILED_CROSSVAL_SHA256", altered["sha256"]), pytest.raises(ValueError):
         v4._verify_archive(stage.manifest, altered, stage.census)
 
 
-def test_stage1b_2c_rejects_substituted_extraction_pins_and_indices(archived_stage1b, tmp_path):
+def test_stage1b_2c_rejects_substituted_extraction_pins_and_observations(archived_stage1b, tmp_path):
     stage = archived_stage1b
-    _, path = _extract_town13(stage, tmp_path)
+    _, path, _, _ = _extract_town13(stage, tmp_path)
     raw = decode_msg(Path(path).read_bytes())
     for mutate in (
         lambda d: d.update(opendrive_sha256="0"*64),
         lambda d: d["official_xml_sha256"].reverse(),
         lambda d: d.update(simulator_rollouts_executed=1),
-        lambda d: d["candidates"][0]["samples"].__setitem__(0, -1),
+        lambda d: d.update(candidate_windows=7),
+        lambda d: d.update(candidate_source="opendrive"),
+        lambda d: d.update(turn14_census_sha256=stage.census["sha256"]),
+        lambda d: d["turn14_audit"].pop(),
+        lambda d: d["candidates"][0]["samples"][0]["waypoint"].update(road_id=42),
         lambda d: d["candidates"][0]["links"].__setitem__(0, True),
     ):
         altered = deepcopy(raw)
         mutate(altered)
+        history.reseal(altered)
         with pytest.raises(ValueError):
-            list(v4._town13_windows(history.reseal(altered), stage.manifest))
+            v4._town13_windows(altered, stage.manifest, altered["sha256"])
+
+
+def test_stage1b_neither_fallback_can_hide_candidates(archived_stage1b, tmp_path):
+    stage = archived_stage1b
+    flags = _extract_town13(stage, tmp_path)
+    raw = decode_msg(Path(flags[1]).read_bytes())
+    output = tmp_path / "forbidden.json"
+
+    def reject(command, options):
+        with pytest.raises(SystemExit):
+            stage.cli.main([*command, *stage.common, *stage.files, *options, "--output-manifest-json", str(output)])
+        assert not output.exists()
+
+    reject(["build-2a"], flags)  # Two admissible replacements remain.
+    reject(["build-2c"], [*flags[:-1], "0"*64])
+    for command in (["build-2a"], ["build-2c", "--auto-fallback"]):
+        reject(command, [])
+        for candidates in ([], raw["candidates"][1:-1], [raw["candidates"][1]] * 8):
+            altered = history.reseal(dict(raw, candidates=candidates))
+            forged = tmp_path / "forged.json"
+            forged.write_text(encode_msg(altered))
+            reject(command, [flags[0], str(forged), flags[2], altered["sha256"]])

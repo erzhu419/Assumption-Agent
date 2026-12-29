@@ -22,6 +22,10 @@ from .contact_adjudication import (
 from .continuation_bank import DISCOVER_REGIMES, DevelopmentScope, _require_discover
 from .contracts import _digest
 from .receipts import EpisodeCouplingOutcome, verified_rescue
+from .selection_v4 import (
+    GEOMETRY_EVIDENCE_DIRECTORY, HISTORICAL_ONLY_MANIFEST_SHA256, TURN14_CARLA_CENSUS_SHA256,
+    TURN14_CARLA_SOURCE, TURN14_TOWN13_UIDS,
+)
 
 
 class PromotionStatus(str, Enum):
@@ -1313,7 +1317,20 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
     "decision_sidecar": "reconcile every directly reconstructible decision field on every retained attempt",
     "follower_cohort": "one registered model across all arms, regimes, attempts, DEV panels and downstream stages",
     "geometry": "canonical selection-v4-carla-map-crossval/2, one pass per registered corridor UID, zero rollouts",
-    "selection-v4/2": "preserve retained slots and scenarios, check linked successors and connector roads at <=1 m",
+    "selection-v4/2": "preserve retained slots and scenarios, replay directed road, lane section and junction "
+                      "links between all samples, including every intervening connector in disjointness",
+    "historical_only_manifest_sha256": HISTORICAL_ONLY_MANIFEST_SHA256,
+    "town13_replacement": {
+        "census_sha256": TURN14_CARLA_CENSUS_SHA256, "producer": TURN14_CARLA_SOURCE,
+        "corridor_uids": TURN14_TOWN13_UIDS,
+        "rule": "authenticate and rank all eight, bind all observations and rejection reasons, "
+                "permit 2A only after sealed exhaustion",
+    },
+    "geometry_commitment": {
+        "schema": "selection-v4-geometry-evidence/1",
+        "directory_at_head": GEOMETRY_EVIDENCE_DIRECTORY,
+        "bind": "canonical cross-validation digest, manifest, census, raw probe, maps, XML, exclusions and candidates",
+    },
     "geometry_inventory": "bind each corridor's peers, exclusions, traffic lights and official route counts "
                           "to the selection manifest, zero official routes only in allowed unlisted towns",
     "geometry_evidence": "canonical receipt and corridor seals, producer thresholds and nonnegative margins, "
@@ -1329,9 +1346,12 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
         "root_families_digest": "e93b7b9a752c661684d402934a9342718e43406ddc3ffdb4faf03f377fa750a1",
     },
     "dev": "signed five-arm replay, no criticality E collision, incremental or extra native harm or lost T1",
-    "dev_diagnostic": "replay COMMON_PRIMARY_ONLY by edge under certification containment and family exposure",
+    "dev_diagnostic": "exact DEV episode and edge coverage, verified exposure and resolved containment, "
+                      "diagnostic only",
     "authorization": "replay the sealed selection manifest, downstream projections, all signed DEV panels and "
                      "three signed ancestors, exact candidate seal and all 2400 certification assignments",
+    "final_panel": "only matrix adjudication of raw trajectories and producer attempts may approve, "
+                   "all arms legal, tracked, completed without timeout, absolute benign safety and burden gates",
     "certification": {"allocation": "joint_95", "claims": "five regime harm bounds and E efficacy",
                       "separate_exposure_confidence": .95, "retention": "option_b"},
     "ordered_stages": ("selection_v4", "replication_sealed", "unopened_confirmation", "certification"),
