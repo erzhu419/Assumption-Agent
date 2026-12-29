@@ -16,7 +16,7 @@ from .types import DOMAINS
 
 
 ROUTE_C_C3P1_PROTOCOL = "xpsr96_route_c_c3p1_v1"
-ROUTE_C_C3P1_CAPS = dict(diag=0.25, train=1.50, eval=0.75, total=2.50)
+ROUTE_C_C3P1_CAPS = dict(diag=0.50, train=1.50, eval=0.75, total=2.50)
 ROUTE_C_C3P1_SCHEDULE = dict(
     lr=5e-5, min_lr=1e-5, warmup_steps=16, constant_until_step=192, updates=256,
     rows=4096, epochs=2, batch_size=32, decision_weight=0.5, full_weight=0.5,

@@ -41,6 +41,7 @@ _SIDECAR = "xpsr96_adapter.json"
 _CUBES = ("train_ref", "standard_val", "reordered_val")
 _VERBS = "WROLSA"
 _WIDTH = 4
+_CUBE_WIDTH = 12
 _VAL_SPLIT = "xpsr_train_c3p1_val"
 
 
@@ -355,11 +356,14 @@ def _fit(bundle, rows, *, benchmark=False):
         scheduler = torch.optim.lr_scheduler.LambdaLR(
             optimizer, lambda i: c3p1_lr_multiplier(min(i + 1, SCHEDULE["updates"])))
     training.barrier()
-    start = time.perf_counter()
+    start = block_start = time.perf_counter()
     log = []
     for step, batch in enumerate(batches, 1):
         log.append(_update(bundle, (optimizer, scaler, scheduler),
                            [examples[id(r)] for r in batch], step))
+        if step % 64 == 0:
+            _phase_seconds("train", f"updates={step - 63}-{step}", block_start)
+            block_start = time.perf_counter()
     elapsed = max(training.gather(time.perf_counter() - start))
     with training.sync_errors():
         digest = training.weights_sha256(bundle.trainable)
@@ -482,19 +486,19 @@ def _cube_metrics(rows):
                 predictions=rows)
 
 
-def score_decision_cubes_batched(bundle, rows, *, eval_batch_size=_WIDTH):
+def score_decision_cubes_batched(bundle, rows, *, cube_batch_size=_CUBE_WIDTH):
     """Stop unrestricted decoding immediately after observing the decision token."""
     with training.sync_errors():
-        if eval_batch_size != _WIDTH or not rows:
-            raise ValueError("Expected C3-P1 routing cubes at width four")
+        if type(cube_batch_size) is not int or cube_batch_size < 1 or not rows:
+            raise ValueError("Expected C3-P1 routing cubes and a positive integer batch size")
         is_ref = rows[0]["split"] == "xpsr_train_b1b"
         for r in rows:
             _require_train_row(r, is_ref)
         layout = data.verify_decision_token_layout(bundle.tokenizer)
         shard = rows[training.rank()::training.world_size()]
         local = []
-        for start in range(0, len(shard), eval_batch_size):
-            local.extend(_score_batch(bundle, shard[start:start + eval_batch_size], layout))
+        for start in range(0, len(shard), cube_batch_size):
+            local.extend(_score_batch(bundle, shard[start:start + cube_batch_size], layout))
     shards = training.gather(local)
     ordered = [r for group in zip(*shards, strict=True) for r in group]
     return _cube_metrics(ordered)
@@ -656,11 +660,19 @@ def _execute(bundle, bank, standard, *, benchmark=False):
                 decision_nll_parity=nll_parity, parity_pairs=pairs)
 
 
-def _timed(fn):
+def _phase_seconds(stage, phase, start):
+    seconds = max(training.gather(time.perf_counter() - start))
+    if training.rank() == 0:
+        print(f"[C3-P1 {stage}] {phase} seconds={seconds} gpu_hours={seconds * PROD_WORLD_SIZE / 3600}",
+              flush=True)
+    return seconds
+
+
+def _timed(stage, phase, fn):
     training.barrier()
     start = time.perf_counter()
     result = fn()
-    return result, max(training.gather(time.perf_counter() - start))
+    return result, _phase_seconds(stage, phase, start)
 
 
 def _diagnostics(bundle, banks, report, setup_seconds):
@@ -669,11 +681,12 @@ def _diagnostics(bundle, banks, report, setup_seconds):
         frozen = {k: p.detach().cpu().clone() for k, p in bundle.trainable.items()}
         rng = training.rng_state(bundle.device)
     try:
-        trial, fit_seconds = _timed(lambda: _fit(bundle, banks["train"]["rows"], benchmark=True))
+        trial, fit_seconds = _timed("diag", "benchmark_fit", lambda: _fit(
+            bundle, banks["train"]["rows"], benchmark=True))
     finally:
         nt._restore_adapter(bundle, report, frozen, synthetic=report["synthetic"])
         training.restore_rng(rng, bundle.device)
-    execution, decode_seconds = _timed(lambda: _execute(
+    execution, decode_seconds = _timed("diag", "benchmark_exec", lambda: _execute(
         bundle, banks["val_exec_subset"], report["standard_val"], benchmark=True))
     updates, episodes = trial["completed_updates"], execution["episodes"]
     prompts = sum(report[k]["prompts"] for k in _CUBES)
@@ -786,24 +799,25 @@ def run_c3p1_stage(stage, *, out_dir, datasets_dir, parent_ledger, source_adapte
                 report.update(digests=bundle.digests, adapter_sha256=actual["source_adapter_sha256"],
                               dataset_sha256=banks["train"]["dataset_sha256"],
                               **data.verify_decision_token_layout(bundle.tokenizer))
+            if stage == "eval":
+                report["adapter_sha256"] = _restore_continuation(
+                    bundle, destination, ticket, binding, synthetic)
+            setup_seconds = _phase_seconds(stage, "setup", ticket["start"])
             if stage == "train":
                 report.update(_fit(bundle, banks["train"]["rows"]))
             else:
-                if stage == "eval":
-                    report["adapter_sha256"] = _restore_continuation(
-                        bundle, destination, ticket, binding, synthetic)
-                setup_seconds = max(training.gather(time.perf_counter() - ticket["start"]))
                 with training.sync_errors():
                     rows = (data.diagnostic_cubes(banks) if stage == "diag" else
                             {k: banks[k + "_cubes"]["rows"] for k in _CUBES})
-                cubes, seconds = _timed(lambda: {
+                cubes, seconds = _timed(stage, "cube_scoring", lambda: {
                     key: score_decision_cubes_batched(bundle, rows[key]) for key in _CUBES})
-                report.update(cubes, eval_batch_size=_WIDTH, max_new_tokens=report["decision_token_index"] + 1,
-                              cube_seconds=seconds)
+                report.update(cubes, eval_batch_size=_WIDTH, cube_batch_size=_CUBE_WIDTH,
+                              max_new_tokens=report["decision_token_index"] + 1, cube_seconds=seconds)
                 if stage == "diag":
                     _diagnostics(bundle, banks, report, setup_seconds)
                 else:
-                    result = _execute(bundle, banks["val_exec_subset"], cubes["standard_val"])
+                    result, _ = _timed(stage, "execution", lambda: _execute(
+                        bundle, banks["val_exec_subset"], cubes["standard_val"]))
                     report.update(exec_val=result, gate=evaluate_c3p1_probe_gate(**cubes, exec_val=result))
             with training.sync_errors():
                 nt.check_deadline()

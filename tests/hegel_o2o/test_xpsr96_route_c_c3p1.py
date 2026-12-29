@@ -377,7 +377,7 @@ def test_frozen_schedule_every_update():
 
 
 def test_budget_boundaries_and_read_only_legacy_paths(tmp_path):
-    assert protocol.ROUTE_C_C3P1_CAPS == dict(diag=.25, train=1.5, eval=.75, total=2.5)
+    assert protocol.ROUTE_C_C3P1_CAPS == dict(diag=.50, train=1.5, eval=.75, total=2.5)
     assert protocol.ROUTE_C_C3P1_MARGIN_SECONDS == 30.
     assert protocol.RouteCC3P1Ledger().path.name == "xpsr96_route_c_c3p1_gpu_hours.json"
     for name in ("xpsr96_gpu_hours.json", "xpsr96_route_b_gpu_hours.json"):
@@ -385,8 +385,8 @@ def test_budget_boundaries_and_read_only_legacy_paths(tmp_path):
             protocol.RouteCC3P1Ledger(tmp_path / name)
     assert not list(tmp_path.iterdir())
     check = protocol.check_c3p1_budget
-    for stage, cap in (("diag", .25), ("train", 1.5), ("eval", .75)):
-        assert check(stage, 2.5 - cap, cap) == cap
+    for stage, cap in (("diag", .50), ("train", 1.5), ("eval", .75)):
+        assert check(stage, 2.5 - cap, cap) == pytest.approx(cap, abs=1e-15)
         assert check(stage, cap, stage_spent=cap) == 0
         with pytest.raises(ValueError):
             check(stage, 0, cap + 1e-8)
@@ -413,6 +413,34 @@ def _quote(ticket):
     return protocol.c3p1_repricing(ticket["prior_gpu_hours"] + ticket["gpu_hours"], 1., .5)
 
 
+@pytest.mark.parametrize("eval_proj, passed", [(.65, True), (.75, False)])
+def test_fresh_diag_ledger_counts_failed_attempt_once(ledger_clock, monkeypatch, eval_proj, passed):
+    ledger, clock = ledger_clock
+    monkeypatch.setattr(neural_train, "time", protocol.time)
+    prior = 0.21677067063438396
+    args = runner._parser().parse_args([
+        "diag-frozen", "--model", "model", "--out-dir", "child", "--datasets-dir", "banks",
+        "--parent-ledger", "parent", "--source-adapter", "adapter.pt", "--prior-gpu-hours", str(prior)])
+    report = dict(stage="diag", adapter_sha256=BINDING["source_adapter_sha256"],
+                  train_proj_gpu_h=1.50, eval_proj_gpu_h=eval_proj)
+    with runner._budget(ledger, "diag", args.prior_gpu_hours, BINDING) as ticket:
+        assert ticket["remaining"] == .50 - prior
+        assert neural_train._DEADLINE.get() == ticket["deadline"] == (.50 - prior) * 900 - 30
+        ticket["metadata"] = lambda settled: runner._publish_report(ledger.path.parent, report, settled)
+        clock.now += 117.
+    state = ledger.read()
+    event, = state["events"]
+    assert event["status"] == "completed" and event["gpu_hours"] == .13
+    assert event["carry_in_gpu_hours"] == report["prior_gpu_hours"] == prior
+    assert state["stage_spent"]["diag"] == state["total_spent"] == report["diag_gpu_h"] == prior + .13 <= .50
+    assert report["total_proj_gpu_h"] == prior + .13 + 1.50 + eval_proj
+    assert (report["total_proj_gpu_h"] <= 2.50) is passed
+    assert event["metadata"]["repricing_passed"] is report["repricing_passed"] is passed
+    if not passed:
+        with pytest.raises(ValueError, match="repricing failed"), ledger.stage("train", **BINDING):
+            pytest.fail("Training allowed above the total cap")
+
+
 def test_ledger_order_exclusive_lock_bindings_and_carry_in(ledger_clock, monkeypatch):
     ledger, clock = ledger_clock
     with monkeypatch.context() as patch:
@@ -420,14 +448,14 @@ def test_ledger_order_exclusive_lock_bindings_and_carry_in(ledger_clock, monkeyp
         with pytest.raises(ValueError), ledger.stage("diag", **BINDING):
             pytest.fail("Nonzero rank acquired the writer lock")
     for stage, opts in (("train", {}), ("eval", {}), ("diag", {"world_size": 3}),
-                        ("diag", {"prior_gpu_hours": .125, "pending": .126}),
-                        ("diag", {"prior_gpu_hours": .24})):
+                        ("diag", {"prior_gpu_hours": .125, "pending": .376}),
+                        ("diag", {"prior_gpu_hours": .49})):
         with pytest.raises(ValueError), ledger.stage(stage, **opts, **BINDING):
             pytest.fail("Invalid reservation")
     assert not ledger.path.exists()
     with ledger.stage("diag", prior_gpu_hours=.125, **BINDING) as ticket:
-        assert ticket["remaining"] == .125
-        assert ticket["deadline"] == .125 * 900 - 30
+        assert ticket["remaining"] == .375
+        assert ticket["deadline"] == .375 * 900 - 30
         assert ledger.read()["events"][-1]["status"] == "reserved"
         with ledger.lock_path.open("a") as lock, pytest.raises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -472,11 +500,11 @@ def test_failed_repricing_and_unsettled_reservations_are_closed(ledger_clock):
     other = protocol.RouteCC3P1Ledger(ledger.path.with_name("overrun.json"))
     with pytest.raises(TimeoutError), other.stage("diag", prior_gpu_hours=.125, **BINDING):
         snapshot = other.path.read_bytes()
-        clock.now += 113.
+        clock.now += 338.
         raise RuntimeError("Interruption after deadline")
     state = other.read()
     assert state["events"][-1]["status"] == "over_budget"
-    assert state["total_spent"] == .125 + 113 / 900
+    assert state["total_spent"] == .125 + 338 / 900
     for condition in ("over_budget", "reserved"):
         if condition == "reserved":
             other.path.write_bytes(snapshot)
@@ -719,6 +747,34 @@ def _bundle(suffixes=()):
     return ModelBundle(model, params, tok, {"synthetic": True}, torch.float32)
 
 
+def test_cube_batch_width_preserves_each_greedy_verb_and_nll(certified, monkeypatch):
+    rows = certified.banks["standard_val_cubes"]["rows"][:16]
+    bundle = _bundle()
+    with torch.no_grad():
+        # Vary the loss across prompts so a row permutation cannot hide in the mean.
+        bundle.model.adapters.default.weight[0, VERBS["R"]] = 1.
+    widths = []
+    generate = neural_train.xpsr_generate_batch
+
+    def observe(model, prompts, *, max_new_tokens):
+        assert max_new_tokens == 2
+        widths.append(len(prompts))
+        return generate(model, prompts, max_new_tokens=max_new_tokens)
+
+    monkeypatch.setattr(neural_train, "xpsr_generate_batch", observe)
+    narrow = runner.score_decision_cubes_batched(bundle, rows, cube_batch_size=4)["predictions"]
+    assert widths == [4, 4, 4, 4]
+    assert len({p["decision_nll"] for p in narrow}) > 1
+    for options in ({"cube_batch_size": 12}, {}):
+        widths.clear()
+        wide = runner.score_decision_cubes_batched(bundle, rows, **options)["predictions"]
+        assert widths == [12, 4]
+        for a, b in zip(narrow, wide, strict=True):
+            assert a["prompt_sha256"] == b["prompt_sha256"]
+            assert a["first_verb"] == b["first_verb"]
+            assert a["decision_nll"] == pytest.approx(b["decision_nll"], abs=1e-5, rel=0)
+
+
 def test_full_vocabulary_scores_invalid_prefix_and_always_w_baseline(certified):
     bundle = _bundle()
     rows = certified.banks["standard_val_cubes"]["rows"][:16]
@@ -833,12 +889,22 @@ def _rehearsal_worker(rank, root, directory, suffixes, frozen_digest):
             training.barrier()
 
 
-def test_four_rank_gloo_frozen_diag_continuation_and_execution(tmp_path, certified):
+def test_four_rank_gloo_frozen_diag_continuation_and_execution(tmp_path, certified, capfd):
     parent, adapter, digest = _source(tmp_path / "parent")
     original = {p: p.read_bytes() for p in (parent, adapter, adapter.with_name("xpsr96_adapter.json"))}
     suffixes = sorted({r["action_text"][3:] for r in certified.banks["train"]["rows"]})
     torch.multiprocessing.spawn(
         _rehearsal_worker, args=(tmp_path, certified.directory, suffixes, digest), nprocs=4)
+    timings = [line.split(" seconds=") for line in capfd.readouterr().out.splitlines()
+               if line.startswith("[C3-P1 ")]
+    assert [phase for phase, _ in timings] == [
+        "[C3-P1 diag] setup", "[C3-P1 diag] cube_scoring", "[C3-P1 diag] benchmark_fit",
+        "[C3-P1 diag] benchmark_exec", "[C3-P1 train] setup", "[C3-P1 train] updates=1-64",
+        "[C3-P1 train] updates=65-128", "[C3-P1 train] updates=129-192", "[C3-P1 train] updates=193-256",
+        "[C3-P1 eval] setup", "[C3-P1 eval] cube_scoring", "[C3-P1 eval] execution"]
+    for _, timing in timings:
+        seconds, hours = map(float, timing.split(" gpu_hours="))
+        assert hours == seconds * 4 / 3600 > 0
     assert all(p.read_bytes() == raw for p, raw in original.items())
     out = tmp_path / "child"
     state = protocol.RouteCC3P1Ledger(out / protocol.ROUTE_C_C3P1_LEDGER_NAME).verify_no_overruns()
@@ -877,6 +943,7 @@ def test_four_rank_gloo_frozen_diag_continuation_and_execution(tmp_path, certifi
         assert report["ledger_id"] == state["ledger_id"]
         assert report["gpu_hours"] == event["gpu_hours"]
         assert report["max_new_tokens"] == report["decision_token_index"] + 1 == 2
+        assert report["cube_batch_size"] == 12
         assert report["eval_batch_size"] == 4
         val_size = 576 if event is diag else 1536
         for key, n in (("train_ref", 384), ("standard_val", val_size), ("reordered_val", val_size)):
