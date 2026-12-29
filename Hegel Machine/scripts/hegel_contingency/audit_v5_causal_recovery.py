@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -90,13 +91,18 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, required=True, help="DEV crit_v1 directory")
     parser.add_argument("--output", type=Path, required=True, help="new JSON receipt")
     parser.add_argument("--summary-output", type=Path, required=True, help="new JSON summary")
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    parser.add_argument("--workers", type=int, default=min(16, cpus, int(os.getenv("SLURM_CPUS_PER_TASK", cpus))),
+                        help="parallel DEV shard validators (default up to 16 allocated CPUs)")
     args = parser.parse_args(argv)
+    if args.workers < 1:
+        parser.error("--workers must be positive")
     archive = validate_dev_path(args.archive)
     outputs = [validate_dev_path(p) for p in (args.output, args.summary_output)]
     if (outputs[0].resolve() == outputs[1].resolve()
             or any(p.exists() or p.is_symlink() or not p.parent.is_dir() for p in outputs)):
         parser.error("choose two distinct new output files in existing directories")
-    receipt = audit_archive(archive)
+    receipt = audit_archive(archive, workers=args.workers)
     for path, payload in zip(outputs, (receipt, build_summary(receipt))):
         with path.open("x", encoding="utf-8") as stream:
             json.dump(payload, stream, sort_keys=True, allow_nan=False, indent=2)
