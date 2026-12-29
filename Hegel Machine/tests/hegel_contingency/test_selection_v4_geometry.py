@@ -1,0 +1,420 @@
+"""Pure synthetic XML and sealed design fixtures. No simulator or evaluation data."""
+from collections import Counter
+from copy import deepcopy
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+import pytest
+
+from hegel_contingency import dev_manifest_v2 as dev2, selection_v3 as v3, selection_v4 as v4
+from hegel_contingency.ipc_protocol import decode_msg, encode_msg, make_packet_digest
+import test_selection_v3_geometry as history
+
+
+def cubic(tag, a, b=0, c=0, d=0, s=0):
+    key = "sOffset" if tag == "width" else "s"
+    return f'<{tag} {key}="{s}" a="{a}" b="{b}" c="{c}" d="{d}"/>'
+
+
+def lane(number, kind="driving", width=3.5):
+    profile = width if isinstance(width, str) else cubic("width", width)
+    return f'<lane type="{kind}" id="{number}">{profile}</lane>'
+
+
+def road(number=3000, y=5000., *, length=200, x=0., hdg=0., shape="<line/>", pitch="", offset="",
+         lanes=None, junction=-1, signals="", plan=None):
+    if lanes is None:
+        lanes = ('<laneSection s="0"><right>' + lane(-1) + lane(-2, "shoulder") + '</right></laneSection>')
+    if plan is None:
+        plan = f'<geometry s="0" x="{x}" y="{-y}" hdg="{hdg}" length="{length}">{shape}</geometry>'
+    return f"""<road id="{number}" junction="{junction}" length="{length}">
+        <planView>{plan}</planView><elevationProfile>{pitch}</elevationProfile>
+        <lanes>{offset}{lanes}</lanes><signals>{signals}</signals></road>"""
+
+
+def xml(*roads):
+    return ("<OpenDRIVE>" + "".join(roads) + "</OpenDRIVE>").encode()
+
+
+def town_map(n, *, length=200, light_y=100., start=5000., step=200.):
+    lights = f'<road><signals><signal type="F" x="2.5" y="{-light_y}"/></signals></road>'
+    return xml(lights, *(road(3000+i, start + i*step, length=length) for i in range(n)))
+
+
+def extract(**options):
+    return v4.extract_xodr_corridor_candidates("Town12_Opt", xml(road(**options)))
+
+
+def test_coordinate_parity_signal_inventory_and_upstream_split():
+    # At hdg=pi/2 the right lane in CARLA travels north in OpenDRIVE, toward -Y.
+    signals = ('<signal type="1000001" s="75" t="-1.75"/><signal type="1000020" s="0" t="2"/>'
+               '<signal type="A"><positionInertial x="1" y="11"/></signal><signal type="206"/>')
+    data = xml(road(x=10, y=-20, hdg=math.pi/2, signals=signals, length=210))
+    lights, pins = v3._xodr_inventory({"Town12_Opt": data})
+    assert list(v4._lights(v4._parse(data))) == lights["Town12"]
+    assert pins["Town12"] == sha256(data).hexdigest()
+    rows = v4.extract_xodr_corridor_candidates("Town12_Opt", data)
+    assert len(rows) == 3
+    first = rows[0]
+    assert first["route"][0][:2] == list(lights["Town12"][0])
+    assert first["route"][0] == pytest.approx([11.75, -95., 0.])
+    assert first["rotations"][0] == pytest.approx([0., -90., 0.])
+    assert first["town"] == "Town12" and first["sign"] == 1
+    assert len(first["upstream_extension"]["route"]) == v4.S2_EXTENSION_POINTS == 15
+    assert len(first["route"]) == 26
+    official, _ = v3._firewall(history.xmls())
+    for row in rows:
+        checked = v3._candidate(row, official, [])
+        v3.validate_launch_geometry_v3(checked, 16., 3.5)
+    assert len(v4.extract_xodr_corridor_candidates("Town12", data, extension_points=17)) == 1
+    with pytest.raises(ValueError):
+        v4.extract_xodr_corridor_candidates("Town12", data, extension_points=14)
+
+
+def test_reverse_lane_lane_offsets_and_both_neighbours():
+    sections = ('<laneSection s="0"><left>' + lane(2, "shoulder") + lane(1)
+                + '</left><right>' + lane(-1) + '</right></laneSection>')
+    rows = extract(lanes=sections, offset=cubic("laneOffset", 1), pitch=cubic("elevation", 1, .02))
+    assert [r["sign"] for r in rows] == [-1, -1, 1]
+    forward, reverse, outward = rows
+    assert forward["upstream_extension"]["route"][0] == [0., 5000.75, 1.]
+    assert reverse["upstream_extension"]["route"][0] == [200., 4997.25, 5.]
+    assert reverse["route"][-1] == [0., 4997.25, 1.]
+    assert reverse["rotations"][0] == pytest.approx([-math.degrees(math.atan(.02)), -180., 0.])
+    assert reverse["adjacent_m"] == -3.5 and outward["emergence_m"] == 3.5
+
+
+def test_piecewise_elevation_lane_widths_and_footprints():
+    profile = cubic("elevation", 0) + cubic("elevation", 0, .005, .00001, .0000001, s=100)
+    sections = ('<laneSection s="0"><right>' + lane(-1) + lane(-2) + '</right></laneSection>'
+                '<laneSection s="100"><right>' + lane(-1)
+                + lane(-2, "shoulder", cubic("width", 3) + cubic("width", 3.2, .01, s=25))
+                + '</right></laneSection>')
+    row = extract(pitch=profile, lanes=sections)[0]
+    assert row["route"][-1][-1] == pytest.approx(.7)
+    assert row["rotations"][-1][0] == pytest.approx(math.degrees(math.atan(.01)))
+    assert row["adjacent_m"] == pytest.approx((3.5 + 3.45) / 2)
+    assert row["emergence_m"] == pytest.approx((3.5 + 3.5) / 2)
+    assert not extract(pitch=cubic("elevation", 0, math.tan(math.radians(2.001))))
+    assert not extract(pitch=cubic("elevation", 0, -.04) + cubic("elevation", 0, s=5))
+    assert extract(pitch=cubic("elevation", 0, math.tan(math.radians(2))))
+    for primary, adjacent in (
+        (lane(-1, width=2.79), lane(-2)), (lane(-1), lane(-2, "sidewalk")),
+        (lane(-1), lane(-2, width=2.7)), (lane(-1), lane(-2, width=5.6)),
+        (lane(-1, width=2.8), lane(-2, width=2.9)),
+        (lane(-1), lane(-2, width=cubic("width", 3.5) + cubic("width", 2, s=140)
+                         + cubic("width", 3.5, s=145))),
+    ):
+        lanes = '<laneSection s="0"><right>' + primary + adjacent + '</right></laneSection>'
+        assert not extract(lanes=lanes)
+    assert not extract(junction=10)
+    assert not extract(length=199.9)
+
+
+def test_neighbour_only_required_over_actor_footprints():
+    approach = '<laneSection s="0"><right>' + lane(-1) + '</right></laneSection>'
+    actors = ('<laneSection s="140"><right>' + lane(-1) + lane(-2, "shoulder")
+              + '</right></laneSection>')
+    assert extract(lanes=approach + actors)
+    assert not extract(lanes=approach + actors.replace('s="140"', 's="145"'))
+
+
+def test_curves_tangents_and_plan_boundaries():
+    arc = extract(shape='<arc curvature="0.00001"/>')[0]
+    assert arc["route"][-1][0] == pytest.approx(100001.75 * math.sin(.002))
+    assert arc["rotations"][-1][1] == pytest.approx(-math.degrees(.002))
+    assert not extract(shape='<arc curvature="0.00003"/>')  # > .45 m lateral
+    spiral = extract(shape='<spiral curvStart="0" curvEnd="0.00001"/>')[0]
+    assert spiral["rotations"][-1][1] == pytest.approx(-math.degrees(.001))
+    assert spiral["route"][-1][1] == pytest.approx(5001.75 - 200*.001/3, abs=2e-6)
+    for primitive in (
+        '<poly3 a="0" b="0" c=".000005" d="0"/>',
+        '<paramPoly3 aU="0" bU="200" cU="0" dU="0" aV="0" bV="0" cV=".2" dV="0" pRange="normalized"/>',
+        '<paramPoly3 aU="0" bU="1" cU="0" dU="0" aV="0" bV="0" cV=".000005" dV="0" pRange="arcLength"/>',
+    ):
+        signals = '<signal type="W" s="200" t="-1.75"/>'
+        row = extract(shape=primitive, signals=signals)[0]
+        assert row["route"][-1][1] == pytest.approx(5001.55, abs=5e-6)
+        assert row["rotations"][-1][1] == pytest.approx(-math.degrees(math.atan(.002)), abs=1e-7)
+        root = v4._parse(xml(road(shape=primitive, signals=signals)))
+        assert list(v4._lights(root))[0] == pytest.approx(row["route"][-1][:2])
+    plan = ('<geometry x="0" y="0" hdg="0" s="0" length="100"><line/></geometry>'
+            '<geometry x="100" y="0" hdg="0" s="100" length="100"><line/></geometry>')
+    assert extract(plan=plan)[0]["route"][-1] == [200., 1.75, 0.]
+    assert not extract(plan=plan.replace('x="100"', 'x="101"'))
+    assert not extract(plan=plan.replace('hdg="0" s="100"', 'hdg="0.03" s="100"'))
+    with pytest.raises(ValueError):
+        extract(shape="<bad/>")
+    with pytest.raises(ValueError):
+        extract(pitch=cubic("elevation", "nan"))
+
+
+@pytest.fixture(scope="module")
+def sources():
+    return history.exclusions() + [v4.load_exclusion_source_v4("fresh_selection_v3", history.fresh_manifest())]
+
+
+def build(sources, rows=None, **kwargs):
+    kwargs.setdefault("official_xmls", history.xmls())
+    kwargs.setdefault("xodr_by_town", {"Town12": town_map(24)})
+    return v4.build_selection_v4_manifest(rows, excluded_manifests=sources, **kwargs)
+
+
+@pytest.mark.parametrize("stage,n", [("stage_1a_24", 24), ("stage_1b_15", 15)])
+def test_stages_balanced_and_replayed(sources, stage, n):
+    maps = {"Town12": town_map(15), "Town11": town_map(15), "Town09": town_map(15)}
+    options = dict(xodr_by_town=maps, stage_mode=stage, town_priority=["Town11"],
+                   allowed_unlisted_towns=["Town11", "Town09"], per_town_cap=8)
+    manifest = build(sources, **options)
+    assert manifest["schema"] == "selection-v4/1" and manifest["stage_mode"] == stage
+    assert manifest["simulator_rollouts_executed"] == 0
+    assert (manifest["n_families"], manifest["n_roots"], manifest["episodes_per_arm"],
+            manifest["logical_arm_cells"]) == (n, 4*n, 16*n, 80*n)
+    rows = manifest["corridors"]
+    assert Counter(row["criticality_stratum"] for row in rows) == dict.fromkeys(v4.STRATA, n//3)
+    assert Counter(row["town"] for row in rows) == dict.fromkeys(maps, n//3)
+    assert len({row["variant_uid"] for row in manifest["scenarios"]}) == 4*n
+    assert all(r["partition"] == "selection_v4" for r in rows + manifest["scenarios"])
+    for row in rows:
+        v4.validate_launch_geometry_v3(row, 16., 3.5)
+    proof = manifest["exclusion_proof"]
+    assert proof["total_unique_excluded_corridor_uids"] == 222
+    assert proof["borrowed_cert_reserves"] == proof["borrowed_cert_primaries"] == 0
+    assert len(proof["cert_primary_corridor_uids"]) == 120
+    assert proof["cert_reserve_corridor_uids"] == sorted(f"corridor-{i}" for i in range(120, 131))
+    assert proof["partition_counts"] == dict(v3.PARTITION_COUNTS, fresh_selection_v3={"selection_v3": 24})
+    assert proof["shared_road_ids"] == []
+    assert proof["min_clearance_witnessed_m"] >= 150 and proof["traffic_light_clearance_witnessed_m"] >= 40
+    pins = {s["name"]: s["sha256"] for s in sources}
+    assert v4.verify_selection_v4_manifest(manifest, expected_excluded_digests=pins) is manifest
+    assert v4.verify_selection_v4_manifest(manifest, official_xmls=history.xmls(), xodr_by_town=maps) is manifest
+    supplied = [row for town, data in maps.items()
+                for row in v4.extract_xodr_corridor_candidates(town, data)]
+    reordered = [dict(row, policy="discard", safe=False) for row in reversed(supplied)]
+    provided = build(reversed(sources), reordered, **options)
+    assert provided["corridors"] == manifest["corridors"]
+    assert provided["candidate_source"] == "provided" and manifest["candidate_source"] == "opendrive"
+    assert build(sources, supplied, **options) == provided
+
+
+def test_all_five_exclusions_and_greedy_conflicts(sources):
+    # Exact road and distance checks include the *last* cert reserve and the
+    # retired v3. Use different towns for equal local IDs to prove town scoping.
+    maps = {town: history.xodr(-20000.) for town in ("Town12", "Town11", "Town06")}
+    rows = []
+    for source in sources:
+        for excluded in (source["corridors"][0], source["corridors"][-1]):
+            town = excluded["town"]
+            rows.append(history.corridor(excluded["road_ids"][0], 150000., town))
+            rows.append(history.corridor(8000 + len(rows), excluded["route"][0][1] + 1., town))
+    for road_id in (66, 196):  # primary and reserve in Town06
+        rows.append(history.corridor(road_id, 150500., "Town06"))
+    # The second window on 5000 and either window's near peer must be skipped.
+    rows += [history.corridor(5000, 20000.), history.corridor(5000, 20005.),
+             history.corridor(5001, 20149.99)]
+    rows += [history.corridor(i+6000, 10000.+150*i) for i in range(13)]
+    rows += [history.corridor(196, 4950.), history.corridor(9999, 4949.99)]
+    manifest = build(sources, rows, xodr_by_town=maps, stage_mode="stage_1b_15",
+                     allowed_unlisted_towns=["Town06", "Town11"])
+    proof = manifest["exclusion_proof"]
+    assert proof["excluded_witness"]["distance_m"] == proof["mutual_witness"]["distance_m"] == 150.
+    assert {r["road_ids"][0] for r in manifest["corridors"]} == {196, 5000, *range(6000, 6013)}
+
+
+def census(sources, maps, **kwargs):
+    return v4.compute_offline_geometry_census_v4(
+        xodr_by_town=maps, official_xmls=history.xmls(), excluded_manifests=sources, **kwargs)
+
+
+def test_windows_clearance_lights_official_edges_and_empty_towns(sources):
+    # Lights lie *between* 5 m samples, at 39.99 m and exactly 40 m.
+    data = xml('<road><signals><signal type="1000001" x="2.5" y="-4961.76"/>'
+               '<signal type="W" x="2.5" y="-5161.75"/></signals></road>',
+               road(3100), road(3101, 5200.), road(3102, 5400., length=210),
+               road(3103, 5600.), road(3104, 5749.99),
+               # Distance to closest official route is 155 m, to the -6 m edge 149 m.
+               road(3105, -49846.75), road(3106, -49845.75),
+               road(3107, 4948.), road(1001, 8000.))
+    maps = {"Town12": data, "Town11": town_map(2), "Town13": xml(road()), "Town08": xml()}
+    receipt, draft = census(sources, maps, include_draft=True)
+    stats = receipt["per_town"]
+    assert set(stats) == set(maps)
+    assert stats["Town11"]["official_firewall"] == 2
+    assert stats["Town13"]["missing_lights"] == 1
+    assert stats["Town08"]["candidate_windows"] == 0
+    town = stats["Town12"]
+    assert town["candidate_windows"] == 11 and town["traffic_light"] == 1
+    assert town["shared_road"] == 3 and town["official_firewall"] == 1
+    assert town["peer_clearance"] == town["exclusion_clearance"] == 1
+    assert town["greedy_independent_families"] == 4
+    assert receipt["exclusion_proof"]["traffic_light_clearance_witnessed_m"] == 40.
+    assert receipt["stage_mode"] is None and draft is None
+    assert receipt["recommendation"] == "INSUFFICIENT_FAMILIES"
+
+
+def test_census_searches_later_windows_and_applies_caps_after_counting(sources):
+    # Only the final sliding window escapes the light behind it.
+    raw = xml('<road><signals><signal type="F" x="-30" y="-5001.75"/></signals></road>',
+              road(length=210))
+    maps = {"Town11": town_map(14), "Town12": town_map(14), "Town13": raw}
+    options = dict(allowed_unlisted_towns=["Town11", "Town13"], town_priority=["Town12"])
+    receipt = census(sources, maps, **options)
+    assert receipt["schema"] == "selection-v4-offline-geometry-census/1"
+    assert receipt["simulator_rollouts_executed"] == 0
+    assert receipt["sha256"] == make_packet_digest({k: v for k, v in receipt.items() if k != "sha256"})
+    assert receipt["recommendation"] == "STAGE_1A_24_FEASIBLE"
+    assert receipt["greedy_independent_families"] == 29
+    assert receipt["per_town"]["Town13"]["traffic_light"] == 2
+    fallback, draft = census(sources, dict(reversed(list(maps.items()))), per_town_cap=8,
+                             include_draft=True, **options)
+    assert fallback["families_after_cap"] == 17 and fallback["greedy_independent_families"] == 29
+    assert fallback["recommendation"] == "STAGE_1B_15_FALLBACK"
+    assert draft["stage_mode"] == "stage_1b_15" and draft["dry_run"] and "sha256" not in draft
+    assert Counter(r["town"] for r in draft["corridors"]) == dict(Town11=7, Town12=7, Town13=1)
+    with pytest.raises(ValueError, match="insufficient independent"):
+        build(sources, xodr_by_town=maps, per_town_cap=8, **options)
+    with pytest.raises(ValueError):
+        build(sources, stage_mode="stage_1b_15", xodr_by_town={"Town11": town_map(15)})
+    assert census(sources, {"Town12": town_map(14)})["recommendation"] == "INSUFFICIENT_FAMILIES"
+
+
+def test_priority_and_geometry_only_order(sources):
+    maps = {"Town12": town_map(16, length=225), "Town11": town_map(16, length=225)}
+    options = dict(xodr_by_town=maps, allowed_unlisted_towns=["Town11"], stage_mode="stage_1b_15")
+    m = build(sources, town_priority=["Town12"], **options)
+    assert Counter(r["town"] for r in m["corridors"]) == dict(Town12=8, Town11=7)
+    assert all(r["firewall"]["official_routes_checked"] == 0 for r in m["corridors"] if r["town"] == "Town11")
+    assert v4.verify_selection_v4_manifest(m) is m
+    extracted = [row for town, data in maps.items() for row in v4.extract_xodr_corridor_candidates(town, data)]
+    assert build(sources, reversed(extracted), town_priority=["Town12"], **options)["corridors"] == m["corridors"]
+    # With both XML inventories, verification repeats the actual window search.
+    with patch.object(v4, "_windows", return_value=[]), pytest.raises(ValueError, match="insufficient"):
+        v4.verify_selection_v4_manifest(m, xodr_by_town=maps, official_xmls=history.xmls())
+
+
+def test_invalid_roster_edited_projection_or_xml(sources):
+    with pytest.raises(ValueError, match="five"):
+        build(sources[:-1])
+    with pytest.raises(ValueError, match="duplicate"):
+        build(sources + [sources[0]])
+    corrupted = deepcopy(sources)
+    corrupted[-1]["corridors"][0]["road_ids"].append(99999)
+    corrupted[-1]["geometry_sha256"] = make_packet_digest(corrupted[-1]["corridors"])
+    with pytest.raises(ValueError, match="projection"):
+        build(corrupted)
+    for doc in sources:
+        invalid = deepcopy(doc["source_documents"])
+        if isinstance(invalid, list):
+            invalid[0]["sha256"] = "0"*64
+        else:
+            invalid["sha256"] = "0"*64
+        with pytest.raises(ValueError):
+            v4.load_exclusion_source_v4(doc["name"], invalid)
+    with pytest.raises(ValueError, match="pins"):
+        build(sources, official_xmls=history.xmls(-51000.))
+    for kwargs in (dict(min_clearance_m=149.99), dict(min_traffic_light_clearance_m=39.99),
+                   dict(min_clearance_m=math.nan), dict(per_town_cap=0),
+                   dict(town_priority=["Town11", "town11_opt"])):
+        with pytest.raises(ValueError):
+            build(sources, **kwargs)
+
+
+def test_resealed_changes_fail_replay(sources):
+    manifest = build(sources, stage_mode="stage_1b_15")
+    for change in (
+        lambda m: m.update(simulator_rollouts_executed=1),
+        lambda m: m["exclusion_proof"].update(borrowed_cert_reserves=1),
+        lambda m: m["exclusion_proof"]["cert_reserve_corridor_uids"].pop(),
+        lambda m: m["corridors"][0].update(criticality_stratum="S2"),
+        lambda m: m["scenarios"][0]["criticality_profile"].update(obs_delay_s=1.),
+        lambda m: m["exclusion_sources"]["fresh_selection_v3"]["corridors"].pop(),
+        lambda m: m["corridors"][0]["upstream_extension"]["route"][9].__setitem__(0, 45.01),
+    ):
+        altered = deepcopy(manifest)
+        change(altered)
+        with pytest.raises(ValueError):
+            v4.verify_selection_v4_manifest(history.reseal(altered))
+    with pytest.raises(ValueError):
+        v4.verify_selection_v4_manifest(manifest, expected_excluded_digests={})
+    with pytest.raises(ValueError):
+        v4.verify_selection_v4_manifest(manifest, xodr_by_town={"Town12": town_map(24) + b"\n"})
+
+
+def test_forbidden_paths_and_indirect_reads_fail_before_opening(tmp_path):
+    forbidden = tmp_path / "halos_eval_only" / "Town12.xodr"
+    forbidden.parent.mkdir()
+    forbidden.write_bytes(b"unread")
+    link = tmp_path / "Town12.xodr"
+    link.symlink_to(forbidden)
+    with patch.object(Path, "read_bytes", side_effect=AssertionError("unsafe read")):
+        for path in (link, forbidden, tmp_path / "bench2drive220.xodr", tmp_path / "episode_1.xodr"):
+            with pytest.raises(ValueError, match="FIREWALL_VIOLATION"):
+                v4.extract_xodr_corridor_candidates("Town12", path)
+        for name in ("HALOS-366.json", "bench2drive_0.0.4_val.json", "episode.json", "shard-3.json",
+                     "results.json", "myResults.json", "shardOutput.json", "outcomes.json", "random.jsonl"):
+            with pytest.raises(ValueError, match="FIREWALL_VIOLATION"):
+                v4.load_exclusion_source_v4("dev_manifest_v2", tmp_path / name)
+        with pytest.raises(ValueError, match="FIREWALL_VIOLATION"):
+            v4._official([forbidden.with_suffix(".xml"), tmp_path / "bench2drive220.xml"])
+        with pytest.raises(ValueError, match="embedded"):
+            v4.load_exclusion_source_v4("town11_noncert_bb67939", {"fixtures": ["a.json", "b.json"]})
+        with pytest.raises(ValueError, match="town mismatch"):
+            v4.extract_xodr_corridor_candidates("Town11", tmp_path / "Town09.xodr")
+
+
+def test_cli_directory_pairs_byte_pins_and_unsigned_draft(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "scripts/hegel_contingency/census_selection_v4_offline.py"
+    docs = history.source_documents()
+    folder = tmp_path / "town11"
+    folder.mkdir()
+    pair = docs.pop("town11_noncert_bb67939")
+    for i, doc in enumerate(pair):
+        (folder / f"fixtures_f{i}.json").write_text(encode_msg(doc))
+    bundle = tmp_path / "pair.json"
+    bundle.write_text(json.dumps(pair))
+    key = "town11_noncert_bb67939"
+    assert v4.load_exclusion_source_v4(key, bundle) == v4.load_exclusion_source_v4(key, folder)
+    files = []
+    for name, stream in zip(("bench2drive220.xml", "bench2drive_0.0.4_val.xml"), history.xmls()):
+        path = tmp_path / name
+        path.write_text(stream.read())
+        files.append(str(path))
+    args = [sys.executable, "-B", str(script), "--official-xml", *files, "--town11-noncert", str(folder)]
+    docs["fresh_selection_v3"] = history.fresh_manifest()
+    for flag, (name, doc) in zip(("--dev-manifest-v2", "--dev-criticality-v1", "--cert-cohort-n120",
+                                 "--fresh-selection-v3"), docs.items()):
+        path = tmp_path / (name + ".json")
+        path.write_text(encode_msg(doc))
+        args.extend([flag, str(path)])
+    maps = tmp_path / "OpenDrive"
+    maps.mkdir()
+    town12 = maps / "Town12.xodr"
+    town12.write_bytes(town_map(15))
+    (maps / "Town12_Opt.xodr").write_bytes(town12.read_bytes())
+    output, draft = tmp_path / "census.json", tmp_path / "draft.json"
+    cmd = args + ["--xodr-dir", str(maps), "--output-census-json", str(output),
+                  "--output-candidate-manifest-json", str(draft)]
+    status = decode_msg(subprocess.check_output(cmd))
+    receipt, candidate = map(lambda p: decode_msg(p.read_bytes()), (output, draft))
+    assert status["draft_written"] and status["simulator_rollouts_executed"] == 0
+    assert status["recommendation"] == "STAGE_1B_15_FALLBACK"
+    assert output.read_text() == encode_msg(receipt)
+    assert receipt["sha256"] == status["sha256"] == make_packet_digest(
+        {k: v for k, v in receipt.items() if k != "sha256"})
+    assert receipt["exclusion_proof"]["excluded_manifest_digests"]["cert_cohort_n120_v1"] == sha256(
+        (tmp_path / "cert_cohort_n120_v1.json").read_bytes()).hexdigest()
+    assert "sha256" not in candidate and candidate["dry_run"] and candidate["n_roots"] == 60
+    town11 = maps / "Town11.xodr"
+    town11.write_bytes(town_map(9))
+    output2 = tmp_path / "census2.json"
+    cmd = args + ["--xodr", f"Town11={town11}", "--xodr", f"Town12={town12}", "--allowed-unlisted-towns",
+                  "Town11", "--output-census-json", str(output2)]
+    status = decode_msg(subprocess.check_output(cmd))
+    assert status["recommendation"] == "STAGE_1A_24_FEASIBLE" and not status["draft_written"]
+    assert set(decode_msg(output2.read_bytes())["per_town"]) == {"Town11", "Town12"}
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
