@@ -1,4 +1,4 @@
-"""Outcome-blind Selection-v4. Only design documents and static map XML enter here.
+"""Outcome-blind Selection-v4. Only designs, map XML and offline geometry observations enter here.
 
 All stations are in OpenDRIVE reference-line metres. Lanes are sampled once per
 road, in travel order, and projected into the same CARLA world frame as v3.
@@ -7,6 +7,7 @@ The census reports a maximal greedy packing. Global optimality is unknown.
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from hashlib import sha256
+from io import BytesIO
 import math
 from pathlib import Path
 import re
@@ -20,7 +21,8 @@ from .dev_criticality_v1 import (
     GEOMETRY_PREHISTORY_S, PREHISTORY_S, STRATA, build_crossed_scenarios_criticality_v1,
 )
 from .firewall import (
-    _point_distance, _segments, assert_no_forbidden_eval_path, assert_official_xml_path, normalize_town,
+    OfficialFirewall, _bounds, _distance, _point_distance, _segments, assert_no_forbidden_eval_path,
+    assert_official_xml_path, normalize_town,
 )
 from .ipc_protocol import decode_msg, encode_msg, make_packet_digest
 from .selection_v3 import S2_EXTENSION_POINTS, validate_launch_geometry_v3
@@ -28,11 +30,16 @@ from .selection_v3 import S2_EXTENSION_POINTS, validate_launch_geometry_v3
 
 SCHEMA_V4 = "selection-v4/1"
 CENSUS_SCHEMA = "selection-v4-offline-geometry-census/1"
+PROBE_SCHEMA = "selection-v4-carla-map-probe/1"
+CROSSVAL_SCHEMA = "selection-v4-carla-map-crossval/1"
+STAGE_1B_FAMILIES = {"Town11": 7, "Town12": 2, "Town13": 6}
+_STAGE_1B_MAPS = {*(f"Town{i:02d}" for i in range(1, 8)), "Town10HD", "Town15", *STAGE_1B_FAMILIES}
 STAGES = {"stage_1a_24": 24, "stage_1b_15": 15}
 _FRESH = "fresh_selection_v3"
 EXCLUDED_COUNTS = {**v3.EXCLUDED_COUNTS, _FRESH: 24}
 _TOWN = re.compile(r"Town[0-9]{2,}(HD)?")
-_EVIDENCE = re.compile(r"episode|shard|result|outcome(?![-_ ]?blind)|rollout|forensic")
+_EVIDENCE = re.compile(r"episode|shard|result|outcome(?![-_ ]?blind)|rollout|forensic"
+                       r"|(?<![a-z0-9])(?:sealed[-_ ]?t|track[-_ ]?n)(?![a-z0-9])")
 _TOL = 1e-6
 
 
@@ -67,13 +74,17 @@ def _map_bytes(town, source):
     return v3._xodr_bytes(source)
 
 
-def _official(official_xmls):
+def _official_sources(official_xmls):
     documents = tuple(official_xmls)
     for source in documents:
         name = getattr(source, "name", None) if hasattr(source, "read") else source
         if name is not None:
             check_geometry_path(name, ".xml")
-    return v3._firewall(documents)
+    return documents
+
+
+def _official(official_xmls):
+    return v3._firewall(_official_sources(official_xmls))
 
 
 def _numbers(node, *keys):
@@ -775,3 +786,399 @@ def compute_offline_geometry_census_v4(*, xodr_by_town, official_xmls, excluded_
         del draft["sha256"]
         draft["dry_run"] = True
     return receipt, draft
+
+
+def _seal_matches(document, expected):
+    return (document["sha256"] == expected
+            and make_packet_digest({k: v for k, v in document.items() if k != "sha256"}) == expected)
+
+
+def _stage_1b_inputs(census, expected, xodr_by_town, official_xmls):
+    """Take one immutable snapshot for discovery, external replay and distance checks."""
+    if (not _seal_matches(census, expected) or census["schema"] != CENSUS_SCHEMA
+            or census["stage_mode"] != "stage_1b_15" or type(census["simulator_rollouts_executed"]) is not int
+            or census["simulator_rollouts_executed"] != 0
+            or set(census["opendrive_sha256_by_town"]) != _STAGE_1B_MAPS
+            or set(census["per_town"]) != _STAGE_1B_MAPS
+            or any(len(stats["corridor_uids"]) != STAGE_1B_FAMILIES.get(town, 0)
+                   for town, stats in census["per_town"].items())):
+        raise ValueError("expected pinned Stage 1B 12-town census")
+    pins = {p["name"]: p["sha256"] for p in census["excluded_manifests"]}
+    if (set(pins) != set(EXCLUDED_COUNTS) or len(set(pins.values())) != 5
+            or census["exclusion_proof"]["excluded_manifest_digests"] != pins):
+        raise ValueError("expected five independent exclusion pins")
+    xml = [dev2._official_bytes(doc) for doc in _official_sources(official_xmls)]
+    if len(xml) != 2 or [sha256(doc).hexdigest() for doc in xml] != census["official_xml_sha256"]:
+        raise ValueError("wrong official XML pins")
+    maps = _maps(xodr_by_town)
+    if set(maps) != _STAGE_1B_MAPS:
+        raise ValueError("expected all 12 OpenDRIVE maps")
+    for town, source in maps.items():
+        maps[town] = _map_bytes(town, source)
+        if sha256(maps[town]).hexdigest() != census["opendrive_sha256_by_town"][town]:
+            raise ValueError(f"wrong OpenDRIVE pin for {town}")
+    return maps, xml, pins
+
+
+def _replay_stage_1b(manifest, census, maps, xml, pins):
+    rows = manifest["corridors"]
+    if (manifest["stage_mode"] != "stage_1b_15" or manifest["candidate_source"] != "opendrive"
+            or manifest["excluded_manifests"] != census["excluded_manifests"]
+            or manifest["firewall_policy"] != census["firewall_policy"]
+            or Counter(r["town"] for r in rows) != STAGE_1B_FAMILIES
+            or Counter(r["criticality_stratum"] for r in rows) != dict.fromkeys(STRATA, 5)
+            or any([r["corridor_uid"] for r in rows if r["town"] == town]
+                   != census["per_town"][town]["corridor_uids"] for town in STAGE_1B_FAMILIES)
+            or any(len(r["upstream_extension"]["route"]) != 15 or len(r["route"]) != 26 for r in rows)):
+        raise ValueError("design differs from pinned Stage 1B roster")
+    # Full regeneration also checks the zero count, all 222 projections and
+    # partitions, launch geometry, 60 crossed roots and every derived seal.
+    return verify_selection_v4_manifest(manifest, official_xmls=map(BytesIO, xml), xodr_by_town=maps,
+                                        expected_excluded_digests=pins)
+
+
+def build_stage1b_manifest(*, excluded_manifests, official_xmls, xodr_by_town, census, expected_census_sha256):
+    """Build only the single-road design identified by the independent census."""
+    try:
+        maps, xml, pins = _stage_1b_inputs(census, expected_census_sha256, xodr_by_town, official_xmls)
+        sources = list(excluded_manifests)
+        if {s["name"]: s["sha256"] for s in sources} != pins:
+            raise ValueError("wrong excluded manifest pins")
+        manifest = build_selection_v4_manifest(
+            excluded_manifests=sources, official_xmls=map(BytesIO, xml), xodr_by_town=maps,
+            stage_mode="stage_1b_15", **census["firewall_policy"])
+        return _replay_stage_1b(manifest, census, maps, xml, pins)
+    except (AttributeError, KeyError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError("incomplete Stage 1B inputs") from exc
+
+
+def _probe_waypoint(wp):
+    fields = {"xyz", "road_id", "lane_id", "driving", "width_m", "yaw_deg", "pitch_deg"}
+    if (not isinstance(wp, dict) or set(wp) != fields or type(wp["driving"]) is not bool
+            or type(wp["road_id"]) is not int or type(wp["lane_id"]) is not int
+            or not isinstance(wp["xyz"], list) or len(wp["xyz"]) != 3
+            or not all(map(v3._finite, (*wp["xyz"], wp["width_m"], wp["yaw_deg"], wp["pitch_deg"])))):
+        raise ValueError("malformed map waypoint")
+
+
+def _probe_samples(row, observation):
+    """Require raw observations, including all successor alternatives. No verdicts."""
+    samples = observation["samples"]
+    if (set(observation) != {"town", "corridor_uid", "samples"}
+            or observation["town"] != row["town"] or observation["corridor_uid"] != row["corridor_uid"]
+            or not isinstance(samples, list) or len(samples) != 41):
+        raise ValueError("incomplete or mismatched map corridor")
+    for i, sample in enumerate(samples):
+        if set(sample) != {"waypoint", "next", "adjacent", "adjacent_next"}:
+            raise ValueError("unexpected map sample fields")
+        wp, adj = sample["waypoint"], sample["adjacent"]
+        for item in (wp, adj):
+            if item is not None:
+                _probe_waypoint(item)
+        for key in ("next", "adjacent_next"):
+            if not isinstance(sample[key], list):
+                raise ValueError("missing successor list")
+            for item in sample[key]:
+                _probe_waypoint(item)
+        if ((i == 40 and sample["next"]) or (not 28 <= i <= 32 and adj is not None)
+                or (adj is None and sample["adjacent_next"])):
+            raise ValueError("unexpected map observations outside requested stations")
+    return samples
+
+
+def _angle(a, b=0.):
+    return abs((a - b + 180.) % 360. - 180.)
+
+
+def _local(origin, xyz):
+    dx, dy = (xyz[i] - origin["xyz"][i] for i in (0, 1))
+    yaw = math.radians(origin["yaw_deg"])
+    c, s = math.cos(yaw), math.sin(yaw)
+    return dx*c + dy*s, dy*c - dx*s
+
+
+def _successor_error(choices, target):
+    """An arbitrary nonempty next(5) is insufficient at a fork."""
+    if target is None:
+        return None
+    return min((math.dist(wp["xyz"], target["xyz"]) for wp in choices
+                if wp["driving"] and wp["road_id"] == target["road_id"] and wp["lane_id"] == target["lane_id"]
+                and wp["width_m"] >= 2.8 and _angle(wp["yaw_deg"], target["yaw_deg"]) <= 1.5
+                and _angle(wp["pitch_deg"]) <= 2.), default=None)
+
+
+def _launch_distance(points):
+    # Extended index 9 plus start_m is the physical launch. Base point 9
+    # (extended index 24) is the target. Include the split at indices 14/15.
+    required = STRATA["S2"]["ego_speed_mps"] * PREHISTORY_S
+    return math.fsum(math.dist(points[i], points[i+1]) for i in range(9, 24)) - (15*5. - required)
+
+
+def _sample_metrics(row, samples):
+    route, rotations, roads = (dev2._all(row, k) for k in ("route", "rotations", "road_ids"))
+    waypoints = [s["waypoint"] for s in samples]
+    failures = set()
+    if any(wp is None for wp in waypoints):
+        failures.add("missing_waypoint")
+    if len({wp["lane_id"] for wp in waypoints if wp is not None}) != 1:
+        failures.add("driving_lane")
+    widths, errors, drifts, longitudinal, yaws, pitches, successors = [], [], [], [], [], [], []
+    for i, wp in enumerate(waypoints):
+        if wp is None:
+            continue
+        if not wp["driving"] or not wp["lane_id"] or wp["road_id"] != roads[i]:
+            failures.add("driving_lane")
+        widths.append(wp["width_m"])
+        errors.append(math.dist(wp["xyz"], route[i]))
+        pitches.append(_angle(wp["pitch_deg"]))
+        yaws.append(_angle(wp["yaw_deg"], rotations[i][1]))
+        if waypoints[0] is not None:
+            along, lateral = _local(waypoints[0], wp["xyz"])
+            drifts.append(abs(lateral))
+            longitudinal.append(abs(along - i*5.))
+            yaws.append(_angle(wp["yaw_deg"], waypoints[0]["yaw_deg"]))
+        if i < 40:
+            target = waypoints[i+1]
+            error = _successor_error(samples[i]["next"], target)
+            if error is None:
+                failures.add("connectedness")
+            else:
+                successors.append(error)
+            if target is not None:
+                dx, dy = _local(wp, target["xyz"])
+                yaws.extend((_angle(wp["yaw_deg"], target["yaw_deg"]), abs(math.degrees(math.atan2(dy, dx)))))
+    projected = [wp["xyz"] for wp in waypoints] if len(widths) == 41 else None
+    metrics = dict(waypoints=len(widths), matched_successors=len(successors), extension_points=15,
+                   min_lane_width_m=min(widths, default=None), max_projection_residual_m=max(errors, default=None),
+                   max_lateral_drift_m=max(drifts, default=None), max_station_error_m=max(longitudinal, default=None),
+                   max_yaw_error_deg=max(yaws, default=None), max_pitch_deg=max(pitches, default=None),
+                   max_next_residual_m=max(successors, default=None),
+                   manifest_launch_distance_m=_launch_distance(route),
+                   launch_distance_m=_launch_distance(projected) if projected else None)
+    metrics.update(_adjacent_metrics(row, samples, failures))
+    return metrics, failures
+
+
+def _adjacent_metrics(row, samples, failures):
+    offsets, widths, errors, successors, yaws, pitches = [], [], [], [], [], []
+    for i in range(28, 33):
+        wp = samples[i]["waypoint"]
+        adj = samples[i]["adjacent"]
+        if wp is None or adj is None:
+            failures.add("missing_adjacent")
+            continue
+        # OpenDRIVE lane zero is the centre line. Only -1 and +1 are
+        # neighbours across it, with opposite directions of travel.
+        lane, other = wp["lane_id"], adj["lane_id"]
+        step = -1 if lane * other < 0 else 1
+        neighbours = {lane, other} == {-1, 1} if step < 0 else abs(lane-other) == 1
+        if not adj["driving"] or not other or adj["road_id"] != wp["road_id"] or not neighbours:
+            failures.add("adjacent_lane")
+        yaws.append(_angle(adj["yaw_deg"], wp["yaw_deg"] + (180. if step < 0 else 0.)))
+        pitches.append(_angle(adj["pitch_deg"]))
+        along, across = _local(wp, adj["xyz"])
+        offsets.append(row["sign"] * across)
+        widths.append(adj["width_m"])
+        errors.append(abs(along))
+        if i in (30, 31):
+            errors.append(abs(across - row["adjacent_m" if i == 30 else "emergence_m"]))
+        if 28 <= i + step <= 32:
+            error = _successor_error(samples[i]["adjacent_next"], samples[i+step]["adjacent"])
+            if error is not None:
+                successors.append(error)
+        elif samples[i]["adjacent_next"]:
+            raise ValueError("unexpected adjacent successor at end of footprint")
+
+    if len({s["adjacent"]["lane_id"] for s in samples if s["adjacent"] is not None}) != 1:
+        failures.add("adjacent_lane")
+    if len(successors) != 4:
+        failures.add("adjacent_connectedness")
+    return dict(adjacent_waypoints=len(offsets), matched_adjacent_successors=len(successors),
+                min_adjacent_width_m=min(widths, default=None), max_adjacent_error_m=max(errors, default=None),
+                min_adjacent_offset_m=min(offsets, default=None), max_adjacent_offset_m=max(offsets, default=None),
+                max_adjacent_yaw_error_deg=max(yaws, default=None), max_adjacent_pitch_deg=max(pitches, default=None),
+                max_adjacent_next_residual_m=max(successors, default=None))
+
+
+def _replay_lights(root):
+    """Evaluate every light directly from the external XML, including non-candidate roads."""
+    for road in root.findall("road"):
+        for signal in road.findall("signals/signal"):
+            if signal.get("type") not in v3._TRAFFIC_LIGHT_TYPES:
+                continue
+            position = signal.find("positionInertial")
+            if position is not None or "x" in signal.attrib:
+                x, y = _numbers(signal if position is None else position, "x", "y")
+            else:
+                s, t = _numbers(signal, "s", "t")
+                geometry = max((g for g in road.findall("planView/geometry") if float(g.attrib["s"]) <= s + _TOL),
+                               key=lambda g: float(g.attrib["s"]))
+                x, y, heading, _, _ = _reference(geometry, s)
+                x, y = x - t*math.sin(heading), y + t*math.cos(heading)
+            yield v3._xy((x, -y))
+
+
+def _official_roads(town, xml, routes, projections, root):
+    # Reconstruct the query count from the pinned XML, including every vertex
+    # and <= 1 m infill. Physical clearance uses the continuous segments.
+    if not isinstance(projections, list) or len(projections) != len(routes):
+        raise ValueError("missing official route projections")
+    driving = {int(road.attrib["id"]) for road in root.findall("road")
+               if road.find("lanes/laneSection/*/lane[@type='driving']") is not None}
+    roads = set()
+    for points, ids in zip(routes, projections):
+        count = 1 + sum(max(1, math.ceil(math.sqrt((x-u)**2 + (y-v)**2)))
+                        for (x, y), (u, v) in zip(points, points[1:]))
+        if (not isinstance(ids, list) or len(ids) != count
+                or any(r is not None and (type(r) is not int or r not in driving) for r in ids)):
+            raise ValueError("invalid official waypoint road IDs")
+        roads.update(ids)
+    for doc in xml:
+        for route in ET.fromstring(doc):
+            if _town(route.attrib["town"]) == town:
+                for node in [route] + route.findall("waypoint") + route.findall("waypoints/position"):
+                    roads.update(int(node.attrib[k]) for k in ("road_id", "roadId") if k in node.attrib)
+    return roads
+
+
+def _polylines(row, samples):
+    """Both the locked coordinates and a complete independent projection must clear."""
+    route, rotations = (dev2._all(row, k) for k in ("route", "rotations"))
+    paths = [(tuple(map(v3._xy, route)), tuple(r[1] for r in rotations))]
+    points = [s["waypoint"] for s in samples]
+    if all(points):
+        measured = (tuple(v3._xy(w["xyz"]) for w in points), tuple(w["yaw_deg"] for w in points))
+        if measured != paths[0]:
+            paths.append(measured)
+    return paths
+
+
+def _continuous_minimum(paths, others):
+    """Exact segment pairs. Prune only when box separation cannot improve the minimum."""
+    best = math.inf
+    candidates = [(_bounds(other), other) for other in others]
+    for points in paths:
+        left, right, bottom, top = _bounds(points)
+        for (x0, x1, y0, y1), other in candidates:
+            if max(x0-right, left-x1, y0-top, bottom-y1) >= best:
+                continue
+            for a, b in _segments(points):
+                for c, d in _segments(other):
+                    best = min(best, _distance(a, b, c, d))
+    return best if candidates else None
+
+
+def _official_edges(paths):
+    for points, yaws in paths:
+        yield points
+        for edge in (-6., 6.):
+            yield tuple((x-edge*math.sin(math.radians(yaw)), y+edge*math.cos(math.radians(yaw)))
+                        for (x, y), yaw in zip(points, yaws))
+
+
+# A positive margin is safe. Missing observations always fail. A town can
+# legitimately have no historical corridors or no routes in either official XML.
+_MINIMUMS = dict(min_lane_width_m=2.8, min_adjacent_width_m=2.8, min_adjacent_offset_m=2.9,
+                 manifest_launch_distance_m=56., launch_distance_m=56., traffic_light_clearance_m=40.,
+                 excluded_clearance_m=150., peer_clearance_m=150., official_clearance_m=150.)
+_MAXIMUMS = dict(max_projection_residual_m=.45, max_lateral_drift_m=.45, max_station_error_m=.5,
+                 max_yaw_error_deg=1.5, max_pitch_deg=2., max_next_residual_m=.45, max_adjacent_offset_m=4.5,
+                 max_adjacent_yaw_error_deg=1.5, max_adjacent_pitch_deg=2.,
+                 max_adjacent_error_m=.45, max_adjacent_next_residual_m=.45)
+
+
+def _observed_roads(row, samples):
+    return set(v3._road_ids(row)) | {s["waypoint"]["road_id"] for s in samples if s["waypoint"] is not None}
+
+
+def _corridor_report(row, samples, paths, historical, official, official_roads, lights, peer_roads):
+    town, uid = row["town"], row["corridor_uid"]
+    metrics, failures = _sample_metrics(row, samples)
+    if None in official_roads:
+        failures.add("missing_official_road")
+    roads = _observed_roads(row, samples)
+    shared = dict(excluded=sorted(roads & {road for p in historical for road in p.roads}),
+                  peers=sorted(roads & peer_roads), official=sorted(roads & official_roads))
+    if any(shared.values()):
+        failures.add("shared_road_ids")
+    centrelines = [points for points, _ in paths[uid]]
+    metrics.update(
+        traffic_light_clearance_m=min((_point_distance(light, a, b) for points in centrelines
+                                        for a, b in _segments(points) for light in lights), default=None),
+        excluded_clearance_m=_continuous_minimum(centrelines, (p.points for p in historical)),
+        peer_clearance_m=_continuous_minimum(centrelines, (points for other, pair in paths.items()
+                                                          if other != uid for points, _ in pair)),
+        official_clearance_m=_continuous_minimum(_official_edges(paths[uid]), official))
+    margins = {}
+    for limits, sign in ((_MINIMUMS, 1), (_MAXIMUMS, -1)):
+        for key, limit in limits.items():
+            value = metrics[key]
+            margins[key] = None if value is None else sign * (value - limit)
+            if value is None and ((key == "excluded_clearance_m" and not historical)
+                                  or (key == "official_clearance_m" and not official)):
+                continue
+            if value is None or margins[key] < 0.:
+                failures.add(key)
+    report = dict(town=town, corridor_uid=uid, family_uid=row["family_uid"], stratum=row["criticality_stratum"],
+                  metrics=metrics, margins=margins, shared_road_ids=shared, traffic_lights_checked=len(lights),
+                  official_routes_checked=len(official), excluded_checked=len(historical), peers_checked=len(paths)-1,
+                  failures=sorted(failures), passed=not failures)
+    report["sha256"] = make_packet_digest(report)
+    return report
+
+
+def _crossval_reports(manifest, probe, maps, xml):
+    required = {"schema", "sha256", "manifest_sha256", "simulator_rollouts_executed",
+                "opendrive_sha256_by_town", "official_xml_sha256", "official_road_ids", "corridors"}
+    if (set(probe) != required or probe["schema"] != PROBE_SCHEMA or not _seal_matches(probe, probe["sha256"])
+            or type(probe["simulator_rollouts_executed"]) is not int or probe["simulator_rollouts_executed"] != 0
+            or probe["manifest_sha256"] != manifest["sha256"]
+            or any(probe[k] != manifest[k] for k in ("opendrive_sha256_by_town", "official_xml_sha256"))
+            or set(probe["official_road_ids"]) != set(STAGE_1B_FAMILIES)
+            or not isinstance(probe["corridors"], list) or len(probe["corridors"]) != 15):
+        raise ValueError("incomplete, unsealed or mismatched offline map probe")
+    official = OfficialFirewall(map(BytesIO, xml)).routes
+    excluded = [v3._path(r) for group in manifest["exclusion_geometry"].values() for r in group]
+    reports = []
+    for town in STAGE_1B_FAMILIES:
+        root = _parse(maps[town])
+        lights = list(_replay_lights(root))
+        routes = official.get(town, ())
+        road_ids = _official_roads(town, xml, routes, probe["official_road_ids"][town], root)
+        root.clear()
+        historical = [p for p in excluded if p.town == town]
+        pairs = [(r, _probe_samples(r, obs)) for r, obs in zip(manifest["corridors"], probe["corridors"])
+                 if r["town"] == town]
+        paths = {r["corridor_uid"]: _polylines(r, samples) for r, samples in pairs}
+        for row, samples in pairs:
+            peers = {road for peer, obs in pairs if peer is not row for road in _observed_roads(peer, obs)}
+            reports.append(_corridor_report(row, samples, paths, historical, routes, road_ids, lights, peers))
+    return reports
+
+
+def cross_validate_selection_v4_corridors(manifest, map_probe_fn, *, official_xmls, xodr_by_town,
+                                           census, expected_census_sha256):
+    """Replay the pinned design and verify a sealed raw probe returned by map_probe_fn(manifest).
+
+    Malformed/incomplete evidence raises ValueError. Observed geometry failures
+    yield a sealed negative receipt. Only a passing receipt may be bound at lock.
+    """
+    try:
+        maps, xml, pins = _stage_1b_inputs(census, expected_census_sha256, xodr_by_town, official_xmls)
+        _replay_stage_1b(manifest, census, maps, xml, pins)
+        probe = map_probe_fn(decode_msg(encode_msg(manifest)))
+        reports = _crossval_reports(manifest, probe, maps, xml)
+        proof = manifest["exclusion_proof"]
+        receipt = dict(schema=CROSSVAL_SCHEMA, simulator_rollouts_executed=0, stage_mode=manifest["stage_mode"],
+                       manifest_sha256=manifest["sha256"], census_sha256=expected_census_sha256,
+                       carla_map_probe_sha256=probe["sha256"], excluded_manifest_digests=pins,
+                       opendrive_sha256_by_town=manifest["opendrive_sha256_by_town"],
+                       official_xml_sha256=manifest["official_xml_sha256"],
+                       total_unique_excluded_corridor_uids=proof["total_unique_excluded_corridor_uids"],
+                       borrowed_cert_reserves=proof["borrowed_cert_reserves"],
+                       minimums=_MINIMUMS, maximums=_MAXIMUMS, corridors=reports,
+                       all_15_passed=len(reports) == 15 and all(r["passed"] for r in reports))
+        receipt["sha256"] = make_packet_digest(receipt)
+        return decode_msg(encode_msg(receipt))
+    except (AttributeError, KeyError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError("invalid Stage 1B cross-validation data") from exc

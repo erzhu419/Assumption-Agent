@@ -418,3 +418,346 @@ def test_cli_directory_pairs_byte_pins_and_unsigned_draft(tmp_path):
     assert status["recommendation"] == "STAGE_1A_24_FEASIBLE" and not status["draft_written"]
     assert set(decode_msg(output2.read_bytes())["per_town"]) == {"Town11", "Town12"}
     assert subprocess.run(cmd, capture_output=True).returncode != 0
+
+
+def _offline_carla(maps):
+    """A straight two-lane map with no Client or server API."""
+    from types import SimpleNamespace
+
+    calls = Counter()
+
+    class Waypoint:
+        lane_type = "Driving"
+        lane_width = 3.5
+
+        def __init__(self, road_id, lane_id, x, y):
+            self.road_id, self.lane_id = road_id, lane_id
+            self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=y, z=0.),
+                                             rotation=SimpleNamespace(yaw=180. if lane_id > 0 else 0., pitch=0.))
+
+        def next(self, distance):
+            assert distance == 5.
+            calls["next"] += 1
+            p = self.transform.location
+            return [Waypoint(self.road_id, self.lane_id, p.x + (distance if self.lane_id < 0 else -distance), p.y)]
+
+        def get_left_lane(self):
+            calls["left"] += 1
+            p = self.transform.location
+            return Waypoint(self.road_id, 1 if self.lane_id == -1 else -1, p.x, p.y - 3.5)
+
+        def get_right_lane(self):
+            calls["right"] += 1
+            p = self.transform.location
+            return Waypoint(self.road_id, -2, p.x, p.y + 3.5)
+
+    class Map:
+        def __init__(self, town, xodr_text):
+            assert xodr_text == maps[town].read_text()
+            self.town = town
+
+        def get_waypoint(self, location, project_to_road=True, lane_type="Driving"):
+            assert project_to_road and lane_type == "Driving"
+            if location.y < 0:  # All official waypoints from history.xmls()
+                assert self.town == "Town12"
+                calls["official"] += 1
+                return Waypoint(999, -1, location.x, -50000.)
+            calls["project"] += 1
+            y = 4950. if self.town == "Town12" else 5005.25
+            index = round((location.y - y) / 150.)
+            lane_id = -1 if self.town == "Town13" and index in (4, 5) else -2
+            return Waypoint(3000 + index, lane_id, location.x, y + 150. * index)
+
+    return SimpleNamespace(Map=Map, calls=calls, LaneType=SimpleNamespace(Driving="Driving"),
+                           Location=lambda x, y, z=0.: SimpleNamespace(x=x, y=y, z=z))
+
+
+@pytest.fixture(scope="module")
+def stage1b(tmp_path_factory):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from types import SimpleNamespace
+
+    script = Path(__file__).resolve().parents[2] / "scripts/hegel_contingency/build_stage1b_manifest_and_crossval.py"
+    spec = spec_from_file_location("stage1b_cli", script)
+    cli = module_from_spec(spec)
+    with patch.dict(sys.modules, carla=None, hegel_contingency=None):
+        spec.loader.exec_module(cli)
+    folder = tmp_path_factory.mktemp("stage1b")
+    documents = dict(history.source_documents(), fresh_selection_v3=history.fresh_manifest())
+    files, sources = [], []
+    for flag, (name, doc) in zip(("--dev-manifest-v2", "--dev-criticality-v1", "--cert-cohort-n120",
+                                  "--town11-noncert", "--fresh-selection-v3"), documents.items()):
+        path = folder / (name + ".json")
+        path.write_text(json.dumps(doc))
+        files.extend([flag, str(path)])
+        sources.append(v4.load_exclusion_source_v4(name, path))
+    official = [folder / name for name in ("bench2drive220.xml", "bench2drive_0.0.4_val.xml")]
+    for path, stream in zip(official, history.xmls()):
+        path.write_text(stream.read())
+    root = folder / "OpenDrive"
+    root.mkdir()
+    counts = dict(Town11=7, Town12=2, Town13=6)
+    towns = [f"Town{i:02}" for i in range(1, 8)] + ["Town10HD", *counts, "Town15"]
+    maps = {town: root / (town + ".xodr") for town in towns}
+    lanes = '<laneSection s="0"><right>' + lane(-1) + lane(-2) + '</right></laneSection>'
+    single = '<laneSection s="0"><right>' + lane(-1) + '</right></laneSection>'
+    for i, (town, path) in enumerate(maps.items()):
+        # Exactly 150 m from the last historical Town12 corridor, 150 m
+        # between peers, and a light 40 m from the first Town11 segment.
+        y = 4944.75 if town == "Town12" else 5000.
+        light_y = 4965.25 if town == "Town11" else 100.
+        light = f'<signal type="1000020" x="2.5" y="{-light_y}"/>'
+        roads = [road(999, -50001.75, length=220+i, lanes=single, signals=light)]
+        for j in range(counts.get(town, 0)):
+            center = y + 150.*j
+            if town == "Town13" and j in (4, 5):
+                # An oncoming left lane and a parallel right lane, both starting at base point 13.
+                side = ("<left>" + lane(1) + "</left><right>" + lane(-1) + "</right>" if j == 4
+                        else "<right>" + lane(-1) + lane(-2) + "</right>")
+                sections = single + '<laneSection s="140">' + side + '</laneSection>'
+                roads.append(road(3000+j, center + 3.5, lanes=sections))
+            else:
+                roads.append(road(3000+j, center, lanes=lanes))
+        path.write_bytes(xml(*roads))
+    census = v4.compute_offline_geometry_census_v4(
+        xodr_by_town=maps, official_xmls=official, excluded_manifests=sources,
+        allowed_unlisted_towns=["Town11", "Town13"])
+    pin = folder / "census.json"
+    pin.write_text(encode_msg(census))
+    common = ["--xodr-dir", str(root), "--official-xml", *map(str, official),
+              "--census-json", str(pin), "--expected-census-sha256", census["sha256"]]
+    manifest = folder / "manifest.json"
+    probe = folder / "carla_map_probe.json"
+    assert cli.main(["build", *common, *files, "--output-manifest-json", str(manifest)]) == 0
+    fake = _offline_carla(maps)
+    with patch.dict(sys.modules, carla=fake, hegel_contingency=None):
+        assert cli.main(["probe-carla-map", *common, "--manifest-json", str(manifest),
+                         "--output-probe-json", str(probe)]) == 0
+    assert fake.calls == dict(project=15*41, next=15*(40+4), left=14*5, right=5, official=224)
+    return SimpleNamespace(cli=cli, common=common, files=files, manifest_path=manifest, probe_path=probe,
+                           manifest=decode_msg(manifest.read_bytes()), probe=decode_msg(probe.read_bytes()),
+                           maps=maps, official=official, census=census)
+
+
+def _verify_cli(stage, output, *, probe=None, common=None):
+    return stage.cli.main(["verify-crossval", *(common or stage.common), "--manifest-json",
+                           str(stage.manifest_path), "--carla-probe-json", str(probe or stage.probe_path),
+                           "--output-receipt-json", str(output)])
+
+
+def test_stage1b_cli_roundtrip(stage1b, tmp_path, capsys):
+    manifest, probe = stage1b.manifest, stage1b.probe
+    assert manifest["candidate_source"] == "opendrive" and manifest["stage_mode"] == "stage_1b_15"
+    assert Counter(r["town"] for r in manifest["corridors"]) == dict(Town11=7, Town12=2, Town13=6)
+    assert Counter(r["criticality_stratum"] for r in manifest["corridors"]) == dict(S0=5, S1=5, S2=5)
+    assert (manifest["n_roots"], manifest["episodes_per_arm"], manifest["logical_arm_cells"]) == (60, 240, 1200)
+    assert manifest["excluded_manifests"] == stage1b.census["excluded_manifests"]
+    assert manifest["exclusion_proof"]["total_unique_excluded_corridor_uids"] == 222
+    assert manifest["exclusion_proof"]["borrowed_cert_reserves"] == 0
+    assert [len(row["samples"]) for row in probe["corridors"]] == [41] * 15
+    path = tmp_path / "receipt.json"
+    assert _verify_cli(stage1b, path) == 0
+    receipt = decode_msg(path.read_bytes())
+    assert path.read_text() == encode_msg(receipt)
+    assert receipt["schema"] == "selection-v4-carla-map-crossval/1" and receipt["all_15_passed"] is True
+    assert decode_msg(capsys.readouterr().out)["external_geometry_replay_digest"] == receipt["sha256"]
+    assert receipt["manifest_sha256"] == manifest["sha256"]
+    assert receipt["carla_map_probe_sha256"] == probe["sha256"]
+    assert receipt["census_sha256"] == stage1b.census["sha256"]
+    assert receipt["excluded_manifest_digests"] == manifest["exclusion_proof"]["excluded_manifest_digests"]
+    for doc in (manifest, probe, receipt):
+        assert doc["simulator_rollouts_executed"] == 0
+        assert doc["sha256"] == make_packet_digest({k: v for k, v in doc.items() if k != "sha256"})
+    reports = receipt["corridors"]
+    assert [r["corridor_uid"] for r in reports] == [r["corridor_uid"] for r in manifest["corridors"]]
+    for report in reports:
+        assert report["passed"] is True and report["failures"] == []
+        assert report["sha256"] == make_packet_digest({k: v for k, v in report.items() if k != "sha256"})
+        assert not any(report["shared_road_ids"].values())
+        assert report["metrics"]["matched_successors"] == 40
+        assert report["metrics"]["matched_adjacent_successors"] == 4
+        assert report["metrics"]["launch_distance_m"] == 56.
+        assert report["margins"]["peer_clearance_m"] == 0.
+        assert report["margins"]["min_lane_width_m"] == pytest.approx(.7)
+    assert reports[0]["margins"]["traffic_light_clearance_m"] == 0.
+    assert reports[7]["margins"]["excluded_clearance_m"] == 0.
+    assert reports[7]["metrics"]["official_clearance_m"] == 54944.  # Include the -6 m edge.
+    with pytest.raises(SystemExit):
+        _verify_cli(stage1b, path)  # Receipts are immutable.
+
+
+def test_stage1b_cli_fails_last_lane_and_records_failure(stage1b, tmp_path, capsys):
+    data = deepcopy(stage1b.probe)
+    data["corridors"][-1]["samples"][-1]["waypoint"]["width_m"] = 2.79
+    probe, output = tmp_path / "probe.json", tmp_path / "failure.json"
+    probe.write_text(encode_msg(history.reseal(data)))
+    assert _verify_cli(stage1b, output, probe=probe) == 1
+    receipt = decode_msg(output.read_bytes())
+    assert receipt["all_15_passed"] is False and receipt["simulator_rollouts_executed"] == 0
+    assert [r["passed"] for r in receipt["corridors"]] == [True]*14 + [False]
+    assert receipt["corridors"][-1]["margins"]["min_lane_width_m"] == pytest.approx(-.01)
+    assert "external_geometry_replay_digest" not in decode_msg(capsys.readouterr().out)
+    assert receipt["sha256"] == make_packet_digest({k: v for k, v in receipt.items() if k != "sha256"})
+
+
+def test_stage1b_cli_rejects_wrong_external_pins(stage1b, tmp_path):
+    # Change bytes without changing geometry, including on an unselected map.
+    altered_xml = tmp_path / "validation.xml"
+    altered_xml.write_bytes(stage1b.official[1].read_bytes() + b"\n")
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    for town, path in stage1b.maps.items():
+        (maps / path.name).write_bytes(path.read_bytes() + (b"\n" if town == "Town01" else b""))
+    output = tmp_path / "untrusted.json"
+    for original, replacement in ((stage1b.official[1], altered_xml), (stage1b.maps["Town01"].parent, maps),
+                                  (stage1b.census["sha256"], "0"*64)):
+        common = list(stage1b.common)
+        common[common.index(str(original))] = str(replacement)
+        with pytest.raises(SystemExit):
+            _verify_cli(stage1b, output, common=common)
+        assert not output.exists()
+    files = list(stage1b.files)
+    cert = files.index("--cert-cohort-n120") + 1
+    changed = tmp_path / "cert.json"
+    changed.write_bytes(Path(files[cert]).read_bytes() + b"\n")
+    files[cert] = str(changed)
+    with pytest.raises(SystemExit):
+        stage1b.cli.main(["build", *stage1b.common, *files, "--output-manifest-json", str(output)])
+    assert not output.exists()
+
+
+def test_stage1b_cli_rejects_nonzero_count_and_forbidden_paths(stage1b, tmp_path, capsys):
+    probe, output = tmp_path / "probe.json", tmp_path / "receipt.json"
+    probe.write_text(encode_msg(history.reseal(dict(stage1b.probe, simulator_rollouts_executed=1))))
+    with pytest.raises(SystemExit):
+        _verify_cli(stage1b, output, probe=probe)
+    forbidden = tmp_path / "episode.json"
+    forbidden.symlink_to(stage1b.manifest_path)
+    with pytest.raises(SystemExit):
+        stage1b.cli.main(["probe-carla-map", *stage1b.common, "--manifest-json", str(forbidden),
+                          "--output-probe-json", str(output)])
+    assert "FIREWALL_VIOLATION" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def _crossval(stage, probe, manifest=None):
+    return v4.cross_validate_selection_v4_corridors(
+        manifest or stage.manifest, lambda _: probe, official_xmls=stage.official, xodr_by_town=stage.maps,
+        census=stage.census, expected_census_sha256=stage.census["sha256"])
+
+
+def test_stage1b_rejects_each_bad_corridor_even_with_resealed_observations(stage1b):
+    probe = deepcopy(stage1b.probe)
+    paths = [r["samples"] for r in probe["corridors"]]
+    # Light at x=2.5, 39.99 m from the segment but >40 m from both endpoints.
+    for sample in paths[0][:2]:
+        sample["waypoint"]["xyz"][1] -= .01
+    paths[1][40]["waypoint"]["yaw_deg"] = 1.501
+    paths[2][0]["waypoint"]["pitch_deg"] = -2.001
+    paths[3][14]["next"][0]["lane_id"] = -3  # Wrong fork at the split.
+    paths[4][28]["adjacent"]["width_m"] = 2.799
+    paths[5][31]["adjacent_next"].clear()
+    paths[6][40]["waypoint"] = None
+    paths[7][40]["waypoint"]["xyz"][1] -= .01  # 149.99 m from Fresh Selection-v3.
+    probe["official_road_ids"]["Town12"][-1][-1] = 3001
+    paths[9][3]["waypoint"]["xyz"][1] += .451
+    paths[10][31]["adjacent"]["xyz"][1] += .61
+    paths[11][9]["waypoint"]["xyz"][0] += .0001  # Less than 56 m from launch.
+    paths[12][32]["adjacent"] = None
+    paths[13][29]["adjacent"]["driving"] = False
+    paths[14][39]["next"].clear()
+    receipt = _crossval(stage1b, history.reseal(probe))
+    assert receipt["all_15_passed"] is False
+    reports = receipt["corridors"]
+    expected = ("traffic_light_clearance_m", "max_yaw_error_deg", "max_pitch_deg", "connectedness",
+                "min_adjacent_width_m", "adjacent_connectedness", "missing_waypoint",
+                "excluded_clearance_m", "shared_road_ids", "max_lateral_drift_m",
+                "min_adjacent_offset_m", "launch_distance_m", "missing_adjacent",
+                "adjacent_lane", "connectedness")
+    for report, key in zip(reports, expected, strict=True):
+        assert not report["passed"] and key in report["failures"]
+    assert reports[0]["metrics"]["traffic_light_clearance_m"] == pytest.approx(39.99)
+    assert reports[7]["metrics"]["excluded_clearance_m"] == pytest.approx(149.99)
+    assert reports[8]["shared_road_ids"]["official"] == [3001]
+    assert reports[9]["metrics"]["peer_clearance_m"] == pytest.approx(149.549)
+    assert "peer_clearance_m" in reports[10]["failures"]
+    assert "max_projection_residual_m" in reports[9]["failures"]
+
+
+def test_stage1b_rejects_missing_substituted_and_non_numeric_probe_data(stage1b):
+    maps = {k: path.read_bytes() for k, path in stage1b.maps.items()}
+    xml_docs = [path.read_bytes() for path in stage1b.official]
+    for mutate in (
+        lambda p: p.update(manifest_sha256="0"*64),
+        lambda p: p.update(simulator_rollouts_executed=False),
+        lambda p: p["opendrive_sha256_by_town"].pop("Town15"),
+        lambda p: p["official_xml_sha256"].reverse(),
+        lambda p: p["official_road_ids"]["Town12"].pop(),
+        lambda p: p["corridors"].reverse(),
+        lambda p: p["corridors"].pop(),
+        lambda p: p["corridors"][0]["samples"].pop(),
+        lambda p: p["corridors"][0]["samples"][0]["waypoint"].update(width_m=True),
+        lambda p: p["corridors"][0]["samples"][0]["waypoint"].update(driving=1),
+        lambda p: p["corridors"][0]["samples"][0].update(passed=True),
+    ):
+        probe = deepcopy(stage1b.probe)
+        mutate(probe)
+        with pytest.raises(ValueError):
+            v4._crossval_reports(stage1b.manifest, history.reseal(probe), maps, xml_docs)
+    # A single missing extension station cannot be hidden behind a new seal.
+    altered = deepcopy(stage1b.manifest)
+    altered["corridors"][0]["upstream_extension"]["route"].pop()
+    with pytest.raises(ValueError, match="roster"):
+        _crossval(stage1b, stage1b.probe, history.reseal(altered))
+
+
+def test_crossval_distances_include_interiors_and_road_relative_signals():
+    line = [(0., 0.), (5., 0.)]
+    assert v4._continuous_minimum([line], [[(2.5, 149.99), (2.5, 200.)]]) == 149.99
+    assert v4._continuous_minimum([line], [[(2.5, -200.), (2.5, 200.)]]) == 0.
+    lights = ('<signal type="1000002" s="2.5" t="-40"/>'
+              '<signal type="F"><positionInertial x="1" y="9"/></signal><signal type="206"/>')
+    assert list(v4._replay_lights(v4._parse(xml(road(y=0, signals=lights))))) == [(2.5, 40.), (1., -9.)]
+
+
+def test_stage1b_checks_official_segment_interior_and_shared_roads(stage1b):
+    doc = b"""<routes><route town="Town11"><waypoints>
+        <position x="2.5" y="4847.26"/><position x="2.5" y="4849.26"/>
+        </waypoints></route></routes>"""
+    nodes = v4.ET.fromstring(doc).findall("route/waypoints/position")
+    queries = list(stage1b.cli._road_queries(nodes))
+    assert queries == [(2.5, 4847.26, 0.), (2.5, 4848.26, 0.), (2.5, 4849.26, 0.)]
+    official = [[(2.5, 4847.26), (2.5, 4849.26)]]
+    root = v4._parse(stage1b.maps["Town11"].read_bytes())
+    with pytest.raises(ValueError):
+        v4._official_roads("Town11", [doc], official, [[999, 999]], root)
+    ids = v4._official_roads("Town11", [doc], official, [[999, 3000, 999]], root)
+    row = stage1b.manifest["corridors"][0]
+    samples = stage1b.probe["corridors"][0]["samples"]
+    paths = {row["corridor_uid"]: v4._polylines(row, samples)}
+    report = v4._corridor_report(row, samples, paths, [], official, ids, [(0., 0.)], set())
+    assert report["shared_road_ids"]["official"] == [3000]
+    assert report["metrics"]["official_clearance_m"] == pytest.approx(149.99)
+    assert "official_clearance_m" in report["failures"] and not report["passed"]
+
+
+def test_stage1b_checks_lane_identity_and_first_adjacent_heading(stage1b):
+    probe = deepcopy(stage1b.probe)
+    rows = [r["samples"] for r in probe["corridors"]]
+    rows[0][15]["waypoint"]["driving"] = False
+    rows[1][0]["waypoint"]["road_id"] = 197  # Historical Town11 road.
+    rows[2][0]["waypoint"]["road_id"] = 3003  # Same town as peer.
+    rows[4][28]["adjacent"].update(pitch_deg=2.1, yaw_deg=180.)
+    for sample in rows[5][28:33]:
+        for waypoint in [sample["adjacent"], *sample["adjacent_next"]]:
+            waypoint["lane_id"] = -5  # Connected, but not the neighbouring lane.
+    rows[6][24]["next"][0]["xyz"][0] += .46
+    receipt = _crossval(stage1b, history.reseal(probe))
+    reports = receipt["corridors"]
+    assert not receipt["all_15_passed"]
+    assert "driving_lane" in reports[0]["failures"]
+    assert reports[1]["shared_road_ids"]["excluded"] == [197]
+    assert reports[2]["shared_road_ids"]["peers"] == reports[3]["shared_road_ids"]["peers"] == [3003]
+    assert {"max_adjacent_yaw_error_deg", "max_adjacent_pitch_deg"} <= set(reports[4]["failures"])
+    assert "adjacent_lane" in reports[5]["failures"]
+    assert reports[6]["margins"]["max_next_residual_m"] == pytest.approx(-.01)
