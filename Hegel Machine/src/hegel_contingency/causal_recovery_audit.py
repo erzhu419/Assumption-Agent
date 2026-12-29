@@ -332,6 +332,26 @@ def _validate_episode(row, arm):
         row["metrics"][k] is True for k in ("completed", "legal", "script_executed", "follower_tracking_ok"))
     if row["safe"] is not safe:
         raise ValueError("contradictory safety outcome")
+    from .overlay_screen import _scripts
+
+    matrix = _scripts().matrix
+    regime = row.get("regime")
+    if regime is not None:
+        expected_rear_delay = matrix._response_delay(regime, run["follower_cohort"])
+        if (run.get("follower_response_delay_s") != expected_rear_delay
+                or timeline.get("rear_response_delay_s") != expected_rear_delay):
+            raise ValueError("unexpected follower response delay")
+        if expected_rear_delay is not None and "rear_speed_error_mps" in timeline:
+            tracked = matrix._follower_tracking_ok(
+                regime, dict(timeline, follower_cohort=run["follower_cohort"]), row["metrics"])
+            if row["safe"] and not tracked:
+                raise ValueError("inconsistent R follower tracking")
+    else:
+        allowed_delays = (None, matrix._response_delay("R", run["follower_cohort"]))
+        if (run.get("follower_response_delay_s") not in allowed_delays
+                or timeline.get("rear_response_delay_s") not in allowed_delays
+                or run.get("follower_response_delay_s") != timeline.get("rear_response_delay_s")):
+            raise ValueError("unexpected follower response delay")
     if arm == "V5_full":
         return _verified_v5_commands(run, _actuation(row), row["seal"]["settings"])
 
@@ -783,12 +803,17 @@ def _front_margin(boxes, tick, stations, swept=None):
 
 def _follower(run):
     """Replay the R gap follower at its measured launch separation and configured cruise."""
+    from .overlay_screen import _scripts
+
     first = run["decisions"][0]["observation"]
     rear = first["visible_rear_tracks"]
-    if len(rear) != 1 or run["timeline"]["rear_response_delay_s"] != run["follower_response_delay_s"]:
+    expected = _scripts().matrix._response_delay("R", run.get("follower_cohort", "continuous_gap_delayed"))
+    if (len(rear) != 1
+            or run["timeline"].get("rear_response_delay_s") != expected
+            or run.get("follower_response_delay_s") != expected):
         raise ValueError("missing or inconsistent R follower")
     return SimpleNamespace(follower_gap_m=rear[0]["gap_m"], follower_speed_mps=rear[0]["speed_mps"],
-                           follower_delay_s=run["follower_response_delay_s"],
+                           follower_delay_s=expected,
                            follower_cruise_speed_mps=run["criticality_profile"]["rear_speed_mps"])
 
 
@@ -1315,12 +1340,35 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
     return True
 
 
+def _capture_headings(run, steps):
+    """Corridor-relative ego heading candidates at each decision tick."""
+    start = run["timeline"]["observation_start_frame"]
+    ego_id = run.get("actors", {}).get("ego")
+    frames = {s["frame"] - start: {a["actor_id"]: a for a in s["actors"]}
+              for s in run.get("snapshots", ()) if s["frame"] >= start}
+    yaw0 = math.radians(frames[0][ego_id]["yaw"]) if (ego_id is not None and 0 in frames and ego_id in frames[0]) else None
+    obs_yaw0 = (steps[0].get("observation") or {}).get("ego", {}).get("yaw_rad") if steps else None
+    headings = []
+    for k, step in enumerate(steps):
+        ego = (step.get("observation") or {}).get("ego") or {}
+        cands = []
+        if yaw0 is not None and k in frames and ego_id in frames[k]:
+            cands.append(math.remainder(math.radians(frames[k][ego_id]["yaw"]) - yaw0, 2. * math.pi))
+        if "relative_heading_rad" in ego:
+            cands.append(float(ego["relative_heading_rad"]))
+        if obs_yaw0 is not None and "yaw_rad" in ego:
+            cands.append(math.remainder(float(ego["yaw_rad"]) - float(obs_yaw0), 2. * math.pi))
+        headings.append(tuple(cands) if cands else (0.,))
+    return headings
+
+
 def _episode_front_limit(run, boxes, t, sweeps):
     """Anchor each transient obligation to its earliest compatible capture pose."""
     steps, poses = run["decisions"], boxes["ego"]
     delay = run["timeline"].get("obs_delay_ticks")
     if delay is None:
         delay = round(run["criticality_profile"]["obs_delay_s"] / DT)
+    headings = _capture_headings(run, steps)
     x0, y0, _, _ = poses[t]
     y0 -= steps[t]["observation"]["ego"]["lateral_offset_m"]
     lo = min(b[2] for sweep in sweeps for b in sweep.intervals)
@@ -1353,17 +1401,41 @@ def _episode_front_limit(run, boxes, t, sweeps):
             tracks = obs.get(channel)
             if not tracks:
                 continue
-            # Enclose lateral motion across all possible capture poses.
-            window = poses[capture:i+1]
-            left = min(p[1] for p in window) - y0
-            right = max(p[1] for p in window) - y0
             for track in tracks:
                 if track["speed_mps"] > .1:
                     continue
                 lateral = track.get("lateral_m", 0.)
-                radius = .4 if track.get("kind") == "pedestrian" else 1.1
-                if lo <= right + lateral + radius and hi >= left + lateral - radius:
-                    limit = min(limit, poses[capture][0] + track["gap_m"] - .05)
+                gap = track["gap_m"]
+                is_ped = track.get("kind") == "pedestrian"
+                radius = .4 if is_ped else 1.1
+                obs_half_max = .5 if is_ped else 3.
+                # Rotate ego-local (x_local, lateral_m) back into corridor frame
+                # across all compatible capture poses and headings.
+                y_min, y_max = math.inf, -math.inf
+                min_gap = gap
+                for k in range(capture, i + 1):
+                    ego_k = (steps[k].get("observation") or {}).get("ego") or {}
+                    ego_half = ego_k.get("ego_half_length_m", poses[k][2])
+                    ox_off = ego_k.get("ego_box_offset_x_m", 0.)
+                    oy_off = ego_k.get("ego_box_offset_y_m", 0.)
+                    x_locs = ((gap, gap + ego_half + obs_half_max)
+                              if channel == "visible_front_tracks"
+                              else (0., gap, gap + ego_half + obs_half_max))
+                    for theta in headings[k]:
+                        c, s = math.cos(theta), math.sin(theta)
+                        ego_y = poses[k][1] - (s * ox_off + c * oy_off) - y0
+                        for x_loc in x_locs:
+                            y_obs = ego_y + s * x_loc + c * lateral
+                            if y_obs < y_min:
+                                y_min = y_obs
+                            if y_obs > y_max:
+                                y_max = y_obs
+                        if k == capture:
+                            dx_rot = c * gap - s * lateral - (1. - c) * (ego_half + obs_half_max)
+                            if dx_rot < min_gap:
+                                min_gap = dx_rot
+                if lo <= y_max + radius and hi >= y_min - radius:
+                    limit = min(limit, poses[capture][0] + min_gap - .05)
     return limit - x0
 
 
@@ -1882,7 +1954,9 @@ def _compact_cell(row, arm, world, *, verified=None):
         run = row["run"]
         cell["run"] = {k: run[k] for k in ("timeline", "decisions", "prehistory_s", "controller_speed_limit_mps",
                                            "criticality_profile", "follower_response_delay_s", "reference_m",
-                                           "origin_m", "actors")}
+                                           "origin_m", "actors") if k in run}
+        if "follower_cohort" in run:
+            cell["run"]["follower_cohort"] = run["follower_cohort"]
         if arm == "V5_full":
             if verified is None and ("seal" in row or "offered_trace" in run["decisions"][0]):
                 verified = _validate_episode(row, arm)

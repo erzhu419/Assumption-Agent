@@ -1554,3 +1554,57 @@ def test_r4_full_archive_cannot_bypass_replay_by_dropping_first_offer(r4_conflic
     del row["run"]["decisions"][0]["offered_trace"]
     with pytest.raises(ValueError, match="missing offer"):
         audit._compact_cell(row, "V5_full", "N")
+
+
+@pytest.mark.parametrize("lag,theta", [(2, -.01), (3, -.01), (2, .01)])
+def test_r5_capture_heading_excursion_preserves_delayed_stationary_obligation(lag, theta):
+    run, follower, trace = _terminal_case(lag=lag)
+    # Place stationary vehicle at world (130.48, 1.97 * sign) so ego-local
+    # lateral_m appears shifted outside the lane under capture heading theta.
+    capture, delivery = 111, 111 + lag
+    ego_x = run["snapshots"][capture]["actors"][0]["x"]
+    target_y = 1.97 if theta < 0. else -1.97
+    gap = 51.5 + 74.98 - ego_x
+    dx = gap + 4.
+    c, s = math.cos(theta), math.sin(theta)
+    local_lateral = c * target_y - s * dx
+    run["snapshots"][capture]["actors"][0]["yaw"] = math.degrees(theta)
+    ego_cap = run["decisions"][capture]["observation"]["ego"]
+    ego_cap["relative_heading_rad"] = theta
+    ego_cap["yaw_rad"] = theta
+    run["decisions"][delivery]["observation"]["visible_front_tracks"].append(
+        dict(kind="vehicle", gap_m=gap, lateral_m=local_lateral, speed_mps=0.))
+    _refresh_ipc(run["decisions"])
+    assert _r4_stop_limit(run, trace) <= 74.93 + 1e-9
+    assert _r4_stop_limit(run, trace) == pytest.approx(74.93, abs=1e-9)
+    assert _verify_terminal(run, follower, trace)[0] == "ADVERSE_BRAKE_VETO"
+    if lag == 2 and theta == -.01:
+        assert _r4_rejected_candidate(run, follower, trace).status == "ADVERSE_BRAKE_VETO"
+
+
+def test_r5_mutated_r_follower_response_delay_is_rejected(r4_conflict_episode):
+    from copy import deepcopy
+
+    # Direct _follower check rejects 1.30 -> 1.25 mutation even when both copies agree.
+    run = _run(rear=True)
+    run["follower_response_delay_s"] = 1.25
+    run["timeline"]["rear_response_delay_s"] = 1.25
+    with pytest.raises(ValueError, match="missing or inconsistent R follower"):
+        audit._follower(run)
+
+    # Archive _validate_episode rejects 1.30 -> 1.25 on R/E_R and non-null on N/E.
+    for regime, bad_delay in (("R", 1.25), ("E_R", 1.25), ("N", 1.25), ("N", 1.3), ("E", 1.3)):
+        row = deepcopy(r4_conflict_episode)
+        row["regime"] = regime
+        row["run"]["follower_response_delay_s"] = bad_delay
+        row["run"]["timeline"]["rear_response_delay_s"] = bad_delay
+        with pytest.raises(ValueError, match="unexpected follower response delay"):
+            audit._validate_episode(row, "V5_full")
+
+    # Matching registered delays pass cleanly for both R (1.3) and N (None).
+    for regime, good_delay in (("R", 1.3), ("N", None)):
+        row = deepcopy(r4_conflict_episode)
+        row["regime"] = regime
+        row["run"]["follower_response_delay_s"] = good_delay
+        row["run"]["timeline"]["rear_response_delay_s"] = good_delay
+        assert audit._validate_episode(row, "V5_full") is not None
