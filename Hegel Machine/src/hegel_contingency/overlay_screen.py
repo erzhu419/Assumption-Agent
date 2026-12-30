@@ -1399,20 +1399,38 @@ def _vectors_match_v44(left_vecs, right_vecs):
     ls, rs = sorted(left_vecs), sorted(right_vecs)
     if all(_impulse_vec_close_v44(u, v) for u, v in zip(ls, rs)):
         return True
-    # Exact Kuhn maximum bipartite matching for arbitrary multiplicity n.
+    # Iterative Hopcroft-Karp / BFS augmenting-path maximum bipartite matching (no recursion limit).
     adj = [[j for j, v in enumerate(rs) if _impulse_vec_close_v44(u, v)] for u in ls]
+    match_l = [-1] * n
     match_r = [-1] * n
-
-    def augment(i, seen):
-        for j in adj[i]:
-            if not seen[j]:
-                seen[j] = True
-                if match_r[j] == -1 or augment(match_r[j], seen):
-                    match_r[j] = i
-                    return True
-        return False
-
-    return all(augment(i, [False] * n) for i in range(n))
+    for start in range(n):
+        if match_l[start] != -1:
+            continue
+        parent_r = [-1] * n
+        parent_l = [-1] * n
+        queue = deque([start])
+        found = -1
+        while queue and found == -1:
+            u = queue.popleft()
+            for v in adj[u]:
+                if parent_r[v] == -1:
+                    parent_r[v] = u
+                    nxt = match_r[v]
+                    if nxt == -1:
+                        found = v
+                        break
+                    parent_l[nxt] = v
+                    queue.append(nxt)
+        if found == -1:
+            return False
+        v = found
+        while v != -1:
+            u = parent_r[v]
+            prev_v = match_l[u]
+            match_l[u] = v
+            match_r[v] = u
+            v = prev_v
+    return True
 
 
 def first_contact_mismatch_v44(left_callbacks, right_callbacks, *, stop=None):
@@ -1472,6 +1490,10 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         raw_drift = next((x[0] for x, y in zip(a.states, b.states) if x != y), None)
         raw_contact = min((event[0] for x, y in zip(a.contacts, b.contacts)
                            for event in (Counter(x) - Counter(y)) + (Counter(y) - Counter(x))), default=None)
+        actual = next((x[0] for x, y in zip(a.controls, b.controls) if x[1][:-1] != y[1][:-1]), None)
+        if actual != p:
+            p = actual
+            error = _UNEXPLAINED
         if raw_contact is None:
             contact = None
         else:
@@ -1479,11 +1501,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
                        for ch, log in zip(("ego", "scene"), a.contacts) for t, act, oth, vec in log]
             right_cb = [(t, ch, act, oth, vec)
                         for ch, log in zip(("ego", "scene"), b.contacts) for t, act, oth, vec in log]
-            contact = first_contact_mismatch_v44(left_cb, right_cb)
-        actual = next((x[0] for x, y in zip(a.controls, b.controls) if x[1][:-1] != y[1][:-1]), None)
-        if actual != p:
-            p = actual
-            error = _UNEXPLAINED
+            contact = first_contact_mismatch_v44(left_cb, right_cb, stop=None if p is None else p + 1)
         # A command at decision p cannot have caused any state at frames <= p.
         if raw_drift is not None and (p is None or raw_drift < p + 1):
             drift = _first_physical_drift_v44(

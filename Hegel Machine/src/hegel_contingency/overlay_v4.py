@@ -1641,8 +1641,9 @@ def _edge_within_matched_horizon(edge, left, right):
         if any(receipt[k] is not None and not 0 <= receipt[k] < matched_horizon for k in (
                 "selection_tick", "applied_decision_tick", "first_gear_divergence_tick", "missing_gear_tick")):
             return False
-        if edge.classification == "UNRESOLVED" and coupling.reason == "pre_divergence_physics_mismatch":
-            # N decisions produce N + 1 snapshots, including the final applied frame.
+        if edge.classification == "UNRESOLVED" and coupling.reason in (
+                "pre_divergence_physics_mismatch", "pre_divergence_contact_mismatch", "unmatched_prefix"):
+            # N decisions produce N + 1 snapshots and callback frames, including the final applied frame.
             mismatch_limit += 1
         if coupling.reason == "unmatched_end":
             return (len_a != len_b and prefix == matched_horizon and source is None
@@ -1715,7 +1716,7 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
                 return ego, scene
 
             (l_ego, l_scene), (r_ego, r_scene) = prefix(left), prefix(right)
-            if l_scene != r_scene or l_ego.keys() != r_ego.keys():
+            if (observed_contacts is None and l_scene != r_scene) or l_ego.keys() != r_ego.keys():
                 raise ValueError("unmatched pre-effect contact evidence")
             imp = PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]
             for key, l_norms in l_ego.items():

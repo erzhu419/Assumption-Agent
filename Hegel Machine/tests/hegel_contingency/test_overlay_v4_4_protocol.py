@@ -2096,3 +2096,64 @@ def test_r5_physx_contact_impulse_ulp_tolerance_and_compact_parity():
     assert screen.first_contact_mismatch_v44(a_cb, b_cb) == 10
     with pytest.raises(TypeError):
         promotion.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]["rel"] = 1.0
+
+
+def test_r5_tier_l_r4_production_edge_cases():
+    # R4-P1-07: Iterative bipartite matching handles >1000 callbacks without RecursionError.
+    left_big = [[37, "scene", "lead", "van", [1., 0., 0.]]] * 1000 + [[37, "scene", "lead", "van", [1., 1., 0.]]]
+    right_big = [[37, "scene", "lead", "van", [1.000100016593933, 0., 0.]]] * 1000 + [[37, "scene", "lead", "van", [1., 1., 0.]]]
+    assert screen.first_contact_mismatch_v44(left_big, right_big) is None
+
+    # R4-P1-05: Terminal tick-157 scene impulse rotation replays cleanly as UNRESOLVED / unmatched_prefix.
+    left_t, right_t = _row(B, ticks=157), _row(M, ticks=157)
+    for row, vec in ((left_t, [14., 0., 0.]), (right_t, [0., 14., 0.])):
+        row["run"]["scene_contacts"] = [dict(
+            frame=row["run"]["timeline"]["observation_start_frame"] + 157,
+            actor_id=2, other_actor_id=4, normal_impulse=vec, impulse_norm=14., raw_event_count=1)]
+        _finalize(row)
+    edge_t = screen.reconstruct_direct_edge_v44(left_t, right_t)
+    assert edge_t.classification == "UNRESOLVED" and edge_t.first_mismatch_tick == 157
+    assert v4._edge_within_matched_horizon(edge_t, _arm(left_t), _arm(right_t))
+
+    # R4-P1-06: Compact replay matches expanded scene callback multiplicity across different external groupings.
+    left_g = _row(B, [(114, 2)], ticks=157)
+    right_g = _row(M, [(114, 2)], ticks=157, changes=(114,))
+    left_g["run"]["scene_contacts"] = [
+        dict(frame=1037, actor_id=2, other_actor_id=98, normal_impulse=[14., 0., 0.],
+             impulse_norm=14., raw_event_count=1, raw_impulses=[[14., 0., 0.]]),
+        dict(frame=1037, actor_id=2, other_actor_id=99, normal_impulse=[14., 0., 0.],
+             impulse_norm=14., raw_event_count=1, raw_impulses=[[14., 0., 0.]]),
+    ]
+    right_g["run"]["scene_contacts"] = [
+        dict(frame=1037, actor_id=2, other_actor_id=98, normal_impulse=[14., 0., 0.],
+             impulse_norm=14., raw_event_count=2, raw_impulses=[[14., 0., 0.], [14., 0., 0.]]),
+    ]
+    for row in (left_g, right_g):
+        _finalize(row)
+    edge_g = screen.reconstruct_direct_edge_v44(left_g, right_g)
+    assert edge_g.classification == "COMMON_PRIMARY_ONLY"
+    obs_g = {
+        left_g["attempt_uid"]: matrix.physical_callbacks_v44(left_g["run"]),
+        right_g["attempt_uid"]: matrix.physical_callbacks_v44(right_g["run"]),
+    }
+    assert v4._verify_edge_endpoints(edge_g, _arm(left_g), _arm(right_g), v44=True, observed_contacts=obs_g) == edge_g
+
+    # R4-P1-01 pre-attach & R4-P1-02 nonfinite impulse durable invalid FINISH.
+    ep = _fake_episode()
+    ep.log.late_after_freeze = True
+    row_f = dict(_row(B, ticks=1), status="FAIL", attempt_index=1)
+    row_f["run"]["decisions"] = []
+    row_f["run"]["snapshots"] = row_f["run"]["snapshots"][:1]
+    row_f["run"]["collisions"] = []
+    writer = matrix._CheckpointWriterV44(None, row_f["run"])
+    assert not matrix._failed_attempt_v44(row_f, matrix.fixtures.ActorFloorDrop("drop"), ep, writer)
+    assert row_f["attempt_class"] == "UNOBSERVED_FINAL_RPC_EFFECT" and row_f["status"] == "FAIL"
+
+    row_nan = _row(B, [(10, 2)], ticks=10)
+    row_nan["run"]["collisions"][0]["normal_impulse"] = [float("nan"), 0., 0.]
+    row_nan.update(status="FAIL", safe=False, attempt_class="UNOBSERVED_FINAL_RPC_EFFECT",
+                   unobserved_final_rpc_effect=True, attempt_index=1, previous_attempt_uid=None,
+                   parent_attempt_uid=None)
+    finish = matrix._attempt_event_v44(row_nan, "FINISH", 1, None, [])
+    assert finish["status"] == "FAIL" and finish["unobserved_final_rpc_effect"] is True
+    assert row_nan["nonfinite_sensor_measurement"] is True and isinstance(finish["row_digest"], str)

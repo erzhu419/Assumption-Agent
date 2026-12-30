@@ -1297,13 +1297,29 @@ def _validate_startup_discard_v44(item, finish=None):
         raise ValueError("exposed startup discard")
 
 
+def _sanitize_nonfinite_v44(value):
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_nonfinite_v44(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_nonfinite_v44(v) for v in value]
+    if isinstance(value, tuple):
+        return [_sanitize_nonfinite_v44(v) for v in value]
+    return value
+
+
 def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
     """A failed server call may have ticked the world without returning its effect."""
     run = row["run"]
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
+    late_log = (episode is not None and any(
+        getattr(log, "late_after_freeze", False)
+        for log in (getattr(episode, "log", None), *getattr(episode, "scene_logs", {}).values())
+        if log is not None))
     unknown = bool(run.get("unobserved_final_rpc_effect")
                    or getattr(episode, "applied_rpc_pending", False) or writer.failed
-                   or not getattr(episode, "callback_drain_complete", True))
+                   or late_log or not getattr(episode, "callback_drain_complete", True))
     start = run.get("timeline", {}).get("observation_start_frame")
     if start is not None:
         end = start + len(run["decisions"])
@@ -1588,10 +1604,21 @@ def _attempt_event_v44(row, event, total, directory, checkpoints=()):
         if row["status"] == "DISCARDED":
             _validate_startup_discard_v44(row)
             body.update(startup_discard_reason=row["startup_discard_reason"], error=row["error"])
+        try:
+            row_digest = make_packet_digest(row)
+        except ValueError:
+            if not row.get("unobserved_final_rpc_effect"):
+                raise
+            # Malformed sensor measurements (e.g. NaN/Inf) must still publish a durable invalid FINISH.
+            for ch in ("collisions", "scene_contacts"):
+                if ch in row.get("run", {}):
+                    row["run"][ch] = _sanitize_nonfinite_v44(row["run"][ch])
+            row["nonfinite_sensor_measurement"] = True
+            row_digest = make_packet_digest(row)
         body.update(status=row["status"], attempt_class=row["attempt_class"],
                     unobserved_final_rpc_effect=row["unobserved_final_rpc_effect"],
                     checkpoint_chain_digest=canonical_digest([cp["sha256"] for cp in checkpoints]),
-                    checkpoint_digest=(row.get("checkpoint") or {}).get("sha256"), row_digest=make_packet_digest(row))
+                    checkpoint_digest=(row.get("checkpoint") or {}).get("sha256"), row_digest=row_digest)
     return dict(body, sha256=canonical_digest(body))
 
 
