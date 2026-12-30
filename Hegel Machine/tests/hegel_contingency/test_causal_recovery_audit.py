@@ -805,6 +805,33 @@ def test_t17_p1_11_multi_tick_lane_dropout_cannot_earn_recovery_credit():
         "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 0}
 
 
+def test_t17_p1_11_box_offset_dropout_from_tick_102_vetoes_recovery():
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        steps = run["decisions"]
+        for step in steps:
+            ego = step["observation"]["ego"]
+            ego.update(lateral_offset_m=.70, ego_half_width_m=1.)
+            del ego["ego_box_offset_x_m"], ego["ego_box_offset_y_m"]
+        _refresh_ipc(steps)
+    control = audit.audit_root(_run(speed=13.), runs)
+    assert control["maximum_recoverable_cost"] == pytest.approx(.060264576188)
+
+    for run in runs.values():
+        steps = run["decisions"]
+        for step in steps[:102]:
+            # Right face at 1.77 m, beyond the 1.75 m edge.
+            step["observation"]["ego"]["ego_box_offset_y_m"] = .07
+        _refresh_ipc(steps)
+
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["first_recovery_eligible_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == 0.
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: 1, audit.VERIFIED_LANE_EXIT: 0}
+
+
 def test_t17_p1_11_width_only_lane_from_tick_zero_remains_admissible():
     runs = _twins(release=101, threat=103, rear_threat=103)
     for run in runs.values():
@@ -821,11 +848,14 @@ def test_t17_p1_11_width_only_lane_from_tick_zero_remains_admissible():
         "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": 0}
 
 
-@pytest.mark.parametrize("fields", [("left_boundary_m", "right_boundary_m"), ("lateral_offset_m",)])
+@pytest.mark.parametrize("fields", [("left_boundary_m", "right_boundary_m"), ("lateral_offset_m",),
+                                    ("ego_box_offset_x_m",), ("ego_box_offset_y_m",), ("ego_box_yaw_rad",)])
 @pytest.mark.parametrize("missing", [(103,), (102, 103), (100, 101)])
 def test_t17_p1_11_lane_geometry_cannot_disappear_before_or_at_the_splice(fields, missing):
     run = _run()
     steps = run["decisions"]
+    for step in steps[99:]:
+        step["observation"]["ego"]["ego_box_yaw_rad"] = 0.
     obs = steps[103]["observation"]
     stations = [0., .5]
     sweep = audit._sweep(obs["ego"], stations, [0.])

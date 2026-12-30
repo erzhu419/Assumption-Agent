@@ -2995,13 +2995,23 @@ def _follower_events_ok(timeline, start, end, cutoff):
                                   or cutoff is not None and frame + offset >= cutoff):
             return False
     onset, stop = timeline.get("rear_brake_frame"), timeline.get("rear_stop_frame")
-    return onset is None or stop is None or onset <= stop
+    # A stop is a measured response, never a substitute for the delayed onset.
+    return stop is None or onset is not None and onset < stop
 
 
-def _follower_cutoff_frame(regime, impact, scene):
+def _legacy_rear_onset(ego, delay, cutoff):
+    if ego is None:
+        return None
+    onset = ego + round(delay / fixtures.DT)
+    # The first drop is sampled one tick after the command. Impact samples
+    # are excluded by _finalize_rear_tracking even when the command preceded it.
+    return None if cutoff is not None and onset + 1 >= cutoff else onset
+
+
+def _follower_cutoff_frame(regime, impact, scene, terminal=None):
     if regime not in REAR_DELAYS:
         return None
-    return min((f for f in (impact, scene) if f is not None), default=None)
+    return min((f for f in (impact, scene, terminal) if f is not None), default=None)
 
 
 def _follower_clock_ok_v43(arm, regime, profile, cohort=None):
@@ -3037,10 +3047,14 @@ def _follower_clock_ok_v43(arm, regime, profile, cohort=None):
             ego = arm["ego_brake_frame"]
             if ego is not None and type(ego) is not int:
                 return False
-            if onset != (None if ego is None else ego + round(delay / fixtures.DT)):
+            if onset != _legacy_rear_onset(ego, delay, cutoff):
                 return False
-    return (arm["tracking_cutoff_frame"] == arm["follower_cutoff_frame"] == cutoff
-            and type(arm["follower_cutoff_frame"]) is type(cutoff)
+    # A contact excludes its own sample. In a contact-free run the last
+    # applied frame is still measured, and bounds the compact evidence.
+    window_end = _follower_cutoff_frame(regime, impact, scene, end)
+    return (arm["tracking_cutoff_frame"] == cutoff
+            and arm["follower_cutoff_frame"] == window_end
+            and type(arm["follower_cutoff_frame"]) is type(window_end)
             and _follower_events_ok(arm, start, end, arm["tracking_cutoff_frame"]))
 
 
@@ -3052,15 +3066,11 @@ def _first_rear_scene_contact(run):
                default=None)
 
 
-def _rear_snapshot_speed(run, frame):
+def _rear_sample_speed(snapshot, rear):
     """Use the same three velocity components as fixtures.speed on the sampled actor."""
-    rear = run["actors"].get("rear")
-    if type(frame) is not int or type(rear) is not int:
-        return None
-    samples = [state for snapshot in run.get("snapshots", ()) if snapshot.get("frame") == frame
-               for state in snapshot.get("actors", ())
+    samples = [state for state in snapshot.get("actors", ())
                if type(state.get("actor_id")) is int and state["actor_id"] == rear]
-    if len(samples) != 1 or type(samples[0].get("frame")) is not int or samples[0]["frame"] != frame:
+    if len(samples) != 1 or type(samples[0].get("frame")) is not int or samples[0]["frame"] != snapshot["frame"]:
         return None
     velocity = [samples[0].get(k) for k in ("vx", "vy", "vz")]
     if any(type(v) not in (int, float) or not math.isfinite(v) for v in velocity):
@@ -3068,10 +3078,48 @@ def _rear_snapshot_speed(run, frame):
     return math.hypot(*velocity)
 
 
+def _rear_snapshot_speed(run, frame):
+    rear = run["actors"].get("rear")
+    if type(frame) is not int or type(rear) is not int:
+        return None
+    matches = [s for s in run.get("snapshots", ()) if s.get("frame") == frame]
+    return _rear_sample_speed(matches[0], rear) if len(matches) == 1 else None
+
+
 def _measured_rear_drop(previous, measured, cruise, responsive):
     # Gradual gap corrections can accumulate a measurable loss without one large step.
     return (previous - measured > .5 * fixtures.F08_CONFIG["follower_brake_mps2"] * fixtures.DT
             or responsive and cruise - measured >= .2)
+
+
+def _rear_motion_ok_v43(row, clock):
+    """Replay the writer's cruise envelope and first measured drop before contact."""
+    run = row["run"]
+    rear = run["actors"].get("rear")
+    if type(rear) is not int:
+        return False
+    cohort = run["timeline"]["follower_cohort"]
+    responsive = cohort in ("continuous_gap_delayed", "late_attentive")
+    cruise = _root_physics(row["root"])["rear_speed_mps"]
+    start, end = clock["observation_start_frame"], clock["last_applied_frame"]
+    cutoff = clock["tracking_cutoff_frame"]
+    delay = _response_delay(row["regime"], cohort)
+    trigger = start if responsive else clock["ego_brake_frame"]
+    cruise_end = end if delay is None or trigger is None else trigger + round(delay / fixtures.DT)
+    previous = None
+    for snapshot in run["snapshots"]:
+        frame = snapshot["frame"]
+        if frame < start:
+            continue
+        if cutoff is not None and frame >= cutoff:
+            break
+        speed = _rear_sample_speed(snapshot, rear)
+        if speed is None or start < frame <= cruise_end and abs(speed - cruise) >= .2:
+            return False
+        if previous is not None and _measured_rear_drop(previous, speed, cruise, responsive):
+            return clock["rear_brake_frame"] == frame - 1
+        previous = speed
+    return clock["rear_brake_frame"] is None
 
 
 def _follower_evidence_v43(row, profile):
@@ -3086,7 +3134,7 @@ def _follower_evidence_v43(row, profile):
                                          "rear_brake_frame", "rear_stop_frame")}
     impact = None if profile.first_tick is None else start + profile.first_tick
     measured = dict(rear_first_scene_contact_frame=scene,
-                    follower_cutoff_frame=_follower_cutoff_frame(regime, impact, scene),
+                    follower_cutoff_frame=_follower_cutoff_frame(regime, impact, scene, end),
                     rear_stop_speed_mps=_rear_snapshot_speed(run, data["rear_stop_frame"]))
     data.update(measured)
     clock = dict(data, observation_start_frame=start, last_applied_frame=end)
@@ -3095,12 +3143,8 @@ def _follower_evidence_v43(row, profile):
           and timeline.get("rear_collision_frame", rear) == rear
           and _follower_clock_ok_v43(clock, regime, profile, timeline.get("follower_cohort"))
           and _follower_tracking_ok(regime, timeline, row["metrics"]))
-    onset = data["rear_brake_frame"]
-    if ok and onset is not None and run.get("snapshots") and "actors" in run["snapshots"][-1]:
-        before, after = _rear_snapshot_speed(run, onset), _rear_snapshot_speed(run, onset + 1)
-        responsive = timeline.get("follower_cohort") in ("continuous_gap_delayed", "late_attentive")
-        ok = (before is not None and after is not None
-              and _measured_rear_drop(before, after, _root_physics(row["root"])["rear_speed_mps"], responsive))
+    if ok and regime in REAR_DELAYS and run.get("snapshots") and "actors" in run["snapshots"][-1]:
+        ok = _rear_motion_ok_v43(row, clock)
     return dict(data, follower_tracking_ok=bool(ok))
 
 
@@ -3136,7 +3180,10 @@ def _follower_tracking_ok(regime, timeline, metrics=None):
         start = timeline.get("observation_start_frame")
         return type(start) is int and (onset is None or
                                        type(onset) is int and onset >= start + round(delay / fixtures.DT))
-    expected = None if ego is None else ego + round(delay / fixtures.DT)
+    cutoff = timeline.get("tracking_cutoff_frame")
+    if cutoff is not None and type(cutoff) is not int:
+        return False
+    expected = _legacy_rear_onset(ego, delay, cutoff)
     return timeline["rear_brake_frame"] == expected
 
 
@@ -4300,7 +4347,20 @@ def _verify_terminal_declarations_v43(source, ticks, end, reason):
         raise ValueError("inconsistent v4/3 termination evidence")
 
 
-def _terminal_clock_ok_v43(arm, profile):
+def _can_observe_route_exit_v43(position, lateral, ticks, timeline, regime, cohort):
+    """An empty forward window is detected on the next observation, after all drive-time stops."""
+    if position is None or position >= 77. or abs(lateral) > 4.:
+        return False
+    if position < 56. or ticks < _history_ticks(criticality.PREHISTORY_S) + 87:
+        return True
+    # Only a tight legacy follower awaiting rest can postpone geometric completion.
+    frame = timeline["observation_start_frame"] + ticks
+    ego, stop = timeline.get("ego_brake_frame"), timeline.get("rear_stop_frame")
+    return (regime in REAR_DELAYS and cohort in (None, "irreversible_legacy")
+            and ego is not None and ego < frame and (stop is None or stop > frame))
+
+
+def _terminal_clock_ok_v43(arm, profile, regime=None, cohort=None):
     """Check how recording ended. Follow-up sufficiency is a separate endpoint rule."""
     ticks, end = arm["ticks"], arm["last_applied_frame"]
     reason = arm.get("terminal_reason")
@@ -4318,7 +4378,8 @@ def _terminal_clock_ok_v43(arm, profile):
             return False
     expected = set(arm["expected_actor_ids"])
     present, missing = set(arm["terminal_actor_ids"]), set(arm["missing_actor_ids"])
-    if (type(arm.get("ego_actor_id")) is not int or arm["ego_actor_id"] not in present
+    if (len(expected) < 3 + int(regime in REAR_DELAYS)
+            or type(arm.get("ego_actor_id")) is not int or arm["ego_actor_id"] not in present
             or present & missing or present | missing != expected
             or any((actor in expected) != (role != "external") for _, role, actor, _ in profile.raw_events)
             or bool(missing) != (reason == "missing_actor")
@@ -4335,6 +4396,8 @@ def _terminal_clock_ok_v43(arm, profile):
             or (position is None) != (lateral is None)
             or any(x is not None and (type(x) not in (float, int) or not math.isfinite(x))
                    for x in (position, lateral))):
+        return False
+    if exited and not _can_observe_route_exit_v43(position, lateral, ticks, arm, regime, cohort):
         return False
     if arm["completed"]:
         return reason == "completed" and not arm["timeout"] and (position is None or position >= 56.)
@@ -4401,8 +4464,27 @@ def _terminal_evidence_v43(row, profile):
                                                 for k in ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll"))):
             raise ValueError("invalid terminal actor evidence")
         actors[actor] = state
-    ego = actors.get(run["actors"].get("ego"))
-    expected = {actor for actor in run["actors"].values() if actor is not None}
+    # _setup also spawns the van and the mechanism actor on non-emerging twins.
+    hazard = {"occ_ped_dart": "pedestrian", "lead_hard_brake": "lead",
+              "adj_cut_in": "cut_in", "occ_cross_emerg": "cross"}[row["root"]["mechanism"]]
+    required = {"ego", "van", hazard}
+    if row["regime"] in REAR_DELAYS:
+        required.add("rear")
+    for roster in (row["root"].get("actors"), run.get("models")):
+        if isinstance(roster, Mapping):
+            required.update(role for role, value in roster.items() if value is not None)
+    spawned = _spawned_actor_run_v43(run)["actors"]
+    if not required.issubset(spawned):
+        raise ValueError("missing required terminal actor role")
+    ego = actors.get(spawned["ego"])
+    expected = set(spawned.values())
+    # Losing an actor ends the rollout immediately. Earlier IDs cannot be
+    # erased by clearing a role in the final run metadata.
+    for snapshot in snapshots[:-1]:
+        ids = [state.get("actor_id") for state in snapshot.get("actors", ())]
+        if (any(type(i) is not int or i not in expected for i in ids)
+                or snapshot["frame"] >= start and (len(ids) != len(expected) or set(ids) != expected)):
+            raise ValueError("inconsistent terminal actor history")
     missing = expected.difference(actors)
     if (ego is None or not actors.keys() <= expected
             or not missing.issubset(hit["other_actor_id"] for hit in run["collisions"])):
@@ -4429,6 +4511,12 @@ def _terminal_evidence_v43(row, profile):
     elif profile.first_tick is None:
         raise ValueError("incomplete trajectory without collision evidence")
     elif exited:
+        for i, snapshot in enumerate(snapshots[-ticks:], 1):
+            state = next(s for s in snapshot["actors"] if s["actor_id"] == ego["actor_id"])
+            _, station, offset = _terminal_route_v43(row, state)
+            if not _can_observe_route_exit_v43(station, offset, i, run["timeline"], row["regime"],
+                                               run["follower_cohort"]):
+                raise ValueError("post-collision route exit after corridor termination")
         reason = "post_collision_route_exit"
     elif position is not None and (position >= 77. or abs(lateral) > 4.):
         reason = "corridor_exit"

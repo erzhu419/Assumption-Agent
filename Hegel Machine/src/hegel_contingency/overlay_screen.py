@@ -30,7 +30,7 @@ from .firewall import assert_no_forbidden_eval_path
 from .ipc_protocol import decode_msg, make_packet_digest
 from .receipts import ActuationFIFOV4
 from .tree_promotion import (
-    OVERLAY_PROTOCOL_V2_DIGEST, DevEpisodeOutcome, PromotionStatus, RetentionReport,
+    OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, DevEpisodeOutcome, PromotionStatus, RetentionReport,
     compute_overlay_retention_report, qualify_standalone_overlay,
 )
 
@@ -490,21 +490,30 @@ class InvalidAttemptHistoryV4(ValueError):
         self.attempt_inventory_digest = canonical_digest(inventory)
 
 
-def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None):
+def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None,
+                                  protocol_version=None):
     """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
     fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
               "scene_contacts", "row_digest", "discarded_retry_attempts", "attempt_index",
               "previous_attempt_uid", "follower_cohort"}
     if protocol_pins is not None:
         fields.update(protocol_pins)
+        protocol_version = protocol_pins["protocol_version"]
     expected = set(expected_cells)
     accepted, retained, declared = {}, {}, {}
     chains = defaultdict(list)
     if not isinstance(inventory, list) or not expected:
         raise ValueError("missing v4 attempt inventory or assignment")
     for item in inventory:
-        if not isinstance(item, Mapping) or set(item) != fields:
+        if not isinstance(item, Mapping):
             raise ValueError("invalid v4 attempt record")
+        scene = (protocol_version == OVERLAY_PROTOCOL_V4_3_VERSION and item.get("status") == "PASS"
+                 and item.get("scene_contacts"))
+        if set(item) != (fields | {"rear_first_scene_contact_frame"} if scene else fields):
+            raise ValueError("invalid v4 attempt record")
+        frame = item.get("rear_first_scene_contact_frame")
+        if frame is not None and type(frame) is not int:
+            raise ValueError("invalid v4/3 rear scene contact frame")
         if protocol_pins is not None and any(item[k] != value for k, value in protocol_pins.items()):
             raise ValueError("mismatched v4 inventory protocol or registration")
         uid, status = item["attempt_uid"], item["status"]
@@ -599,8 +608,7 @@ def _discarded_metadata_v4(row, run, item):
 
 def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_digest=None, registration_digest=None):
     """Registered /3 evidence needs positive stamps. Pre-registration DEV may lack them."""
-    from .tree_promotion import (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_DIGEST,
-                                 OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_3_DIGEST)
+    from .tree_promotion import OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_3_DIGEST
 
     protocols = {OVERLAY_PROTOCOL_V4_2_VERSION: OVERLAY_PROTOCOL_V4_2_DIGEST,
                  OVERLAY_PROTOCOL_V4_3_VERSION: OVERLAY_PROTOCOL_V4_3_DIGEST}
@@ -713,6 +721,9 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
             if producer is not None:
                 producer.verify(row, item["row_digest"])
             if status == "PASS" and cell not in accepted:
+                if pins["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION and item["scene_contacts"]:
+                    # Bind the raw callback clock independently of the compact arm's role labels.
+                    item["rear_first_scene_contact_frame"] = matrix._first_rear_scene_contact(run)
                 accepted[cell] = row if transform_pass is None else transform_pass(name, row)
         except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError) as exc:
             error = error or str(exc)
@@ -720,7 +731,8 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
     try:
         if error is not None:
             raise ValueError(error)
-        validate_attempt_inventory_v4(inventory, expected_cells, protocol_pins=inventory_pins)
+        validate_attempt_inventory_v4(inventory, expected_cells, protocol_pins=inventory_pins,
+                                      protocol_version=pins["protocol_version"])
         for uid, retry in declared.items():
             if canonical_digest(retry) != canonical_digest(retained[uid]):
                 raise ValueError("mismatched_discarded_retry_metadata")
@@ -765,7 +777,7 @@ def _scenario_identity_v4(row):
     launch = timeline.get("launch_frame")
     return canonical_digest(dict(
         sources=[{k: source[k] for k in fields if k in source} for source in (row, run, timeline)],
-        roles=sorted(run["actors"]),
+        roles=sorted(role for role, actor in run["actors"].items() if actor is not None),
         launch_tick=None if launch is None else launch - timeline["observation_start_frame"]))
 
 

@@ -1135,7 +1135,8 @@ def _lane_splice_ego(prefix, obs):
     previous = {}
     for step in prefix:
         previous = (step.get("observation") or {}).get("ego") or {}
-        for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m"):
+        for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m",
+                    "ego_box_offset_x_m", "ego_box_offset_y_m", "ego_box_yaw_rad"):
             if key in previous:
                 required.add(key)
             elif key in required:

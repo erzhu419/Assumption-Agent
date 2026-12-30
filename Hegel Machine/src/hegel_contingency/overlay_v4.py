@@ -270,9 +270,16 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
                         max_ticks=matrix._max_ticks(run["prehistory_s"]))
         evidence.update(matrix._terminal_evidence_v43(row, profile))
         evidence.update(matrix._follower_evidence_v43(row, profile))
+        if run["scene_contacts"]:
+            # ContactProfile records ego callbacks only. Keep each validated scene
+            # callback separately, including the rear as the other actor.
+            roles = {actor: role for role, actor in contact_row["run"]["actors"].items()}
+            evidence["scene_contact_events"] = [
+                [hit["frame"], roles[hit["actor_id"]] if "actor_id" in hit else hit["actor_role"],
+                 roles.get(hit["other_actor_id"], "external")] for hit in run["scene_contacts"]]
         if not evidence["follower_tracking_ok"] or evidence["censoring"]["right_censored"]:
             evidence["rescue_eligible"] = False
-        _verify_terminal_clock(evidence)
+        _verify_terminal_clock(evidence, regime, reg["follower_cohort"])
     elif regime in matrix.REAR_DELAYS and not matrix._follower_evidence_v43(row, profile)["follower_tracking_ok"]:
         raise ValueError("unverified_follower_tracking")
     return observed, evidence, seal
@@ -394,7 +401,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
                 invalid_evidence=invalid, by_edge=by_edge, episodes=details)
 
 
-def _verify_terminal_clock(arm):
+def _verify_terminal_clock(arm, regime=None, cohort=None):
     """Bind the decision count to independently observed terminal clocks."""
     matrix = screen._scripts().matrix
     clocks = ("observation_start_frame", "last_applied_frame", "terminal_snapshot_frame", "ticks", "max_ticks")
@@ -407,7 +414,7 @@ def _verify_terminal_clock(arm):
             or arm["terminal_snapshot_frame"] != arm["last_applied_frame"]
             or arm["timeout"] and (arm["completed"] or arm["ticks"] != arm["max_ticks"])
             or arm.get("censoring") != contact_censoring_metadata(arm["contact_profile"], last_applied_frame=arm["ticks"])
-            or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"])):
+            or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"], regime, cohort)):
         raise ValueError("missing terminal snapshot or inconsistent registered trajectory clock")
 
 
@@ -424,7 +431,7 @@ def _final_arm_issues(name, arm, regime, candidate):
         issues.append("illegal_reference")
     # Candidate benign failures have a binding substantive veto below.
     try:
-        _verify_terminal_clock(arm)
+        _verify_terminal_clock(arm, regime)
     except _ERRORS:
         issues.append("incomplete_final_trajectory")
     else:
@@ -1178,8 +1185,11 @@ def _replay_burden(burden, base, trial, amended):
         if any(type(burden.get(k)) not in (float, int) or not isfinite(burden[k]) or burden[k] < 0 for k in numbers):
             raise ValueError("invalid v4/3 burden components")
         deficit, legacy = burden["legacy_speed_deficit"], burden["legacy_profile_burden"]
+        # The shorter window's nonnegative speed losses are a prefix of the longer one's.
+        difference = deficit - burden["C_progress"] * (paired / 157.)
         if (legacy != deficit + burden["legacy_effort"]
-                or paired == 157 and (deficit != burden["C_progress"] or legacy < burden["C_progress"])):
+                or paired <= 157 and difference < -1e-12
+                or paired >= 157 and difference > 1e-12):
             raise ValueError("inconsistent v4/3 legacy burden")
         # The legacy numerator charges control effort only during the 70-tick approach.
         pre, post = min(70, paired), max(0, paired - 70)
@@ -1198,6 +1208,24 @@ def _replay_burden(burden, base, trial, amended):
                 or burden["unmatched_candidate_ticks"] != trial["ticks"] - paired
                 or burden["full_horizon_scalar"] != scalar or burden["paired_observed_horizon_burden"] != scalar):
             raise ValueError("inconsistent v4/3 full-horizon burden")
+
+
+def _scene_clock_matches(arm, attempt):
+    """Bind the first rear contact to the complete signed scene log, in either direction."""
+    events = arm.get("scene_contact_events", [])
+    if type(events) is not list or len(events) != attempt["scene_contacts"]:
+        return False
+    first = None
+    for event in events:
+        if type(event) is not list or len(event) != 3:
+            return False
+        frame, actor, other = event
+        if (type(frame) is not int or not arm["observation_start_frame"] <= frame <= arm["terminal_frame"]
+                or type(actor) is not str or not actor or actor == "ego" or type(other) is not str or not other):
+            return False
+        if "rear" in (actor, other) and (first is None or frame < first):
+            first = frame
+    return arm.get("rear_first_scene_contact_frame") == first == attempt.get("rear_first_scene_contact_frame")
 
 
 def _replay_ledger(report, partition, families, roster):
@@ -1229,7 +1257,7 @@ def _replay_ledger(report, partition, families, roster):
                               registration_digest=report["registration_digest"])
     accepted = screen.validate_attempt_inventory_v4(inventory, _expected(families, partition, roster),
                                                     follower_cohort=report["follower_cohort"],
-                                                    protocol_pins=inventory_pins)
+                                                    protocol_pins=inventory_pins, protocol_version=version)
     if canonical_digest(inventory) != report["attempt_inventory_digest"]:
         raise ValueError("changed v4/2 attempt inventory")
     ledger = {}
@@ -1248,9 +1276,9 @@ def _replay_ledger(report, partition, families, roster):
                 if amended:
                     if name not in screen.COMPARATORS and _tree_artifacts(row) != artifacts:
                         raise ValueError("mismatched v4/3 tree artifacts")
-                    _verify_terminal_clock(arm)
+                    _verify_terminal_clock(arm, regime, report["follower_cohort"])
                     if (row.get("follower_tracking_ok") is not True
-                            or arm.get("first_scene_collision_frame") is not None and not attempt["scene_contacts"]
+                            or not _scene_clock_matches(arm, attempt)
                             or not screen._scripts().matrix._follower_clock_ok_v43(
                                 arm, regime, profile, report["follower_cohort"])):
                         raise ValueError("unverified v4/3 follower evidence")
