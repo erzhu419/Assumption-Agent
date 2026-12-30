@@ -92,7 +92,7 @@ import struct
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
-from threading import RLock
+from threading import Condition, RLock, Thread, current_thread
 import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -1311,6 +1311,8 @@ def _sanitize_nonfinite_v44(value):
 
 def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
     """A failed server call may have ticked the world without returning its effect."""
+    if writer is not None:
+        writer._drain_async()
     run = row["run"]
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
     late_log = (episode is not None and any(
@@ -1474,6 +1476,43 @@ class _CheckpointWriterV44:
         self.watermark_violation = False
         self.pending = self.failed = self.closed = False
         self.chain = []
+        self._owner_thread = current_thread()
+        self._bg_cond = Condition()
+        self._bg_queue = deque()
+        self._bg_busy = self._bg_dirty = self._bg_stop = False
+        self._bg_thread = None
+
+    def _bg_worker(self):
+        while True:
+            with self._bg_cond:
+                while not self._bg_queue and not self._bg_stop:
+                    self._bg_cond.wait()
+                if not self._bg_queue and self._bg_stop:
+                    self._bg_dirty = False
+                    self._bg_cond.notify_all()
+                    return
+                batch = list(self._bg_queue)
+                self._bg_queue.clear()
+                self._bg_busy = True
+            self._record_contacts(batch)
+            with self._bg_cond:
+                self._bg_busy = False
+                if not self._bg_queue:
+                    self._bg_dirty = False
+                    self._bg_cond.notify_all()
+
+    def _drain_async(self, *, stop=False):
+        thread = None
+        with self._bg_cond:
+            if stop:
+                self._bg_stop = True
+                self._bg_cond.notify_all()
+                thread = self._bg_thread
+            else:
+                while self._bg_queue or self._bg_busy:
+                    self._bg_cond.wait()
+        if thread is not None and thread is not current_thread():
+            thread.join()
 
     def attach(self, e):
         with self.lock:
@@ -1482,16 +1521,24 @@ class _CheckpointWriterV44:
             self.episode = e
             self.logs = [e.log, *e.scene_logs.values()]
             self.prefix = PhysicalPrefixV44(self.run, live=True)
+            self._cb_base = {k: self.run[k] for k in (
+                "protocol_version", "diagnostic_only", "archived_scene_sensor_coverage") if k in self.run}
+            self._cb_base["actors"] = dict(self.run.get("actors", {}))
+            if "scene_sensor_roles" in self.run:
+                self._cb_base["scene_sensor_roles"] = list(self.run["scene_sensor_roles"])
+            self._cb_base["timeline"] = dict(observation_start_frame=self.run["timeline"]["observation_start_frame"])
             for log in self.logs:
                 log.on_contact = self.on_contact
             # The world is paused at the final spinup frame. CollisionLog records
             # each event before notifying us, so the drain can run under this lock.
             fixtures.drain_collision_logs(self.logs)
             self._seal(0, self._callbacks())
+        if self._bg_dirty:
+            self._drain_async()
 
     def _callbacks(self):
-        start = self.run["timeline"]["observation_start_frame"]
-        live = dict(self.run, collisions=[h for h in self.episode.log.snapshot() if h["frame"] >= start],
+        start = self._cb_base["timeline"]["observation_start_frame"]
+        live = dict(self._cb_base, collisions=[h for h in self.episode.log.snapshot() if h["frame"] >= start],
                     scene_contacts=[dict(h, actor_role=role) for role, log in self.episode.scene_logs.items()
                                     for h in log.snapshot() if h["frame"] >= start])
         return physical_callbacks_v44(live)
@@ -1520,20 +1567,39 @@ class _CheckpointWriterV44:
             self.run["unobserved_final_rpc_effect"] = True
         return not self.watermark_violation
 
-    def on_contact(self, hit):
+    def _record_contacts(self, hits):
         with self.lock:
             if self.closed or not self.chain:
                 return
             try:
                 callbacks = self._callbacks()
+                start = self.run["timeline"]["observation_start_frame"]
                 if (self._watermark_ok(callbacks)
-                        and hit["frame"] > self.run["timeline"]["observation_start_frame"] + self.drained):
+                        and any(hit["frame"] > start + self.drained for hit in hits)):
                     # Do not claim that a partially observed tick has been drained.
                     self._seal(self.drained, callbacks)
             except Exception:
                 self.failed = True
 
+    def on_contact(self, hit):
+        # Offload checkpoint hashing and fsync off CARLA's C++ Boost.Asio sensor
+        # thread, which shares libcarla's streaming ThreadPool with apply_batch_sync.
+        if current_thread() is self._owner_thread:
+            self._record_contacts((hit,))
+            return
+        with self._bg_cond:
+            if self._bg_stop:
+                return
+            if self._bg_thread is None:
+                self._bg_thread = Thread(target=self._bg_worker, name="hc-v44-cp-io", daemon=True)
+                self._bg_thread.start()
+            self._bg_queue.append(hit)
+            self._bg_dirty = True
+            self._bg_cond.notify()
+
     def confirm(self, tick):
+        if self._bg_dirty:
+            self._drain_async()
         if self.failed or tick < self.confirmed:
             raise RuntimeError("collision checkpoint persistence failed")
         if tick > (self.confirmed // 20 + 1) * 20:
@@ -1541,6 +1607,8 @@ class _CheckpointWriterV44:
         self.confirmed = tick
         if tick % 20 == 0 or self.pending:
             fixtures.drain_collision_logs(self.logs)
+            if self._bg_dirty:
+                self._drain_async()
             with self.lock:
                 contacts = self._callbacks()
                 if not self._watermark_ok(contacts):
@@ -1556,9 +1624,11 @@ class _CheckpointWriterV44:
 
     def close(self):
         with self.lock:
-            self.closed = True
             for log in getattr(self, "logs", ()):
                 log.on_contact = None
+        self._drain_async(stop=True)
+        with self.lock:
+            self.closed = True
 
     def _drain_complete(self):
         return (getattr(getattr(self, "episode", None), "callback_drain_complete", True)
@@ -4270,6 +4340,11 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                     break
                 e.run["t0_observation_diff"] = _t0_observation_diff(ref_decs[i]["observation"], step)
                 raise _PhysXT0Mismatch("pre-divergence %s observation mismatch at tick %d" % (ref_name, i))
+            if protocol_version == _V44:
+                # Turn-17 v4/4 forbids post-exposure retries (i > 0). Only t=0 is checked
+                # as STARTUP_BEFORE_EXPOSURE; post-exposure drift is adjudicated on the
+                # completed physical tape via PRE_DIVERGENCE_PHYSX_TOLERANCE_V44.
+                active_refs.clear()
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if van.id in visible and i <= history_ticks:

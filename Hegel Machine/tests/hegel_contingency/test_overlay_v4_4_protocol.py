@@ -2189,3 +2189,96 @@ def test_r6_unobserved_rpc_manifest_readable_and_parallel_log_drain(tmp_path):
     t0 = time.monotonic()
     matrix.fixtures.drain_collision_logs(logs, quiet_s=.05, timeout_s=1.)
     assert time.monotonic() - t0 < .20
+
+
+def test_r7_foreign_sensor_thread_nonblocking_and_v44_post_exposure_prefix_guard(tmp_path):
+    import threading
+    import time
+
+    # 1. Foreign CARLA C++ sensor thread must return immediately even if fsync blocks.
+    row = _row(B, ticks=25)
+    run = row["run"]
+    ego = matrix.fixtures.CollisionLog("ego")
+    lead = matrix.fixtures.CollisionLog("lead")
+    van = matrix.fixtures.CollisionLog("van")
+    ego.drain = lead.drain = van.drain = lambda: None
+    path = tmp_path / "async_cp.jsonl"
+    entered, release = threading.Event(), threading.Event()
+    orig_append = matrix._append_durable_v44
+
+    def slow_append(stream, data):
+        if data.get("pending_contacts"):
+            entered.set()
+            assert release.wait(timeout=3.)
+        return orig_append(stream, data)
+
+    with path.open("wb") as cp_stream, patch.object(matrix, "_append_durable_v44", side_effect=slow_append):
+        writer = matrix._CheckpointWriterV44(cp_stream, run)
+        writer.attach(SimpleNamespace(log=ego, scene_logs={"lead": lead, "van": van}))
+        writer.confirm(20)
+        t_start = time.monotonic()
+        done_on_foreign = []
+
+        def carla_asio_thread():
+            lead(_contact_event(1021, 2, 4, 15.))
+            done_on_foreign.append(time.monotonic() - t_start)
+
+        worker = threading.Thread(target=carla_asio_thread)
+        worker.start()
+        worker.join(timeout=2.)
+        assert done_on_foreign and done_on_foreign[0] < 0.2
+        assert entered.wait(timeout=2.)
+        release.set()
+        writer.confirm(21)
+        assert writer.chain[-2]["pending_contacts"] == [[21, "scene", "lead", "van", [15., 0., 0.]]]
+        assert writer.chain[-1]["observed_contacts"] == [[21, "scene", "lead", "van", [15., 0., 0.]]]
+        writer.close()
+        assert writer._bg_thread is not None and not writer._bg_thread.is_alive()
+    persisted = list(matrix.iter_jsonl(path))
+    assert len(persisted) == len(writer.chain) and persisted[-1] == writer.chain[-1]
+
+    # 2. Under v4/4, active_refs still enforces t=0 pre-exposure, but clears after tick 0
+    #    so post-exposure 1-ULP PhysX jitter does not abort a live episode mid-rollout.
+    ref_step0 = dict(ego=dict(speed_mps=13., accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
+    ref_step1 = dict(ego=dict(speed_mps=13.0, accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
+    obs_step1_ulp = dict(ego=dict(speed_mps=13.000001, accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
+    prefix_refs = [("B0", [dict(observation=ref_step0, receipt=dict(u_applied=dict(throttle=0., brake=0., steer=0.))),
+                           dict(observation=ref_step1, receipt=dict(u_applied=dict(throttle=0., brake=0., steer=0.)))],
+                    None)]
+    root = dict(root_id=4, mechanism="lead_hard_brake", ego_speed_mps=13., rear_speed_mps=13.,
+                obs_delay_s=0., prehistory_s=0.)
+
+    def _run_two_ticks(proto, *, step0=ref_step0):
+        run_local = dict(origin_m=0., reference_m=0., decisions=[], rays=[], collisions=[], scene_contacts=[],
+                         verified_transparent_triggers=None, actors=dict(ego=1, lead=2, van=3))
+        ep = SimpleNamespace(
+            frame=100, run=run_local, path=[], actors=dict(ego=SimpleNamespace(id=1), lead=SimpleNamespace(id=2),
+                                                           van=SimpleNamespace(id=3)),
+            ego=SimpleNamespace(id=1), log=matrix.fixtures.CollisionLog("ego"), scene_logs={},
+            position=lambda a: (10., 0.),
+            drive=lambda step, target_velocities=(): dict(u_applied=dict(throttle=0., brake=0., steer=0.)),
+        )
+        ep.log.drain = lambda: None
+        obs_seq = iter([(step0, {2}), (obs_step1_ulp, {2}), None])
+
+        def fake_obs(_e):
+            nxt = next(obs_seq)
+            if nxt is None:
+                raise matrix.fixtures.SampledRouteExit("stop")
+            _e.frame += 1
+            return nxt
+
+        with (patch.object(matrix, "_setup", return_value=(ep.actors["van"], ep.actors["lead"])),
+              patch.object(matrix, "_check_ego_floor"),
+              patch.object(matrix, "_lane_footprint", return_value=(0., True)),
+              patch.object(matrix.fixtures, "clear_settle_contacts"),
+              patch.object(matrix, "_corridor_observation", side_effect=fake_obs),
+              patch.object(matrix, "_hazard", return_value=[])):
+            return matrix._rollout(ep, root, "E", "exogenous", prefix_refs=prefix_refs, protocol_version=proto)
+
+    with pytest.raises(matrix._PhysXT0Mismatch, match="pre-divergence B0 observation mismatch at tick 1"):
+        _run_two_ticks(None)
+    with pytest.raises(matrix._PhysXT0Mismatch, match="pre-divergence B0 observation mismatch at tick 0"):
+        _run_two_ticks(VERSION, step0=obs_step1_ulp)
+    metrics_v44 = _run_two_ticks(VERSION)
+    assert metrics_v44["ticks"] == 2
