@@ -1470,6 +1470,16 @@ OVERLAY_PROTOCOL_V4_3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_3_SPEC)
 # The acquisition record and its admissible interpretations change together.
 # Historical contracts and their digests remain independently replayable.
 OVERLAY_PROTOCOL_V4_4_VERSION = "overlay-protocol-v4/4"
+PRE_DIVERGENCE_PHYSX_TOLERANCE_V44 = {
+    "ego": {"pos_m": 1e-4, "vel_mps": 1e-4, "rot_deg": 1e-4, "ang_vel_rps": 1e-3},
+    "non_ego": {"pos_m": 1e-3, "vel_mps": 1e-3, "rot_deg": 1e-3, "ang_vel_rps": 5e-2},
+}
+_IMPULSE_RULE_V44 = (
+    "unsigned line-of-action canonicalization of each 3D normal_impulse and raw_impulses vector removes "
+    "UE4 PhysX rigid-body pointer-order sign negation by making the first nonzero component positive and "
+    "normalizing signed zero, preserving all three components, exact Euclidean magnitude, 3D line of action "
+    "and relative signs"
+)
 OVERLAY_PROTOCOL_V4_4_SPEC = {
     **deepcopy(OVERLAY_PROTOCOL_V4_3_SPEC),
     "version": OVERLAY_PROTOCOL_V4_4_VERSION,
@@ -1503,7 +1513,8 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
                    "ego and scene callbacks, terminal clocks, legality and uncensored follow-up",
         "physical_evidence": "all non-ego roles instrumented, three finite normal_impulse components per ego "
                              "and scene callback including each raw_impulses entry, role-aligned poses, "
-                             "linear and angular velocities, box parameters and complete typed actor commands",
+                             "linear and angular velocities, box parameters and complete typed actor commands, "
+                             + _IMPULSE_RULE_V44,
         "actor_commands": {
             "vehicle": "normalized float throttle, brake, steer, boolean hand_brake, reverse, manual_gear_shift, "
                        "integer gear",
@@ -1516,7 +1527,11 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
         "aggregate": "union episode excesses, unresolved before violated before contained",
     },
     "applied_contact_boundary": {
-        "prefix": "matched observations, physics, gear and contacts before attributable applied effect",
+        "prefix": "exact actor roles, missing_actor_ids, actor commands, extent, box_offset, IPC observations, "
+                  "u_applied, gear and canonical contacts before the applied effect",
+        "pre_divergence_physx_tolerance": PRE_DIVERGENCE_PHYSX_TOLERANCE_V44,
+        "tolerance_scope": "causal edges only, per component before f (entire matched horizon if no f), "
+                           "angles modulo 360 degrees, exact states for identity, clipping and recovery",
         "shared_primary": {"f<c": "STRICT_CAUSAL", "f=c": "IMPACT_INTERVAL_AMBIGUITY",
                            "f>c": "COMMON_PRIMARY_ONLY"},
         "non_strict": "no rescue, retention or exposure credit, preserve independent strict comparisons",
@@ -1534,7 +1549,7 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
         "calibration": "separate durable calibration UID and timestamp per setup, at most three attempts",
         "recoverable": ("INFRA_TIMEOUT_ZERO_CONTACT", "INFRA_TIMEOUT_CONTACT_BEARING"),
         "prefix": "exact typed actor and applied commands, role-aligned states and all individual "
-                  "three-component role-frame callback impulses",
+                  "three-component role-frame callback impulses, " + _IMPULSE_RULE_V44,
         "fail_closed": ("CONTROLLER_OR_MODEL_EXCEPTION", "MISSING_OR_ORPHAN_ATTEMPT",
                         "UNOBSERVED_FINAL_RPC_EFFECT"),
     },

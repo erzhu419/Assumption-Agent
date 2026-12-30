@@ -10,6 +10,16 @@ from .canonical import _canonical, canonical_digest
 from .contracts import Command, Decision, Observation, Tick, _digest
 
 
+_COMMAND_FIELDS = tuple(f.name for f in fields(Command))
+
+
+def _command_data(command):
+    # Command validates every field as an immutable int, float or bool.
+    if type(command) is Command:
+        return {key: getattr(command, key) for key in _COMMAND_FIELDS}
+    return asdict(command)
+
+
 @dataclass(frozen=True, slots=True)
 class CommandReceipt:
     """Use create for new decisions. Verify imported digests against the causal log."""
@@ -38,8 +48,8 @@ class CommandReceipt:
                causal_state: Mapping[str, object] | None = None) -> CommandReceipt:
         """Include features, masks, active cells, posterior and next memory in causal_state."""
         digest = canonical_digest({
-            "schema": "command/1", "u_base": asdict(u_base), "u_proposed": asdict(u_proposed),
-            "u_selected": asdict(u_selected), "u_applied": asdict(u_applied),
+            "schema": "command/1", "u_base": _command_data(u_base), "u_proposed": _command_data(u_proposed),
+            "u_selected": _command_data(u_selected), "u_applied": _command_data(u_applied),
             "arbitration_reason": arbitration_reason, "guard_state": guard_state,
             "causal_state": causal_state,
         })
@@ -356,7 +366,7 @@ class DirectEdgeEvidenceV4:
         if type(receipt) is not dict:
             raise ValueError("expected serialized direct coupling metadata")
         object.__setattr__(self, "strict_receipt", receipt)
-        outcome = self.coupling
+        outcome = _coupling_from_metadata(receipt)
         c, mismatch, end = self.common_primary_tick, self.first_mismatch_tick, self.prefix_end_applied_frame
         roles = self.common_primary_roles
         if (any(t is not None and (type(t) is not int or t < 0)
@@ -370,7 +380,7 @@ class DirectEdgeEvidenceV4:
         if any(type(v) is not bool for v in flags):
             raise ValueError("expected explicit Boolean endpoint permissions")
         if receipt.get("schema") == "direct-edge-v4/4":
-            _validate_direct_edge_v44(self, outcome, flags)
+            _validate_direct_edge_v44(self, outcome, flags, receipt)
         elif self.classification == "COMMON_PRIMARY_ONLY":
             # No suffix or inheritance assertion is available on this edge.
             if (flags != (True, False, False, False, False) or outcome.diverged or outcome.reason == "no_divergence"
@@ -491,9 +501,8 @@ def build_direct_edge_evidence_v4(
     return DirectEdgeEvidenceV4(**payload, evidence_digest=canonical_digest(payload))
 
 
-def _validate_direct_edge_v44(edge, outcome, flags):
+def _validate_direct_edge_v44(edge, outcome, flags, data):
     """Verify both the FIFO source and the permissions on a compact /4 receipt."""
-    data = edge.strict_receipt
     s, q, p, f, c = (data[k] for k in ("selection_tick", "fifo_delay", "applied_decision_tick",
                                      "effective_state_frame", "contact_frame"))
     end, first = edge.prefix_end_applied_frame, edge.first_mismatch_tick

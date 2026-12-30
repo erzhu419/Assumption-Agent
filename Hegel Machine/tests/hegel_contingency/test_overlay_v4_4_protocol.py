@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 import gzip
 import json
+from math import hypot
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -43,7 +44,7 @@ def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
         "V4": "8da8fc898eb26e4f7f40a6b1eeb87e9ce1124a0f6d389fb284977c8180d3e478",
         "V4_2": "4121526e0cd4d0a99e62d20bf7bd1a2f09a6dc889fb9f5ee6c962659f5a04e7e",
         "V4_3": "52db1e6aeb75e2d8fc0e23a65a455c863a00b1398abed2d9bac0cb8174322a3d",
-        "V4_4": "9e80c7bb823d07f79ce6a489e485a45741dff25306a41e01751a6e66a81f2ac5",
+        "V4_4": "65f8411405ee7e2a0823b8affa6c91ae7e8fc525066b011abfb7761cf9be3202",
     }
     for version, digest in expected.items():
         name = "OVERLAY_PROTOCOL_" + version
@@ -152,11 +153,21 @@ def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure
     return row
 
 
-def _finalize(row):
+def _finalize(row, *, pose_cache=None):
     run, metrics = row["run"], row["metrics"]
     run["scene_sensor_roles"] = sorted(set(run["actors"]) - {"ego"})
     start = run["timeline"]["observation_start_frame"]
-    metrics.update(matrix._contact_aware_legality_v44(row))
+    poses = None
+    if pose_cache is not None:
+        # The producer shares one approach across regimes on the same root.
+        # Check the private terminal sample too. Replay validates each row afresh.
+        frames = run["snapshots"]
+        key = id(frames[0]), run["reference_m"], run["actors"]["ego"]
+        previous, poses = pose_cache.get(key, (None, None))
+        if previous != frames:
+            poses = tuple(matrix._applied_poses_v44(row))
+            pose_cache[key] = frames, poses
+    metrics.update(matrix._contact_aware_legality_v44(row, poses=poses))
     matrix._stamp_task_v44(run, metrics, metrics["first_ego_contact_frame"],
                            start + metrics["ticks"], len(run["collisions"]))
     matrix._reconcile_terminal_callback_v44(run, metrics)
@@ -454,10 +465,10 @@ def test_t17_07_contact_bearing_timeout_replay_changed_secondary_or_scene_fails(
         assert sink.call_args.args[1]["pending_contacts"] == [[22, "scene", "lead", "van", [1., 0., 0.]]]
         van(_contact_event(1023, 4, 2, -1.))
         writer.confirm(23)
-        assert writer.chain[-2]["pending_contacts"] == [[23, "scene", "van", "lead", [-1., 0., 0.]]]
+        assert writer.chain[-2]["pending_contacts"] == [[23, "scene", "van", "lead", [1., 0., 0.]]]
         assert sink.call_args.args[1]["observed_contacts"] == [
             [21, "ego", "ego", "lead", [1., 0., 0.]], [22, "scene", "lead", "van", [1., 0., 0.]],
-            [23, "scene", "van", "lead", [-1., 0., 0.]]]
+            [23, "scene", "van", "lead", [1., 0., 0.]]]
         finish = dict(attempt_uid=run["attempt_uid"], checkpoint_digest=writer.chain[-1]["sha256"],
                       checkpoint_chain_digest=canonical_digest([cp["sha256"] for cp in writer.chain]))
         matrix._validate_checkpoint_chain_v44(finish, writer.chain)
@@ -730,10 +741,14 @@ def _acquire(workers, doc, partition, reg=None):
     """Reuse frozen worker offers and generate distinct prospective /4 episode records."""
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
         episodes = historical._worker_episodes(workers, doc, partition, registration=reg or dict(protocol_version=VERSION))
-    walker_frames = {}
+    walker_frames, pose_cache = {}, {}
+    current_root = None
     for key, panel in episodes.items():
         for name, row in panel.items():
             run, metrics = row["run"], row["metrics"]
+            if row["root"] is not current_root:
+                current_root = row["root"]
+                pose_cache.clear()
             if metrics["timeout"]:
                 # The historical fixture includes a 310-tick timeout with a
                 # different interpolation from launch. Use the same root's
@@ -748,7 +763,7 @@ def _acquire(workers, doc, partition, reg=None):
                 run["snapshots"] = _walker_snapshots_v44(run, walker_frames)
             for hit in run["collisions"]:
                 hit.update(actor_id=run["actors"]["ego"], normal_impulse=[90., 0., 0.], impulse_norm=90.)
-            _finalize(row)
+            _finalize(row, pose_cache=pose_cache)
     return episodes, [_attempts((panel[n] for panel in episodes.values()), shared_tapes=True)
                       for n in next(iter(episodes.values()))]
 
@@ -897,7 +912,7 @@ def test_r1_p0_03_every_spawn_has_coverage_and_bilateral_callbacks_survive_close
             assert run["scene_contacts"][0]["raw_event_count"] == 2
             assert matrix.physical_callbacks_v44(run) == [
                 [37, "scene", "lead", "van", [1., 0., 0.]], [37, "scene", "lead", "van", [2., 0., 0.]],
-                [37, "scene", "van", "lead", [-2., 0., 0.]]]
+                [37, "scene", "van", "lead", [2., 0., 0.]]]
     left, right = _row(M), _row(V)
     right["run"]["scene_sensor_roles"] = ["lead"]
     assert not _witness(left, right)["verified"]
@@ -1413,3 +1428,186 @@ def test_r2_p1_02_relabelled_worker_timeout_rejected_at_publication_resume_and_r
         assert item["error"] == error and item["startup_discard_reason"] == reason
         with pytest.raises(ValueError, match="startup discard"):
             screen.validate_attempt_inventory_v4([item, inventory[1]], cells, protocol_pins=pins)
+
+
+def test_r4_physx_normal_impulse_unsigned_line_of_action_canonicalization():
+    ref = _row(M, [(114, 2)], scene=True)
+    twin = _row(V, [(114, 2)], scene=True, start=2000)
+    trial = _row(V, [(114, 2)], scene=True, start=3000, changes=(114,))
+    # The first grouped measurement can itself be reported in the opposite direction.
+    for row, sign in ((ref, 1.), (twin, -1.), (trial, -1.)):
+        row["run"]["scene_contacts"][0].update(
+            normal_impulse=[14.*sign, 0., 0.], raw_event_count=2,
+            raw_impulses=[[-14.*sign, 0., 0.], [-0., -5.*sign, 2.*sign]])
+
+    vectors = [
+        [-4507.15185546875, 3602.703125, -188.73858642578125],
+        [5667.85693359375, 483.5163879394531, 495.35845947265625],
+        [5891.7734375, -335.87591552734375, -520.2924194335938],
+        [512.6968994140625, 5718.58447265625, -322.1923828125],
+        [-0., 0., -2.], [0., -0., 0.],
+    ]
+    ledger = matrix._AttemptLedgerV44()
+    pairs = [(v, [-x for x in v], True) for v in vectors]
+    pairs.extend([([125., 0., 0.], [0., 125., 0.], False),
+                  ([100., 50., 0.], [100., -50., 0.], False)])
+    for left, right, match in pairs:
+        for row, vector in ((ref, left), (twin, right), (trial, right)):
+            row["run"]["collisions"][0].update(normal_impulse=list(vector), impulse_norm=hypot(*vector))
+        raw = json.dumps([ref["run"]["collisions"], ref["run"]["scene_contacts"]])
+        checkpoint = matrix._attempt_checkpoint_v44(ref["run"])
+        ledger.prefixes[1, "E", twin["arm"]] = [checkpoint]
+        assert _witness(ref, twin)["verified"] is match
+        edge = screen.reconstruct_direct_edge_v44(ref, trial)
+        if match:
+            ledger.verify_recovery(twin)
+            assert edge.classification == "COMMON_PRIMARY_ONLY"
+            assert checkpoint["observed_contacts"][:2] == [
+                [37, "scene", "lead", "van", [0., 5., -2.]], [37, "scene", "lead", "van", [14., 0., 0.]]]
+            impulse = checkpoint["observed_contacts"][-1][-1]
+            assert impulse in (left, right) and next((c for c in impulse if c), 0.) >= 0.
+            assert "-0.0" not in json.dumps(checkpoint["observed_contacts"])
+        else:
+            with pytest.raises(ValueError, match="recovery changed"):
+                ledger.verify_recovery(twin)
+            assert edge.classification == "UNRESOLVED"
+            assert edge.coupling.reason == "pre_divergence_contact_mismatch"
+        assert json.dumps([ref["run"]["collisions"], ref["run"]["scene_contacts"]]) == raw
+
+    hit = twin["run"]["collisions"][0]
+    for bad in (125., [125.], [125., 0.], [125., 0., 0., 0.], [125., False, 0.],
+                [125., float("nan"), 0.], [125., 0., float("inf")]):
+        with patch.dict(hit, normal_impulse=bad), pytest.raises(ValueError):
+            matrix.physical_callbacks_v44(twin["run"])
+    del hit["normal_impulse"]
+    with pytest.raises(ValueError, match="normal_impulse"):
+        ledger.verify_recovery(twin)
+
+
+def test_r4_physx_pre_divergence_substep_tolerance_and_strict_bounds():
+    for role, tick, p, jitter in (
+            ("lead", 95, 96, dict(z=1.53e-5, vx=1.67e-5, vy=1.38e-4, vz=2.44e-4,
+                                 yaw=9.16e-5, pitch=1.23e-4, roll=2.81e-4, angular_velocity=[0., .0214, 0.])),
+            ("cut_in", 102, 103, dict(z=1.53e-5, vx=2.84e-5, vy=2.17e-5, vz=5.8e-5,
+                                     yaw=1.68e-4, pitch=2.46e-4, roll=6.11e-5, angular_velocity=[0., 0., .0088])),
+            ("cross", 114, 114, dict(vx=9.5e-7, vy=4.8e-7, vz=8e-8, angular_velocity=[6.68e-6, 0., 0.]))):
+        hits = [(113, 2)] if role == "cross" else []
+        regime = "E_R" if hits else "E"
+        ref = _row(M, hits, regime=regime)
+        trial = _row(V, hits, regime=regime, start=2000, changes=(p,))
+        for row in (ref, trial):
+            run = row["run"]
+            run["actors"][role] = run["actors"].pop("lead")
+            run["scene_sensor_roles"] = sorted(set(run["actors"]) - {"ego"})
+        snapshots = trial["run"]["snapshots"]
+        ego, other = snapshots[tick]["actors"][:2]
+        for key, delta in jitter.items():
+            other[key] = delta if key == "angular_velocity" else other[key] + delta
+        if role == "cross":
+            ego.update(roll=2.**-23, angular_velocity=[3.4e-6, 0., 0.])
+        else:
+            ref["run"]["snapshots"][tick]["actors"][0]["yaw"] = 179.99995
+            ego["yaw"] = -179.99995
+        snapshots[p+1]["actors"][0]["x"] += 1.  # Already affected by the applied command.
+        # Only the candidate has a settle sample before the observation clock.
+        settle = deepcopy(snapshots[0])
+        settle["frame"] -= 1
+        for actor in settle["actors"]:
+            actor["frame"] -= 1
+        snapshots.insert(0, settle)
+        edge = screen.reconstruct_direct_edge_v44(ref, trial)
+        assert edge.classification == ("COMMON_PRIMARY_ONLY" if hits else "STRICT_CAUSAL")
+        assert edge.first_mismatch_tick == p
+
+    ref, trial = (_row(name, ticks=6) for name in (M, V))
+    snapshots = trial["run"]["snapshots"]
+    snapshots[1]["actors"][0]["roll"] = 1e-7
+    assert screen.reconstruct_direct_edge_v44(ref, trial).coupling.reason == "no_divergence"
+    assert not _witness(ref, trial)["verified"]
+    ledger = matrix._AttemptLedgerV44()
+    ledger.prefixes[1, "E", trial["arm"]] = [matrix._attempt_checkpoint_v44(ref["run"])]
+    with pytest.raises(ValueError, match="recovery changed"):
+        ledger.verify_recovery(trial)
+
+    # Clipped policy differences still require exact state identity.
+    for row in (ref, trial):
+        row["run"]["actuation_limits"] = {"steer": 0.}
+        step = row["run"]["decisions"][4]
+        step["u_clipped"] = dict(step["receipt"]["u_applied"])
+    with patch.dict(step["receipt"]["u_selected"], steer=.6):
+        edge = screen.reconstruct_direct_edge_v44(ref, trial)
+        assert edge.classification == "UNRESOLVED"
+        assert "clipped_ineffective_policy_diff_tick" not in edge.strict_receipt
+    for row in (ref, trial):
+        del row["run"]["actuation_limits"], row["run"]["decisions"][4]["u_clipped"]
+
+    # Terminal actor loss is valid evidence, but it breaks physical coupling.
+    with patch.dict(trial["run"], missing_actor_ids=[2]), patch.dict(
+            snapshots[-1], missing_actor_ids=[2], actors=snapshots[-1]["actors"][::2]):
+        edge = screen.reconstruct_direct_edge_v44(ref, trial)
+        assert edge.classification == "UNRESOLVED"
+        assert edge.coupling.reason == "pre_divergence_physics_mismatch"
+        assert edge.first_mismatch_tick == 6
+
+    # A tolerable first difference must not hide a later breach before f = 5.
+    historical._brake(trial, 4)
+    ego, other = snapshots[3]["actors"][:2]
+    with patch.dict(ego, y=1e-4, vy=1e-4, yaw=1e-4, angular_velocity=[1e-3, 0., 0.]), patch.dict(
+            other, y=1e-3, vz=1e-3, pitch=1e-3, angular_velocity=[0., 0., .05]):
+        assert screen.reconstruct_direct_edge_v44(ref, trial).classification == "STRICT_CAUSAL"
+    for state, changes in (
+            (ego, dict(x=ego["x"]+2e-4, vy=2e-4, yaw=2e-4, angular_velocity=[0., 2e-3, 0.])),
+            (other, dict(x=other["x"]+2e-3, vz=2e-3, pitch=2e-3, angular_velocity=[0., 0., .06],
+                         command=dict(other["command"], steer=1e-7), extent=[2., 1., .8000001],
+                         box_offset=[0., 0., .3000001])),
+            (snapshots[3], dict(missing_actor_ids=[2]))):
+        for field, value in changes.items():
+            with patch.dict(state, {field: value}):
+                edge = screen.reconstruct_direct_edge_v44(ref, trial)
+                assert edge.classification == "UNRESOLVED", field
+                assert edge.coupling.reason == "pre_divergence_physics_mismatch", field
+                assert edge.first_mismatch_tick == 3, field
+
+    # The archived diagnostic can lack box measurements on both tapes.
+    for row in (ref, trial):
+        row["run"].update(protocol_version=historical.V43, diagnostic_only=True,
+                          archived_scene_sensor_coverage=["rear"])
+        for frame in row["run"]["snapshots"]:
+            for state in frame["actors"]:
+                del state["extent"], state["box_offset"]
+    traces = [screen._physical_trace_v44(row, archived_diagnostic=True) for row in (ref, trial)]
+    assert screen._reconstruct_validated_edge_v44(ref, trial, *traces).classification == "STRICT_CAUSAL"
+
+
+def test_r4_retry_horizons_reuse_one_independent_pass_per_trajectory():
+    passed = _row(B, [(12, 2)], ticks=51)
+    attempts = []
+    for end in (33, 17):  # Neither timeout is on the successful tape's checkpoint cadence.
+        failed = _row(B, [(12, 2)], ticks=end)
+        uid = f"failed-{end}"
+        failed["run"]["attempt_uid"] = uid
+        failed.update(attempt_uid=uid, status="FAIL", error="CARLA RPC timeout",
+                      infra_failure_class="CARLA_RPC_TIMEOUT", unobserved_final_rpc_effect=False,
+                      attempt_class="INFRA_TIMEOUT_CONTACT_BEARING")
+        attempts.append(failed)
+    manifest = _attempts([*attempts, passed])
+    original = matrix.PhysicalPrefixV44._state
+    visits = []
+
+    def observe(prefix, tick, snapshot):
+        visits.append((prefix.run["attempt_uid"], tick))
+        return original(prefix, tick, snapshot)
+
+    def ingest(name, row, *, physical_prefix):
+        return screen._physical_trace_v44(row, physical_prefix=physical_prefix)
+
+    with patch.object(matrix.PhysicalPrefixV44, "_state", observe):
+        accepted, inventory, _ = screen.reconcile_attempt_history_v4(
+            [passed, *attempts], {(1, "E", B)}, attempt_manifest=manifest, transform_pass=ingest,
+            use_physical_prefix=True, protocol_version=VERSION, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_4_DIGEST)
+    assert len(visits) == len(set(visits)) == 52 + 34 + 18
+    assert accepted[1, "E", B].actor_states_digest == passed["checkpoint"]["actor_states_digest"]
+    recovered = next(i["recovered_prefixes"] for i in inventory if i["status"] == "PASS")
+    for attempt in attempts:
+        assert recovered[attempt["attempt_uid"]] == matrix._attempt_checkpoint_v44(
+            passed["run"], len(attempt["run"]["decisions"]))

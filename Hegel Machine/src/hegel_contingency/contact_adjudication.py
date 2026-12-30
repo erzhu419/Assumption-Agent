@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from hashlib import sha256
+from json import JSONEncoder
 from math import fsum, hypot, isfinite
 import re
 from typing import FrozenSet, Optional, Tuple
@@ -15,6 +16,7 @@ _WINDOWS_MS = (100, 250, 500, 1000, 2000)
 CONTROL_FIELDS = ("throttle", "steer", "brake", "hand_brake", "reverse", "manual_gear_shift", "gear")
 _VEHICLE_FIELDS = frozenset(CONTROL_FIELDS)
 _WALKER_FIELDS = frozenset(("speed", "direction", "jump"))
+_encode_control = JSONEncoder(allow_nan=False, separators=(",", ":")).encode
 
 
 def _windows(first, by_role):
@@ -177,9 +179,11 @@ def _impulse_norm(event):
 
 
 def _number_v44(value):
-    if type(value) not in (int, float) or not isfinite(value):
-        raise ValueError("expected finite physical measurement")
-    return float(value) or 0.
+    if type(value) is float and isfinite(value):
+        return value or 0.
+    if type(value) is int and isfinite(value):
+        return float(value)
+    raise ValueError("expected finite physical measurement")
 
 
 def _vector_v44(vector):
@@ -188,8 +192,17 @@ def _vector_v44(vector):
     return [_number_v44(x) for x in vector]
 
 
+def _canonical_impulse_vector_v44(vector):
+    """Ignore PhysX body order while preserving the full 3D line of action."""
+    vec = _vector_v44(vector)
+    for component in vec:
+        if component:
+            return [(-c) or 0.0 for c in vec] if component < 0.0 else vec
+    return vec
+
+
 def _validate_actor_command_v44(role, command):
-    if not isinstance(command, Mapping):
+    if type(command) is not dict and not isinstance(command, Mapping):
         raise ValueError("missing measured actor command")
     if role == "pedestrian":
         direction = command.get("direction")
@@ -199,9 +212,11 @@ def _validate_actor_command_v44(role, command):
                 or any(type(x) is not float or not isfinite(x) for x in direction)):
             raise ValueError("invalid measured walker command")
     elif (command.keys() != _VEHICLE_FIELDS or type(command["gear"]) is not int
-          or any(type(command[k]) is not bool for k in ("hand_brake", "reverse", "manual_gear_shift"))
-          or any(type(command[k]) is not float or not low <= command[k] <= 1.
-                 for k, low in (("throttle", 0.), ("brake", 0.), ("steer", -1.)))):
+          or type(command["hand_brake"]) is not bool or type(command["reverse"]) is not bool
+          or type(command["manual_gear_shift"]) is not bool
+          or type(command["throttle"]) is not float or not 0. <= command["throttle"] <= 1.
+          or type(command["brake"]) is not float or not 0. <= command["brake"] <= 1.
+          or type(command["steer"]) is not float or not -1. <= command["steer"] <= 1.):
         raise ValueError("invalid measured vehicle command")
 
 
@@ -220,7 +235,7 @@ def _callback_impulses_v44(hit, count, archived_diagnostic):
     norm = _impulse_norm(hit)
     if "impulse_norm" in hit and norm != _impulse_norm({"impulse_norm": hit["impulse_norm"]}):
         raise ValueError("inconsistent callback impulse measurements")
-    first = (_vector_v44(hit["normal_impulse"]) if "normal_impulse" in hit
+    first = (_canonical_impulse_vector_v44(hit["normal_impulse"]) if "normal_impulse" in hit
              else [] if norm is None else [norm])
     if "raw_impulses" not in hit:
         if not archived_diagnostic and count != 1:
@@ -235,7 +250,7 @@ def _callback_impulses_v44(hit, count, archived_diagnostic):
         if archived_diagnostic and isinstance(vector, (list, tuple)) and len(vector) == 1:
             impulses.append([_impulse_norm(dict(impulse_norm=vector[0]))])
         else:
-            impulses.append(_vector_v44(vector))
+            impulses.append(_canonical_impulse_vector_v44(vector))
     if first not in impulses:
         raise ValueError("grouped callback omits original impulse")
     return impulses
@@ -284,6 +299,14 @@ def normalized_physical_contacts_v44(run, profile, *, callbacks=None, archived_d
                        if source == channel) for channel in ("ego", "scene"))
 
 
+class MissingActorMismatchV44(ValueError):
+    """Report the offending observation tick without accepting a partial snapshot."""
+
+    def __init__(self, tick):
+        super().__init__("incomplete role-aligned snapshot")
+        self.tick = tick
+
+
 class PhysicalPrefixV44:
     """Incrementally hash role-aligned state and applied commands on the observation clock.
 
@@ -326,37 +349,45 @@ class PhysicalPrefixV44:
     def _state(self, tick, snapshot):
         frame = self.start + tick
         samples = {}
+        roles = self.roles
         for state in snapshot["actors"]:
             actor = state["actor_id"]
-            if (type(actor) is not int or actor not in self.roles or actor in samples
+            if (type(actor) is not int or actor not in roles or actor in samples
                     or type(state["frame"]) is not int or state["frame"] != frame):
                 raise ValueError("unbound or repeated physical sample")
             measured = [_number_v44(state[k]) for k in ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll")]
             for key in ("angular_velocity", "extent", "box_offset"):
                 measured.append(None if self.archived and key not in state else _vector_v44(state[key]))
             command = state.get("command")
+            role = roles[actor]
             if not self.archived:
-                _validate_actor_command_v44(self.roles[actor], command)
-            samples[actor] = (self.roles[actor], measured, command)
+                _validate_actor_command_v44(role, command)
+            samples[actor] = (role, measured, command)
         missing = set(snapshot.get("missing_actor_ids", ()))
         terminal_missing = set(self.run.get("missing_actor_ids", ())) if tick == len(self.run["decisions"]) else set()
+        if missing != terminal_missing:
+            raise MissingActorMismatchV44(tick)
+        # Every sample is already unique and bound to a role above.
         if (type(snapshot["frame"]) is not int or snapshot["frame"] != frame
-                or missing != terminal_missing
-                or not missing <= self.roles.keys() or samples.keys() != self.roles.keys() - missing):
+                or len(samples) + len(missing) != len(roles)
+                or missing and (not missing <= roles.keys() or not missing.isdisjoint(samples))):
             raise ValueError("incomplete role-aligned snapshot")
-        self.actors.update(encode_msg(dict(tick=tick, actors=sorted(samples.values()))).encode())
+        self.actors.update(encode_msg({"actors": sorted(samples.values()), "tick": tick}).encode())
         if self.states is not None:
             self.states.append((tick, self.actors.digest()))
 
     def _command(self, tick, step):
         u = step["receipt"]["u_applied"]
-        flags = tuple(u.get(k, False) for k in ("reverse", "hand_brake", "manual_gear_shift"))
+        reverse, hand, manual = u.get("reverse", False), u.get("hand_brake", False), u.get("manual_gear_shift", False)
         if (type(step["frame"]) is not int or step["frame"] != self.start + tick
                 or type(step["applied_frame"]) is not int or step["applied_frame"] != self.start + tick + 1
-                or type(u.get("gear")) is not int or not all(type(flag) is bool for flag in flags)):
+                or type(u.get("gear")) is not int or type(reverse) is not bool
+                or type(hand) is not bool or type(manual) is not bool):
             raise ValueError("missing applied checkpoint evidence")
-        control = tuple(_number_v44(u[k]) for k in ("throttle", "brake", "steer")) + flags + (u["gear"],)
-        self.commands.update(encode_msg(dict(tick=tick, applied=control)).encode())
+        control = (_number_v44(u["throttle"]), _number_v44(u["brake"]), _number_v44(u["steer"]),
+                   reverse, hand, manual, u["gear"])
+        # Flat values and ordered keys give exactly encode_msg's sorted JSON line.
+        self.commands.update((_encode_control({"applied": control, "tick": tick}) + "\n").encode())
         if self.controls is not None:
             self.controls.append((tick, control))
 

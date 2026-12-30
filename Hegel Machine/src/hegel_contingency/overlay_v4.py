@@ -219,7 +219,8 @@ def _verify_dev_tree_workers(report, artifacts, names):
             raise ValueError("unregistered v4/3 comparator settings for " + name)
 
 
-def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, physical_prefix=None):
+def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, physical_prefix=None,
+                  archived_projections=None):
     """Replay the existing worker seal and feedback before authorizing v4 endpoints."""
     pins = attempt_pins or _attempt_pins(reg, root.get("partition"))
     if screen._validate_protocol_declarations_v4(row, **pins) != pins:
@@ -289,7 +290,7 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, ph
                             physical_callbacks_digest=observed.physical_callbacks_digest,
                             actor_states_digest=observed.actor_states_digest)
         else:
-            evidence.update(matrix._terminal_evidence_v43(row, profile))
+            evidence.update(matrix._terminal_evidence_v43(row, profile, projections=archived_projections))
         evidence.update(matrix._follower_evidence_v43(row, profile))
         if run["scene_contacts"]:
             # ContactProfile records ego callbacks only. Keep each validated scene
@@ -1676,14 +1677,15 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False):
     """Check the permissions and contact clock against this episode's two arms."""
     from .receipts import build_direct_edge_evidence_v44
 
-    if (edge.strict_receipt.get("schema") == "direct-edge-v4/4") != v44:
+    receipt = edge.strict_receipt
+    if (receipt.get("schema") == "direct-edge-v4/4") != v44:
         raise ValueError("mixed direct edge version")
-    if v44 and edge.strict_receipt["prefix_verified"]:
-        if ("clipped_ineffective_policy_diff_tick" in edge.strict_receipt
+    if v44 and receipt["prefix_verified"]:
+        if ("clipped_ineffective_policy_diff_tick" in receipt
                 and any(left[k] != right[k] for k in ("physical_evidence_digest", "actor_states_digest",
                                                       "applied_commands_digest", "physical_callbacks_digest"))):
             raise ValueError("ineffective selection contradicts physical evidence")
-        effect = edge.strict_receipt["effective_state_frame"]
+        effect = receipt["effective_state_frame"]
         if effect is not None:
             def prefix(arm):
                 start = arm["observation_start_frame"]
@@ -1697,7 +1699,7 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False):
                 raise ValueError("unmatched pre-effect contact evidence")
     build = build_direct_edge_evidence_v44 if v44 else build_direct_edge_evidence_v4
     rebuilt = build(
-        strict_receipt=edge.strict_receipt, scenario_identity_match=True,
+        strict_receipt=receipt, scenario_identity_match=True,
         observations_match=True, earlier_scene_contact_mismatch=False,
         ref_contact=left["contact_profile"], cand_contact=right["contact_profile"],
         ref_safe=left["safe"], cand_safe=right["safe"],
@@ -2127,17 +2129,22 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
                        active_seals=active_seals, native_backend_seal=native_backend_seal or run["native_backend"],
                        follower_cohort=follower_cohort or run["follower_cohort"])
         root = roots[str(uid)]
-        obs, arm, _ = _arm_evidence(matrix, reg, name, row, root, regime)
-        arm["trajectory_digest"] = digest
         key = f"{uid}/{regime}/exogenous"
-        group = pending.setdefault(key, {})
+        group, legalities = pending.setdefault(key, ({}, {}))
+        # Reuse this row's /3 projections while still checking the /4 snapshot
+        # clocks, actors and lane excess. Retain only the resulting measurements.
+        projections = []
+        obs, arm, _ = _arm_evidence(matrix, reg, name, row, root, regime, archived_projections=projections)
+        poses = matrix._applied_poses_v44(row, projections=projections)
+        legalities[name] = matrix._contact_aware_legality_v44(row, obs.profile, poses=poses)
+        arm["trajectory_digest"] = digest
         group[name] = row, obs, arm
         if len(group) != len(roster):
             continue
         historical[key] = _matched_cell_v4(group, root["family_uid"], regime, roster, pairs, _SPEC_3)
         reconstructed = {}
         for n, (raw, observation, endpoint) in group.items():
-            legality = matrix._contact_aware_legality_v44(raw, observation.profile)
+            legality = legalities[n]
             if legality["contact_legality_class"] == "INVALID_CHRONOLOGY":
                 raise ValueError("missing archived legality chronology")
             facts = dict(legality, task_terminal_tick=endpoint["ticks"], evidence_terminal_tick=endpoint["ticks"])

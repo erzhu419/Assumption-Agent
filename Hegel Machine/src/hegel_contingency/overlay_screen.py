@@ -32,7 +32,8 @@ from .ipc_protocol import decode_msg, make_packet_digest
 from .receipts import ActuationFIFOV4, PhysicalIdentityWitnessV44, compute_physical_evidence_digest_v44
 from .tree_promotion import (
     OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_VERSION,
-    OVERLAY_PROTOCOL_V4_4_DIGEST, DevEpisodeOutcome, PromotionStatus, RetentionReport,
+    OVERLAY_PROTOCOL_V4_4_DIGEST, PRE_DIVERGENCE_PHYSX_TOLERANCE_V44,
+    DevEpisodeOutcome, PromotionStatus, RetentionReport,
     compute_overlay_retention_report, qualify_standalone_overlay,
 )
 
@@ -654,7 +655,8 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
             digest = make_packet_digest(row)
             prefix = (PhysicalPrefixV44(run, retain_trace=True)
                       if use_physical_prefix and status == "PASS" else None)
-            start, finish = producer.verify(row, digest, physical_prefix=prefix)
+            recovered = {}
+            start, finish = producer.verify(row, digest, physical_prefix=prefix, recovered_prefixes=recovered)
             checkpoint = row["checkpoint"]
             item = dict(root_id=cell[0], regime=cell[1], arm=name, attempt_uid=uid, status=status,
                         attempt_index=row["attempt_index"], previous_attempt_uid=row["previous_attempt_uid"],
@@ -680,10 +682,9 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
             if status == "PASS":
                 if cell in accepted:
                     raise ValueError("duplicate_PASS")
-                item["recovered_prefixes"] = {}
+                item["recovered_prefixes"] = recovered
                 if row["attempt_index"] > 1:
-                    # Keep raw replay material only for cells with predecessors.
-                    recoveries[cell] = (run, item)
+                    recoveries[cell] = recovered
                 if transform_pass is None:
                     accepted[cell] = row
                 elif prefix is not None:
@@ -694,9 +695,8 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
         for item in inventory:
             if item["status"] == "FAIL":
                 cell = item["root_id"], item["regime"], item["arm"]
-                run, success = recoveries[cell]
-                success["recovered_prefixes"][item["attempt_uid"]] = matrix._attempt_checkpoint_v44(
-                    run, item["checkpoint"]["last_confirmed_frame"], attempt_uid=success["attempt_uid"])
+                if item["attempt_uid"] not in recoveries[cell]:
+                    raise ValueError("invalid checkpoint horizon")
         inventory.sort(key=lambda item: item["attempt_uid"])
         validate_attempt_inventory_v44(inventory, expected_cells, protocol_pins=pins)
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
@@ -1303,8 +1303,63 @@ def _clipped_selections_match_v44(left, right, fifo):
     return True
 
 
+def _first_physical_drift_v44(ref_row, cand_row, raw_drift, *, stop, archived_diagnostic):
+    """Check the differing suffix of the validated state prefix on each arm's observation clock."""
+    def aligned(row):
+        run = row["run"]
+        roles = {actor: role for role, actor in run["actors"].items() if actor is not None}
+        start = run["timeline"]["observation_start_frame"]
+        snaps = run["snapshots"]
+        offset = next((i for i, snap in enumerate(snaps) if snap["frame"] >= start), len(snaps))
+        return roles, snaps[offset:]
+
+    roles_a, snaps_a = aligned(ref_row)
+    roles_b, snaps_b = aligned(cand_row)
+    end = min(len(snaps_a), len(snaps_b))
+    if stop is not None:
+        end = min(end, stop)
+    for tick in range(raw_drift, end):
+        a, b = snaps_a[tick], snaps_b[tick]
+        if set(a.get("missing_actor_ids", ())) != set(b.get("missing_actor_ids", ())):
+            return tick
+        left = {roles_a[s["actor_id"]]: s for s in a["actors"]}
+        right = {roles_b[s["actor_id"]]: s for s in b["actors"]}
+        if left.keys() != right.keys():
+            return tick
+        for role, x in left.items():
+            y = right[role]
+            # Match the prefix's JSON command representation, including signed zero.
+            if (x.get("command") is not y.get("command")
+                    and make_packet_digest(x.get("command")) != make_packet_digest(y.get("command"))):
+                return tick
+            for key in ("extent", "box_offset"):
+                if archived_diagnostic and key not in x and key not in y:
+                    continue
+                if key not in x or key not in y or tuple(x[key]) != tuple(y[key]):
+                    return tick
+            limits = PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["ego" if role == "ego" else "non_ego"]
+            if (any(abs(x[k] - y[k]) > limits["pos_m"] for k in ("x", "y", "z"))
+                    or any(abs(x[k] - y[k]) > limits["vel_mps"] for k in ("vx", "vy", "vz"))):
+                return tick
+            for key in ("yaw", "pitch", "roll"):
+                delta = x[key] - y[key]
+                # Avoid rounding an in-range difference upward by adding 180.
+                if abs(delta) > 180.:
+                    delta = ((delta + 180.) % 360.) - 180.
+                if not abs(delta) <= limits["rot_deg"]:
+                    return tick
+            if archived_diagnostic and "angular_velocity" not in x and "angular_velocity" not in y:
+                continue
+            if ("angular_velocity" not in x or "angular_velocity" not in y
+                    or any(abs(u - v) > limits["ang_vel_rps"]
+                           for u, v in zip(x["angular_velocity"], y["angular_velocity"]))):
+                return tick
+    return None
+
+
 def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_evidence):
     """A verified post-primary policy difference can support secondary attribution only."""
+    from .contact_adjudication import MissingActorMismatchV44
     from .receipts import (ActuationMismatchV4, EpisodeCouplingOutcome, _GEAR_ONLY,
                            _UNEXPLAINED, build_direct_edge_evidence_v44)
     from .tree_telemetry import classify_trace_divergence_v4, control_diverged
@@ -1332,20 +1387,25 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         a.fifo.require_symmetric(b.fifo)
         if a.scenario != b.scenario:
             error = "scenario_identity_mismatch"
-        # A command at decision p cannot have caused any state at frames <= p.
-        drift = next((x[0] for x, y in zip(a.states, b.states) if x != y), None)
+        raw_drift = next((x[0] for x, y in zip(a.states, b.states) if x != y), None)
         contact = min((event[0] for x, y in zip(a.contacts, b.contacts)
                        for event in (Counter(x) - Counter(y)) + (Counter(y) - Counter(x))), default=None)
         actual = next((x[0] for x, y in zip(a.controls, b.controls) if x[1][:-1] != y[1][:-1]), None)
         if actual != p:
             p = actual
             error = _UNEXPLAINED
+        # A command at decision p cannot have caused any state at frames <= p.
+        drift = raw_drift
+        if raw_drift is not None and (p is None or raw_drift < p + 1):
+            drift = _first_physical_drift_v44(
+                ref_row, cand_row, raw_drift, stop=None if p is None else p + 1,
+                archived_diagnostic=a.diagnostic_only or b.diagnostic_only)
         # A full FIFO replay also checks applications after contact. Restricting
         # replay to the first contact would lose the source of a later action.
         ls = a.fifo.verify(left, physical=p)
         rs = b.fifo.verify(right, physical=p)
         if (policy is not None and a.fifo.limits and len(left) == len(right)
-                and all(x is None for x in (error, p, gear, obs, drift, contact, missing))
+                and all(x is None for x in (error, p, gear, obs, raw_drift, contact, missing))
                 and not (missing_impulse or a.missing_actor or b.missing_actor or a.diagnostic_only or b.diagnostic_only)
                 and a.physical_evidence_digest == b.physical_evidence_digest
                 and _clipped_selections_match_v44(left, right, a.fifo)):
@@ -1360,6 +1420,10 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
                 error = _UNEXPLAINED
     except ActuationMismatchV4 as exc:
         error = exc.reason
+    except MissingActorMismatchV44 as exc:
+        # Inconsistent missing IDs fail prefix validation before a state hash exists.
+        drift = exc.tick
+        error = "missing_physical_evidence"
     except (KeyError, TypeError, ValueError, OverflowError, IndexError, AttributeError):
         error = "missing_physical_evidence"
 
@@ -1369,12 +1433,12 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         error = "missing_applied_gear"
     elif gear is not None and (p is None or gear < p):
         error = _GEAR_ONLY
+    elif p is not None and obs is not None and obs <= p:
+        error = "observation_mismatch"
+    elif drift is not None and (f is None or drift < f):
+        error = "pre_divergence_physics_mismatch"
     elif p is not None:
-        if obs is not None and obs <= p:
-            error = "observation_mismatch"
-        elif drift is not None and drift < f:
-            error = "pre_divergence_physics_mismatch"
-        elif contact is not None and contact < f:
+        if contact is not None and contact < f:
             error = "pre_divergence_contact_mismatch"
         elif c is not None and f > c and common is None:
             error = "unmatched_primary"

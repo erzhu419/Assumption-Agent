@@ -29,10 +29,12 @@ _EGO_OPTIONAL = (
 )
 _TRACKS = ("visible_front_tracks", "visible_rear_tracks", "visible_side_tracks")
 _LISTS = _TRACKS + ("packets", "route_waypoints_local", "front_cues")
+_encode = json.JSONEncoder(sort_keys=True, allow_nan=False, separators=(",", ":")).encode
+_EMPTY_LIST_DIGEST = hashlib.sha256(b"[]").hexdigest()
 
 
 def _canonical(obj):
-    return json.dumps(obj, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    return _encode(obj)
 
 
 def encode_msg(obj):
@@ -63,6 +65,8 @@ def decode_msg(line):
 
 
 def make_packet_digest(payload):
+    if type(payload) is list and not payload:
+        return _EMPTY_LIST_DIGEST
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
 
 

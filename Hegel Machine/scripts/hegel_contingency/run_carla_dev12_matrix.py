@@ -1719,6 +1719,7 @@ class _AttemptManifestV4:
         if isinstance(shards[0], Mapping):
             shards = [shards]
         self.pending, self.sidecars, self.starts, self.checkpoints = {}, {}, {}, {}
+        self.recovery_frames = {}
         self.calibrations = {}
         revision = None
         fields = {*_ATTEMPT_FIELDS_V4, "schema", "row_digest", "total_attempts_recorded", "telemetry_dir"}
@@ -1731,12 +1732,18 @@ class _AttemptManifestV4:
                 raise ValueError("mixed producer attempt_manifest schemas")
             revision = amended
             if amended:
+                failed = {}
                 for start, finish, chain, calibration in _manifest_pairs_v44(records):
                     uid = start["attempt_uid"]
                     if uid in self.pending:
                         raise ValueError("duplicate v4/4 producer attempt UID")
                     self.pending[uid], self.starts[uid], self.checkpoints[uid] = finish, start, chain
                     self.calibrations[uid] = calibration
+                    cell = tuple(start["cell"])
+                    if finish["status"] == "FAIL":
+                        failed.setdefault(cell, []).append((chain[-1]["last_confirmed_frame"], uid))
+                    elif finish["status"] == "PASS" and cell in failed:
+                        self.recovery_frames[uid] = sorted(failed.pop(cell), reverse=True)
             for total, entry in enumerate(() if amended else records, 1):
                 body = dict(entry)
                 digest = body.pop("sha256", None)
@@ -1761,7 +1768,7 @@ class _AttemptManifestV4:
                     raise ValueError("invalid or shared v4/2 telemetry directory")
                 self.sidecars[directory] = _SidecarVerifierV4(Path(directory))
 
-    def verify(self, row, row_digest, *, physical_prefix=None):
+    def verify(self, row, row_digest, *, physical_prefix=None, recovered_prefixes=None):
         entry = self.pending.pop(row.get("attempt_uid"), None)
         if (entry is None or entry["row_digest"] != row_digest
                 or _registered_attempt_v43(row) and "registration_digest" not in entry
@@ -1793,7 +1800,14 @@ class _AttemptManifestV4:
             callbacks = physical_callbacks_v44(run)
             if callbacks != checkpoint["observed_contacts"]:
                 raise ValueError("inconsistent final callback evidence")
+            # A timeout may fall between scheduled checkpoints. Capture those
+            # exact horizons on this same independent replay of the PASS tape.
+            retries = self.recovery_frames.pop(row["attempt_uid"], ()) if recovered_prefixes is not None else ()
             for recorded in chain:
+                while retries and retries[-1][0] <= recorded["last_confirmed_frame"]:
+                    end, failed_uid = retries.pop()
+                    recovered_prefixes[failed_uid] = _attempt_checkpoint_v44(
+                        run, end, prefix=prefix, callbacks=callbacks)
                 expected = _attempt_checkpoint_v44(
                     run, recorded["last_confirmed_frame"], prefix=prefix, callbacks=callbacks,
                     pending=recorded.get("pending_contacts", ()))
@@ -5668,7 +5682,7 @@ def _terminal_inputs(row):
     return end, actors, ego, expected, missing, exited, geometry, forward, position, lateral, lane
 
 
-def _terminal_evidence_v43(row, profile):
+def _terminal_evidence_v43(row, profile, *, projections=None):
     """Replay the writer's completed, timeout and drained collision stop paths."""
     run, metrics = row["run"], row["metrics"]
     end, actors, ego, expected, missing, exited, geometry, forward, position, lateral, lane = _terminal_inputs(row)
@@ -5687,6 +5701,8 @@ def _terminal_evidence_v43(row, profile):
     for i, snapshot in enumerate(snapshots[-ticks - 1:-1]):
         state = next(s for s in snapshot["actors"] if s["actor_id"] == ego["actor_id"])
         count, station, offset, near = _snapshot_route_v43(geometry, state)
+        if projections is not None:
+            projections.append((count, station, offset, near))
         if i and not _can_observe_route_exit_v43(station, offset, i, timeline, row["regime"], run["follower_cohort"]):
             event = "post-collision route exit" if exited else "recording continued"
             raise ValueError("%s after corridor termination at frame %d" % (event, snapshot["frame"]))
@@ -5695,6 +5711,8 @@ def _terminal_evidence_v43(row, profile):
         _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near)
         if i:  # Launch precedes the first drive-time legality check.
             inside &= _snapshot_lane_footprint_v43(state, near, offset, box_yaw)
+    if projections is not None:
+        projections.append((forward, position, lateral, lane))
     # The missing-actor break precedes both the final lane and completion tests.
     if not missing:
         inside &= _snapshot_lane_footprint_v43(ego, lane, lateral, box_yaw)
@@ -5740,9 +5758,9 @@ def _terminal_evidence_v43(row, profile):
                 terminal_actor_evidence_ok=True, horizon_seconds=metrics["horizon_seconds"], **facts)
 
 
-def _applied_poses_v44(row):
+def _applied_poses_v44(row, *, projections=None):
     run, ticks = row["run"], row["metrics"]["ticks"]
-    geometry = _route_geometry_v43(row)
+    geometry = _route_geometry_v43(row) if projections is None else None
     start = run["timeline"]["observation_start_frame"]
     snapshots = run["snapshots"][-ticks-1:]
     if (type(ticks) is not int or ticks < 1 or len(run["decisions"]) != ticks
@@ -5753,7 +5771,8 @@ def _applied_poses_v44(row):
         if (type(snapshot["frame"]) is not int or snapshot["frame"] != start + tick
                 or len(states) != 1 or states[0]["frame"] != snapshot["frame"]):
             raise ValueError("missing ego on applied snapshot clock")
-        yield (tick, snapshot, states[0], *_snapshot_route_v43(geometry, states[0]))
+        projection = _snapshot_route_v43(geometry, states[0]) if projections is None else projections[tick]
+        yield (tick, snapshot, states[0], *projection)
 
 
 def _contact_aware_legality_v44(row, profile=None, *, poses=None):
