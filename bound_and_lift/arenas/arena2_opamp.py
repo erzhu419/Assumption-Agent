@@ -1066,6 +1066,22 @@ class Arena2Adapter:
         proof_reserve = .015
         if deadline_sec <= proof_reserve:
             return
+        best_verified: float | None = None
+        best_verified_id: str | None = None
+        pruned_boxes: set[str] = set()
+
+        def box_cut(box, bound, refs):
+            return CutLogEntry(
+                cut_id=f"D_static:box:{box.box_id}", model_version=self.model_version,
+                box_id=box.box_id, support=(), units=self.units, upper_bound=bound.upper_bound,
+                incumbent_value=-math.inf if best_verified is None else best_verified,
+                incumbent_witness_id=best_verified_id, rounding_enclosure=bound.rounding_enclosure,
+                relaxation_residual=bound.relaxation_residual, status=bound.status,
+                proof_method=bound.proof_method, shadow_only=False, children=(),
+                timestamp_cpu_sec=time.process_time() - t0, notes=bound.notes,
+                scope_fingerprint=box.scope_fingerprint, proof_refs=refs,
+            )
+
         plans = []
         load = min(self.instance.exact_loads)
         for box in self.get_boxes():
@@ -1075,9 +1091,11 @@ class Arena2Adapter:
             row = self._contour_row(box.box_id)
             rows = (row,) if (row.status == _VERIFIED and row.box_id == box.box_id
                               and row.scope_fingerprint == scope) else ()
+            survivors = [s for s in box.supports if _can_cover(s, rows)]
+            excluded = tuple(sorted(set(box.supports).difference(survivors)))
             yield DelegateEvent(
                 proof_sec=row.proof_sec, resource_rows=rows,
-                excluded_supports={box.box_id: row.excluded_supports} if rows else {},
+                excluded_supports={box.box_id: excluded} if excluded else {},
                 box_scopes={box.box_id: scope},
             )
             # Also works for a standalone caller with only coarse initial
@@ -1085,27 +1103,20 @@ class Arena2Adapter:
             started = time.process_time()
             bound = self.compute_box_bound(box, rows, rng)
             finished = time.process_time()
-            upper = initial_bounds.get(box.box_id, math.inf)
+            initial = initial_bounds.get(box.box_id, math.inf)
+            refs = tuple(r.row_id for r in rows)
+            # Keep the tighter verified ceiling and its evidence, preferring the local proof on ties.
+            if bound.status != _VERIFIED or initial < bound.upper_bound:
+                bound = BoxBound(initial, _VERIFIED, "initial envelope")
+                refs = ()
             cuts = ()
             # The engine already logged any -inf in the incoming bounds.
-            if upper != -math.inf and bound.status == _VERIFIED and bound.upper_bound == -math.inf:
-                cuts = (CutLogEntry(
-                    cut_id=f"D_static:box:{box.box_id}", model_version=self.model_version,
-                    box_id=box.box_id, support=(), units=self.units, upper_bound=bound.upper_bound,
-                    incumbent_value=-math.inf, incumbent_witness_id=None,
-                    rounding_enclosure=bound.rounding_enclosure,
-                    relaxation_residual=bound.relaxation_residual, status=bound.status,
-                    proof_method=bound.proof_method, shadow_only=False, children=(),
-                    timestamp_cpu_sec=finished - t0, notes=bound.notes,
-                    scope_fingerprint=scope, proof_refs=tuple(r.row_id for r in rows),
-                ),)
+            if initial != -math.inf and bound.upper_bound == -math.inf:
+                cuts = (box_cut(box, bound, refs),)
             yield DelegateEvent(relaxation_sec=finished - started, box_cuts=cuts,
                                 box_scopes={box.box_id: scope})
-            if bound.status == _VERIFIED:
-                upper = min(upper, bound.upper_bound)
-            if upper == -math.inf:
+            if bound.upper_bound == -math.inf or not survivors:
                 continue
-            live = [s for s in box.supports if _can_cover(s, rows)]
             if box.metadata["n"] > 1:
                 # The fixed bare reference is only a linearization point.
                 # Never send an excluded null support to the optimizer.
@@ -1113,22 +1124,31 @@ class Arena2Adapter:
                 corner = _corner(bare, load)
                 if corner.status == _VERIFIED:
                     scores = _adjoint_scores(bare, load, corner.fu_mhz)
-                    live.sort(key=lambda s: sum(scores[k] for k in s), reverse=True)
-            if live:
-                plans.append((upper, box, live))
+                    survivors.sort(key=lambda s: sum(scores[k] for k in s), reverse=True)
+            plans.append((box, survivors, bound, refs))
 
-        best = -math.inf
+        def prune_after(ev):
+            nonlocal best_verified, best_verified_id
+            if (not ev.feasible or ev.status != _VERIFIED
+                    or (best_verified is not None and ev.objective <= best_verified)):
+                return
+            best_verified, best_verified_id = ev.objective, ev.candidate_id
+            # A deadline can end the stream before the next visit to a dominated box.
+            for box, _, bound, refs in plans:
+                if box.box_id not in pruned_boxes and bound.upper_bound < best_verified:
+                    pruned_boxes.add(box.box_id)
+                    yield DelegateEvent(box_cuts=(box_cut(box, bound, refs),),
+                                        box_scopes={box.box_id: box.scope_fingerprint})
+
         reserve = .001 * len(self.instance.load_corners_pf)
 
         def observe(c):
-            nonlocal best, reserve
+            nonlocal reserve
             before = time.process_time()
             if before + reserve >= end:
                 raise TimeoutError
             ev = self.evaluate(c, extract_cert=False)
             reserve = max(reserve, 1.5 * (time.process_time() - before))
-            if ev.feasible and ev.status == _VERIFIED:
-                best = max(best, ev.objective)
             yield c, ev
             return ev
 
@@ -1156,19 +1176,23 @@ class Arena2Adapter:
 
         first = True
         while plans:
-            for j in range(max(len(live) for _, _, live in plans)):
-                for upper, box, live in plans:
-                    if upper < best or j >= len(live):
+            for j in range(max(len(live) for _, live, _, _ in plans)):
+                for box, live, _, _ in plans:
+                    if box.box_id in pruned_boxes or j >= len(live):
                         continue
                     support = live[j]
                     start = (_start(box, support) if first
                              else _values(self.sample_candidate(box, support, rng)))
                     try:
-                        yield from size_support(box, support, start)
+                        for candidate, ev in size_support(box, support, start):
+                            yield candidate, ev
+                            yield from prune_after(ev)
+                            if box.box_id in pruned_boxes:
+                                break
                     except TimeoutError:
                         return
             first = False
-            plans = [plan for plan in plans if plan[0] >= best]
+            plans = [plan for plan in plans if plan[0].box_id not in pruned_boxes]
 
 
 def _polish_if_smooth(candidate, ev, stop, rescore):

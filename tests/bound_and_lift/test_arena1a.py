@@ -613,6 +613,26 @@ def test_static_arm_rejects_foreign_exclusions_and_witness():
     assert not run.support_cuts and not run.feasible and run.best_verified_value is None
 
 
+def test_invalid_contour_row_leaves_event_and_certificates_empty():
+    arena = RijkeArena(RijkeInstance(Gamma=.5), [FIXED])
+    spec, = arena.get_boxes()
+    bounds = {spec.box_id: spec.initial_upper_bound}
+    cert = arena.evaluate(BARE).violation_cert
+    row, = arena.prove_resource_rows(BARE, cert)
+    assert cert.excluded_supports == row.excluded_supports == ((),)
+
+    for invalid in (replace(row, status=CertStatus.NUMERICAL), replace(row, box_id="other"),
+                    replace(row, scope_fingerprint="")):
+        with patch.object(arena, "_contour_row", return_value=invalid):
+            event = next(arena.run_static_rival(1., np.random.default_rng(0), bounds))
+        assert event.excluded_supports == {}
+        # The same cached row must also fail both certificate paths.
+        assert arena.evaluate(BARE).violation_cert.excluded_supports == ()
+        previous = replace(cert)
+        arena.prove_resource_rows(BARE, previous)
+        assert previous.status == CertStatus.UNKNOWN and previous.excluded_supports == ()
+
+
 def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
     arena = RijkeArena(REFERENCE, [FIXED])
     spec, = arena.get_boxes()
@@ -747,6 +767,32 @@ def _finite_feasible(box, instance=REFERENCE):
             assert abs(alpha+.01) > 1e-7
             if alpha <= -.01:
                 yield tuple(map(str, sites)), heat/(mass+count*b_dec**2/10)
+
+
+@pytest.mark.parametrize("arm", ["D_static", "M_full"])
+def test_foreign_contour_row_cannot_exclude_local_supports(arm):
+    box = replace(FIXED, b=(.5, .5))
+    bare = box.candidate(.7, .25)
+    source = RijkeArena(RijkeInstance(Gamma=2.), [box])
+    target = RijkeArena(RijkeInstance(Gamma=.5), [box])
+    foreign, = source.prove_resource_rows(bare, source.evaluate(bare).violation_cert)
+    spec, = target.get_boxes()
+    assert foreign.status == CertStatus.VERIFIED and foreign.box_id == spec.box_id
+    assert foreign.scope_fingerprint != spec.scope_fingerprint
+    assert foreign.excluded_supports == ((), ("1",), ("2",), ("8",), ("9",))
+
+    feasible = dict(_finite_feasible(box, target.instance))
+    assert len(box.supports) == 10 and set(feasible) == set(box.supports) - {()}
+    oracle = {box.box_id: float(max(feasible.values()))}
+    support_oracle = {(box.box_id, s): float(feasible.get(s, -math.inf)) for s in box.supports}
+    with patch.object(target, "_contour_row", return_value=foreign):
+        run = run_arm(target, arm, instance_id="replay", seed=0, cpu_deadline_sec=.4)
+    assert run.ledger.n_rejected_foreign_rows == 1 and not run.resource_rows
+    audit = verify_cuts_against_oracle(run, oracle, support_oracle)
+    assert audit["n_false_cuts"] == audit["n_invalid_bounds"] == run.ledger.n_false_cut_flags == 0
+    assert run.ledger.n_support_cuts == 0 and not run.support_cuts
+    assert run.extra["frontier"] == {box.box_id: box.supports}
+    assert target.evaluate(bare).violation_cert.excluded_supports == ()
 
 
 def test_default_dev_cover_and_verified_rows():

@@ -380,6 +380,7 @@ def _complete_ledger(data: dict) -> bool:
             and _number(total) and total == BudgetLedger(**charges).total_cpu_sec
             and total <= data["cpu_deadline_sec"]
             and ledger["n_evals"] == ledger["n_base_evals"] + ledger["n_lift_evals"]
+            and ledger["n_cuts_before_first_feasible"] <= ledger["n_cuts"]
             and successes >= 0 and data["feasible"] == (successes > 0))
 
 
@@ -449,16 +450,31 @@ def _support_coverage(data: dict, *, require_counts: bool = False) -> dict:
 
 def _complete_evidence(data: dict) -> bool:
     ledger, cuts, rows = data["ledger"], data["cuts"], data["resource_rows"]
-    for entries in (cuts, data["support_cuts"]):
-        if not isinstance(entries, list) or not all(_valid_cut(c, data) for c in entries):
+    support_cuts = data["support_cuts"]
+    cut_ids = set()
+    for entries in (cuts, support_cuts):
+        if not isinstance(entries, list):
             return False
+        for cut in entries:
+            if not _valid_cut(cut, data) or cut["cut_id"] in cut_ids:
+                return False
+            cut_ids.add(cut["cut_id"])
     if not isinstance(rows, list) or not all(map(_valid_row, rows)):
         return False
+    support_pairs = {(c["box_id"], tuple(c["support"])) for c in support_cuts}
+    if len(support_pairs) != len(support_cuts):
+        return False
+    if any((row["box_id"], tuple(support)) not in support_pairs
+           for row in rows if row.get("status") == "VERIFIED"
+           for support in row.get("excluded_supports", ())):
+        return False
+    box_ids = {c["box_id"] for c in cuts if not c["shadow_only"]}
     support = _support_coverage(data, require_counts=True)
     audited, unaudited = data["oracle_audited_cuts"], data["unaudited_cuts"]
     if not (_count(audited) and _count(unaudited)
             and ledger["n_resource_rows"] == len(rows)
             and ledger["n_shadow_cuts"] == sum(c["shadow_only"] for c in cuts)
+            and ledger["n_cuts"] == len(box_ids)
             and ledger["n_cuts"] == len(cuts) - ledger["n_shadow_cuts"] == audited + unaudited
             and _strings(data["pruned_box_ids"])
             and _strings(data["counterfactual_pruned_box_ids"])):

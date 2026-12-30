@@ -361,6 +361,68 @@ def test_summary_rejects_rehashed_invalid_results(tmp_path, grid_runs, field):
         runner._read_runs(tmp_path, "3")
 
 
+def _run_cut_fixture(tmp_path, monkeypatch, *, empty_boxes=()):
+    from bound_and_lift.core.types import DelegateEvent
+
+    boxes = [BoxSpec("live", "a", 10., CertStatus.VERIFIED, ((), ("lift",), ("other",)))]
+    boxes.extend(BoxSpec(key, key, -math.inf, CertStatus.VERIFIED, ((),)) for key in empty_boxes)
+    # Only the first support is required by a row, so duplicating it still covers the row.
+    row = ResourceCutRow("proof", "live", 0., {}, 1., CertStatus.VERIFIED, "fixture", 0.,
+                         excluded_supports=((),))
+    event = DelegateEvent(resource_rows=(row,), excluded_supports={"live": (("lift",),)})
+    arena = SimpleNamespace(
+        model_version="fixture", units="MHz", no_solution_floor=0., get_boxes=lambda: boxes,
+        compute_box_bound=lambda box, rows, rng: (box.initial_upper_bound, box.upper_bound_status),
+        run_static_rival=lambda *args: [event],
+    )
+    instance = SimpleNamespace(instance_id="fixture")
+    monkeypatch.setattr(runner, "_adapter", lambda key: (lambda instance: arena, lambda *args: [instance]))
+    task = runner._Task("2", "dev", instance, instance.instance_id, 0, 0, "D_static", 1., {},
+                        {"n_instances": 1, "arms": ["D_static"], "seeds": [0]},
+                        tmp_path / "runs" / "fixture.json")
+    runner._run_one(task)
+    record = _read(task.path)
+    assert record["schema_version"] == 6 and runner._resumable(task)
+    runner._read_runs(tmp_path, task.arena)
+    return task, record
+
+
+@pytest.mark.parametrize("log, field", [
+    ("support_cuts", None), ("support_cuts", "support"), ("support_cuts", "cut_id"),
+    ("cuts", "box_id"), ("cuts", "cut_id"),
+])
+def test_rejects_rehashed_duplicate_cuts(tmp_path, monkeypatch, log, field):
+    task, record = _run_cut_fixture(tmp_path, monkeypatch, empty_boxes=("empty1", "empty2"))
+    first, second = record[log]
+    if field is None:
+        record[log][1] = first
+    else:
+        second[field] = first[field]
+    _write_with_digest(task.path, record)
+    assert not runner._resumable(task)
+    with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+        runner._read_runs(tmp_path, task.arena)
+
+
+@pytest.mark.parametrize("mutation", ["missing_support_cuts", "cuts_before_first_feasible"])
+def test_rejects_rehashed_inconsistent_cut_counts(tmp_path, monkeypatch, mutation):
+    task, record = _run_cut_fixture(tmp_path, monkeypatch)
+    assert record["ledger"]["n_cuts"] == 0
+    if mutation == "missing_support_cuts":
+        row, = record["resource_rows"]
+        assert row["status"] == "VERIFIED" and row["excluded_supports"] == [[]]
+        record["support_cuts"].clear()
+        # Keep all totals consistent so only the uncovered exclusion reveals the deletion.
+        record["ledger"]["n_support_cuts"] = 0
+        record["unaudited_support_cuts"] = record["n_unaudited_support_cuts"] = 0
+    else:
+        record["ledger"]["n_cuts_before_first_feasible"] = 99999
+    _write_with_digest(task.path, record)
+    assert not runner._resumable(task)
+    with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+        runner._read_runs(tmp_path, task.arena)
+
+
 def test_summary_checks_instance_parameters_against_the_draw(tmp_path, grid_runs):
     # Both arms still agree with each other and have matching config and record hashes.
     for path in grid_runs:

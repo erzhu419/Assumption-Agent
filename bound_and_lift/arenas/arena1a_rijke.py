@@ -619,11 +619,14 @@ class RijkeArena:
             for box in self._boxes.values()
         ]
 
+    def _is_verified_local_row(self, box_id: str, row: ResourceCutRow) -> bool:
+        return (row.status == CertStatus.VERIFIED and row.box_id == box_id
+                and row.scope_fingerprint == self._scopes[box_id])
+
     def _matching_proof(self, box: BoxSpec, rows: Sequence[ResourceCutRow]) -> _Contour | None:
         scope = self._scopes[box.box_id]
         proof = self._proofs.get(scope) if box.scope_fingerprint == scope else None
-        if proof and any(row.status == CertStatus.VERIFIED and row.box_id == box.box_id
-                         and row.scope_fingerprint == scope
+        if proof and any(self._is_verified_local_row(box.box_id, row)
                          and row.a0 == 0 and row.rhs == 1
                          and row.coeffs == dict(zip(PORTS, proof.coeffs)) for row in rows):
             return proof
@@ -834,7 +837,10 @@ class RijkeArena:
                 return None
             ranking = {}
         unstable = tuple(complex(s) for s in cache["values"] if s.real > LIMIT)
-        proof = self._proofs.get(scope)
+        rows = self._rows.get(scope, ())
+        proof = None
+        if rows and self._is_verified_local_row(c.box_id, rows[0]):
+            proof = self._proofs.get(scope)
         excluded = proof.exclusions(box) if proof else ()
         return ViolationCert(
             "spectral abscissa", c.box_id, c.support, unstable, ranking, None, excluded, (),
@@ -866,8 +872,14 @@ class RijkeArena:
         if cert.scope_fingerprint != key:
             return ()
         rows = self._contour_rows(box)
-        cert.status = CertStatus.VERIFIED if rows else CertStatus.UNKNOWN
-        cert.excluded_supports = rows[0].excluded_supports if rows else ()
+        # Return the original rows for engine auditing, even when they cannot
+        # authorize exclusions on this locally scoped certificate.
+        if rows and self._is_verified_local_row(box.box_id, rows[0]):
+            cert.status = CertStatus.VERIFIED
+            cert.excluded_supports = rows[0].excluded_supports
+        else:
+            cert.status = CertStatus.UNKNOWN
+            cert.excluded_supports = ()
         return rows
 
     def _contour_rows(self, box: RijkeBox, stop: float = math.inf) -> tuple[ResourceCutRow, ...]:
@@ -1000,9 +1012,13 @@ class RijkeArena:
             box = self._boxes[spec.box_id]
             rows = self._contour_rows(box, proof_stop)
             # Inconclusive and interrupted contours also consume proof CPU.
-            exclusions = rows[0].excluded_supports if rows else ()
+            exclusions = {}
+            if not rows:
+                exclusions[spec.box_id] = ()
+            elif self._is_verified_local_row(spec.box_id, rows[0]):
+                exclusions[spec.box_id] = rows[0].excluded_supports
             yield DelegateEvent(proof_sec=time.process_time() - start, resource_rows=rows,
-                                excluded_supports={spec.box_id: exclusions},
+                                excluded_supports=exclusions,
                                 box_scopes={spec.box_id: self._scopes[spec.box_id]})
             start = time.process_time()
             if start >= proof_stop:

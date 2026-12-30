@@ -629,28 +629,94 @@ def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch
     assert len({c.box_id for c, _ in trials}) >= 2
 
 
+def _scalar_optimum(instance, box):
+    # Passive ground branches can only reduce the scalar first crossing.
+    gm, go, c = CATALOG[box.metadata["cell"]]
+    if 20 * math.log10(gm / go) < instance.gain_floor_db:
+        return -math.inf
+    return 150 * math.sqrt(gm**2 - go**2) / (2 * math.pi * (c + max(instance.loads_pf)))
+
+
 @pytest.mark.parametrize("index", [0, 1, 2, 3])
 def test_static_rival_reports_contour_proofs_and_shrinks_frontier(index):
     arena = Arena2Adapter(generate_instances("dev", 4, 0)[index])
     run = run_arm(arena, "D_static", instance_id=f"opamp-dev-0-{index}", seed=0,
-                  cpu_deadline_sec=.3)
+                  cpu_deadline_sec=.5)
     assert run.ledger.proof_sec > 0
     assert run.ledger.n_resource_rows == len(run.resource_rows) == 6
     assert run.ledger.n_support_cuts == 6 and run.ledger.n_rejected_foreign_rows == 0
     assert all(row.status == CertStatus.VERIFIED for row in run.resource_rows)
-    pruned = {"n1-c0", "n1-c1", "n1-c2"} if index in (1, 3) else set()
-    assert set(run.pruned_box_ids) == pruned
+    pruned = {"n1-c0", "n1-c1", "n1-c2"}
+    assert set(run.pruned_box_ids) == {cut.box_id for cut in run.cuts} == pruned
     assert run.ledger.n_cuts == len(run.cuts) == len(pruned)
     boxes = {b.box_id: b for b in arena.get_boxes()}
     for cut in run.cuts:
-        assert cut.box_id in pruned and cut.scope_fingerprint == boxes[cut.box_id].scope_fingerprint
-        assert cut.proof_method == "exact DC gain ceiling" and cut.upper_bound == -math.inf
+        box = boxes[cut.box_id]
+        assert cut.scope_fingerprint == box.scope_fingerprint
+        assert cut.status == CertStatus.VERIFIED and not cut.shadow_only
+        if index in (1, 3):
+            assert cut.proof_method == "exact DC gain ceiling" and cut.upper_bound == -math.inf
+        else:
+            bound = arena.compute_box_bound(box, (), np.random.default_rng(0))
+            assert math.isfinite(cut.upper_bound) and cut.upper_bound < cut.incumbent_value
+            assert cut.upper_bound == bound.upper_bound and cut.proof_method == bound.proof_method
+            assert cut.rounding_enclosure == bound.rounding_enclosure
+            assert cut.relaxation_residual == bound.relaxation_residual and cut.notes == bound.notes
+            witness = max((t for t in run.trace if t["cpu_sec"] <= cut.timestamp_cpu_sec
+                           and t["status"] == CertStatus.VERIFIED and t["h_ok"] and t["g_ok"]),
+                          key=lambda t: t["objective"])
+            assert cut.incumbent_witness_id == witness["candidate_id"]
+            assert cut.incumbent_value == witness["objective"]
+    oracle = {key: _scalar_optimum(arena.instance, boxes[key]) for key in pruned}
+    audit = verify_cuts_against_oracle(run, oracle)
+    assert audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
     frontier = run.extra["frontier"]
-    assert sum(map(len, frontier.values())) == (168 if pruned else 174)
+    assert sum(map(len, frontier.values())) == 168
     assert frontier == {
         key: tuple(s for s in box.supports if s or box.metadata["n"] == 1)
         for key, box in boxes.items() if key not in pruned
     }
+
+
+def test_static_rival_audits_implicit_cover_exclusion(monkeypatch):
+    arena = Arena2Adapter(Arena2Instance(gain_floor_db=35))
+    box = next(b for b in arena.get_boxes() if b.box_id == "n1-c1")
+    row = replace(arena._contour_row(box.box_id), status=CertStatus.VERIFIED,
+                  coeffs={"C10": 1.0}, rhs=1.0, excluded_supports=())
+    monkeypatch.setattr(arena, "get_boxes", lambda: [box])
+    monkeypatch.setattr(arena, "_contour_row", lambda box_id: row)
+    run = run_arm(arena, "D_static", instance_id="faulty-cover", seed=0, cpu_deadline_sec=.1)
+    assert run.ledger.n_support_cuts == 1
+    cut, = run.support_cuts
+    assert (cut.box_id, cut.support) == (box.box_id, ())
+    assert cut.scope_fingerprint == box.scope_fingerprint
+    assert run.extra["frontier"] == {box.box_id: (("C10",),)}
+    oracle = {(box.box_id, ()): _scalar_optimum(arena.instance, box)}
+    audit = verify_cuts_against_oracle(run, {}, oracle)
+    assert audit["n_false_cuts"] == 1 and audit["false_support_cuts"] == [cut.cut_id]
+
+
+def test_static_rival_audits_faulty_finite_box_bound(monkeypatch):
+    arena = Arena2Adapter(Arena2Instance(gain_floor_db=35))
+    boxes = [b for b in arena.get_boxes() if b.box_id in ("n1-c0", "n1-c1")]
+    monkeypatch.setattr(arena, "get_boxes", lambda: boxes)
+    compute = arena.compute_box_bound
+
+    def faulty_bound(box, resource_rows, rng):
+        bound = compute(box, resource_rows, rng)
+        if box.box_id == "n1-c1":
+            return replace(bound, upper_bound=40.0, rounding_enclosure=(40.0, 40.0))
+        return bound
+
+    monkeypatch.setattr(arena, "compute_box_bound", faulty_bound)
+    run = run_arm(arena, "D_static", instance_id="faulty-bound", seed=0, cpu_deadline_sec=.1)
+    cut, = run.cuts
+    assert cut.box_id == "n1-c1" and cut.upper_bound == 40.0
+    assert cut.incumbent_witness_id == run.best_verified_witness_id
+    assert run.pruned_box_ids == ["n1-c1"] and set(run.extra["frontier"]) == {"n1-c0"}
+    assert all(t["box_id"] == "n1-c0" for t in run.trace)
+    audit = verify_cuts_against_oracle(run, {"n1-c1": _scalar_optimum(arena.instance, boxes[1])})
+    assert audit["n_false_cuts"] == 1 and audit["false_cuts"] == [cut.cut_id]
 
 
 def test_static_rival_does_not_apply_foreign_contour_exclusions(monkeypatch):
@@ -658,7 +724,10 @@ def test_static_rival_does_not_apply_foreign_contour_exclusions(monkeypatch):
     monkeypatch.setattr(local, "_contour_row", foreign._contour_row)
     run = run_arm(local, "D_static", instance_id="foreign", seed=0, cpu_deadline_sec=.3)
     assert not run.resource_rows and not run.support_cuts
-    assert run.extra["frontier"] == {b.box_id: b.supports for b in local.get_boxes()}
+    assert set(run.pruned_box_ids) <= {"n1-c0", "n1-c1", "n1-c2"}
+    assert run.extra["frontier"] == {
+        b.box_id: b.supports for b in local.get_boxes() if b.box_id not in run.pruned_box_ids
+    }
 
 
 def test_static_rival_charges_measured_evaluation_cpu(monkeypatch):
@@ -720,12 +789,22 @@ def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
         return replace(ev, objective=20.)
 
     monkeypatch.setattr(arena, "evaluate", scripted)
-    stream = arena.run_static_rival(1., rng, bounds)
-    trials = (item[0].box_id for item in stream if not isinstance(item, DelegateEvent))
-    visited = [key for key, _ in islice(groupby(trials), 4)]
+    cuts = []
+
+    def trial_boxes():
+        for item in arena.run_static_rival(1., rng, bounds):
+            if isinstance(item, DelegateEvent):
+                cuts.extend(item.box_cuts)
+            else:
+                yield item[0].box_id
+
+    visited = [key for key, _ in islice(groupby(trial_boxes()), 4)]
     # The numerical 50 cannot prune, the verified 20 preserves its tie,
     # and the next class is one binary64 step below the verified incumbent.
     assert visited == ["n2-c0", "n2-c1", "n2-c2", "n2-c0"]
+    cut, = cuts
+    assert cut.box_id == "n3-c0" and cut.upper_bound == bounds["n3-c0"]
+    assert cut.incumbent_value == 20. and cut.incumbent_witness_id.startswith("n2-c1/")
 
 
 def test_eleven_arm_smoke_and_cut_replay():
@@ -776,7 +855,4 @@ def test_eleven_arm_smoke_and_cut_replay():
             # At 35 dB every class clears DC. Only scalar controls can lose here.
             box = boxes[cut.box_id]
             assert box.metadata["n"] == 1
-            gm, go, c = CATALOG[box.metadata["cell"]]
-            # Passive ground branches can only reduce the scalar first crossing.
-            optimum = 150 * math.sqrt(gm**2 - go**2) / (2 * math.pi * (c + 5))
-            assert optimum <= cut.upper_bound < cut.incumbent_value
+            assert _scalar_optimum(arena.instance, box) <= cut.upper_bound < cut.incumbent_value
