@@ -59,6 +59,10 @@ def _write_with_digest(path, row):
     runner._write_json(path, {**row, "record_sha256": _record_sha256(row)})
 
 
+def _write_with_fingerprint(path, row):
+    _write_with_digest(path, {**row, "config_fingerprint": _fingerprint(row)})
+
+
 def test_timing_all_arenas(tmp_path):
     cases = {
         "1a": (30, "W/kg", 180, []),
@@ -119,7 +123,8 @@ def _summary(root, arena):
 
 
 @pytest.mark.parametrize("with_oracle", [False, True])
-def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
+@pytest.mark.parametrize("with_support_oracle", [False, True])
+def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle, with_support_oracle):
     clock = 0.0
     warmed = []
 
@@ -141,7 +146,8 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
 
         def get_boxes(self):
             return [
-                BoxSpec("live", "a", 10., CertStatus.VERIFIED, ((), ("lift",), ("blocked",))),
+                BoxSpec("live", "a", 10., CertStatus.VERIFIED, ((), ("lift",), ("blocked",)),
+                        scope_fingerprint="live-scope"),
                 BoxSpec("shadow", "b", 6., CertStatus.VERIFIED, ((),)),
                 BoxSpec("empty", "c", -math.inf, CertStatus.VERIFIED, ((),)),
             ]
@@ -173,6 +179,11 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
             def oracle_best_for_box(self, box):
                 assert box.box_id == "empty"
                 return -math.inf
+
+        if with_support_oracle:
+            def oracle_best_for_support(self, box, support):
+                assert (box.box_id, support) == ("live", ("blocked",))
+                return 9.  # The deliberately faulty -inf bound removed an improving design.
 
     def generate(split, n, seed):
         return [SimpleNamespace(instance_id="grid-dev-0-0")]
@@ -212,10 +223,30 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
         assert type(row["oracle_audited_cuts"]) is type(row["unaudited_cuts"]) is int
         assert row["oracle_audited_cuts"] == int(with_oracle)
         assert row["unaudited_cuts"] == int(not with_oracle)
+        cut, = row["support_cuts"]
+        assert set(cut) == {f.name for f in fields(CutLogEntry)}
+        assert cut["box_id"] == "live" and cut["support"] == ["blocked"]
+        assert cut["scope_fingerprint"] == "live-scope"
+        assert cut["upper_bound"] == "-Infinity" and cut["notes"] == "Certified infeasible."
+        assert cut["incumbent_value"] == 5 and cut["incumbent_witness_id"] == "proof"
+        assert cut["proof_method"] == "box relaxation" and cut["proof_refs"] == []
+        assert cut["shadow_only"] is False and cut["timestamp_cpu_sec"] == 0
+        assert row["oracle_audited_support_cuts"] == row["n_oracle_audited_support_cuts"] == int(
+            with_support_oracle)
+        assert row["unaudited_support_cuts"] == row["n_unaudited_support_cuts"] == int(
+            not with_support_oracle)
+        assert row["ledger"]["n_false_cut_flags"] == int(with_support_oracle)
+        if with_support_oracle:
+            audit = row["oracle_audit"]
+            assert audit["n_support_checked"] == 1 and audit["n_unaudited_support_cuts"] == 0
+            assert audit["false_support_cuts"] == audit["invalid_support_bounds"] == [cut["cut_id"]]
+        elif with_oracle:
+            assert row["oracle_audit"]["n_unaudited_support_cuts"] == 1
     assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
     assert len(warmed) == 4
     report, md = _summary(tmp_path, "3")
     assert "Unaudited cuts" in md and "Support cuts" in md
+    assert "Oracle-audited support cuts | Unaudited support cuts" in md
     assert report["arms"]["M_full"]["proofs_skipped_by_gate"] == 0
     assert "proofs_skipped_by_gate" not in report["arms"]["A1_bound_only"]
     for arm in report["arms"].values():
@@ -223,6 +254,9 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
         assert arm["warm_start_evaluated"] == 1 and arm["warm_start_feasible"] == 0
         assert arm["oracle_audited_cuts"] == int(with_oracle)
         assert arm["unaudited_cuts"] == int(not with_oracle)
+        assert arm["oracle_audited_support_cuts"] == int(with_support_oracle)
+        assert arm["false_cut_flags"] == int(with_support_oracle)
+        assert arm["unaudited_support_cuts"] == int(not with_support_oracle)
     first, second = paths
     cut_missing_status, missing_score = _read(first), _read(second)
     cut_missing_status["cuts"][0]["status"] = None
@@ -231,6 +265,16 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
     _write_with_digest(second, missing_score)
     assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
     assert len(warmed) == 6
+
+    missing_cut, bad_count = _read(first), _read(second)
+    missing_cut["support_cuts"].clear()
+    bad_count["unaudited_support_cuts"] += 1
+    _write_with_digest(second, bad_count)
+    with pytest.raises(ValueError, match="unaudited_support_cuts"):
+        runner._read_runs(tmp_path, "3")
+    _write_with_digest(first, missing_cut)
+    assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
+    assert len(warmed) == 8
 
 
 def test_grid_cold_start_isolates_resume(tmp_path, monkeypatch):
@@ -253,6 +297,51 @@ def test_grid_cold_start_isolates_resume(tmp_path, monkeypatch):
     assert runner.main(args) == 0
     assert starts == [False, True, False]
     assert _read(path)["config_fingerprint"] == warm["config_fingerprint"] == _fingerprint(warm)
+
+
+@pytest.fixture
+def grid_runs(tmp_path):
+    assert runner.main(["run", "--arena", "3", "--split", "dev", "--n-instances", "1",
+                        "--arms", "M_full,B1_null_only", "--cpu-deadline", "0",
+                        "--out-dir", str(tmp_path)]) == 0
+    first, second = sorted((tmp_path / "runs").glob("*.json"))
+    return first, second
+
+
+def test_summary_rejects_tampered_record_and_stale_fingerprint(tmp_path, grid_runs):
+    path, _ = grid_runs
+    row = _read(path)
+    runner._write_json(path, {**row, "returned_value": 99999})
+    with pytest.raises(ValueError, match="record_sha256"):
+        runner._read_runs(tmp_path, "3")
+    runner._write_json(path, {k: v for k, v in row.items() if k != "record_sha256"})
+    with pytest.raises(ValueError, match="record_sha256"):
+        runner._read_runs(tmp_path, "3")
+    _write_with_digest(path, {**row, "config_fingerprint": "0" * 64})
+    with pytest.raises(ValueError, match="config_fingerprint"):
+        runner._read_runs(tmp_path, "3")
+
+
+@pytest.mark.parametrize("field", ["instance_parameters", "options", "cpu_deadline_sec", "ledger",
+                                   "model_version", "split", "units", "no_solution_floor"])
+def test_summary_rejects_inconsistent_runs(tmp_path, grid_runs, field):
+    _, path = grid_runs
+    row = _read(path)
+    if field == "instance_parameters":
+        row[field]["load_scale"] += .01
+    elif field == "options":
+        row[field]["cold_start"] = True
+    elif field == "cpu_deadline_sec":
+        row[field] = row["ledger"][field] = 1e-10
+    elif field == "ledger":
+        row[field]["cpu_deadline_sec"] = 1.
+    elif field == "no_solution_floor":
+        row[field] -= 1.
+    else:
+        row[field] = "other"
+    _write_with_fingerprint(path, row)
+    with pytest.raises(ValueError, match=field):
+        runner._read_runs(tmp_path, "3")
 
 
 def test_spawn_resume_and_summarize(tmp_path):
@@ -292,7 +381,10 @@ def test_spawn_resume_and_summarize(tmp_path):
         assert data["cpu_deadline_sec"] == ledger["cpu_deadline_sec"]
         assert set(ledger) == {f.name for f in fields(BudgetLedger)} | {"total_cpu_sec"}
         assert 0 < ledger["total_cpu_sec"] <= ledger["cpu_deadline_sec"] == 0.25
-        for key, cls in (("cuts", CutLogEntry), ("resource_rows", ResourceCutRow)):
+        assert data["oracle_audited_support_cuts"] == 0
+        assert data["unaudited_support_cuts"] == ledger["n_support_cuts"]
+        for key, cls in (("cuts", CutLogEntry), ("support_cuts", CutLogEntry),
+                         ("resource_rows", ResourceCutRow)):
             assert all(set(item) == {f.name for f in fields(cls)} for item in data[key])
 
     mtimes = {f: f.stat().st_mtime_ns for f in files}
@@ -362,19 +454,24 @@ def test_unbalanced_seed_means_and_paired_inference(tmp_path):
         if arm == "M_no_res_fb":
             # Offset the B2 failure so both instances have the same routing interaction.
             value = 4 + 2 * i
-        ledger = BudgetLedger(1.0, n_failures=4 if arm == "M_full" else 2)
+        # Early schema 5 runs only recorded the support count in the ledger.
+        ledger = BudgetLedger(1.0, n_failures=4 if arm == "M_full" else 2, n_support_cuts=1)
         row = {
+            "schema_version": 5, "instance_parameters": {"instance_id": str(i)},
+            "cpu_deadline_sec": ledger.cpu_deadline_sec,
             "arena": "1a", "units": "W/kg", "model_version": "fixture", "options": {},
             "split": "dev", "instance_id": str(i), "instance_index": i, "arm": arm, "seed": seed,
             "returned_value": value if ok else -4, "best_verified_value": value if ok else None,
             "initial_upper_bound": 20, "feasible": ok, "first_feasible_cpu_sec": .1 if ok else None,
             "ledger": {**asdict(ledger), "total_cpu_sec": 0.0}, "oracle_audit": None,
         }
-        (runs / f"{i}__s{seed}__{arm}.json").write_text(json.dumps(row))
+        _write_with_fingerprint(runs / f"{i}__s{seed}__{arm}.json", row)
     report, md = _summary(tmp_path, "1a")
     assert report["matrix"]["missing"] == [
         {"instance_index": 1, "instance_id": "1", "arm": "M_full", "seed": 1}]
     m, b = report["arms"]["M_full"], report["arms"]["B2_flat_joint"]
+    assert m["unaudited_support_cuts"] == 3 and b["unaudited_support_cuts"] == 4
+    assert m["oracle_audited_support_cuts"] == b["oracle_audited_support_cuts"] == 0
     assert m["mean_returned"] == 8 and m["std_returned"] == 2
     assert m["mean_norm_u"] == pytest.approx(8 / 1200) and b["mean_norm_u"] == -.25
     assert b["feas_rate"] == b["verified_rate"] == .75
@@ -401,19 +498,20 @@ def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, 
     runs.mkdir()
     middle = (floor + ceiling) / 2
     row = {
+        "schema_version": 5, "instance_parameters": {}, "cpu_deadline_sec": 1.,
         "arena": arena, "units": "fixture", "model_version": "fixture", "options": {},
         "split": "dev", "instance_id": "test", "instance_index": 0, "arm": "M_full", "seed": 0,
         "returned_value": middle, "best_verified_value": None, "feasible": True,
         "initial_upper_bound": ceiling, "first_feasible_cpu_sec": .1, "oracle_audit": None,
         "ledger": {**asdict(BudgetLedger(1.)), "total_cpu_sec": 0.},
     }
-    (runs / "m.json").write_text(json.dumps(row))
+    _write_with_fingerprint(runs / "m.json", row)
     before, _ = _summary(tmp_path, arena)
     assert before["normalization"] == {"floor": floor, "ceiling": ceiling, "infeasible": -1.}
     assert before["arms"]["M_full"]["mean_norm_u"] == .5
     assert before["arms"]["M_full"]["mean_returned"] == middle
     row.update(arm="B1_null_only", returned_value=floor - 1, initial_upper_bound=ceiling + 1000)
-    (runs / "b.json").write_text(json.dumps(row))
+    _write_with_fingerprint(runs / "b.json", row)
     after, md = _summary(tmp_path, arena)
     assert after["arms"]["M_full"] == before["arms"]["M_full"]
     assert after["arms"]["B1_null_only"]["mean_norm_u"] == 0
@@ -422,7 +520,7 @@ def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, 
     assert contrast["p_max_t"] is None and "n/a (degenerate/n<2)" in md
     if arena == "1b":
         row["returned_value"] = -(1.35 * 217.69 + 6.)
-        (runs / "b.json").write_text(json.dumps(row))
+        _write_with_fingerprint(runs / "b.json", row)
         heavy, _ = _summary(tmp_path, arena)
         assert 0 < heavy["arms"]["B1_null_only"]["mean_norm_u"] < .5
 
@@ -536,12 +634,20 @@ def test_archived_wing_arms_and_legacy_summary(tmp_path):
         # Archived schema 4 ledgers predate support cuts and proof gating.
         row["schema_version"] = 4
         del row["ledger"]["n_support_cuts"]
+        for field in ("support_cuts", "oracle_audited_support_cuts", "unaudited_support_cuts",
+                      "n_oracle_audited_support_cuts", "n_unaudited_support_cuts"):
+            del row[field]
         row.pop("proofs_skipped_by_gate", None)
-        row["config_fingerprint"] = _fingerprint(row)
-        _write_with_digest(path, row)
+        _write_with_fingerprint(path, row)
+        if path == paths[0]:
+            with pytest.raises(ValueError, match="mixed schema"):
+                runner._read_runs(tmp_path, "1b")
     report, md = _summary(tmp_path, "1b")
+    assert report["schema_version"] == 4
     assert report["matrix"]["complete"] and list(report["arms"]) == legacy
     assert all(arm["mean_support_cuts"] == 0 for arm in report["arms"].values())
+    assert all(arm["oracle_audited_support_cuts"] == arm["unaudited_support_cuts"] == 0
+               for arm in report["arms"].values())
     assert "M_full vs D_domain_rival" in md and "D_static" not in md
 
 

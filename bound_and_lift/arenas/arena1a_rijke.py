@@ -28,8 +28,8 @@ from scipy.integrate import solve_ivp
 from bound_and_lift.core import interval as iv
 from bound_and_lift.core.interval import S, Z, frac, root
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult, ResourceCutRow,
-    Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
+    RefinementResult, ResourceCutRow, Support, ViolationCert,
 )
 
 N, R, C0 = 8, 12, 343
@@ -738,12 +738,17 @@ class RijkeArena:
                 return None
         if cache:
             ev = self._evaluate(endpoint, False, verify=False, cache=cache)
-            cache["candidate_id"] = ev.candidate_id
+            cache.update(candidate_id=ev.candidate_id,
+                         scope_fingerprint=self._scopes[endpoint.box_id])
         else:
             ev = self.evaluate(endpoint, extract_cert=False)
+        observations = [(endpoint, ev)]
+        offsets = [time.process_time() - t0]
         feasible, score = (endpoint, ev) if ev.feasible else (None, None)
         if best != endpoint and time.process_time() < stop:
             trial = self.evaluate(best, extract_cert=False)
+            observations.append((best, trial))
+            offsets.append(time.process_time() - t0)
             if trial.feasible and (score is None or trial.objective > score.objective):
                 feasible, score = best, trial
 
@@ -761,7 +766,8 @@ class RijkeArena:
         elapsed = time.process_time() - t0
         if elapsed > deadline_sec:
             return None
-        return RefinementResult(endpoint, ev, feasible, score, failure_signature=signature,
+        return RefinementResult(endpoint, ev, feasible, score, observations=tuple(observations),
+                                observation_cpu_offsets=tuple(offsets), failure_signature=signature,
                                 active_constraints=active, derivative_cache=cache, cpu_sec=elapsed)
 
     def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
@@ -782,7 +788,8 @@ class RijkeArena:
         try:
             if cache is None:
                 A = _matrix(self.instance, c)
-                cache = {"A": A, "values": np.linalg.eigvals(A)}
+                cache = {"A": A, "values": np.linalg.eigvals(A), "candidate_id": label,
+                         "scope_fingerprint": self._scopes[c.box_id]}
             values = cache["values"]
         except np.linalg.LinAlgError:
             return EvalResult(label, 0., 0., 0., True, False, CertStatus.UNKNOWN)
@@ -812,10 +819,11 @@ class RijkeArena:
         if (ev.feasible or not ev.h_ok or ev.status == CertStatus.UNKNOWN or box is None
                 or (c := box._checked(candidate)) is None or ev.candidate_id != self._label(c)):
             return None
-        cache = derivative_cache if derivative_cache is not None else {}
-        if cache.get("candidate_id", ev.candidate_id) != ev.candidate_id:
+        scope = self._scopes[c.box_id]
+        cache = derivative_cache
+        if (cache is None or cache.get("candidate_id") != ev.candidate_id
+                or cache.get("scope_fingerprint") != scope):
             cache = {}
-        cache["candidate_id"] = ev.candidate_id
         A = cache.get("A")
         if A is None:
             A = _matrix(self.instance, c)
@@ -826,7 +834,6 @@ class RijkeArena:
                 return None
             ranking = {}
         unstable = tuple(complex(s) for s in cache["values"] if s.real > LIMIT)
-        scope = self._scopes[c.box_id]
         proof = self._proofs.get(scope)
         excluded = proof.exclusions(box) if proof else ()
         return ViolationCert(
@@ -936,37 +943,104 @@ class RijkeArena:
         yield from self._exchange(stop, rng, initial_bounds)
 
     def run_static_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterator[Observation]:
+                         initial_bounds: dict[str, float]) -> Iterator[Observation | DelegateEvent]:
         """Screen supports before device exchange, independently of observed failures."""
-        stop = time.process_time() + deadline_sec
+        t0 = time.process_time()
+        stop = t0 + deadline_sec
         self.reset_proof_cache()
         # Keep a margin for the last indivisible contour edge and row assembly.
         proof_stop = stop - .002
         if time.process_time() >= proof_stop:
             return
-        ceilings = {}
+        ceilings: dict[str, dict[Support, BoxBound]] = {}
+        skipped: set[tuple[str, Support]] = set()
+
+        def screen(box_id: str, threshold: float, witness_id: str | None
+                   ) -> Iterator[DelegateEvent]:
+            """Emit each decision once, including a box cut for a complete cover."""
+            bounds = ceilings[box_id]
+            scope = self._scopes[box_id]
+            refs = tuple(row.row_id for row in self._rows[scope])
+            cuts = []
+            for support, bound in bounds.items():
+                key = (box_id, support)
+                if key in skipped:
+                    continue
+                if bound.upper_bound != -math.inf and not bound.upper_bound < threshold:
+                    continue
+                skipped.add(key)
+                cuts.append(CutLogEntry(
+                    cut_id=f"D_static:support:{len(skipped)}", model_version=self.model_version,
+                    box_id=box_id, support=support, units=self.units, upper_bound=bound.upper_bound,
+                    incumbent_value=threshold, incumbent_witness_id=witness_id,
+                    rounding_enclosure=bound.rounding_enclosure,
+                    relaxation_residual=bound.relaxation_residual, status=bound.status,
+                    proof_method=bound.proof_method, shadow_only=False, children=(),
+                    timestamp_cpu_sec=time.process_time() - t0, notes=bound.notes,
+                    scope_fingerprint=scope, proof_refs=refs,
+                ))
+            if not cuts:
+                return
+            box_cuts = ()
+            if all((box_id, s) in skipped for s in self._boxes[box_id].supports):
+                box_cuts = (replace(
+                    cuts[-1], cut_id=f"D_static:box:{box_id}", support=(),
+                    upper_bound=max(b.upper_bound for b in bounds.values()),
+                    proof_method="verified support bounds", rounding_enclosure=None,
+                    relaxation_residual=None, timestamp_cpu_sec=time.process_time() - t0, notes="",
+                ),)
+            yield DelegateEvent(support_cuts=tuple(cuts), box_cuts=box_cuts)
+
         # Try the narrow high-Q tiles first. Explicit sub-boxes elsewhere can
         # also admit a contour, so give their base-zero tests the same chance.
         for spec in sorted(self.get_boxes(), key=lambda s: s.metadata["q_frac"][0], reverse=True):
-            if time.process_time() >= proof_stop:
+            start = time.process_time()
+            if start >= proof_stop:
                 return
             box = self._boxes[spec.box_id]
             rows = self._contour_rows(box, proof_stop)
+            # Inconclusive and interrupted contours also consume proof CPU.
+            exclusions = rows[0].excluded_supports if rows else ()
+            yield DelegateEvent(proof_sec=time.process_time() - start, resource_rows=rows,
+                                excluded_supports={spec.box_id: exclusions})
+            start = time.process_time()
+            if start >= proof_stop:
+                return
+            ceilings[spec.box_id] = {}
             for support in spec.supports:
                 if time.process_time() >= proof_stop:
-                    return
+                    break
                 bound = self.support_bound(spec, support, rows)
-                upper = (bound.upper_bound if bound and bound.status == CertStatus.VERIFIED
-                         else math.inf)
-                if upper != -math.inf:
-                    ceilings[spec.box_id, support] = upper
-        yield from self._exchange(stop, rng, initial_bounds, ceilings)
+                if bound and bound.status == CertStatus.VERIFIED:
+                    ceilings[spec.box_id][support] = bound
+            yield DelegateEvent(relaxation_sec=time.process_time() - start)
+            yield from screen(spec.box_id, -math.inf, None)
+            if time.process_time() >= proof_stop:
+                return
+
+        verified = -math.inf
+        for c, ev in self._exchange(stop, rng, initial_bounds, skipped):
+            yield c, ev
+            # Reserve time for the indivisible interval Lyapunov solve.
+            if not ev.feasible or ev.objective <= verified or time.process_time() + .05 >= stop:
+                continue
+            status, lower, seconds = self.certify_witness(c, ev)
+            if status != CertStatus.VERIFIED or lower is None or not math.isfinite(lower):
+                yield DelegateEvent(proof_sec=seconds)
+                continue
+            yield DelegateEvent(proof_sec=seconds, witness_candidate=c,
+                                witness_id=ev.candidate_id, witness_verified_value=lower)
+            if lower > verified:
+                verified = lower
+                for box_id in ceilings:
+                    if time.process_time() >= stop:
+                        return
+                    yield from screen(box_id, verified, ev.candidate_id)
 
     def _exchange(self, stop: float, rng: Generator, initial_bounds: dict[str, float],
-                  ceilings: dict[tuple[str, Support], float] | None = None
+                  skipped: set[tuple[str, Support]] | None = None
                   ) -> Iterator[Observation]:
         boxes = sorted(self._boxes.values(), key=lambda b: initial_bounds[b.box_id], reverse=True)
-        verified = -math.inf
         first = True
         while time.process_time() < stop:
             attempted = False
@@ -974,16 +1048,16 @@ class RijkeArena:
                 best = None
                 best_value = -math.inf
                 order = list(box.supports)
-                if ceilings is not None:
-                    order = [s for s in order if (box.box_id, s) in ceilings
-                             and ceilings[box.box_id, s] >= verified]
+                if skipped is not None:
+                    order = [s for s in order if (box.box_id, s) not in skipped]
                 rng.shuffle(order)
                 order.sort(key=len)
                 for index, support in enumerate(order):
                     now = time.process_time()
                     if now >= stop:
                         return
-                    if ceilings is not None and ceilings[box.box_id, support] < verified:
+                    # A witness from this sweep may have eliminated the support.
+                    if skipped is not None and (box.box_id, support) in skipped:
                         continue
                     attempted = True
                     # Keep shared devices, move the others, initialize new slots
@@ -1006,7 +1080,7 @@ class RijkeArena:
                     # support. Later sweeps can spend the remaining time freely.
                     share = .85*(stop-now)/(len(order)-index)
                     local_stop = min(stop, now + max(.0015, share)) if first else stop
-                    if ceilings is not None:
+                    if skipped is not None:
                         local_stop = min(local_stop, stop - .0015)
                         if now >= local_stop:
                             return
@@ -1017,21 +1091,9 @@ class RijkeArena:
                     if time.process_time() >= stop:
                         return
                     ev = self.evaluate(c, extract_cert=False)
-                    if ceilings is not None and time.process_time() > stop:
-                        return
                     yield c, ev
                     if ev.feasible and ev.objective > best_value:
                         best, best_value = c, ev.objective
-                    # Numerical designs guide exchange. Only a certified lower
-                    # bound can eliminate another support. Reserve time for the
-                    # indivisible interval Lyapunov solve before starting it.
-                    if (ceilings is not None and ev.feasible and ev.objective > verified
-                            and time.process_time() + .05 < stop):
-                        status, lower, _ = self.certify_witness(c, ev)
-                        if time.process_time() >= stop:
-                            return
-                        if status == CertStatus.VERIFIED and lower is not None and math.isfinite(lower):
-                            verified = max(verified, lower)
             if not attempted:
                 return
             first = False

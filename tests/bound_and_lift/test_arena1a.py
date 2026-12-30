@@ -17,7 +17,9 @@ from bound_and_lift.arenas.arena1a_rijke import (
 )
 from bound_and_lift.core import interval
 from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
-from bound_and_lift.core.types import ARM_NAMES, BoxBound, CertStatus, RefinementResult
+from bound_and_lift.core.types import (
+    ARM_NAMES, BoxBound, CertStatus, CutLogEntry, DelegateEvent, RefinementResult,
+)
 
 REFERENCE = RijkeInstance()
 FIXED = RijkeBox(1., .06, (.7, .7), (.25, .25), max_ports=1,
@@ -436,6 +438,9 @@ def test_refine_reuses_endpoint_eigenpairs_and_defers_contour():
     assert 0 < result.cpu_sec <= elapsed <= .1
     assert result.candidate == BARE and result.best_feasible_candidate is None
     ev, cache = result.eval_result, result.derivative_cache
+    assert result.observations == ((BARE, ev),)
+    offset, = result.observation_cpu_offsets
+    assert 0 < offset <= result.cpu_sec
     assert not ev.feasible and ev.violation_cert is None
     assert result.failure_signature == (FIXED.box_id, (), (1.1,), "alpha")
     assert {"A", "values", "left", "right"} <= cache.keys()
@@ -460,21 +465,58 @@ def test_refine_reuses_endpoint_eigenpairs_and_defers_contour():
     assert cached.status == CertStatus.VERIFIED and cached.excluded_supports == row.excluded_supports
 
 
-def test_refine_retains_feasible_seed_when_sqp_returns_a_different_unstable_endpoint():
+def test_refine_rejects_foreign_or_unidentified_derivative_cache():
+    source = RijkeArena(REFERENCE, [FIXED])
+    target = RijkeArena(replace(REFERENCE, Gamma=1.2), [FIXED])
+    src, = source.get_boxes()
+    dst, = target.get_boxes()
+    cache = source.refine(src, (), BARE, .1).derivative_cache
+    ev = target.evaluate(BARE, extract_cert=False)
+    # The default instance ID and all design coordinates coincide across gains.
+    assert cache["candidate_id"] == ev.candidate_id
+    assert cache["scope_fingerprint"] == src.scope_fingerprint != dst.scope_fingerprint
+    assert cache["values"].real.max() == pytest.approx(.105650626, abs=1e-9)
+    assert ev.extra["alpha"] == pytest.approx(.144282647, abs=1e-9)
+    unscoped = {k: v for k, v in cache.items() if k != "scope_fingerprint"}
+    unidentified = {k: v for k, v in cache.items() if k != "candidate_id"}
+    unidentified["scope_fingerprint"] = dst.scope_fingerprint
+    for foreign in (cache, unscoped, unidentified, dict(unidentified, candidate_id="other")):
+        with (patch.object(rijke, "_matrix", wraps=rijke._matrix) as matrix,
+              patch.object(rijke.linalg, "eig", wraps=rijke.linalg.eig) as eig):
+            cert = target.extract_violation_cert(BARE, ev, foreign)
+        matrix.assert_called_once_with(target.instance, BARE)
+        eig.assert_called_once()
+        assert cert.scope_fingerprint == dst.scope_fingerprint
+        assert max(v.real for v in cert.unstable_values) == pytest.approx(.144282647, abs=1e-9)
+    assert cache["scope_fingerprint"] == src.scope_fingerprint
+
+
+def test_refine_retains_feasible_seed_when_sqp_returns_a_different_unstable_endpoint(monkeypatch):
     arena = RijkeArena(REFERENCE, [FIXED])
     spec, = arena.get_boxes()
     weak = FIXED.candidate(.7, .25, {"5": (1., .12, .1)})
+    now = 1.
+    evaluate = arena._evaluate
+
+    def timed_evaluate(*args, **kwargs):
+        nonlocal now
+        now += 1/64
+        return evaluate(*args, **kwargs)
 
     def finish_at_weak_device(fun, x, **kwargs):
         assert x[:-1] == [.7, .25, 1., .12, .5]
         x[4] = .1  # The last adjoint evaluation was at the feasible seed.
         return rijke.optimize.OptimizeResult(x=x)
 
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(arena, "_evaluate", timed_evaluate)
     with patch.object(rijke.optimize, "minimize", side_effect=finish_at_weak_device):
         result = arena.refine(spec, KIT.support, KIT, .1, extract_cert=True)
     assert result.best_feasible_candidate == KIT and result.best_feasible_eval.feasible
     assert result.candidate == weak and not result.eval_result.feasible
     assert result.eval_result.violation_cert.unstable_values
+    assert result.observations == ((weak, result.eval_result), (KIT, result.best_feasible_eval))
+    assert result.observation_cpu_offsets == (1/64, 2/64)
     np.testing.assert_array_equal(result.derivative_cache["A"], rijke._matrix(REFERENCE, weak))
 
 
@@ -503,10 +545,46 @@ def test_static_rival_charges_fresh_contour_and_skips_excluded_support():
           patch.object(rijke, "_sqp", side_effect=AssertionError)):
         for _ in range(2):
             start = time.process_time()
-            assert not list(arena.run_static_rival(.25, rng, bounds))
+            events = list(arena.run_static_rival(.25, rng, bounds))
             assert 0 < time.process_time()-start <= .25
+            assert all(isinstance(event, DelegateEvent) for event in events)
+            proof, = [event for event in events if event.proof_sec]
+            row, = proof.resource_rows
+            assert proof.proof_sec >= row.proof_sec > 0
+            assert proof.excluded_supports == {box.box_id: ((),)}
+            support_cut, = [cut for event in events for cut in event.support_cuts]
+            box_cut, = [cut for event in events for cut in event.box_cuts]
+            for cut in (support_cut, box_cut):
+                assert isinstance(cut, CutLogEntry) and cut.status == CertStatus.VERIFIED
+                assert cut.upper_bound == cut.incumbent_value == -math.inf
+                assert cut.incumbent_witness_id is None and cut.proof_method
+                assert cut.scope_fingerprint == spec.scope_fingerprint
+                assert cut.proof_refs == (row.row_id,) and 0 < cut.timestamp_cpu_sec <= .25
             assert arena._proofs[spec.scope_fingerprint].exclusions(box) == ((),)
         assert prove.call_count == 2
+    arena.reset_proof_cache()
+    assert not arena._proofs and not arena._rows
+
+
+def test_static_arm_reports_proof_witness_and_reduced_frontier():
+    box = replace(FIXED, max_ports=2, b=(.5, .5))
+    arena = RijkeArena(REFERENCE, [box])
+    run = run_arm(arena, "D_static", instance_id=REFERENCE.instance_id, seed=0, cpu_deadline_sec=.6)
+    assert run.ledger.n_resource_rows == len(run.resource_rows) == 1
+    row, = run.resource_rows
+    assert run.ledger.proof_sec > row.proof_sec > 0
+    assert run.best_verified_candidate is not None
+    witness = arena.evaluate(run.best_verified_candidate)
+    assert witness.feasible and run.best_verified_witness_id == witness.candidate_id
+    assert run.best_verified_value == witness.objective == run.returned_value
+    assert run.ledger.n_evals == len(run.trace) > 0
+    # The contour excludes the null. The certified singleton beats every pair.
+    assert row.excluded_supports == ((),)
+    live = tuple(s for s in box.supports if len(s) == 1)
+    assert run.extra["frontier"] == {box.box_id: live}
+    assert run.ledger.n_support_cuts == len(box.supports) - len(live)
+    assert {cut.support for cut in run.support_cuts} == set(box.supports) - set(live)
+    assert all(cut.scope_fingerprint == row.scope_fingerprint for cut in run.support_cuts)
 
 
 def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
@@ -524,8 +602,9 @@ def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
     monkeypatch.setattr(time, "process_time", lambda: now)
     monkeypatch.setattr(rijke, "_edge_offsets", slow_edges)
     with patch.object(rijke, "_sqp", side_effect=AssertionError):
-        assert not list(arena.run_static_rival(.1, np.random.default_rng(1),
-                                               {spec.box_id: spec.initial_upper_bound}))
+        event, = arena.run_static_rival(.1, np.random.default_rng(1),
+                                        {spec.box_id: spec.initial_upper_bound})
+    assert event == DelegateEvent(proof_sec=.1, excluded_supports={spec.box_id: ()})
     assert now == .1 and arena._proofs[spec.scope_fingerprint] is None
     assert arena._rows[spec.scope_fingerprint] == ()
 
@@ -538,6 +617,7 @@ def test_static_rival_prunes_strictly_below_verified_incumbent_only(monkeypatch,
     best = arena.evaluate(box.candidate(.2, .4)).objective
     support_bound = arena.support_bound
     now = 0.
+    certifications = []
 
     def bound(spec, support, rows):
         if support == ("1",):
@@ -548,18 +628,35 @@ def test_static_rival_prunes_strictly_below_verified_incumbent_only(monkeypatch,
 
     def solve(instance, region, support, start, bounds, stop):
         nonlocal now
-        now += 1/32
+        now += 1/64
         return rijke._unpack(region, support, start)
+
+    def certify(c, ev):
+        nonlocal now
+        now += 1/64
+        certifications.append(c)
+        return status, ev.objective, 1/64
 
     monkeypatch.setattr(time, "process_time", lambda: now)
     monkeypatch.setattr(rijke, "_sqp", solve)
     monkeypatch.setattr(arena, "support_bound", bound)
-    monkeypatch.setattr(arena, "certify_witness", lambda c, ev: (status, ev.objective, 0.))
-    runs = list(arena.run_static_rival(.5, np.random.default_rng(0),
-                                      {box.box_id: spec.initial_upper_bound}))
+    monkeypatch.setattr(arena, "certify_witness", certify)
+    stream = list(arena.run_static_rival(.5, np.random.default_rng(0),
+                                         {box.box_id: spec.initial_upper_bound}))
+    runs = [item for item in stream if not isinstance(item, DelegateEvent)]
     assert now == .5 and runs[0][0].is_null and runs[0][1].feasible
     seen = {c.support for c, _ in runs}
     assert seen == ({(), ("1",), ("2",)} if status == CertStatus.VERIFIED else set(box.supports))
+    events = [item for item in stream if isinstance(item, DelegateEvent)]
+    assert certifications
+    assert [event.proof_sec for event in events if event.proof_sec] == [1/64]*len(certifications)
+    cuts = [cut for event in events for cut in event.support_cuts]
+    assert len(cuts) == len(box.supports) - len(seen)
+    assert {cut.support for cut in cuts} == set(box.supports) - seen
+    assert all(cut.upper_bound < cut.incumbent_value == best
+               and cut.incumbent_witness_id == runs[0][1].candidate_id for cut in cuts)
+    witnesses = [event for event in events if event.witness_candidate is not None]
+    assert len(witnesses) == int(status == CertStatus.VERIFIED)
 
 
 @pytest.mark.parametrize("completion", [.100, .105])
@@ -728,8 +825,12 @@ def test_ten_arm_finite_oracle_smoke():
     top = replace(FIXED, max_ports=2, b=(.5, .5))
     regions = [top, replace(top, L=.8, q_frac=(.2, .2), xi_f=(.4, .4)),
                replace(top, L=1.2, D=.04, q_frac=(.25, .25), xi_f=(.4, .4))]
-    oracle = {b.box_id: max((float(v) for _, v in _finite_feasible(b)), default=-math.inf)
-              for b in regions}
+    oracle, support_oracle = {}, {}
+    for box in regions:
+        feasible = dict(_finite_feasible(box))
+        oracle[box.box_id] = max(map(float, feasible.values()), default=-math.inf)
+        for support in box.supports:
+            support_oracle[box.box_id, support] = float(feasible.get(support, -math.inf))
     assert all(math.isfinite(v) for v in oracle.values())
     runs = run_all_arms(RijkeArena(REFERENCE, regions), instance_id="finite",
                         seed=42, cpu_deadline_sec=.5)
@@ -746,16 +847,17 @@ def test_ten_arm_finite_oracle_smoke():
         assert all(math.isfinite(t["objective"]) and 0 <= t["cpu_sec"] <= .5 for t in result.trace)
         assert all(math.isfinite(c.upper_bound) and math.isfinite(c.incumbent_value)
                    for c in result.cuts)
-        audit = verify_cuts_against_oracle(result, oracle)
+        audit = verify_cuts_against_oracle(result, oracle, support_oracle)
         assert audit["n_checked"] == ledger.n_cuts
+        assert audit["n_support_checked"] == ledger.n_support_cuts
         assert audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
         assert ledger.n_false_cut_flags == 0
-        if name in ("A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc"):
+        if name in ("A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc", "D_static"):
             assert ledger.proof_sec > 0 and result.best_verified_value is not None
             assert result.best_verified_value <= result.returned_value
         else:
             assert ledger.proof_sec == 0 and result.best_verified_value is None
-        if name not in ("M_full", "M_frozen_inc"):
+        if name not in ("M_full", "M_frozen_inc", "D_static"):
             assert ledger.n_resource_rows == 0
     full = runs["M_full"]
     assert full.ledger.n_cuts > 0 and full.ledger.n_resource_rows > 0

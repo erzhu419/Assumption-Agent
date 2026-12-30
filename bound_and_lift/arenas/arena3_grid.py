@@ -35,7 +35,7 @@ from scipy.optimize import OptimizeWarning, linprog, minimize
 
 from bound_and_lift.core.interval import _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult,
+    BoxBound, BoxSpec, Candidate, CertStatus, DelegateEvent, EvalResult, RefinementResult,
     ResourceCutRow, Support, ViolationCert,
 )
 
@@ -690,6 +690,7 @@ class GridArena:
                 _network_template(self.table, parallel, outage)
             if parallel is not None:
                 _network_template(self.table, parallel, 16)
+        # All arms share immutable bus-set matrices before timing. Each pays for dispatch-dependent _separate.
         _cut_matrices(self.table)
 
     def get_boxes(self) -> list[BoxSpec]:
@@ -1177,7 +1178,11 @@ class GridArena:
             raise ValueError("grid refinement requires the requested box and support")
         outages = (*OUTAGES, 16) if any(k in COPY for k in support) else OUTAGES
         active = [None, *(e for e in outages if f"outage={e}" in active_constraints)]
-        observations = tuple(self._active_search(start, active, end))
+        observations = []
+        offsets = []
+        for observation in self._active_search(start, active, end):
+            observations.append(observation)
+            offsets.append(process_time() - t0)
         if not observations:
             return None
         c, ev = observations[-1]
@@ -1192,8 +1197,9 @@ class GridArena:
         elapsed = process_time() - t0
         if elapsed > deadline_sec:
             return None
-        return RefinementResult(c, ev, best, best_ev, observations, signature,
-                                active_constraints=constraints, cpu_sec=elapsed)
+        return RefinementResult(c, ev, best, best_ev, tuple(observations), signature,
+                                active_constraints=constraints, cpu_sec=elapsed,
+                                observation_cpu_offsets=tuple(offsets))
 
     def run_domain_rival(self, deadline_sec: float, rng: Generator,
                          initial_bounds: dict[str, float]) -> Iterable[Observation]:
@@ -1203,17 +1209,22 @@ class GridArena:
         yield from self._run_rival(end, rng, initial_bounds, live)
 
     def run_static_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterable[Observation]:
-        """Pay for all failure-independent separation before the first local solve."""
+                         initial_bounds: dict[str, float]) -> Iterable[Observation | DelegateEvent]:
+        """Report each timed separation before local search. All arms share prewarmed topology."""
         end = process_time() + deadline_sec - _CPU_MARGIN
         live = {}
         for box in self.get_boxes():
-            if process_time() >= end:
+            start = process_time()
+            if start >= end:
                 return
             rows = self._separate(box.box_id)
+            proof_sec = process_time() - start
             survivors = tuple(self._survivors(box, box.supports, rows))
             if survivors:
                 live[box.box_id] = survivors
+            excluded = tuple(sorted({s for row in rows for s in row.excluded_supports}))
+            yield DelegateEvent(proof_sec=proof_sec, resource_rows=rows,
+                                excluded_supports={box.box_id: excluded})
         # Use the charged design only as an exchange center, never as a trial.
         center = None if self.cold_start else self._start()
         yield from self._run_rival(end, rng, initial_bounds, live, center)

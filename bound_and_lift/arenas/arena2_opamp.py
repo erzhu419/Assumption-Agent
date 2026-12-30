@@ -27,8 +27,8 @@ from scipy import optimize, signal
 
 from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult, ResourceCutRow,
-    Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, DelegateEvent, EvalResult, RefinementResult,
+    ResourceCutRow, Support, ViolationCert,
 )
 
 CATALOG = ((10.0, 0.15, 0.07), (15.0, 0.20, 0.10), (20.0, 0.32, 0.18))
@@ -397,6 +397,8 @@ class CornerResult:
     margins_ok: bool
     status: CertStatus
     reason: str = ""
+    pm_ok: bool = False
+    gm_ok: bool = False
 
 
 def _corner(c, load):
@@ -414,7 +416,8 @@ def _corner(c, load):
         # At unity, cos(arg T) >= -1/2. At a negative-real crossing
         # 10 |N|² <= |D|². No floating-point angle enters a decision.
         phase_test, gain_test = _combine(dd, re, 2), _combine(dd, nn, -10)
-        ok, pm, gm = True, 180., math.inf
+        pm_ok = gm_ok = True
+        pm, gm = 180., math.inf
         frequencies = []
 
         def response(interval):
@@ -423,7 +426,7 @@ def _corner(c, load):
             return _at(num, z) / _at(den, z)
 
         for interval in unity:
-            ok &= _nonnegative(phase_test, interval)
+            pm_ok &= _nonnegative(phase_test, interval)
             t = response(interval)
             pm = min(pm, 180 - abs(math.degrees(math.atan2(t.imag, t.real))))
             # Round the witness frequency down, including the pi conversion.
@@ -431,10 +434,10 @@ def _corner(c, load):
             frequencies.append(math.nextafter(500 * S * w_lo / (_GRID * _PI_HI), 0.))
         for interval in _positive_roots(im):
             if not _nonnegative(re, interval):
-                ok &= _nonnegative(gain_test, interval)
+                gm_ok &= _nonnegative(gain_test, interval)
                 gm = min(gm, -20 * math.log10(abs(response(interval))))
         return CornerResult(float(load), frequencies[0], pm, gm, tuple(frequencies),
-                            ol, cl, ok, _VERIFIED)
+                            ol, cl, pm_ok and gm_ok, _VERIFIED, pm_ok=pm_ok, gm_ok=gm_ok)
     except (ArithmeticError, ValueError) as exc:
         return CornerResult(float(load), 0., 0., 0., (), ol, cl, False, _UNKNOWN, str(exc))
 
@@ -734,8 +737,12 @@ def _diagnostic(arena, c, corners, gain_ok):
         num, den, _ = _pencil(c, worst.load_pf)
         poly = den if not worst.open_stable else _combine(den, num)
         poles = tuple(complex(p) for p in np.roots(poly[::-1]) if p.real >= 0)
+    elif not worst.pm_ok:
+        mode = "phase margin"
+    elif not worst.gm_ok:
+        mode = "gain margin"
     else:
-        mode = "phase margin" if worst.pm_deg < 60 else "gain margin"
+        return None
     try:
         scores = _adjoint_scores(c, worst.load_pf, worst.fu_mhz)
     except (ArithmeticError, np.linalg.LinAlgError):
@@ -907,6 +914,7 @@ class Arena2Adapter:
         stop = end - (.001 if extract_cert else .0002)
         reserve = .001 * len(self.instance.load_corners_pf)
         trials = []
+        offsets = []
 
         def score(c):
             nonlocal reserve
@@ -918,6 +926,7 @@ class Arena2Adapter:
             reserve = max(reserve, 1.5 * (after - before))
             if after >= stop:
                 raise TimeoutError
+            offsets.append(after - t0)
             return ev
 
         def observe(c):
@@ -956,7 +965,7 @@ class Arena2Adapter:
         if not ev.feasible:
             worst = _worst_corner(ev.extra["corners"])
             signature = (box.box_id, support, worst.load_pf, worst.open_stable,
-                         worst.closed_stable, worst.pm_deg >= 60, worst.gm_db >= 10,
+                         worst.closed_stable, worst.pm_ok, worst.gm_ok,
                          self._gain_ok(candidate))
             if extract_cert:
                 ev.violation_cert = self.extract_violation_cert(candidate, ev)
@@ -964,7 +973,7 @@ class Arena2Adapter:
         if elapsed > deadline_sec:
             return None
         return RefinementResult(candidate, ev, best, best_ev, tuple(trials), signature,
-                                cpu_sec=elapsed)
+                                cpu_sec=elapsed, observation_cpu_offsets=tuple(offsets))
 
     def run_feasible_first(self, deadline_sec: float,
                            rng: Generator) -> Iterator[tuple[Candidate, EvalResult]]:
@@ -1053,8 +1062,9 @@ class Arena2Adapter:
         except TimeoutError:
             return
 
-    def run_static_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterator[tuple[Candidate, EvalResult]]:
+    def run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+    ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
         """Charge box-only proofs up front, then interleave ranked supports."""
         end = time.process_time() + deadline_sec
         # Leave room for an indivisible vertex enumeration and RC proof.
@@ -1068,9 +1078,15 @@ class Arena2Adapter:
                 return
             row = self._contour_row(box.box_id)
             rows = (row,) if row.status == _VERIFIED else ()
+            yield DelegateEvent(
+                proof_sec=row.proof_sec, resource_rows=rows,
+                excluded_supports={box.box_id: row.excluded_supports} if rows else {},
+            )
             # Also works for a standalone caller with only coarse initial
             # envelopes. A verified contour permits the incremental RC test.
+            started = time.process_time()
             bound = self.compute_box_bound(box, rows, rng)
+            yield DelegateEvent(relaxation_sec=time.process_time() - started)
             upper = initial_bounds.get(box.box_id, math.inf)
             if bound.status == _VERIFIED:
                 upper = min(upper, bound.upper_bound)

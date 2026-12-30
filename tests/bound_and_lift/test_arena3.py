@@ -14,7 +14,7 @@ from scipy.linalg import eigvals, matrix_balance
 from bound_and_lift.arenas import arena3_grid as grid
 from bound_and_lift.core import ARM_NAMES, CertStatus, engine
 from bound_and_lift.core.types import (
-    RefinementAdapter, StaticRivalAdapter, SupportBoundAdapter, WarmStartAdapter,
+    DelegateEvent, RefinementAdapter, StaticRivalAdapter, SupportBoundAdapter, WarmStartAdapter,
 )
 
 
@@ -591,7 +591,8 @@ def test_static_exchange_cannot_reinject_charged_start(monkeypatch):
         yield c, a.evaluate(c, extract_cert=False)
 
     monkeypatch.setattr(a, "_active_search", single_trial)
-    stream = iter(a.run_static_rival(2., np.random.default_rng(5), {}))
+    stream = (item for item in a.run_static_rival(2., np.random.default_rng(5), {})
+              if not isinstance(item, DelegateEvent))
     first, ev = next(stream)
     assert first == neighbor and ev.feasible
     assert next(stream)[0] != warm
@@ -615,6 +616,11 @@ def test_refinement_sqp_full_rescoring_and_best_feasible(monkeypatch):
     assert calls[0][:2] == (None, 10) and "outage=10" in result.active_constraints
     assert 2 <= len(result.observations) <= 5
     assert result.observations[0][0] == start
+    assert result.observations[0][1].feasible
+    offsets = result.observation_cpu_offsets
+    assert len(offsets) == len(result.observations)
+    assert 0 < offsets[0] < offsets[-1] <= result.cpu_sec
+    assert all(earlier < later for earlier, later in zip(offsets, offsets[1:]))
     assert result.observations[-1] == (result.candidate, result.eval_result)
     for c, ev in result.observations:
         assert c.support == start.support and ev.violation_cert is None
@@ -676,9 +682,26 @@ def test_static_rival_preprocesses_every_box_and_only_searches_survivors(monkeyp
     # This exchange loses the 7-9 copy, so the rival must fall back to a survivor.
     monkeypatch.setattr(a, "_exchange", lambda c, rng: a.candidate())
     t0 = process_time()
-    observations = list(a.run_static_rival(.65, np.random.default_rng(14), bounds))
+    stream = iter(a.run_static_rival(.65, np.random.default_rng(14), bounds))
+    for box_id in bounds:
+        event = next(stream)
+        assert isinstance(event, DelegateEvent) and event.proof_sec > 0
+        assert len(event.resource_rows) == 18
+        assert event.excluded_supports == {box_id: tuple(sorted(exclusions[box_id]))}
+    observations = list(stream)
     assert process_time() - t0 <= .65
     assert observations and all(exclusions.values()) and not a._separation_cache
+
+
+def test_static_rival_reports_dev_proofs_and_frontier():
+    dev1 = grid.generate_instances("dev", 4, 0)[1]
+    a = grid.GridArena(dev1)
+    a.prewarm()
+    result = engine.run_arm(a, "D_static", instance_id=dev1.instance_id, seed=0,
+                            cpu_deadline_sec=.5)
+    assert result.ledger.proof_sec > 0
+    assert result.ledger.n_resource_rows == len(result.resource_rows) == 72
+    assert sum(len(v) for v in result.extra["frontier"].values()) == 792
 
 
 def test_all_eleven_arms():
@@ -707,7 +730,7 @@ def test_all_eleven_arms():
         # labels are assumed for these boxes.
         assert not run.pruned_box_ids and all(c.shadow_only for c in run.cuts)
         assert ledger.n_false_cut_flags == ledger.n_cuts == 0
-        if arm in ("M_full", "M_frozen_inc"):
+        if arm in ("M_full", "M_frozen_inc", "D_static"):
             assert ledger.n_resource_rows > 0 and ledger.proof_sec > 0
         else:
             assert ledger.n_resource_rows == 0

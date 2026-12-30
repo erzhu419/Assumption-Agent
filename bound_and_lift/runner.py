@@ -18,7 +18,7 @@ import traceback
 import warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
@@ -266,8 +266,8 @@ def _tasks(args):
                     args.cpu_deadline, options, design, path)
 
 
-def _same_deadline(a: float, b: float) -> bool:
-    return math.isclose(a, b, abs_tol=1e-9, rel_tol=0)
+_SWEEP_FIELDS = ("schema_version", "arena", "model_version", "split", "cpu_deadline_sec", "options")
+_CONFIG_FIELDS = (*_SWEEP_FIELDS, "instance_id", "instance_parameters", "seed", "arm")
 
 
 def _config(task: _Task, model_version: str) -> dict:
@@ -287,6 +287,17 @@ def _canonical_sha256(payload: dict) -> str:
 
 def _record_sha256(record: dict) -> str:
     return _canonical_sha256({k: v for k, v in record.items() if k != "record_sha256"})
+
+
+def _read_record(path: Path) -> dict:
+    """Check the original record before applying any historical schema defaults."""
+    data = _read_json(path)
+    if not isinstance(data, dict) or data.get("record_sha256") != _record_sha256(data):
+        raise ValueError("missing or mismatched record_sha256")
+    config = {k: data[k] for k in _CONFIG_FIELDS}
+    if data.get("config_fingerprint") != _canonical_sha256(config):
+        raise ValueError("missing or mismatched config_fingerprint")
+    return data
 
 
 def _number(value) -> bool:
@@ -381,6 +392,7 @@ def _valid_cut(cut: dict, data: dict) -> bool:
             and cut["model_version"] == data["model_version"] and cut["units"] == data["units"]
             and _identifier(cut["cut_id"]) and _identifier(cut["box_id"])
             and _strings(cut["support"]) and _strings(cut["children"])
+            and isinstance(cut["scope_fingerprint"], str) and _strings(cut["proof_refs"])
             and (witness is None or _identifier(witness))
             and all(_number(cut[k]) or cut[k] == "-Infinity"
                     for k in ("upper_bound", "incumbent_value"))
@@ -406,12 +418,40 @@ def _valid_row(row: dict) -> bool:
             and all(map(_strings, row["excluded_supports"])))
 
 
+def _support_coverage(data: dict, *, require_counts: bool = False) -> dict:
+    """Older runs without support optima receive no credit for support audits."""
+    total = data["ledger"]["n_support_cuts"]
+    if "support_cuts" in data and total != sum(not c["shadow_only"] for c in data["support_cuts"]):
+        raise ValueError("support_cuts disagree with ledger")
+    audit = data["oracle_audit"]
+    if audit is None:
+        audit = {}
+    if not isinstance(audit, dict):
+        raise ValueError("invalid oracle_audit")
+    checked = audit.get("n_support_checked", 0)
+    if not (_count(total) and _count(checked) and checked <= total):
+        raise ValueError("invalid support audit counts")
+    missing = audit.get("n_unaudited_support_cuts", total - checked)
+    if not _count(missing) or checked + missing != total:
+        raise ValueError("support audit coverage disagrees with ledger")
+    coverage = {"oracle_audited_support_cuts": checked, "unaudited_support_cuts": missing}
+    # The explicit n_ counters and the fields parallel to box coverage must agree.
+    for field, count in coverage.items():
+        for name in (field, "n_" + field):
+            value = data.get(name)
+            if (require_counts or name in data) and (not _count(value) or value != count):
+                raise ValueError(f"{name} disagrees with support audit coverage")
+    return coverage
+
+
 def _complete_evidence(data: dict) -> bool:
     ledger, cuts, rows = data["ledger"], data["cuts"], data["resource_rows"]
-    if not isinstance(cuts, list) or not all(_valid_cut(c, data) for c in cuts):
-        return False
+    for entries in (cuts, data["support_cuts"]):
+        if not isinstance(entries, list) or not all(_valid_cut(c, data) for c in entries):
+            return False
     if not isinstance(rows, list) or not all(map(_valid_row, rows)):
         return False
+    support = _support_coverage(data, require_counts=True)
     audited, unaudited = data["oracle_audited_cuts"], data["unaudited_cuts"]
     if not (_count(audited) and _count(unaudited)
             and ledger["n_resource_rows"] == len(rows)
@@ -423,12 +463,16 @@ def _complete_evidence(data: dict) -> bool:
     audit = data["oracle_audit"]
     if audit is None:
         return audited == ledger["n_false_cut_flags"] == 0
-    return (all(_count(audit[k]) for k in ("n_checked", "n_invalid_bounds", "n_false_cuts"))
-            and audit["n_checked"] == audited and unaudited == 0
+    checked = audited + support["oracle_audited_support_cuts"]
+    return (all(_count(audit[k]) for k in ("n_checked", "n_support_checked",
+                                          "n_unaudited_support_cuts", "n_invalid_bounds",
+                                          "n_false_cuts"))
+            and audit["n_checked"] == audited and (unaudited == 0 or audited == 0)
             and _strings(audit["invalid_bounds"]) and _strings(audit["false_cuts"])
-            and audit["n_invalid_bounds"] == len(audit["invalid_bounds"]) <= audited
+            and _strings(audit["invalid_support_bounds"]) and _strings(audit["false_support_cuts"])
+            and audit["n_invalid_bounds"] == len(audit["invalid_bounds"]) <= checked
             and audit["n_false_cuts"] == len(audit["false_cuts"]) == ledger["n_false_cut_flags"]
-            and audit["n_false_cuts"] <= audited)
+            and audit["n_false_cuts"] <= checked)
 
 
 def _complete_result(data: dict, task: _Task, arena) -> bool:
@@ -477,15 +521,12 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
 
 def _resumable(task: _Task) -> bool:
     try:
-        data = _read_json(task.path)
-        if not isinstance(data, dict) or data["record_sha256"] != _record_sha256(data):
-            return False
+        data = _read_record(task.path)
         constructor, _ = _adapter(task.arena)
         arena = constructor(task.instance, **task.options)
         expected = _config(task, arena.model_version)
-        stored = {key: data[key] for key in expected}
         return (_canonical_sha256(expected) == data["config_fingerprint"]
-                == _canonical_sha256(stored) and _complete_result(data, task, arena))
+                and _complete_result(data, task, arena))
     except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError, OverflowError):
         return False
 
@@ -499,8 +540,36 @@ def _cut_record(cut) -> dict:
     return data
 
 
+def _audit_cuts(arena, boxes, result) -> dict | None:
+    from .core import verify_cuts_against_oracle
+
+    box_oracle = getattr(arena, "oracle_best_for_box", None)
+    support_oracle = getattr(arena, "oracle_best_for_support", None)
+    if not callable(box_oracle) and not callable(support_oracle):
+        return None
+
+    values = {}
+    if callable(box_oracle):
+        needed = {c.box_id for c in result.cuts if not c.shadow_only}
+        values = {b.box_id: box_oracle(b) for b in boxes if b.box_id in needed}
+    else:
+        # The verifier requires every submitted box optimum. Share the ledger so
+        # support-only audits still publish their false-cut flags.
+        result = replace(result, cuts=[])
+    support_values = None
+    if callable(support_oracle):
+        by_id = {b.box_id: b for b in boxes}
+        support_values = {}
+        needed = {(c.box_id, c.support) for c in result.support_cuts if not c.shadow_only}
+        for box_id, support in sorted(needed):
+            optimum = support_oracle(by_id[box_id], support)
+            if optimum is not None:
+                support_values[box_id, support] = optimum
+    return verify_cuts_against_oracle(result, values, oracle_support_values=support_values)
+
+
 def _run_one(task: _Task) -> None:
-    from .core import run_arm, verify_cuts_against_oracle
+    from .core import run_arm
 
     constructor, _ = _adapter(task.arena)
     arena, setup = _prepare_arena(task.arena, constructor, task.instance, task.options)
@@ -510,13 +579,7 @@ def _run_one(task: _Task) -> None:
     boxes = arena.get_boxes()
     upper = max((b.initial_upper_bound for b in boxes if math.isfinite(b.initial_upper_bound)),
                 default=None)
-    audit = None
-    real_cuts = [cut for cut in result.cuts if not cut.shadow_only]
-    oracle = getattr(arena, "oracle_best_for_box", None)
-    if callable(oracle):
-        needed = {cut.box_id for cut in real_cuts}
-        values = {b.box_id: oracle(b) for b in boxes if b.box_id in needed}
-        audit = verify_cuts_against_oracle(result, values)
+    audit = _audit_cuts(arena, boxes, result)
     audited = audit["n_checked"] if audit is not None else 0
     config = _config(task, arena.model_version)
     record = {
@@ -537,9 +600,13 @@ def _run_one(task: _Task) -> None:
         "pruned_box_ids": result.pruned_box_ids,
         "counterfactual_pruned_box_ids": result.counterfactual_pruned_box_ids,
         "cuts": [_cut_record(c) for c in result.cuts],
+        "support_cuts": [_cut_record(c) for c in result.support_cuts],
         "resource_rows": [asdict(row) for row in result.resource_rows], "oracle_audit": audit,
-        "oracle_audited_cuts": audited, "unaudited_cuts": len(real_cuts) - audited,
+        "oracle_audited_cuts": audited,
+        "unaudited_cuts": sum(not c.shadow_only for c in result.cuts) - audited,
     }
+    for key, count in _support_coverage(record).items():
+        record[key] = record["n_" + key] = count
     record["record_sha256"] = _record_sha256(record)
     _write_json(task.path, record)
 
@@ -601,6 +668,8 @@ def _run(args) -> int:
 
 _CPU_FIELDS = ("relaxation_sec", "eval_base_sec", "eval_lift_sec", "cert_sec",
                "proof_sec", "opt_overhead_sec", "total_cpu_sec", "overrun_cpu_sec")
+_COVERAGE_FIELDS = ("oracle_audited_cuts", "unaudited_cuts",
+                    "oracle_audited_support_cuts", "unaudited_support_cuts")
 _COUNTS = {
     "mean_cuts": "n_cuts",
     "mean_cuts_before_first_feas": "n_cuts_before_first_feasible",
@@ -617,22 +686,40 @@ def _read_runs(directory: Path, arena: str):
     from .core import ARM_NAMES
 
     groups = defaultdict(dict)
-    ids, seeds, arms = {}, set(), set()
+    ids, parameters, seeds, arms = {}, {}, set(), set()
     expected_n = 0
     metadata = None
     for path in sorted((directory / "runs").glob("*.json")):
         try:
-            row = _read_json(path)
+            row = _read_record(path)
+            version = row["schema_version"]
+            if type(version) is not int or version not in (4, SCHEMA_VERSION):
+                raise ValueError(f"unsupported schema_version {version!r}")
+            if metadata is not None and version != metadata["schema_version"]:
+                raise ValueError(f"mixed schema_version {metadata['schema_version']} and {version}")
             key, i, arm, seed = (row[k] for k in ("instance_id", "instance_index", "arm", "seed"))
             if row["arena"] != arena or arm not in ARM_NAMES:
                 raise ValueError("unexpected arena or arm")
-            settings = {k: row[k] for k in ("arena", "model_version", "units", "split", "options")}
-            run_deadline = row["ledger"]["cpu_deadline_sec"]
+            deadline = row["cpu_deadline_sec"]
+            if not (_number(deadline) and deadline >= 0
+                    and _number(row["ledger"]["cpu_deadline_sec"])
+                    and deadline == row["ledger"]["cpu_deadline_sec"]):
+                raise ValueError("cpu_deadline_sec disagrees with ledger or is invalid")
+            settings = {k: row[k] for k in (*_SWEEP_FIELDS, "units")}
+            if "no_solution_floor" in row:
+                settings["no_solution_floor"] = row["no_solution_floor"]
             if metadata is None:
                 metadata = settings
-                deadline = run_deadline
-            if metadata != settings or not _same_deadline(deadline, run_deadline):
-                raise ValueError("mixed models, splits, options, units or deadlines")
+                sweep_fingerprint = _canonical_sha256(settings)
+            elif sweep_fingerprint != _canonical_sha256(settings):
+                raise ValueError("mixed model_version, split, options, units, no_solution_floor "
+                                 "or cpu_deadline_sec")
+            params = row["instance_parameters"]
+            if not isinstance(params, dict) or params.get("instance_id", key) != key:
+                raise ValueError(f"invalid instance_parameters for {key}")
+            physics = _canonical_sha256(params)
+            if parameters.setdefault(key, physics) != physics:
+                raise ValueError(f"conflicting instance_parameters for {key}")
             if ids.setdefault(i, key) != key or seed in groups[key, arm]:
                 raise ValueError("conflicting instance index or duplicate instance/arm/seed")
             # Include the planned axes so even a completely absent arm is visible.
@@ -647,7 +734,9 @@ def _read_runs(directory: Path, arena: str):
                 "returned_value", "feasible", "best_verified_value", "first_feasible_cpu_sec",
                 "ledger", "oracle_audit",
             )}
-            run["ledger"].setdefault("n_support_cuts", 0)  # Pre-v5 records.
+            if version == 4:
+                run["ledger"].setdefault("n_support_cuts", 0)
+            run.update(_support_coverage(row))
             run.update({k: row[k] for k in _EXTRA_DIAGNOSTICS if k in row})
             # Earlier records only stored audit coverage inside the oracle report.
             audited = row.get("oracle_audited_cuts", (row["oracle_audit"] or {}).get("n_checked", 0))
@@ -667,7 +756,6 @@ def _read_runs(directory: Path, arena: str):
         for i, seed, arm in product(range(expected_n), sorted(seeds), sorted(arms))
         if seed not in groups.get((ids.get(i), arm), {})
     ]
-    metadata["cpu_deadline_sec"] = deadline
     metadata["matrix"] = {
         "complete": not missing, "missing": missing, "n_instances": expected_n,
         "seeds": sorted(seeds), "arms": sorted(arms),
@@ -711,7 +799,7 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
         "n_oracle_audits": sum(r["oracle_audit"] is not None
                                for runs in instances for r in runs.values()),
     }
-    for key in ("oracle_audited_cuts", "unaudited_cuts"):
+    for key in _COVERAGE_FIELDS:
         metrics[key] = sum(r[key] for runs in instances for r in runs.values())
     # Count warm starts and proof skips only where the engine reported them.
     for key in _EXTRA_DIAGNOSTICS:
@@ -847,10 +935,10 @@ def _markdown(report: dict) -> str:
         lines.append("No run found a feasible design. All runs score −1.")
     arm_table("Search diagnostics",
               "Cuts | Before feasible | Shadow cuts | Support cuts | Resource rows | Failures | Unknowns "
-              "| False flags | Audits | Oracle-audited cuts | Unaudited cuts",
-              (*_COUNTS, "false_cut_flags", "n_oracle_audits",
-               "oracle_audited_cuts", "unaudited_cuts"))
-    lines.extend(["", "The last four columns are totals. Other diagnostic counts are means. "
+              "| False flags | Audits | Oracle-audited cuts | Unaudited cuts "
+              "| Oracle-audited support cuts | Unaudited support cuts",
+              (*_COUNTS, "false_cut_flags", "n_oracle_audits", *_COVERAGE_FIELDS))
+    lines.extend(["", "The last six columns are totals. Other diagnostic counts are means. "
                   "Oracle coverage excludes shadow cuts."])
     arm_table("Mean CPU time in seconds",
               "Relaxation | Base | Lift | Certificate | Proof | Overhead | Total | Overrun "

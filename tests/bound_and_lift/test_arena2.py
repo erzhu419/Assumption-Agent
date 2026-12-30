@@ -3,7 +3,7 @@
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from fractions import Fraction
-from itertools import permutations
+from itertools import permutations, takewhile
 import math
 import time
 
@@ -20,7 +20,7 @@ from bound_and_lift.core import ARM_NAMES, CertStatus
 from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
 from bound_and_lift.core.interval import S, frac, root
 from bound_and_lift.core.types import (
-    RefinementAdapter, RefinementResult, StaticRivalAdapter, ViolationCertAdapter,
+    DelegateEvent, RefinementAdapter, RefinementResult, StaticRivalAdapter, ViolationCertAdapter,
 )
 
 
@@ -99,6 +99,7 @@ def test_tangency_zero_endpoint_and_exact_imaginary_axis_poles():
     result = analyze_corner(c, 2.)
     assert result.status == CertStatus.VERIFIED and result.open_stable
     assert not result.closed_stable and not result.margins_ok
+    assert not result.pm_ok and not result.gm_ok
     assert (result.pm_deg, result.gm_db) == pytest.approx((0., 0.))
 
 
@@ -295,6 +296,24 @@ def test_phase_boundary_and_multiple_crossings_with_active_rc():
     corner = analyze_corner(c, 1.)
     assert corner.margins_ok and len(corner.unity_mhz) == 3
     assert max(corner.unity_mhz) <= opamp._budget_ceiling(2, 1, 50, 1)
+
+
+def test_exact_phase_failure_despite_rounded_passing_angle(monkeypatch):
+    arena = Arena2Adapter(Arena2Instance(load_corners_pf=(1.,)))
+    c = make_candidate((31.185252950892487, 150), cell=1, edges=[(1, 2, 3, 5)],
+                       feedforward_ua=50)
+    ev = arena.evaluate(c)
+    corner, = ev.extra["corners"]
+    assert ev.status == CertStatus.VERIFIED and not ev.feasible
+    assert corner.pm_deg >= 60 and corner.gm_db == math.inf
+    assert not corner.pm_ok and corner.gm_ok and not corner.margins_ok
+    assert ev.violation_cert.mode == "phase margin"
+
+    # Keep the exact boundary point through the optimizer's six-decimal projection.
+    monkeypatch.setattr(opamp, "_sizes", lambda *_: c)
+    box = next(b for b in arena.get_boxes() if b.box_id == c.box_id)
+    result = arena.refine(box, c.support, c, .3)
+    assert result.failure_signature[-3:] == (False, True, True)
 
 
 def test_rayleigh_majorant_covers_sampled_feasible_designs_and_active_lifts():
@@ -496,6 +515,10 @@ def test_refinement_polishes_unrounded_branch_and_exactly_rescores(monkeypatch):
     result = arena.refine(box, start.support, start, .3)
     assert 0 < result.cpu_sec <= time.process_time() - t0 < .3
     assert calls == ["SLSQP"] and len(result.observations) > 32
+    offsets = result.observation_cpu_offsets
+    assert len(offsets) == len(result.observations)
+    assert 0 < offsets[0] < offsets[-1] <= result.cpu_sec
+    assert offsets == tuple(sorted(offsets))
     assert result.observations[0][0] == start
     assert (result.candidate, result.eval_result) in result.observations
     for c, ev in result.observations:
@@ -537,7 +560,7 @@ def test_refinement_stops_before_next_exact_evaluation(monkeypatch):
     support = ("C12",)
     expected = arena.sample_candidate(box, support, np.random.default_rng(7))
     evaluate = arena.evaluate
-    now = 0.
+    now = start_time = 1.
 
     def timed(c, extract_cert=True):
         nonlocal now
@@ -546,11 +569,13 @@ def test_refinement_stops_before_next_exact_evaluation(monkeypatch):
 
     monkeypatch.setattr(time, "process_time", lambda: now)
     monkeypatch.setattr(arena, "evaluate", timed)
-    assert arena.refine(box, support, None, 0.) is None and now == 0
+    assert arena.refine(box, support, None, 0.) is None and now == start_time
     result = arena.refine(box, support, None, .02, rng=np.random.default_rng(7))
     assert result.observations[0][0] == expected
-    assert .01 < result.cpu_sec == now < .02
-    assert now == pytest.approx(.004 * len(result.observations))
+    assert .01 < result.cpu_sec == now - start_time < .02
+    assert result.cpu_sec == pytest.approx(.004 * len(result.observations))
+    assert result.observation_cpu_offsets == pytest.approx(
+        [.004 * (i + 1) for i in range(len(result.observations))])
 
 
 def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch):
@@ -568,6 +593,17 @@ def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch
     stream = arena.run_static_rival(.3, rng, {"n2-c0": -math.inf})
     assert not seen
     t0 = time.process_time()
+    for box in arena.get_boxes():
+        proof = next(stream)
+        assert isinstance(proof, DelegateEvent) and proof.proof_sec > 0
+        if box.metadata["n"] == 1:
+            assert not proof.resource_rows and not proof.excluded_supports
+        else:
+            row, = proof.resource_rows
+            assert row.box_id == box.box_id and row.status == CertStatus.VERIFIED
+            assert proof.excluded_supports == {box.box_id: ((),)}
+        bound = next(stream)
+        assert isinstance(bound, DelegateEvent) and bound.relaxation_sec > 0
     first = next(stream)
     assert set(seen) == {(n, k, 1) for n in (1, 2, 3) for k in range(3)}
     trials = [first, *stream]
@@ -578,6 +614,18 @@ def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch
                for c, ev in trials)
     assert first[0].support == ("C10", "C12", "If")
     assert len({c.box_id for c, _ in trials}) >= 2
+
+
+def test_static_rival_reports_contour_proofs_and_shrinks_frontier(monkeypatch):
+    arena = Arena2Adapter()
+    monkeypatch.setattr(arena, "refine", lambda *args, **kwargs: None)
+    run = run_arm(arena, "D_static", instance_id="contours", seed=0, cpu_deadline_sec=1.)
+    assert run.ledger.proof_sec > 0
+    assert run.ledger.n_resource_rows == len(run.resource_rows) == 6
+    assert all(row.status == CertStatus.VERIFIED for row in run.resource_rows)
+    for box in arena.get_boxes():
+        expected = tuple(s for s in box.supports if s or box.metadata["n"] == 1)
+        assert run.extra["frontier"][box.box_id] == expected
 
 
 def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
@@ -600,8 +648,9 @@ def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
 
     monkeypatch.setattr(arena, "refine", scripted)
     stream = arena.run_static_rival(1., rng, bounds)
+    trials = (item for item in stream if not isinstance(item, DelegateEvent))
     for _ in range(4):
-        next(stream)
+        next(trials)
     # The numerical 50 cannot prune, the verified 20 preserves its tie,
     # and the next class is one binary64 step below the verified incumbent.
     assert visited == ["n2-c0", "n2-c1", "n2-c2", "n2-c0"]
@@ -641,8 +690,7 @@ def test_eleven_arm_smoke_and_cut_replay():
             assert set(frontier) <= set(expected)
             assert all((key, s) in exhausted[arm] for s in set(expected) - set(frontier))
         visits = [t for t in runs["M_full"].trace if t["box_id"] == key]
-        first_batch = [t for t in visits if t["cpu_sec"] == visits[0]["cpu_sec"]]
-        assert all(t["support"] == () for t in first_batch)
+        first_batch = list(takewhile(lambda t: t["support"] == (), visits))
         assert [t["excluded_supports"] for t in first_batch if "excluded_supports" in t] == [((),)]
         assert all(t["support"] for t in visits[len(first_batch):])
     for run in runs.values():
