@@ -698,7 +698,16 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
                 if item["attempt_uid"] not in recoveries[cell]:
                     raise ValueError("invalid checkpoint horizon")
         inventory.sort(key=lambda item: item["attempt_uid"])
-        validate_attempt_inventory_v44(inventory, expected_cells, protocol_pins=pins)
+        passes = validate_attempt_inventory_v44(inventory, expected_cells, protocol_pins=pins)
+        if transform_pass is None:
+            # A stream may have yielded a mutable PASS before its failed attempts.
+            for cell in recoveries:
+                row, item = accepted[cell], passes[cell]
+                checkpoint = item["checkpoint"]
+                if (make_packet_digest(row) != item["row_digest"]
+                        or PhysicalPrefixV44(row["run"]).advance(checkpoint["last_confirmed_frame"]) != (
+                            checkpoint["applied_commands_digest"], checkpoint["actor_states_digest"])):
+                    raise ValueError("v4/4 PASS row changed during recovery")
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
         raise InvalidAttemptHistoryV4(str(exc), inventory) from exc
     return accepted, inventory, canonical_digest(inventory)
@@ -1303,21 +1312,29 @@ def _clipped_selections_match_v44(left, right, fifo):
     return True
 
 
-def _first_physical_drift_v44(ref_row, cand_row, raw_drift, *, stop, archived_diagnostic):
+def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drift, *, stop, archived_diagnostic):
     """Check the differing suffix of the validated state prefix on each arm's observation clock."""
-    def aligned(row):
-        run = row["run"]
-        roles = {actor: role for role, actor in run["actors"].items() if actor is not None}
-        start = run["timeline"]["observation_start_frame"]
-        snaps = run["snapshots"]
-        offset = next((i for i, snap in enumerate(snaps) if snap["frame"] >= start), len(snaps))
-        return roles, snaps[offset:]
+    from .contact_adjudication import PhysicalPrefixV44
 
-    roles_a, snaps_a = aligned(ref_row)
-    roles_b, snaps_b = aligned(cand_row)
-    end = min(len(snaps_a), len(snaps_b))
+    # Bound the scan by the original traces even if an iterator truncated a tape.
+    end = min(len(ref_trace.states), len(cand_trace.states))
     if stop is not None:
         end = min(end, stop)
+
+    def aligned(row, trace):
+        changed = "physical snapshot tape mutated after trace sealing"
+        try:
+            run = row["run"]
+            prefix = PhysicalPrefixV44(run, archived_diagnostic=archived_diagnostic, retain_trace=True)
+            prefix.advance(end - 1)
+        except (KeyError, TypeError, ValueError, OverflowError, IndexError, AttributeError) as exc:
+            raise ValueError(changed) from exc
+        if tuple(prefix.states) != trace.states[:end]:
+            raise ValueError(changed)
+        return prefix.roles, run["snapshots"][prefix.offset:prefix.offset + end]
+
+    roles_a, snaps_a = aligned(ref_row, ref_trace)
+    roles_b, snaps_b = aligned(cand_row, cand_trace)
     for tick in range(raw_drift, end):
         a, b = snaps_a[tick], snaps_b[tick]
         if ({roles_a[i] for i in a.get("missing_actor_ids", ())}
@@ -1396,11 +1413,12 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
             p = actual
             error = _UNEXPLAINED
         # A command at decision p cannot have caused any state at frames <= p.
-        drift = raw_drift
         if raw_drift is not None and (p is None or raw_drift < p + 1):
             drift = _first_physical_drift_v44(
-                ref_row, cand_row, raw_drift, stop=None if p is None else p + 1,
+                ref_row, cand_row, a, b, raw_drift, stop=None if p is None else p + 1,
                 archived_diagnostic=a.diagnostic_only or b.diagnostic_only)
+        else:
+            drift = raw_drift
         # A full FIFO replay also checks applications after contact. Restricting
         # replay to the first contact would lose the source of a later action.
         ls = a.fifo.verify(left, physical=p)

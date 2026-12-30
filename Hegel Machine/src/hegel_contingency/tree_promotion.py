@@ -11,6 +11,7 @@ from dataclasses import KW_ONLY, dataclass, fields, replace
 from enum import Enum
 from math import fsum, inf, isfinite
 from numbers import Real
+from types import MappingProxyType
 
 from .canonical import canonical_digest
 from .certification import (
@@ -1470,10 +1471,10 @@ OVERLAY_PROTOCOL_V4_3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_3_SPEC)
 # The acquisition record and its admissible interpretations change together.
 # Historical contracts and their digests remain independently replayable.
 OVERLAY_PROTOCOL_V4_4_VERSION = "overlay-protocol-v4/4"
-PRE_DIVERGENCE_PHYSX_TOLERANCE_V44 = {
-    "ego": {"pos_m": 1e-4, "vel_mps": 1e-4, "rot_deg": 1e-4, "ang_vel_rps": 1e-3},
-    "non_ego": {"pos_m": 1e-3, "vel_mps": 1e-3, "rot_deg": 1e-3, "ang_vel_rps": 5e-2},
-}
+PRE_DIVERGENCE_PHYSX_TOLERANCE_V44 = MappingProxyType({
+    "ego": MappingProxyType({"pos_m": 1e-4, "vel_mps": 1e-4, "rot_deg": 1e-4, "ang_vel_rps": 1e-3}),
+    "non_ego": MappingProxyType({"pos_m": 1e-3, "vel_mps": 1e-3, "rot_deg": 1e-3, "ang_vel_rps": 5e-2}),
+})
 _IMPULSE_RULE_V44 = (
     "unsigned line-of-action canonicalization of each 3D normal_impulse and raw_impulses vector removes "
     "UE4 PhysX rigid-body pointer-order sign negation by making the first nonzero component positive and "
@@ -1529,7 +1530,8 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
     "applied_contact_boundary": {
         "prefix": "exact actor roles, missing_actor_ids, actor commands, extent, box_offset, IPC observations, "
                   "u_applied, gear and canonical contacts before the applied effect",
-        "pre_divergence_physx_tolerance": PRE_DIVERGENCE_PHYSX_TOLERANCE_V44,
+        "pre_divergence_physx_tolerance": {
+            role: dict(limits) for role, limits in PRE_DIVERGENCE_PHYSX_TOLERANCE_V44.items()},
         "tolerance_scope": "causal edges only, per component before f (entire matched horizon if no f), "
                            "angles modulo 360 degrees, exact states for identity, clipping and recovery",
         "shared_primary": {"f<c": "STRICT_CAUSAL", "f=c": "IMPACT_INTERVAL_AMBIGUITY",

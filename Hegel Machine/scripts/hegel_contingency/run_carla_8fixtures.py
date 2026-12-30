@@ -100,18 +100,27 @@ class CollisionLog:
         self.events = []
         self.condition = Condition()
         self.on_contact = None
+        self._frozen = self.late_after_freeze = False
+
+    def freeze(self):
+        """Seal the callback list without clearing evidence of a late dispatch."""
+        with self.condition:
+            self._frozen = True
 
     def __call__(self, event):
         with self.condition:
+            if self._frozen:
+                self.late_after_freeze = True
+                return
             self.events.append(dict(run_id=self.run_id, frame=int(event.frame),
                                     timestamp=float(event.timestamp),
                                     actor_id=getattr(event.actor, "id", None),
                                     other_actor_id=getattr(event.other_actor, "id", None),
                                     normal_impulse=xyz(event.normal_impulse)))
             hit = self.events[-1]
+            callback = self.on_contact
             self.condition.notify_all()
         # Do not hold a sensor lock while persisting a joint checkpoint.
-        callback = self.on_contact
         if callback is not None:
             callback(hit)
 
@@ -129,7 +138,7 @@ class CollisionLog:
             return len(early)
 
     def drain(self):
-        # No further ticks. Keep the subscription open through a quiet interval.
+        # Wait for a quiet interval, including callbacks already dispatched at stop.
         with self.condition:
             deadline = time.monotonic() + 3.
             while self.condition.wait(timeout=.25):
@@ -840,14 +849,23 @@ class Episode:
                     check(fn() is not False, "actor destruction returned false")
             attempt(guarded)
 
+        sensors = list(self.scene_sensors.values())
         if self.sensor is not None:
-            attempt(self.log.drain)
-            cleanup_rpc(self.sensor.stop)
-            cleanup_rpc(self.sensor.destroy)
-        for role, sensor in self.scene_sensors.items():
-            attempt(self.scene_logs[role].drain)
+            sensors.insert(0, self.sensor)
+        logs = (self.log, *self.scene_logs.values())
+        for sensor in sensors:
             cleanup_rpc(sensor.stop)
+        for log in logs:
+            attempt(log.drain)
+        for sensor in sensors:
             cleanup_rpc(sensor.destroy)
+        if self.instrument_all_scene_actors:
+            # A callback dispatched before stop can finish during destruction.
+            # Freeze every /4 sensor before copying either channel.
+            for log in logs:
+                attempt(log.drain)
+            for log in logs:
+                log.freeze()
 
         # A settle callback can arrive after observation begins. Recheck only
         # after all sensors stop, and finish cleanup even on a late overlap.
@@ -879,31 +897,46 @@ class Episode:
             for hit in contacts.values():
                 hit.get("raw_impulses", []).sort()
         self.run["scene_contacts"] = list(contacts.values())
-        self.callback_drain_complete = not failures and overlap is None
+        if self.instrument_all_scene_actors:
+            self.run["collisions"] = self.log.snapshot()
+        drained = not failures and overlap is None
         if self.tm is not None:
             cleanup_rpc(lambda: self.actors["rear"].set_autopilot(False, self.tm.get_port()))
             cleanup_rpc(lambda: self.tm.set_synchronous_mode(False))
         for actor in reversed(list(self.actors.values())):
             cleanup_rpc(actor.destroy)
-        if self.worker is not None:
+
+        def release_worker():
+            # Shutdown can itself involve a worker RPC. Preserve a failed
+            # request from the rollout, even if this release succeeds.
+            pending = getattr(self, "worker_request_pending", False)
+            self.worker_request_pending = True
             pool = getattr(self, "worker_pool", None)
             if pool is None:
-                attempt(self.worker.close)
+                result = self.worker.close()
             else:
                 worker, self.worker = self.worker, None
-                attempt(lambda: pool.release(self.worker_python, self.worker_script, worker,
-                                             healthy=self.worker_healthy and not failures and overlap is None))
-        if "route_exit_frame" in self.run:
+                result = pool.release(self.worker_python, self.worker_script, worker,
+                                      healthy=self.worker_healthy and not failures and overlap is None)
+            if result is not False:
+                self.worker_request_pending = pending
+            return result
+
+        if self.worker is not None:
+            attempt(release_worker)
+        if not self.instrument_all_scene_actors and "route_exit_frame" in self.run:
             # An already dispatched impact can finish during actor or worker teardown.
             # Recheck its clock before taking the final snapshot.
-            self.callback_drain_complete = False
             attempt(self.log.drain)
             try:
                 clear_settle_contacts(self)
             except RuntimeError as exc:
                 overlap = exc
-            self.callback_drain_complete = not failures and overlap is None
-        self.run["collisions"] = self.log.snapshot()
+            drained = not failures and overlap is None
+        if not self.instrument_all_scene_actors:
+            self.run["collisions"] = self.log.snapshot()
+        self.callback_drain_complete = (drained and not any(log.late_after_freeze for log in logs)
+                                        and self.log.snapshot() == self.run["collisions"])
         if overlap is not None:
             raise overlap
         check(not failures, "cleanup failed: " + ", ".join(failures))

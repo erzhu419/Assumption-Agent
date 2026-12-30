@@ -1229,9 +1229,18 @@ def _append_durable_v44(stream, data):
     os.fsync(stream.fileno())
 
 
+@contextmanager
+def _worker_phase(state):
+    """Leave the origin visible to the attempt classifier if worker execution fails."""
+    state.worker_request_pending = True
+    yield
+    state.worker_request_pending = False
+
+
 def _controller_error_v44(error):
     text = error.lower()
-    return any(marker in text for marker in ("controller", "worker", "model", "policy"))
+    return any(marker in text for marker in (
+        "controller", "worker", "model", "policy", "planner", "tree", "support", "json"))
 
 
 def _infra_failure_class_v44(error):
@@ -1267,7 +1276,8 @@ def _startup_discard_reason_v44(error):
         return "physx_t0_mismatch"
     if name in ("ActorFloorDrop", "EgoSettleTimeout") and message.strip():
         return "actor_floor_drop"
-    if _infra_failure_class_v44(error):
+    if (_infra_failure_class_v44(error)
+            and {"carla", "simulator", "server", "rpc"}.intersection(re.findall("[a-z]+", error.lower()))):
         return "carla_infra_startup_failure"
     return None
 
@@ -1287,12 +1297,10 @@ def _validate_startup_discard_v44(item, finish=None):
         raise ValueError("exposed startup discard")
 
 
-def _failed_attempt_v44(row, exc, episode, writer):
+def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
     """A failed server call may have ticked the world without returning its effect."""
     run = row["run"]
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
-    infra = _infra_failure_class_v44(row["error"])
-    worker = getattr(episode, "worker_request_pending", False)
     unknown = bool(run.get("unobserved_final_rpc_effect")
                    or getattr(episode, "applied_rpc_pending", False) or writer.failed
                    or not getattr(episode, "callback_drain_complete", True))
@@ -1308,15 +1316,20 @@ def _failed_attempt_v44(row, exc, episode, writer):
         row["checkpoint"] = None
         unknown = True
     row["unobserved_final_rpc_effect"] = unknown
+    if worker_failed or getattr(episode, "worker_request_pending", False):
+        # Keep the origin in retained evidence even for a generic transport exception.
+        row.update(attempt_class="CONTROLLER_OR_MODEL_EXCEPTION", error="worker: " + row["error"])
+        return False
     if unknown:
         row["attempt_class"] = "UNOBSERVED_FINAL_RPC_EFFECT"
         return False
     contacts = bool(run["collisions"] or run["scene_contacts"])
+    infra = _infra_failure_class_v44(row["error"])
     reason = _startup_discard_reason_v44(row["error"])
-    if (not worker and not contacts and not run["decisions"] and reason
+    if (not contacts and not run["decisions"] and reason
             and (isinstance(exc, (_PhysXT0Mismatch, fixtures.ActorFloorDrop)) or infra)):
         row.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE", startup_discard_reason=reason)
-    elif not worker and infra and start is not None and run["decisions"]:
+    elif infra and start is not None and run["decisions"]:
         row.update(infra_failure_class=infra, attempt_class=(
             "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"))
     else:
@@ -1347,9 +1360,9 @@ def _attempt_checkpoint_v44(run, last_confirmed_frame=None, *, attempt_uid=None,
     result = dict(attempt_uid=attempt_uid or run["attempt_uid"], last_confirmed_frame=end,
                   applied_commands_digest=commands, actor_states_digest=states,
                   callback_watermarks=dict(ego_collisions_drained_frame=end, scene_contacts_drained_frame=end),
-                  observed_contacts=[hit for hit in callbacks if hit[0] <= end])
+                  observed_contacts=[[t, ch, a, b, list(v)] for t, ch, a, b, v in callbacks if t <= end])
     if pending:
-        result["pending_contacts"] = pending
+        result["pending_contacts"] = [[t, ch, a, b, list(v)] for t, ch, a, b, v in pending]
     return dict(result, sha256=canonical_digest(result))
 
 
@@ -1363,6 +1376,13 @@ def _tape_checkpoints_v44(run):
 
 
 def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
+    def canonical_impulse(vector):
+        # A sealed vector has already undergone whole-vector sign and zero normalization.
+        return (isinstance(vector, list) and len(vector) == 3
+                and all(type(x) is float and math.isfinite(x) and (x != 0. or math.copysign(1., x) > 0.)
+                        for x in vector)
+                and next((x for x in vector if x), 0.) >= 0.)
+
     if not isinstance(checkpoint, Mapping):
         return False
     body = dict(checkpoint)
@@ -1382,11 +1402,15 @@ def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
             if (not isinstance(event, list) or len(event) != 5 or type(event[0]) is not int or event[0] < 0
                     or (event[0] <= end) != confirmed or not all(type(v) is str and v for v in event[1:4])
                     or event[1] not in ("ego", "scene") or (event[1] == "ego") != (event[2] == "ego")
-                    or not isinstance(event[4], list) or not is_impulse_vector_v44(event[4])):
+                    or not canonical_impulse(event[4])):
                 return False
         if events != sorted(events):
             return False
     return digest == canonical_digest(body)
+
+
+def _callback_counts_v44(contacts):
+    return Counter((t, ch, a, b, tuple(impulse)) for t, ch, a, b, impulse in contacts)
 
 
 def _validate_checkpoint_chain_v44(finish, chain):
@@ -1399,8 +1423,7 @@ def _validate_checkpoint_chain_v44(finish, chain):
         if not _verified_checkpoint_v44(cp, allow_pending=True) or cp["attempt_uid"] != finish["attempt_uid"]:
             raise ValueError("invalid acquisition checkpoint")
         end = cp["last_confirmed_frame"]
-        seen = Counter((t, ch, a, b, tuple(impulse)) for t, ch, a, b, impulse in
-                       cp["observed_contacts"] + cp.get("pending_contacts", []))
+        seen = _callback_counts_v44(cp["observed_contacts"] + cp.get("pending_contacts", []))
         if end < last or pending - seen:
             raise ValueError("regressing checkpoint or lost callback")
         pending, last = seen, end
@@ -1464,7 +1487,10 @@ class _CheckpointWriterV44:
     def _watermark_ok(self, contacts):
         # A notification queued behind the lock may already be in the sealed
         # snapshot. Compare all callbacks, including identical repeated hits.
-        if [h for h in contacts if h[0] <= self.drained] != self.chain[-1]["observed_contacts"]:
+        last = self.chain[-1]
+        pending = last.get("pending_contacts")
+        if ([h for h in contacts if h[0] <= self.drained] != last["observed_contacts"]
+                or pending and _callback_counts_v44(pending) - _callback_counts_v44(contacts)):
             self.watermark_violation = True
             self.run["unobserved_final_rpc_effect"] = True
         return not self.watermark_violation
@@ -1510,10 +1536,26 @@ class _CheckpointWriterV44:
             for log in getattr(self, "logs", ()):
                 log.on_contact = None
 
+    def _drain_complete(self):
+        return (getattr(getattr(self, "episode", None), "callback_drain_complete", True)
+                and not any(getattr(log, "late_after_freeze", False) for log in getattr(self, "logs", ())))
+
+    def _invalidate_callbacks(self, row, reason):
+        # Keep the genuine sidecar, even if its last callback is still pending.
+        # An invalid FINISH is durable evidence and disallows another attempt.
+        self.watermark_violation = True
+        self.run["unobserved_final_rpc_effect"] = True
+        row.update(status="FAIL", safe=False, attempt_class="UNOBSERVED_FINAL_RPC_EFFECT",
+                   unobserved_final_rpc_effect=True, checkpoint=self.chain[-1],
+                   error=", ".join(filter(None, (row.get("error"), reason))))
+
     def finish(self, row):
-        """Sensors are stopped. Publish final evidence before the FINISH event."""
+        """Episode.close has frozen and copied both channels. Now detach their hooks."""
         self.close()
         run = row["run"]
+        if self.chain and not self._drain_complete():
+            self._invalidate_callbacks(row, "incomplete collision drain or callback after freeze")
+            return self.chain
         if "checkpoint" in row and row["checkpoint"] is None:
             return self.chain
         if not self.chain:
@@ -1523,16 +1565,16 @@ class _CheckpointWriterV44:
                 self._append(cp)
         else:
             end = len(run["decisions"])
-            contacts = physical_callbacks_v44(run)
-            if self._watermark_ok(contacts):
+            try:
+                contacts = physical_callbacks_v44(run)
+            except (KeyError, TypeError, ValueError, OverflowError, AttributeError) as exc:
+                self._invalidate_callbacks(row, "invalid final collision callbacks: %s" % exc)
+                return self.chain
+            if self._watermark_ok(contacts) and self.drained <= end and not any(h[0] > end for h in contacts):
                 self._seal_contacts(contacts, end)
                 self._seal(end, contacts)
             else:
-                # Retain the last genuine checkpoint and the contradictory raw
-                # events. FINISH must block recovery even if the task succeeded.
-                row.update(status="FAIL", safe=False, attempt_class="UNOBSERVED_FINAL_RPC_EFFECT",
-                           unobserved_final_rpc_effect=True)
-                row.setdefault("error", "collision callback behind certified watermark")
+                self._invalidate_callbacks(row, "lost collision callback or inconsistent certified watermark")
         row["checkpoint"] = self.chain[-1]
         return self.chain
 
@@ -1575,7 +1617,7 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
         self.total += 1
         return _attempt_event_v44(row, "START", self.total, self.telemetry_dir)
 
-    def record(self, row, checkpoints=None):
+    def record(self, row, checkpoints=None, *, writer=None):
         if checkpoints is None:
             raise ValueError("missing producer v4/4 checkpoints")
         cell = row["root_id"], row["regime"], row["arm"]
@@ -1589,6 +1631,10 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
             _validate_checkpoint_chain_v44(finish, checkpoints)
             if checkpoints[-1] != row["checkpoint"] or row["checkpoint"]["last_confirmed_frame"] != len(row["run"]["decisions"]):
                 raise ValueError("mismatched final acquisition checkpoint")
+            # A dispatch can arrive during telemetry publication or row hashing.
+            if writer is not None and not writer._drain_complete():
+                writer._invalidate_callbacks(row, "late collision callback before FINISH")
+                finish = _attempt_event_v44(row, "FINISH", self.total, self.telemetry_dir, checkpoints)
         self.active = None
         self.last[cell] = row["attempt_index"], row["attempt_uid"]
         self.remember(row)
@@ -1880,13 +1926,13 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
                 entry.telemetry_dir, episode, row, baseline, entry.worker_python, retained=True)
     finally:
         if amended:
-            record = entry.attempt_ledger.record(row, chain)
+            record = entry.attempt_ledger.record(row, chain, writer=writer)
             _append_durable_v44(entry.attempt_stream, record)
         else:
             _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
         _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
     if amended and writer.watermark_violation:
-        raise ValueError("collision callback behind certified watermark")
+        raise ValueError("invalid collision callback watermark: " + row["error"])
     return baseline
 
 
@@ -3116,14 +3162,13 @@ class _Episode(fixtures.Episode):
         self.worker_healthy = False
 
     def policy(self, mode, config):
-        script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
-        self.worker_script = script
-        pool = getattr(self, "worker_pool", None)
-        self.worker = (pool.acquire(self.worker_python, script) if pool is not None
-                       else WorkerProcessClient(self.worker_python, script))
-        self.worker_request_pending = True
-        _reset_policy(self.worker, self.run, mode, config, args=getattr(self, "policy_args", None))
-        self.worker_request_pending = False
+        with _worker_phase(self):
+            script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
+            self.worker_script = script
+            pool = getattr(self, "worker_pool", None)
+            self.worker = (pool.acquire(self.worker_python, script) if pool is not None
+                           else WorkerProcessClient(self.worker_python, script))
+            _reset_policy(self.worker, self.run, mode, config, args=getattr(self, "policy_args", None))
         self.origin_frame = self.frame
         self.run.update(mode=mode, origin_frame=self.frame, origin_m=self.position(self.ego)[0])
         self.worker_healthy = True
@@ -3203,14 +3248,16 @@ class _BranchEpisode(_Episode):
         # sensor feedback. Dispatch exactly the previously *applied* command.
         frame = self.frame
         start = time.monotonic_ns()
-        offer = self.worker.request(step)
+        with _worker_phase(self):
+            offer = self.worker.request(step)
         latency = time.monotonic_ns() - start
         if offer["trace_digest"] != expected["offered_trace"]:
             raise ValueError("incumbent offer mismatch at tick %d" % index)
         applied = expected["receipt"]["u_applied"]
         self.tick([(self.ego, self.api.VehicleControl(**applied))], target_velocities)
         actual = fixtures.command(self.ego)
-        final = self.worker.request(dict(cmd="feedback", applied=actual))
+        with _worker_phase(self):
+            final = self.worker.request(dict(cmd="feedback", applied=actual))
         if (encode_msg(actual) != encode_msg(applied) or encode_msg(final["u_applied"]) != encode_msg(actual)
                 or final["trace_digest"] != expected["receipt"]["trace_digest"]):
             raise ValueError("common prefix feedback mismatch at tick %d" % index)
@@ -7244,6 +7291,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 _append_durable_v44(entry.attempt_stream, entry.attempt_ledger.start(row))
                 writer = _CheckpointWriterV44(entry.checkpoint_stream, run)
                 episode = None
+            # Shared replay may acquire and reset a worker before any live episode exists.
+            prefix_worker = SimpleNamespace(worker_request_pending=False)
             try:
                 if not amended:
                     need_stabilize = prepare_town(root, key, plan, run)
@@ -7261,14 +7310,16 @@ def _collect_matrix(args, shards, *, batch=False):
                             refs[ref_plan.arm] = completed[key]
                 candidate = None
                 ref_arm = _REUSE_REFERENCE.get(arm)
-                if ref_arm in refs:
-                    candidate = _try_shared_prefix_reuse(
-                        entry, root, name, regime, timing, plan, refs[ref_arm], versions,
-                        source_manifest_digest, pool, transparent_cache=transparent_cache)
-                if candidate is None and "HEGEL_TREE" in refs:
-                    candidate = _try_shared_prefix_reuse(
-                        entry, root, name, regime, timing, plan, refs["HEGEL_TREE"], versions,
-                        source_manifest_digest, pool, transparent_cache=transparent_cache, ref_arm_override="HEGEL_TREE")
+                with _worker_phase(prefix_worker):
+                    if ref_arm in refs:
+                        candidate = _try_shared_prefix_reuse(
+                            entry, root, name, regime, timing, plan, refs[ref_arm], versions,
+                            source_manifest_digest, pool, transparent_cache=transparent_cache)
+                    if candidate is None and "HEGEL_TREE" in refs:
+                        candidate = _try_shared_prefix_reuse(
+                            entry, root, name, regime, timing, plan, refs["HEGEL_TREE"], versions,
+                            source_manifest_digest, pool, transparent_cache=transparent_cache,
+                            ref_arm_override="HEGEL_TREE")
                 if candidate is not None:
                     if (expected_t0 is not None
                             and encode_msg(candidate["run"]["decisions"][0]["observation"]) != expected_t0):
@@ -7285,8 +7336,9 @@ def _collect_matrix(args, shards, *, batch=False):
                     continue  # Publish through the same attempt and sidecar path below.
                 prefix_refs = []
                 for ref_name, ref_row in refs.items():
-                    source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions,
-                                               source_manifest_digest, transparent_cache)
+                    with _worker_phase(prefix_worker):
+                        source = _prefix_decisions(entry, root, regime, timing, plan, ref_row, versions,
+                                                   source_manifest_digest, transparent_cache)
                     if source:
                         if ref_name == "HEGEL_TREE":
                             ref_name = "parent_HEGEL_TREE"
@@ -7297,8 +7349,9 @@ def _collect_matrix(args, shards, *, batch=False):
                     ext_b0 = t0_ref_b0_rows.get(key)
                     if (ext_b0 is not None and ext_b0["run"].get("versions") == versions
                             and ext_b0["run"].get("source_manifest_digest") == source_manifest_digest):
-                        source = _prefix_decisions(entry, root, regime, timing, plan, ext_b0, versions,
-                                                   source_manifest_digest, transparent_cache)
+                        with _worker_phase(prefix_worker):
+                            source = _prefix_decisions(entry, root, regime, timing, plan, ext_b0, versions,
+                                                       source_manifest_digest, transparent_cache)
                         if source:
                             prefix_refs.append(("B0", source, ext_b0["run"].get("verified_transparent_triggers")))
                 rollout_options = dict(expected_t0_obs=expected_t0)
@@ -7347,7 +7400,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 row.update(status="PASS", safe=safe)
             except BaseException as exc:
                 if amended:
-                    if _failed_attempt_v44(row, exc, episode, writer):
+                    if _failed_attempt_v44(row, exc, episode, writer,
+                                           worker_failed=prefix_worker.worker_request_pending):
                         pending_cells.appendleft((i, regime, timing, plan))
                         current_town = None
                         continue
@@ -7355,8 +7409,6 @@ def _collect_matrix(args, shards, *, batch=False):
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
                 raise
             finally:
-                if amended:
-                    writer.close()
                 if discarded_attempts:
                     run["discarded_retry_attempts"] = discarded_attempts
                 for ref_plan, completed in references:

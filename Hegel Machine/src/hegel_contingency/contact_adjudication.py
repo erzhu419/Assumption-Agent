@@ -220,6 +220,11 @@ def _validate_actor_command_v44(role, command):
         raise ValueError("invalid measured vehicle command")
 
 
+def _vehicle_control_v44(u):
+    return (_number_v44(u["throttle"]), _number_v44(u["brake"]), _number_v44(u["steer"]),
+            u["reverse"], u["hand_brake"], u["manual_gear_shift"], u["gear"])
+
+
 def _check_evidence_mode_v44(run, archived_diagnostic):
     if archived_diagnostic is True:
         if (run.get("diagnostic_only") is not True or run.get("archived_scene_sensor_coverage") != ["rear"]
@@ -346,9 +351,10 @@ class PhysicalPrefixV44:
                     _validate_actor_command_v44(self.roles[state["actor_id"]], state.get("command"))
             self.offset += 1
 
-    def _state(self, tick, snapshot):
+    def _state(self, tick, snapshot, applied):
         frame = self.start + tick
         samples = {}
+        ego = None
         roles = self.roles
         for state in snapshot["actors"]:
             actor = state["actor_id"]
@@ -362,7 +368,11 @@ class PhysicalPrefixV44:
             role = roles[actor]
             if not self.archived:
                 _validate_actor_command_v44(role, command)
+                if role == "ego" and tick:
+                    ego = _vehicle_control_v44(command)
             samples[actor] = (role, measured, command)
+        if not self.archived and tick and ego != applied:
+            raise ValueError("ego snapshot command contradicts applied feedback")
         missing = set(snapshot.get("missing_actor_ids", ()))
         terminal_missing = set(self.run.get("missing_actor_ids", ())) if tick == len(self.run["decisions"]) else set()
         if missing != terminal_missing:
@@ -378,18 +388,22 @@ class PhysicalPrefixV44:
 
     def _command(self, tick, step):
         u = step["receipt"]["u_applied"]
-        reverse, hand, manual = u.get("reverse", False), u.get("hand_brake", False), u.get("manual_gear_shift", False)
         if (type(step["frame"]) is not int or step["frame"] != self.start + tick
-                or type(step["applied_frame"]) is not int or step["applied_frame"] != self.start + tick + 1
-                or type(u.get("gear")) is not int or type(reverse) is not bool
-                or type(hand) is not bool or type(manual) is not bool):
+                or type(step["applied_frame"]) is not int or step["applied_frame"] != self.start + tick + 1):
             raise ValueError("missing applied checkpoint evidence")
-        control = (_number_v44(u["throttle"]), _number_v44(u["brake"]), _number_v44(u["steer"]),
-                   reverse, hand, manual, u["gear"])
+        if self.archived:
+            u = {"reverse": False, "hand_brake": False, "manual_gear_shift": False, **u}
+            if type(u.get("gear")) is not int or any(
+                    type(u[k]) is not bool for k in ("reverse", "hand_brake", "manual_gear_shift")):
+                raise ValueError("missing applied checkpoint evidence")
+        else:
+            _validate_actor_command_v44("ego", u)
+        control = _vehicle_control_v44(u)
         # Flat values and ordered keys give exactly encode_msg's sorted JSON line.
         self.commands.update((_encode_control({"applied": control, "tick": tick}) + "\n").encode())
         if self.controls is not None:
             self.controls.append((tick, control))
+        return control
 
     def advance(self, end):
         decisions = self.run["decisions"]
@@ -401,9 +415,8 @@ class PhysicalPrefixV44:
                     end == len(decisions) and len(snapshots) > self.offset + end + 1 + int(self.live)):
                 raise ValueError("missing or extra physical snapshot")
             for tick in range(self.end + 1, end + 1):
-                if tick:
-                    self._command(tick - 1, decisions[tick - 1])
-                self._state(tick, snapshots[self.offset + tick])
+                applied = self._command(tick - 1, decisions[tick - 1]) if tick else None
+                self._state(tick, snapshots[self.offset + tick], applied)
         self.end = end
         return self.commands.hexdigest(), self.actors.hexdigest()
 

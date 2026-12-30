@@ -1626,6 +1626,7 @@ def _serialize(ledger):
 def _edge_within_matched_horizon(edge, left, right):
     len_a, len_b = left["ticks"], right["ticks"]
     matched_horizon = min(len_a, len_b)
+    mismatch_limit = matched_horizon
     prefix, coupling = edge.prefix_end_applied_frame, edge.coupling
     receipt = edge.strict_receipt
     source = receipt.get("actuation_source_tick")
@@ -1637,8 +1638,11 @@ def _edge_within_matched_horizon(edge, left, right):
                                     or coupling.reason != "no_divergence"):
             return False
         if any(receipt[k] is not None and not 0 <= receipt[k] < matched_horizon for k in (
-                "selection_tick", "applied_decision_tick", "first_gear_divergence_tick")):
+                "selection_tick", "applied_decision_tick", "first_gear_divergence_tick", "missing_gear_tick")):
             return False
+        if edge.classification == "UNRESOLVED" and coupling.reason == "pre_divergence_physics_mismatch":
+            # N decisions produce N + 1 snapshots, including the final applied frame.
+            mismatch_limit += 1
         if coupling.reason == "unmatched_end":
             return (len_a != len_b and prefix == matched_horizon and source is None
                     and not coupling.diverged and edge.first_mismatch_tick == matched_horizon)
@@ -1654,8 +1658,10 @@ def _edge_within_matched_horizon(edge, left, right):
         kind = receipt.get("divergence_kind")
         return ((kind == "observation_divergence" and mismatch == matched_horizon)
                 or (kind == "policy_command_divergence" and 0 <= mismatch < matched_horizon))
-    if any(tick is not None and not 0 <= tick < matched_horizon for tick in (
-            edge.first_mismatch_tick, coupling.first_divergence_tick, coupling.coupling_failure_tick, source)):
+    if any(tick is not None and not 0 <= tick < mismatch_limit for tick in (
+            edge.first_mismatch_tick, coupling.coupling_failure_tick)):
+        return False
+    if any(tick is not None and not 0 <= tick < matched_horizon for tick in (coupling.first_divergence_tick, source)):
         return False
     if coupling.diverged:
         # The prefix ends at the physical divergence tick. With FIFO lag the
@@ -1666,14 +1672,14 @@ def _edge_within_matched_horizon(edge, left, right):
         prefix == len_a == len_b and all(left[k] == right[k] for k in ("completed", "timeout", "legal")))
 
 
-def _replay_edge(data, left, right, *, v44=False):
+def _replay_edge(data, left, right, *, v44=False, observed_contacts=None):
     edge = DirectEdgeEvidenceV4.from_dict(data)
     if not _edge_within_matched_horizon(edge, left, right):
         raise ValueError("edge outside matched v4/2 horizons")
-    return _verify_edge_endpoints(edge, left, right, v44=v44)
+    return _verify_edge_endpoints(edge, left, right, v44=v44, observed_contacts=observed_contacts)
 
 
-def _verify_edge_endpoints(edge, left, right, *, v44=False):
+def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=None):
     """Check the permissions and contact clock against this episode's two arms."""
     from .receipts import build_direct_edge_evidence_v44
 
@@ -1681,11 +1687,25 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False):
     if (receipt.get("schema") == "direct-edge-v4/4") != v44:
         raise ValueError("mixed direct edge version")
     if v44 and receipt["prefix_verified"]:
+        effect = receipt["effective_state_frame"]
+        if observed_contacts is not None:
+            # Compact replay has the signed callback tapes. Without an effect,
+            # compare through the common primary or through the entire horizon.
+            stop = effect
+            if stop is None and edge.classification == "COMMON_PRIMARY_ONLY":
+                stop = receipt["contact_frame"] + 1
+
+            def callbacks(arm):
+                return Counter((t, ch, actor, other, tuple(vector))
+                               for t, ch, actor, other, vector in observed_contacts[arm["attempt_uid"]]
+                               if stop is None or t < stop)
+
+            if callbacks(left) != callbacks(right):
+                raise ValueError("compact physical callback direction/prefix mismatch")
         if ("clipped_ineffective_policy_diff_tick" in receipt
                 and any(left[k] != right[k] for k in ("physical_evidence_digest", "actor_states_digest",
                                                       "applied_commands_digest", "physical_callbacks_digest"))):
             raise ValueError("ineffective selection contradicts physical evidence")
-        effect = receipt["effective_state_frame"]
         if effect is not None:
             def prefix(arm):
                 start = arm["observation_start_frame"]
@@ -1843,6 +1863,7 @@ def _replay_ledger(report, partition, families, roster, limits):
                     or set(cell["arms"]) != set(roster) or cell["edges"].keys() != pairs.keys()):
                 raise ValueError("changed v4/2 panel assignment")
             arms, edges = {}, {}
+            observed_contacts = {} if v44 else None
             for name, row in cell["arms"].items():
                 attempt = accepted[int(uid), regime, name]
                 profile = ContactProfile.from_dict(row["contact_profile"])
@@ -1854,6 +1875,7 @@ def _replay_ledger(report, partition, families, roster, limits):
                     if v44:
                         _digest(arm["physical_evidence_digest"])
                         screen.verify_attempt_contacts_v44(arm, attempt)
+                        observed_contacts[attempt["attempt_uid"]] = attempt["checkpoint"]["observed_contacts"]
                         _legality_decision_v44(arm, regime)
                         if arm["censoring"]["right_censored"] and (
                                 report.get("status") != _INVALID
@@ -1894,7 +1916,8 @@ def _replay_ledger(report, partition, families, roster, limits):
                 if amended and "V4.2" in roster:
                     _replay_burden(cell["v42_comparator_burden"], arms[_B], arms["V4.2"], True, v44=v44)
             for name, (left, right) in pairs.items():
-                edges[name] = _replay_edge(cell["edges"][name], arms[left], arms[right], v44=v44)
+                edges[name] = _replay_edge(cell["edges"][name], arms[left], arms[right], v44=v44,
+                                           observed_contacts=observed_contacts)
             ledger[key] = dict(cell, arms=arms, edges=edges)
             if v44:
                 joint = evaluate_episode_joint_containment_v44(key, ledger[key])
