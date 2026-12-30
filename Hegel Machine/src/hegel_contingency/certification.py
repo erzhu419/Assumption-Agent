@@ -348,8 +348,10 @@ def certify_composed_policy(
     Only verified, harm-free wins count for superiority and rescue credit.
     Harm and efficacy default to confidence. Exposure defaults to joint_confidence.
     """
+    if type(seal) is not PolicySeal:
+        raise TypeError("confirmation requires a complete policy seal")
     return _certify(
-        seal, episodes, delta_by_regime=delta_by_regime, protected_regimes=protected_regimes,
+        seal.digest(), episodes, delta_by_regime=delta_by_regime, protected_regimes=protected_regimes,
         discovery_roots=discovery_roots, min_b5_retention=min_b5_retention,
         harm_confidence=confidence if harm_confidence is None else harm_confidence,
         efficacy_confidence=confidence if efficacy_confidence is None else efficacy_confidence,
@@ -359,15 +361,14 @@ def certify_composed_policy(
 
 
 def _certify(
-    seal: PolicySeal, episodes: Iterable[PairedEpisodeOutcome], *,
+    policy_digest: str, episodes: Iterable[PairedEpisodeOutcome], *,
     delta_by_regime: Mapping[str, float], protected_regimes: Collection[str],
     discovery_roots: Collection[str], min_b5_retention: float,
     harm_confidence: float, efficacy_confidence: float, exposure_confidence: float,
     max_exposure_harm: float | None, coupling_guaranteed_by_design: bool,
     native_rescues: Mapping[str, tuple[bool, bool]] | None = None,
 ) -> CertificationVerdict:
-    if type(seal) is not PolicySeal:
-        raise TypeError("confirmation requires a complete policy seal")
+    _digest(policy_digest)
     for confidence in (harm_confidence, efficacy_confidence, exposure_confidence):
         _alpha(confidence)
     protected = set(protected_regimes)
@@ -419,7 +420,7 @@ def _certify(
             failed.append("b5_retention")
     if exposure.n_coupling_failures:
         failed.append("uncoupled_pairs")
-    return CertificationVerdict(not failed, seal.digest(), tuple(failed), reports, exposure, retention)
+    return CertificationVerdict(not failed, policy_digest, tuple(failed), reports, exposure, retention)
 
 
 @dataclass(frozen=True, slots=True)
@@ -933,7 +934,7 @@ def certify_incremental_overlay_policy(
         denominator_ids_by_regime=denominator_ids, candidate_ids_by_regime=candidate_ids,
         emergency_ids_by_regime=emergency_ids)
     verdict = _certify(
-        seal, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
+        digest, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
         discovery_roots=discovery_roots, min_b5_retention=min_b5_retention,
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
         exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
@@ -1156,8 +1157,6 @@ def compute_incremental_overlay_statistics_v4(
     edges control B5 retention. A common collision cannot establish a rescue
     or inherited harm. Absolute safety and completion require the raw ledger.
     """
-    from .tree_promotion import compute_overlay_retention_report
-
     if type(seal) is not PolicySeal:
         raise TypeError("confirmation requires a complete policy seal")
     digest = seal.digest()
@@ -1178,6 +1177,19 @@ def compute_incremental_overlay_statistics_v4(
             or any(not isinstance(group, Mapping) or group.keys() - expected
                    for group in direct_edges.values())):
         raise ValueError("invalid comparator or episode in v4 direct evidence")
+    return _paired_statistics_v4(
+        digest, episodes, direct_edges=direct_edges, expected=expected, assignments=assignments,
+        assignment_digest=canonical_digest(assignments) if assignments is not None else None,
+        delta_by_regime=delta_by_regime, discovery_roots=discovery_roots,
+        harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm)
+
+
+def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignments, assignment_digest,
+                          delta_by_regime, discovery_roots, harm_confidence, efficacy_confidence,
+                          exposure_confidence, max_exposure_harm):
+    """Apply the same statistical gates to raw adjudication and signed compact replay."""
+    from .tree_promotion import compute_overlay_retention_report
 
     emergency_rows, rescues, families = [], {}, {}
     family_counts = Counter()
@@ -1274,7 +1286,7 @@ def compute_incremental_overlay_statistics_v4(
     family_ids = set(families.values())
     if any(len({family_counts[f, r] for r in REGIMES}) != 1 for f in family_ids):
         vetoes.add("panel_incomplete")
-    if len(expected) == _COHORT_CELLS and assignments is None:
+    if len(expected) == _COHORT_CELLS and assignment_digest is None:
         vetoes.add("missing_assignment_map")
     if unresolved:
         vetoes.add("unresolved_direct_edge")
@@ -1287,7 +1299,7 @@ def compute_incremental_overlay_statistics_v4(
         denominator_ids_by_regime=denominator, candidate_ids_by_regime=retained,
         emergency_ids_by_regime=emergency_wins)
     stats = _certify(
-        seal, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
+        digest, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
         discovery_roots=discovery_roots, min_b5_retention=.70, native_rescues=rescues,
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
         exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
@@ -1295,11 +1307,72 @@ def compute_incremental_overlay_statistics_v4(
     failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
     return dict(policy_digest=digest, failed_gates=failed, regime_reports=stats.regime_reports,
                 exposure_bound=stats.exposure_bound, b5_retention=stats.b5_retention,
-                assignment_map_digest=canonical_digest(assignments) if assignments is not None else None,
+                assignment_map_digest=assignment_digest,
                 direct_edge_digest=canonical_digest(evidence), retention_report=retention,
                 incremental_harm_atoms=frozenset(incremental), native_harm_atoms=frozenset(native),
                 m_native_harm_atoms=frozenset(inherited), extra_native_harm_atoms=containment["extra_atoms"],
                 common_primary_only_edges=tuple(sorted(common)), unresolved_edges=tuple(sorted(unresolved)))
+
+
+def _matrix_pairs_v4(ledger, candidate, digest, roots):
+    """Project the four direct comparisons used by both certificate paths."""
+    from . import overlay_screen as screen
+
+    direct = {name: {k: cell["edges"][name] for k, cell in ledger.items()} for name in _CERT_EDGES_V4}
+    couplings = {n: {k: edge.coupling for k, edge in group.items()} for n, group in direct.items()}
+    panels = {tuple(k.split("/")): {(screen.TREE if n == candidate else n): dict(arm, family_uid=c["family_uid"])
+                                    for n, arm in c["arms"].items()} for k, c in ledger.items()}
+    return screen._dual_rows(panels, couplings, digest, roots), direct
+
+
+def _verify_compact_certification_v4(receipt, ledger, score):
+    """Rebuild the complete nested verdict from the signed per-episode evidence."""
+    from .tree_promotion import OVERLAY_PROTOCOL_V4_3_SPEC
+
+    verdict = receipt.get("incremental_certification")
+    if not isinstance(verdict, dict) or len(ledger) != _COHORT_CELLS:
+        raise ValueError("missing v4/3 certification verdict or incomplete panel")
+    candidate = receipt["candidate"]
+    digest = receipt["policy_seals"][candidate]
+    assignment_digest = receipt.get("cert_assignment_map_digest")
+    _digest(assignment_digest)
+    episodes, direct = _matrix_pairs_v4(ledger, candidate, digest, roots=None)
+    # The registered root-family map has already been replayed. The full
+    # eight-field assignment is checked against the manifest at adjudication.
+    stats = _paired_statistics_v4(
+        digest, episodes, direct_edges=direct, expected=ledger.keys(), assignments=None,
+        assignment_digest=assignment_digest, delta_by_regime=dict.fromkeys(REGIMES, .05),
+        discovery_roots=(), max_exposure_harm=.25, **JOINT_95_CERT_ALLOCATION)
+    e = stats["regime_reports"]["E"]
+    net = len(e.newly_protected) - len(e.newly_lost)
+    if (stats["failed_gates"] or stats["incremental_harm_atoms"] or stats["extra_native_harm_atoms"]
+            or stats["retention_report"].to_dict() != score["retention_report"]
+            or receipt.get("cert_allocation") != "joint_95" or net != score["net_verified_E"]
+            or receipt.get("W_net") != net or net < OVERLAY_PROTOCOL_V4_3_SPEC["certification_min_net_E"]):
+        raise ValueError("failed v4/3 certification statistics")
+    expected = IncrementalOverlayCertificationVerdictV4(
+        approved=True, protocol_digest=receipt["protocol_digest"], **stats)
+    if canonical_digest(verdict) != canonical_digest(expected.to_dict()):
+        raise ValueError("contradictory v4/3 certification verdict")
+
+
+@dataclass(frozen=True, slots=True)
+class _ProspectiveBinding:
+    protocol_version: str
+    protocol_digest: str
+    registration_digest: str
+
+    def __post_init__(self):
+        from .overlay_v4 import _protocol
+
+        _, expected = _protocol(self.protocol_version)
+        if self.protocol_digest != expected:
+            raise ValueError("wrong prospective protocol digest")
+        _digest(self.registration_digest)
+
+    @classmethod
+    def from_registration(cls, reg):
+        return cls(reg["protocol_version"], reg["protocol_digest"], canonical_digest(reg))
 
 
 class PolicyRegistry:
@@ -1307,21 +1380,40 @@ class PolicyRegistry:
 
     Dependencies are previously registered policy digests. Re-registering a
     seal never clears quarantine, changes its dependencies or restores a
-    revoked component. A revision must obtain its own confirmation verdict.
+    revoked component. Historical registrations accept component verdicts.
+    Prospective revisions pin one immutable registration and require replay
+    of the signed final matrix. A seal cannot move between namespaces.
     """
 
     def __init__(self):
         self._seals: dict[str, PolicySeal] = {}
         self._status: dict[str, str] = {}
+        self._prospective: dict[str, _ProspectiveBinding] = {}
         self._dependencies: dict[str, frozenset[str]] = {}
         self._revoked: set[tuple[str, str]] = set()
 
-    def register(self, seal: PolicySeal, *, dependencies: Iterable[str] = ()) -> str:
+    def register(self, seal: PolicySeal, *, dependencies: Iterable[str] = (), registration=None,
+                 protocol_version=None, protocol_digest=None, registration_digest=None) -> str:
+        """Supply the complete prospective registration or its three independent pins."""
         if type(seal) is not PolicySeal:
             raise TypeError("registration requires a complete policy seal")
         digest = seal.digest()
+        binding = None
+        if any(pin is not None for pin in (protocol_version, protocol_digest, registration_digest)):
+            binding = _ProspectiveBinding(protocol_version, protocol_digest, registration_digest)
+        if registration is not None:
+            from .overlay_v4 import validate_overlay_registration_v4
+
+            reg = validate_overlay_registration_v4(registration)
+            actual = _ProspectiveBinding.from_registration(reg)
+            if ((binding is not None and binding != actual) or reg["candidate_policy_seal"] != digest
+                    or seal.code_commit != reg["executable_commit"]):
+                raise ValueError("candidate or pins differ from prospective registration")
+            binding = actual
         required = frozenset(dependencies)
         if digest in self._seals:
+            if self._prospective.get(digest) != binding:
+                raise ValueError("cannot change the protocol or registration of a frozen revision")
             if self._dependencies[digest] != required:
                 raise ValueError("cannot change dependencies of a frozen revision")
             return digest
@@ -1331,6 +1423,8 @@ class PolicyRegistry:
                 or any(self.status(d) in ("INVALIDATED", "QUARANTINED") for d in required)):
             raise ValueError("revoked dependency")
         self._seals[digest] = seal
+        if binding is not None:
+            self._prospective[digest] = binding
         self._dependencies[digest] = required
         self._status[digest] = "REGISTERED"
         return digest
@@ -1339,13 +1433,58 @@ class PolicyRegistry:
         return self._status[policy_digest]
 
     def record_verdict(self, verdict: CertificationVerdict) -> None:
+        """Historical component approvals cannot release a prospective revision."""
+        from .tree_promotion import OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V3_DIGEST, OVERLAY_PROTOCOL_V4_DIGEST
+
+        accepted = {
+            CertificationVerdict: (None,),
+            IncrementalOverlayCertificationVerdict: (None, OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V3_DIGEST),
+            IncrementalOverlayCertificationVerdictV4: (OVERLAY_PROTOCOL_V4_DIGEST,),
+        }
+        if (getattr(verdict, "protocol_digest", None) not in accepted.get(type(verdict), ())
+                or verdict.policy_digest in self._prospective):
+            raise ValueError("prospective certification requires a signed final matrix certificate")
         digest = verdict.policy_digest
+        self._record(digest, verdict.approved, verdict.failed_gates)
+
+    def record_matrix_certificate(self, report, *, registration, manifest, episodes, attempt_manifest,
+                                  selection_lock, expected_lock_digest, replication_report, confirmation_report) -> None:
+        """Verify the Ed25519 signature, ancestors and raw final panel before release."""
+        from . import overlay_v4
+        from .overlay_screen import read_document
+
+        reg = read_document(registration)
+        if not isinstance(reg, dict) or not {"candidate_policy_seal", "protocol_version", "protocol_digest"} <= reg.keys():
+            raise ValueError("missing prospective registration")
+        digest = reg["candidate_policy_seal"]
+        _digest(digest)
+        binding = self._prospective.get(digest)
+        if binding is None or binding != _ProspectiveBinding.from_registration(reg):
+            raise ValueError("unregistered prospective candidate or registration")
+        row = overlay_v4.validate_overlay_stage_report_v4(
+            "certification", report, reg, manifest=manifest, episodes=episodes, attempt_manifest=attempt_manifest,
+            selection_lock=selection_lock, expected_lock_digest=expected_lock_digest,
+            replication_report=replication_report, confirmation_report=confirmation_report)
+        candidate = reg.get("candidate", overlay_v4._V)
+        verdict = row.get("incremental_certification")
+        if (row.get("status") != "PASSED_OVERLAY_CERTIFICATION_V4" or row.get("failed_gates") != []
+                or row.get("protocol_version", overlay_v4.OVERLAY_PROTOCOL_V4_2_VERSION) != binding.protocol_version
+                or row.get("protocol_digest") != binding.protocol_digest
+                or row.get("registration_digest") != binding.registration_digest
+                or row.get("winner_name") != candidate or row.get("policy_seals", {}).get(candidate) != digest
+                or self._seals[digest].code_commit != reg["executable_commit"]
+                or not isinstance(verdict, dict) or verdict.get("approved") is not True
+                or verdict.get("status") != "APPROVED" or verdict.get("failed_gates") != []
+                or verdict.get("protocol_digest") != binding.protocol_digest or verdict.get("policy_digest") != digest):
+            raise ValueError("missing or failed final matrix certification")
+        self._record(digest, verdict["approved"], verdict["failed_gates"])
+
+    def _record(self, digest, approved, failed_gates):
         if self.status(digest) not in ("REGISTERED", "CERTIFIED"):
             raise ValueError("revision is quarantined or invalidated")
-        if not verdict.approved:
+        if not approved:
             self.quarantine(digest)
-        elif verdict.failed_gates or any(self.status(d) != "CERTIFIED"
-                                         for d in self._dependencies[digest]):
+        elif failed_gates or any(self.status(d) != "CERTIFIED" for d in self._dependencies[digest]):
             raise ValueError("cannot release with failed gates or uncertified dependencies")
         else:
             self._status[digest] = "CERTIFIED"

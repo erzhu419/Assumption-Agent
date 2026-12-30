@@ -2,14 +2,17 @@ from dataclasses import replace
 from hashlib import sha256
 from math import comb, fsum, nan, sqrt
 import unittest
+from unittest.mock import patch
 
+from hegel_contingency import _ed25519_v3 as ed, certification as cert, overlay_v4, tree_promotion
+from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.certification import (
     REGIMES, PairedEpisodeOutcome, PolicyRegistry, certify_composed_policy,
     clopper_pearson_lower, clopper_pearson_upper, exposure_factorized_harm_bound,
 )
 from hegel_contingency.contracts import Command, Observation
 from hegel_contingency.receipts import (
-    CommandReceipt, TickReceipt, analyze_applied_divergence,
+    CommandReceipt, EpisodeCouplingOutcome, TickReceipt, analyze_applied_divergence, build_direct_edge_evidence_v4,
 )
 from hegel_contingency.seal import PARTS, PolicySeal
 
@@ -309,6 +312,109 @@ class RegistryTests(unittest.TestCase):
     def setUp(self):
         self.registry = PolicyRegistry()
         self.parent = self.registry.register(SEAL)
+
+    def test_historical_v41_summary_cannot_certify_prospective_seal(self):
+        # The permissive historical limits approve ten families without a
+        # prospective design, raw matrix, producer inventory or signature.
+        rows, edges = [], {name: {} for name in cert._CERT_EDGES_V4}
+        for i in range(10):
+            for regime in REGIMES:
+                episode, failure = f"{i}/{regime}", regime == "E"
+                tick = 4 if failure else None
+                pairs = {}
+                for name, field in cert._CERT_EDGES_V4.items():
+                    safe = not failure or name != "native_to_emergency"
+                    edge = build_direct_edge_evidence_v4(
+                        strict_receipt=EpisodeCouplingOutcome(True, True, 1, None, "applied_divergence", 2),
+                        divergence_kind="policy_command_divergence", actuation_source_tick=1,
+                        ref_first_contact_tick=tick, scenario_identity_match=True, observations_match=True,
+                        earlier_scene_contact_mismatch=False, prefix_end_applied_frame=1,
+                        first_mismatch_tick=1, cand_safe=safe)
+                    edges[name][episode] = edge
+                    pairs[field] = PairedEpisodeOutcome(
+                        episode, str(i), regime, not failure, safe, failure and name == "native_to_b5",
+                        edge.coupling, rescue_eligible=failure, ref_first_contact_tick=tick)
+                rows.append(cert.DualReferenceEpisodeOutcome(
+                    **pairs, candidate_native_rescue=failure, incremental_harm_atoms=frozenset(),
+                    native_harm_atoms=frozenset(), m_native_harm_atoms=frozenset(),
+                    family_uid=str(i), policy_seal_digest=self.parent))
+        historical = cert.certify_incremental_overlay_policy_v4(
+            SEAL, rows, direct_edges=edges, expected_episode_ids=edges["native_to_candidate"].keys(),
+            delta_by_regime=dict.fromkeys(REGIMES, 1.))
+        self.assertEqual(len(rows), 50)
+        self.assertTrue(historical.approved, historical.failed_gates)
+        self.registry.record_verdict(historical)
+        self.assertEqual(self.registry.status(self.parent), "CERTIFIED")
+        for version in (tree_promotion.OVERLAY_PROTOCOL_V4_2_VERSION, tree_promotion.OVERLAY_PROTOCOL_V4_3_VERSION):
+            protocol = overlay_v4._protocol(version)[1]
+            pins = dict(protocol_version=version, protocol_digest=protocol, registration_digest="e" * 64)
+            prospective = PolicyRegistry()
+            digest = prospective.register(SEAL, **pins)
+            with self.assertRaises(ValueError):
+                self.registry.register(SEAL, **pins)
+            with self.assertRaises(ValueError):
+                prospective.register(SEAL)
+            with self.assertRaises(ValueError):
+                prospective.register(SEAL, **dict(pins, registration_digest="a" * 64))
+            with self.assertRaises(ValueError):
+                prospective.register(SEAL, **dict(pins, protocol_digest=historical.protocol_digest))
+            relabeled = replace(historical, protocol_digest=protocol)
+            with self.assertRaises(ValueError):
+                self.registry.record_verdict(relabeled)
+            for approval in (historical, relabeled, confirm(panel()), relabeled.to_dict()):
+                with self.assertRaisesRegex(ValueError, "signed final matrix"):
+                    prospective.record_verdict(approval)
+                self.assertEqual(prospective.status(digest), "REGISTERED")
+
+    def test_matrix_registry_checks_signature_and_replay_before_release(self):
+        key = bytes(range(32))
+        options = dict(manifest={}, episodes=(), attempt_manifest=(), selection_lock={}, expected_lock_digest="c"*64,
+                       replication_report={}, confirmation_report={})
+        for version in (tree_promotion.OVERLAY_PROTOCOL_V4_2_VERSION, tree_promotion.OVERLAY_PROTOCOL_V4_3_VERSION):
+            spec, protocol = overlay_v4._protocol(version)
+            candidate = spec.get("candidate", overlay_v4._V)
+            reg = dict(protocol_version=version, protocol_digest=protocol, candidate_policy_seal=self.parent,
+                       executable_commit=SEAL.code_commit, selection_public_key=ed.ed25519_public_key_from_seed(key).hex())
+            verdict = dict(approved=True, status="APPROVED", failed_gates=[],
+                           protocol_digest=protocol, policy_digest=self.parent)
+            result = dict(protocol_digest=protocol, status="PASSED_OVERLAY_CERTIFICATION_V4",
+                          winner_name=candidate, policy_seals={candidate: self.parent}, failed_gates=[],
+                          incremental_certification=verdict)
+            if version == tree_promotion.OVERLAY_PROTOCOL_V4_3_VERSION:
+                reg["candidate"] = candidate
+                result["protocol_version"] = version
+            result["registration_digest"] = canonical_digest(reg)
+
+            def signed(**changes):
+                report = dict(result, **changes)
+                overlay_v4._sign_receipt(reg, report, key)
+                report["certificate_digest"] = canonical_digest(report)
+                return report
+
+            # Isolate the registry from the expensive trajectory ladder. Use
+            # real receipt digest, signature, replay equality and release checks.
+            registry = PolicyRegistry()
+            with patch.object(overlay_v4, "validate_overlay_registration_v4", return_value=reg), \
+                    patch.object(overlay_v4, "_adjudicate", return_value=result) as replay:
+                digest = registry.register(SEAL, registration=reg)
+                forged = signed()
+                forged.pop("certificate_digest")
+                forged["signature"] = "0" * 128
+                forged["certificate_digest"] = canonical_digest(forged)
+                for bad in (forged, signed(registration_digest="a"*64)):
+                    with self.assertRaises(ValueError):
+                        registry.record_matrix_certificate(bad, registration=reg, **options)
+                    self.assertEqual(registry.status(digest), "REGISTERED")
+                # Signed stops replay faithfully and still cannot release.
+                for change in (dict(status="STOP_INVALID_PANEL"),
+                               dict(incremental_certification=dict(verdict, approved=False))):
+                    replay.return_value = dict(result, **change)
+                    with self.assertRaisesRegex(ValueError, "failed final matrix"):
+                        registry.record_matrix_certificate(signed(**change), registration=reg, **options)
+                    self.assertEqual(registry.status(digest), "REGISTERED")
+                replay.return_value = result
+                registry.record_matrix_certificate(signed(), registration=reg, **options)
+                self.assertEqual(registry.status(digest), "CERTIFIED")
 
     def test_each_part_binds_a_distinct_uncertified_revision(self):
         self.registry.record_verdict(confirm(panel()))

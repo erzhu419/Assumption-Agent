@@ -545,7 +545,8 @@ def compute_legacy_profile_burden(
     return (fixed["speed_deficit_m"] / float(v_ref) + effort) / fixed["horizon_seconds"]
 
 
-def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_ticks=87) -> dict:
+def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_ticks=87,
+                                               include_legacy_components=True) -> dict:
     """Keep matched observations distinct from the fixed-window admission score."""
     base, trial = map(reference_motion_from_final_row, (base_row, trial_row))
     speeds = [source["criticality_profile"]["ego_speed_mps"]
@@ -557,14 +558,24 @@ def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_t
     paired = min(base.ticks, trial.ticks)
     costs = compute_full_horizon_burden(base, trial, v_ref=speed)
     costs["paired_observed_horizon_burden"] = costs.pop("full_horizon_scalar")
+    if include_legacy_components:
+        fixed = compute_fixed_horizon_burden(base, trial, horizon_ticks=horizon_ticks)
+        # Use the same summation order when both windows cover exactly the same samples.
+        deficit = (costs["C_progress"] if paired == fixed["horizon_ticks"] else
+                   fixed["speed_deficit_m"] / speed / fixed["horizon_seconds"])
+        effort = ((fixed["prehistory_extra_brake_s"] or 0.) +
+                  (fixed["prehistory_steer_delta_s"] or 0.)) / fixed["horizon_seconds"]
+        costs.update(legacy_speed_deficit=deficit, legacy_effort=effort, legacy_profile_burden=deficit + effort)
+    else:
+        # Retain the original wire fields and floating point operation order for v4/2.
+        costs["legacy_profile_burden"] = compute_legacy_profile_burden(
+            base, trial, v_ref=speed, horizon_ticks=horizon_ticks)
     metrics = trial_row["metrics"]
     return dict(base_ticks=base.ticks, candidate_ticks=trial.ticks, paired_ticks=paired,
                 unmatched_base_ticks=base.ticks - paired, unmatched_candidate_ticks=trial.ticks - paired,
                 geometric_completed=metrics["geometric_completed"],
                 follower_tracking_ok=metrics["follower_tracking_ok"],
-                completed=metrics["completed"], timeout=metrics["timeout"],
-                legacy_profile_burden=compute_legacy_profile_burden(
-                    base, trial, v_ref=speed, horizon_ticks=horizon_ticks), **costs)
+                completed=metrics["completed"], timeout=metrics["timeout"], **costs)
 
 
 def build_outcome_sidecar(manifest, row=None, *, base_motion=None, trial_motion=None,
