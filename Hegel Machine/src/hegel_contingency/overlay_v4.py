@@ -36,6 +36,7 @@ from .tree_promotion import (
     OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_SPEC as _SPEC,
     OVERLAY_PROTOCOL_V4_3_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_3_SPEC as _SPEC_3,
     OVERLAY_PROTOCOL_V4_4_DIGEST, OVERLAY_PROTOCOL_V4_4_VERSION, OVERLAY_PROTOCOL_V4_4_SPEC as _SPEC_4,
+    PRE_DIVERGENCE_PHYSX_TOLERANCE_V44,
     classify_family_rescue_decomposition_v4,
     compute_overlay_retention_report, evaluate_inherited_harm_containment_v4,
 )
@@ -1694,13 +1695,9 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
             stop = effect
             if stop is None and edge.classification == "COMMON_PRIMARY_ONLY":
                 stop = receipt["contact_frame"] + 1
-
-            def callbacks(arm):
-                return Counter((t, ch, actor, other, tuple(vector))
-                               for t, ch, actor, other, vector in observed_contacts[arm["attempt_uid"]]
-                               if stop is None or t < stop)
-
-            if callbacks(left) != callbacks(right):
+            if screen.first_contact_mismatch_v44(
+                    observed_contacts[left["attempt_uid"]],
+                    observed_contacts[right["attempt_uid"]], stop=stop) is not None:
                 raise ValueError("compact physical callback direction/prefix mismatch")
         if ("clipped_ineffective_policy_diff_tick" in receipt
                 and any(left[k] != right[k] for k in ("physical_evidence_digest", "actor_states_digest",
@@ -1709,14 +1706,30 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
         if effect is not None:
             def prefix(arm):
                 start = arm["observation_start_frame"]
-                ego = Counter((t, role, impulse) for t, role, _, impulse in arm["contact_profile"].raw_events
-                              if t < effect)
+                ego = defaultdict(list)
+                for t, role, _, impulse in arm["contact_profile"].raw_events:
+                    if t < effect:
+                        ego[(t, role)].append(impulse)
                 scene = Counter((t - start, actor, other) for t, actor, other in arm.get("scene_contact_events", ())
                                 if t - start < effect)
                 return ego, scene
 
-            if prefix(left) != prefix(right):
+            (l_ego, l_scene), (r_ego, r_scene) = prefix(left), prefix(right)
+            if l_scene != r_scene or l_ego.keys() != r_ego.keys():
                 raise ValueError("unmatched pre-effect contact evidence")
+            imp = PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]
+            for key, l_norms in l_ego.items():
+                r_norms = r_ego[key]
+                if len(l_norms) != len(r_norms):
+                    raise ValueError("unmatched pre-effect contact evidence")
+                if Counter(l_norms) == Counter(r_norms):
+                    continue
+                if any(v is None for v in l_norms) or any(v is None for v in r_norms):
+                    raise ValueError("unmatched pre-effect contact evidence")
+                # Component-wise tolerance of (abs, rel) bounds Euclidean norm diff by sqrt(3)*tol <= 2*tol.
+                if any(abs(u - v) > 2. * max(imp["abs"], imp["rel"] * max(abs(u), abs(v)))
+                       for u, v in zip(sorted(l_norms), sorted(r_norms))):
+                    raise ValueError("unmatched pre-effect contact evidence")
     build = build_direct_edge_evidence_v44 if v44 else build_direct_edge_evidence_v4
     rebuilt = build(
         strict_receipt=receipt, scenario_identity_match=True,

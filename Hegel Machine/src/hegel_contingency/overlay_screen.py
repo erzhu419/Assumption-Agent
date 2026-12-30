@@ -9,7 +9,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from io import BytesIO
 import json
-from math import hypot
+from math import hypot, isfinite
 import os
 from pathlib import Path
 import re
@@ -1375,6 +1375,70 @@ def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drif
     return None
 
 
+def _impulse_vec_close_v44(left, right):
+    if (left is None or right is None or len(left) != 3 or len(right) != 3):
+        return False
+    limits = PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]
+    rel, abs_tol = limits["rel"], limits["abs"]
+    return all(
+        isfinite(u) and isfinite(v) and abs(u - v) <= max(abs_tol, rel * max(abs(u), abs(v)))
+        for u, v in zip(left, right)
+    )
+
+
+def _vectors_match_v44(left_vecs, right_vecs):
+    if len(left_vecs) != len(right_vecs):
+        return False
+    if Counter(left_vecs) == Counter(right_vecs):
+        return True
+    if any(v is None or len(v) != 3 for v in left_vecs) or any(v is None or len(v) != 3 for v in right_vecs):
+        return False
+    n = len(left_vecs)
+    if n == 1:
+        return _impulse_vec_close_v44(left_vecs[0], right_vecs[0])
+    ls, rs = sorted(left_vecs), sorted(right_vecs)
+    if all(_impulse_vec_close_v44(u, v) for u, v in zip(ls, rs)):
+        return True
+    # Exact Kuhn maximum bipartite matching for arbitrary multiplicity n.
+    adj = [[j for j, v in enumerate(rs) if _impulse_vec_close_v44(u, v)] for u in ls]
+    match_r = [-1] * n
+
+    def augment(i, seen):
+        for j in adj[i]:
+            if not seen[j]:
+                seen[j] = True
+                if match_r[j] == -1 or augment(match_r[j], seen):
+                    match_r[j] = i
+                    return True
+        return False
+
+    return all(augment(i, [False] * n) for i in range(n))
+
+
+def first_contact_mismatch_v44(left_callbacks, right_callbacks, *, stop=None):
+    """Return earliest relative tick where canonical contacts diverge beyond registered PhysX ULP tolerance."""
+    left_norm = [(t, ch, actor, other, None if vec is None else tuple(vec))
+                 for t, ch, actor, other, vec in left_callbacks if stop is None or t < stop]
+    right_norm = [(t, ch, actor, other, None if vec is None else tuple(vec))
+                  for t, ch, actor, other, vec in right_callbacks if stop is None or t < stop]
+    if Counter(left_norm) == Counter(right_norm):
+        return None
+    left_by_t = defaultdict(lambda: defaultdict(list))
+    right_by_t = defaultdict(lambda: defaultdict(list))
+    for t, ch, actor, other, vec in left_norm:
+        left_by_t[t][(ch, actor, other)].append(vec)
+    for t, ch, actor, other, vec in right_norm:
+        right_by_t[t][(ch, actor, other)].append(vec)
+    for tick in sorted(left_by_t.keys() | right_by_t.keys()):
+        la, ra = left_by_t.get(tick), right_by_t.get(tick)
+        if la is None or ra is None or la.keys() != ra.keys():
+            return tick
+        for key, lvecs in la.items():
+            if not _vectors_match_v44(lvecs, ra[key]):
+                return tick
+    return None
+
+
 def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_evidence):
     """A verified post-primary policy difference can support secondary attribution only."""
     from .contact_adjudication import MissingActorMismatchV44
@@ -1406,8 +1470,16 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         if a.scenario != b.scenario:
             error = "scenario_identity_mismatch"
         raw_drift = next((x[0] for x, y in zip(a.states, b.states) if x != y), None)
-        contact = min((event[0] for x, y in zip(a.contacts, b.contacts)
-                       for event in (Counter(x) - Counter(y)) + (Counter(y) - Counter(x))), default=None)
+        raw_contact = min((event[0] for x, y in zip(a.contacts, b.contacts)
+                           for event in (Counter(x) - Counter(y)) + (Counter(y) - Counter(x))), default=None)
+        if raw_contact is None:
+            contact = None
+        else:
+            left_cb = [(t, ch, act, oth, vec)
+                       for ch, log in zip(("ego", "scene"), a.contacts) for t, act, oth, vec in log]
+            right_cb = [(t, ch, act, oth, vec)
+                        for ch, log in zip(("ego", "scene"), b.contacts) for t, act, oth, vec in log]
+            contact = first_contact_mismatch_v44(left_cb, right_cb)
         actual = next((x[0] for x, y in zip(a.controls, b.controls) if x[1][:-1] != y[1][:-1]), None)
         if actual != p:
             p = actual
@@ -1424,7 +1496,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         ls = a.fifo.verify(left, physical=p)
         rs = b.fifo.verify(right, physical=p)
         if (policy is not None and a.fifo.limits and len(left) == len(right)
-                and all(x is None for x in (error, p, gear, obs, raw_drift, contact, missing))
+                and all(x is None for x in (error, p, gear, obs, raw_drift, raw_contact, missing))
                 and not (missing_impulse or a.missing_actor or b.missing_actor or a.diagnostic_only or b.diagnostic_only)
                 and a.physical_evidence_digest == b.physical_evidence_digest
                 and _clipped_selections_match_v44(left, right, a.fifo)):

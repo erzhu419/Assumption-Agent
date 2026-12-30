@@ -1474,6 +1474,7 @@ OVERLAY_PROTOCOL_V4_4_VERSION = "overlay-protocol-v4/4"
 PRE_DIVERGENCE_PHYSX_TOLERANCE_V44 = MappingProxyType({
     "ego": MappingProxyType({"pos_m": 1e-4, "vel_mps": 1e-4, "rot_deg": 1e-4, "ang_vel_rps": 1e-3}),
     "non_ego": MappingProxyType({"pos_m": 1e-3, "vel_mps": 1e-3, "rot_deg": 1e-3, "ang_vel_rps": 5e-2}),
+    "impulse": MappingProxyType({"rel": 1e-5, "abs": 1e-3}),
 })
 _IMPULSE_RULE_V44 = (
     "unsigned line-of-action canonicalization of each 3D normal_impulse and raw_impulses vector removes "
@@ -1533,7 +1534,9 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
         "pre_divergence_physx_tolerance": {
             role: dict(limits) for role, limits in PRE_DIVERGENCE_PHYSX_TOLERANCE_V44.items()},
         "tolerance_scope": "causal edges only, per component before f (entire matched horizon if no f), "
-                           "angles modulo 360 degrees, exact states for identity, clipping and recovery",
+                           "angles modulo 360 degrees, canonical 3D impulse vectors within registered float32 ULP "
+                           "tolerance (exact ticks, channels, roles and multiplicities), exact states and callbacks "
+                           "for identity, clipping and recovery",
         "shared_primary": {"f<c": "STRICT_CAUSAL", "f=c": "IMPACT_INTERVAL_AMBIGUITY",
                            "f>c": "COMMON_PRIMARY_ONLY"},
         "non_strict": "no rescue, retention or exposure credit, preserve independent strict comparisons",

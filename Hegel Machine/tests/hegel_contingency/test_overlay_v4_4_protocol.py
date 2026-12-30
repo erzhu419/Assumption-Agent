@@ -44,7 +44,7 @@ def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
         "V4": "8da8fc898eb26e4f7f40a6b1eeb87e9ce1124a0f6d389fb284977c8180d3e478",
         "V4_2": "4121526e0cd4d0a99e62d20bf7bd1a2f09a6dc889fb9f5ee6c962659f5a04e7e",
         "V4_3": "52db1e6aeb75e2d8fc0e23a65a455c863a00b1398abed2d9bac0cb8174322a3d",
-        "V4_4": "65f8411405ee7e2a0823b8affa6c91ae7e8fc525066b011abfb7761cf9be3202",
+        "V4_4": "c641773a3f3bce243303ddbae5be49e272d712f53ed7d293fb8fa34ca54f9e9a",
     }
     for version, digest in expected.items():
         name = "OVERLAY_PROTOCOL_" + version
@@ -2033,3 +2033,66 @@ def test_r3_p1_05_reject_pass_mutated_before_streaming_failures():
     with pytest.raises(screen.InvalidAttemptHistoryV4, match="PASS row changed during recovery"):
         screen.reconcile_attempt_history_v4(
             stream(), {(1, "E", B)}, attempt_manifest=manifest, protocol_version=VERSION)
+
+
+def test_r5_physx_contact_impulse_ulp_tolerance_and_compact_parity():
+    # Exact real CARLA 0.9.15 DEV-Stress 23/E_R tick-113/114 vectors (1 float32 ULP at tick 114).
+    v113_a = [6799.19091796875, -1455.1492919921875, 411.1640625]
+    v113_b = [-6799.19091796875, 1455.1492919921875, -411.1640625]
+    v114_a = [2734.4931640625, -623.9778442382812, 169.78030395507812]
+    v114_b = [-2734.493408203125, 623.9779052734375, -169.78033447265625]
+    left = _row(B, [(113, 2), (114, 2)], ticks=157)
+    right = _row(M, [(113, 2), (114, 2)], ticks=157, changes=(114,))
+    for row, v1, v2 in ((left, v113_a, v114_a), (right, v113_b, v114_b)):
+        row["run"]["collisions"][0].update(normal_impulse=list(v1), impulse_norm=None)
+        row["run"]["collisions"][0].pop("impulse_norm")
+        row["run"]["collisions"][1].update(normal_impulse=list(v2), impulse_norm=None)
+        row["run"]["collisions"][1].pop("impulse_norm")
+        _finalize(row)
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "COMMON_PRIMARY_ONLY"
+    assert edge.coupling.reason == "post_primary_policy_divergence"
+    assert edge.strict_receipt["effective_state_frame"] == 115
+
+    # Compact replay agrees with raw reconstruction on the 1-ULP vector pair.
+    obs = {
+        left["attempt_uid"]: matrix.physical_callbacks_v44(left["run"]),
+        right["attempt_uid"]: matrix.physical_callbacks_v44(right["run"]),
+    }
+    assert v4._verify_edge_endpoints(edge, _arm(left), _arm(right), v44=True, observed_contacts=obs) == edge
+
+    # Physical identity witness and recovery checkpoints remain 100% bit-exact (no impulse tolerance).
+    twin = _row(V, [(113, 2), (114, 2)], ticks=157)
+    twin["run"]["collisions"][0].update(normal_impulse=list(v113_b))
+    twin["run"]["collisions"][0].pop("impulse_norm", None)
+    twin["run"]["collisions"][1].update(normal_impulse=list(v114_b))
+    twin["run"]["collisions"][1].pop("impulse_norm", None)
+    _finalize(twin)
+    assert not _witness(left, twin)["verified"]
+    ledger = matrix._AttemptLedgerV44()
+    ledger.prefixes[1, "E", twin["arm"]] = [matrix._attempt_checkpoint_v44(left["run"])]
+    with pytest.raises(ValueError, match="recovery changed"):
+        ledger.verify_recovery(twin)
+
+    # Exceeding registered 1e-5 relative impulse tolerance fails BOTH raw and compact replay.
+    v114_bad = [-2734.493408203125 * 1.0001, 623.9779052734375, -169.78033447265625]
+    right["run"]["collisions"][1]["normal_impulse"] = list(v114_bad)
+    _finalize(right)
+    bad_edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert bad_edge.classification == "UNRESOLVED"
+    assert bad_edge.coupling.reason == "pre_divergence_contact_mismatch"
+    obs_bad = {
+        left["attempt_uid"]: matrix.physical_callbacks_v44(left["run"]),
+        right["attempt_uid"]: matrix.physical_callbacks_v44(right["run"]),
+    }
+    with pytest.raises(ValueError, match="compact physical callback"):
+        v4._verify_edge_endpoints(edge, _arm(left), _arm(right), v44=True, observed_contacts=obs_bad)
+
+    # Multi-callback permutation matching handles swapped tie-break order within tolerance.
+    a_cb = [[10, "scene", "lead", "van", [100.0, 1.0, 0.0]], [10, "scene", "lead", "van", [100.0, 1.00001, 0.0]]]
+    b_cb = [[10, "scene", "lead", "van", [100.0, 1.0000105, 0.0]], [10, "scene", "lead", "van", [100.0, 0.9999995, 0.0]]]
+    assert screen.first_contact_mismatch_v44(a_cb, b_cb) is None
+    b_cb[1][4][1] = 1.05
+    assert screen.first_contact_mismatch_v44(a_cb, b_cb) == 10
+    with pytest.raises(TypeError):
+        promotion.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]["rel"] = 1.0
