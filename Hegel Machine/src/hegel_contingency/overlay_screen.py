@@ -578,7 +578,8 @@ def _attempt_count_v4(row, run, key):
 
 def _discarded_metadata_v4(row, run, item):
     """Project the independently acquired startup, preserving optional frame and clock fields."""
-    keys = {"attempt", "timestamp_utc", "reason", "ticks", "t0_observation_diff"}
+    keys = {"attempt", "timestamp_utc", "reason", "ticks", "t0_observation_diff",
+            "protocol_version", "protocol_digest", "registration_digest"}
     result = {k: item[k] for k in ("attempt_uid", "collisions", "scene_contacts")}
     for source in (row, run):
         for key, value in source.items():
@@ -592,8 +593,41 @@ def _discarded_metadata_v4(row, run, item):
     return result
 
 
+def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_digest=None, registration_digest=None):
+    """Validate explicit identities without requiring stamps on older acquisition shards."""
+    from .tree_promotion import (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_DIGEST,
+                                 OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_3_DIGEST)
+
+    protocols = {OVERLAY_PROTOCOL_V4_2_VERSION: OVERLAY_PROTOCOL_V4_2_DIGEST,
+                 OVERLAY_PROTOCOL_V4_3_VERSION: OVERLAY_PROTOCOL_V4_3_DIGEST}
+    pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
+                registration_digest=registration_digest)
+    sources = [row, row.get("run") or {}, row.get("root", {})]
+    for source in sources[:2]:
+        for key in ("discarded_retry_attempts", "discarded_retry_metadata"):
+            sources.extend(source.get(key, ()))
+    for source in sources:
+        for key, expected in pins.items():
+            if key in source:
+                value = source[key]
+                if type(value) is not str or expected is not None and expected != value:
+                    raise ValueError("mismatched v4 attempt " + key)
+                pins[key] = value
+    version, digest = pins["protocol_version"], pins["protocol_digest"]
+    if version is not None:
+        if version not in protocols or digest is not None and digest != protocols[version]:
+            raise ValueError("invalid v4 attempt protocol_version or protocol_digest")
+        pins["protocol_digest"] = protocols[version]
+    elif digest is not None and digest not in protocols.values():
+        raise ValueError("invalid v4 attempt protocol_digest")
+    if pins["registration_digest"] is not None:
+        _digest(pins["registration_digest"])
+    return pins
+
+
 def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=None, transform_pass=None,
-                                 validate_attempt=None):
+                                 validate_attempt=None, protocol_version=None, protocol_digest=None,
+                                 registration_digest=None):
     """Join declared retries to independently retained rows across the entire panel.
 
     Matrix rows are paired with their registered name because the parent and
@@ -603,6 +637,8 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
     matrix = _scripts().matrix
     accepted, inventory, histories = {}, [], {}
     declared, retained = {}, {}
+    pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
+                registration_digest=registration_digest)
     error = None
     try:
         producer = matrix._AttemptManifestV4(attempt_manifest) if attempt_manifest is not None else None
@@ -622,6 +658,7 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
         inventory.append(item)
         try:
             worker = name if name in COMPARATORS else TREE
+            pins = _validate_protocol_declarations_v4(row, **pins)
             if (run.get("attempt_uid", uid) != uid or row.get("timing", "exogenous") != "exogenous"
                     or row["arm"] not in (name, worker)):
                 raise ValueError("v4 attempt cell or UID mismatch")
@@ -1599,7 +1636,7 @@ def evaluate_incremental_overlay_release(confirmation_report, certificate, *, re
     return dict(status=rejected if failed else PromotionStatus.CERTIFIED_WITHIN_SCOPE, failed_gates=failed)
 
 
-def _dual_rows(panels, edges, digest, roots):
+def _dual_rows(panels, edges, digest, roots=None):
     for key, panel in sorted(panels.items()):
         episode, root, regime = "/".join(key), key[0], key[1]
         family = panel["B0"]["family_uid"]
@@ -1620,9 +1657,11 @@ def _dual_rows(panels, edges, digest, roots):
         b5, _ = comparison("native_to_b5", "B0", "B5")
         if regime in ("E", "E_R") and _verified_win(b5):
             b5 = replace(b5, b5_rescued=True)
-        scenario = roots[root]
-        identity = (family, scenario["corridor_uid"], root, scenario["mechanism"], regime, key[2],
-                    scenario["criticality_stratum"], make_packet_digest(scenario["criticality_profile"]))
+        identity = None
+        if roots is not None:
+            scenario = roots[root]
+            identity = (family, scenario["corridor_uid"], root, scenario["mechanism"], regime, key[2],
+                        scenario["criticality_stratum"], make_packet_digest(scenario["criticality_profile"]))
         yield DualReferenceEpisodeOutcome(native, emergency, b5, _verified_win(native), incremental,
                                           harms, inherited, family, digest, emergency_native_pair=edge,
                                           assignment_identity=identity)

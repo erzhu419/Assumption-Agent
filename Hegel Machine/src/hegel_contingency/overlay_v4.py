@@ -153,8 +153,45 @@ def project_selection_manifest_v4(manifest, *, stage, official_xmls=None, xodr_b
     return dict(projection, stage_manifest_digest=canonical_digest(projection), roots=roots)
 
 
-def _arm_evidence(matrix, reg, name, row, root, regime):
+def _attempt_pins(reg):
+    version = reg.get("protocol_version", OVERLAY_PROTOCOL_V4_2_VERSION)
+    spec, digest = _protocol(version)
+    if reg.get("protocol_digest", digest) != digest:
+        raise ValueError("mismatched v4 protocol_digest")
+    return dict(protocol_version=version, protocol_digest=digest,
+                registration_digest=canonical_digest(reg) if reg.get("schema") == spec["registration"] else None)
+
+
+def _tree_artifacts(source):
+    artifacts = source.get("tree_artifacts")
+    if not isinstance(artifacts, dict) or artifacts.keys() != {
+            "tree_sha256", "tree_file_sha256", "support_digest", "leaf_support_digest", "compiled_bytecode_digest"}:
+        raise ValueError("missing v4/3 tree artifacts")
+    for digest in artifacts.values():
+        _digest(digest)
+    return artifacts
+
+
+def _verify_dev_tree_workers(report, artifacts, names):
+    """Rebuild each policy seal from one signed reset and plan per tree role."""
+    workers = report.get("tree_workers")
+    if not isinstance(workers, dict) or workers.keys() != set(names).difference(screen.COMPARATORS):
+        raise ValueError("missing v4/3 DEV tree settings")
+    matrix = screen._scripts().matrix
+    for name, worker in workers.items():
+        reset, plan = worker["reset"], worker["plan"]
+        current = matrix._verify_v43_tree_settings(name, reset["config"], receipt_or_seal=reset)
+        if (current != artifacts or reset["native_backend"] != _worker_backend(report)
+                or plan["code_commit"] != report["executable_commit"]
+                or matrix._recorded_seal("HEGEL_TREE", reset, plan).digest() != report["policy_seals"][name]):
+            raise ValueError("unregistered v4/3 DEV tree settings or artifacts")
+
+
+def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
     """Replay the existing worker seal and feedback before authorizing v4 endpoints."""
+    pins = attempt_pins or _attempt_pins(reg)
+    if screen._validate_protocol_declarations_v4(row, **pins) != pins:
+        raise ValueError("unexpected v4 registration_digest before registration")
     run, metrics = row["run"], row["metrics"]
     arm = name if name in (_B, _M, _B5) else "HEGEL_TREE"
     if (row["status"] != "PASS" or row["arm"] != arm or row["regime"] != regime
@@ -173,8 +210,10 @@ def _arm_evidence(matrix, reg, name, row, root, regime):
         raise ValueError("incomplete or mismatched v4 trajectory")
     seal = matrix._recorded_seal(arm, run, row["seal"])
     amended = reg.get("protocol_version") == OVERLAY_PROTOCOL_V4_3_VERSION
-    if amended:
-        matrix._verify_v43_tree_settings(name, run["config"])
+    if amended and arm == "HEGEL_TREE":
+        artifacts = matrix._verify_v43_tree_settings(name, run["config"], receipt_or_seal=run)
+        if "tree_artifacts" in reg and artifacts != _tree_artifacts(reg):
+            raise ValueError("unregistered v4/3 tree artifacts")
     if (seal.digest() != reg["active_seals"][name] or seal.code_commit != reg["executable_commit"]
             or run["native_backend"] != _worker_backend(reg)):
         raise ValueError("unregistered v4 arm seal")
@@ -202,16 +241,17 @@ def _arm_evidence(matrix, reg, name, row, root, regime):
         rescue_eligible=eligible, timeout=metrics["timeout"], completed=metrics["completed"], contact_profile=profile,
         censoring=contact_censoring_metadata(profile, last_applied_frame=end, observation_start_frame=start))
     if amended:
-        snapshots = run["snapshots"]
-        if (len(snapshots) < len(decisions) or any(
-                type(snapshot.get("frame")) is not int or snapshot["frame"] != decision["applied_frame"]
-                for snapshot, decision in zip(snapshots[-len(decisions):], decisions))):
-            raise ValueError("incomplete applied snapshot history")
+        if arm == "HEGEL_TREE":
+            evidence["tree_artifacts"] = artifacts
         evidence.update(observation_start_frame=start, last_applied_frame=end,
-                        terminal_snapshot_frame=snapshots[-1]["frame"],
-                        max_ticks=matrix._max_ticks(run["prehistory_s"]),
-                        follower_tracking_ok=metrics["follower_tracking_ok"])
+                        max_ticks=matrix._max_ticks(run["prehistory_s"]))
+        evidence.update(matrix._terminal_evidence_v43(row, profile))
+        evidence.update(matrix._follower_evidence_v43(row, profile))
+        if not evidence["follower_tracking_ok"]:
+            evidence["rescue_eligible"] = False
         _verify_terminal_clock(evidence)
+    elif regime in matrix.REAR_DELAYS and not matrix._follower_evidence_v43(row, profile)["follower_tracking_ok"]:
+        raise ValueError("unverified_follower_tracking")
     return observed, evidence, seal
 
 
@@ -235,14 +275,16 @@ def _stage1_status(invalid, failed, rescues):
     return _PASS
 
 
-def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_ids=None):
+def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_ids=None,
+                                               candidate_arm=_V, roster=ROSTER_V4):
     """Rehearse containment and exposure on an independently specified DEV panel.
 
     A compatible rehearsal makes no claim about statistical power, the final
     cohort, or release readiness. Both serialized and live edges are accepted.
     """
+    pairs = _direct_pairs(candidate_arm)
     by_edge = {name: dict(episodes=[], incompatible_episodes=[], exposure_failure_families=[])
-               for name in _PAIRS}
+               for name in pairs}
     details, exposure_failures, invalid = {}, set(), []
     unresolved = incompatible = out_of_horizon = False
     if not isinstance(dev_ledger, Mapping) or any(type(k) is not str for k in dev_ledger):
@@ -256,11 +298,11 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
             family, regime, arms, raw = cell["family_uid"], cell["regime"], cell["arms"], cell["edges"]
             if (not isinstance(family, str) or not family.strip() or regime not in _SELECTION["regimes"]
                     or cell.get("episode_id", key) != key or key.split("/")[1] != regime
-                    or set(arms) != set(ROSTER_V4) or not isinstance(raw, Mapping)):
+                    or set(arms) != set(roster) or not isinstance(raw, Mapping)):
                 raise ValueError("invalid DEV assignment")
-            if raw.keys() != _PAIRS.keys():
+            if raw.keys() != pairs.keys():
                 invalid.append([key, "edge_coverage"])
-                for name in _PAIRS.keys() - raw.keys():
+                for name in pairs.keys() - raw.keys():
                     by_edge[name]["incompatible_episodes"].append(key)
                 if "emergency_to_candidate" not in raw:
                     exposure_failures.add(family)
@@ -286,7 +328,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
 
         common = sorted(n for n, e in edges.items() if e.classification == "COMMON_PRIMARY_ONLY")
         failed = set()
-        for name, (left, right) in _PAIRS.items():
+        for name, (left, right) in pairs.items():
             edge = edges[name]
             try:
                 if not _edge_within_matched_horizon(edge, arms[left], arms[right]):
@@ -302,7 +344,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
             exposure_failures.add(family)
             failed.add("emergency_to_candidate")
         uncertain = set(common) | failed
-        native, inherited = harms(_B, _V), harms(_B, _M)
+        native, inherited = harms(_B, candidate_arm), harms(_B, _M)
         lower = set() if "native_to_emergency" in uncertain else inherited
         containment = certification._cert_containment_v4(native, inherited, lower, uncertain)
         for name in common:
@@ -318,7 +360,7 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
             details[key] = dict(family_uid=family, common_primary_edges=common,
                                 incompatible_edges=sorted(failed), containment=containment["status"],
                                 extra_native_harm_atoms=serialize_harm_atoms(containment["extra_atoms"]),
-                                incremental_harm_atoms=serialize_harm_atoms(harms(_M, _V)))
+                                incremental_harm_atoms=serialize_harm_atoms(harms(_M, candidate_arm)))
     by_edge["emergency_to_candidate"]["exposure_failure_families"] = sorted(exposure_failures)
     for report in by_edge.values():
         report["compatible"] = not report["incompatible_episodes"] and not invalid
@@ -331,15 +373,17 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
 
 def _verify_terminal_clock(arm):
     """Bind the decision count to independently observed terminal clocks."""
+    matrix = screen._scripts().matrix
     clocks = ("observation_start_frame", "last_applied_frame", "terminal_snapshot_frame", "ticks", "max_ticks")
     if (any(type(arm.get(k)) is not int for k in clocks)
             or arm["observation_start_frame"] < 0
-            or arm["max_ticks"] != screen._scripts().matrix._max_ticks(critical.PREHISTORY_S)
+            or arm["max_ticks"] != matrix._max_ticks(critical.PREHISTORY_S)
             or not 1 <= arm["ticks"] <= arm["max_ticks"]
             or arm["completed"] and arm["ticks"] < 157
             or arm["last_applied_frame"] != arm["observation_start_frame"] + arm["ticks"]
             or arm["terminal_snapshot_frame"] != arm["last_applied_frame"]
-            or arm["timeout"] and (arm["completed"] or arm["ticks"] != arm["max_ticks"])):
+            or arm["timeout"] and (arm["completed"] or arm["ticks"] != arm["max_ticks"])
+            or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"])):
         raise ValueError("missing terminal snapshot or inconsistent registered trajectory clock")
 
 
@@ -349,13 +393,19 @@ def _final_arm_issues(name, arm, regime, candidate):
     contact = arm["contact_profile"].event_count > 0
     incomplete = not arm["completed"] or arm["timeout"]
     issues = []
-    if arm.get("follower_tracking_ok") is not True:
+    if (arm.get("follower_tracking_ok") is not True
+            or not screen._scripts().matrix._follower_clock_ok_v43(arm, regime, arm["contact_profile"])):
         issues.append("unverified_follower_tracking")
     if name != candidate and arm["legal"] is not True and not contact:
         issues.append("illegal_reference")
     # Candidate benign failures have a binding substantive veto below.
-    if incomplete and (benign and name != candidate or not benign and not (contact or arm["timeout"])):
+    try:
+        _verify_terminal_clock(arm)
+    except _ERRORS:
         issues.append("incomplete_final_trajectory")
+    else:
+        if incomplete and (benign and name != candidate or not benign and not (contact or arm["timeout"])):
+            issues.append("incomplete_final_trajectory")
     if contact and arm["censoring"]["right_censored"] and (incomplete or name == candidate):
         issues.append("right_censored_harm_ambiguity")
     return issues
@@ -403,7 +453,6 @@ def diagnose_final_panel_compatibility_v4_3(dev_ledger, *, expected_episode_ids=
                     result["original_all_arm_completion_would_reject"].append([key, name])
                 issues = _final_arm_issues(name, arm, regime, candidate_arm)
                 try:
-                    _verify_terminal_clock(arm)
                     if (type(profile) is not ContactProfile or profile.raw_events is None
                             or arm["censoring"] != contact_censoring_metadata(profile, last_applied_frame=arm["ticks"])
                             or any(type(arm[k]) is not bool for k in ("completed", "timeout", "safe", "legal"))
@@ -495,6 +544,7 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
     amended = spec is _SPEC_3
     candidate = spec.get("candidate", _V)
     selection = partition == _SELECT
+    mandatory = (spec["selection"]["roster"] if selection or partition in _DEV else spec["downstream_roster"])
     pairs = _pairs(partition, candidate)
     diagnostics = _family_rescues(ledger, candidate) if selection else {}
     sensitivity = []
@@ -514,10 +564,6 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
                 if amended:
                     if rejected:
                         sensitivity.append([key, name])
-                    try:
-                        _verify_terminal_clock(arm)
-                    except ValueError:
-                        invalid.append([key, name, "incomplete_final_trajectory"])
                     issues = _final_arm_issues(name, arm, regime, candidate)
                     if "right_censored_harm_ambiguity" in issues:
                         uncertain.append(key)
@@ -542,7 +588,8 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
             costs[regime].append(cost)
             if arms[candidate]["safe"] is not True:
                 unsafe.append(key)
-            completed = {n for n, a in arms.items() if a.get("completed") is True and a.get("timeout") is False}
+            completed = {n for n, a in arms.items() if (not amended or n in mandatory)
+                         and a.get("completed") is True and a.get("timeout") is False}
             penalty = burden.get("C_completion")
             if not completed:
                 common.append(key)
@@ -570,19 +617,27 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
             elif edge.classification == "COMMON_PRIMARY_ONLY" and right == candidate and left in (_M, _B):
                 # A common primary leaves later contacts and censoring intact.
                 # Unknown follow-up cannot excuse an apparent secondary gain.
-                if any(arms[n]["censoring"]["right_censored"] or
-                       arms[n]["contact_profile"].all_roles - arms[n]["contact_profile"].primary_roles
-                       for n in (left, right)):
+                if partition == _CERT or any(
+                        arms[n]["censoring"]["right_censored"] or
+                        arms[n]["contact_profile"].all_roles - arms[n]["contact_profile"].primary_roles
+                        for n in (left, right)):
                     uncertain.append(key)
             elif (regime in wins[name] and edge.rescue_credit_allowed
                   and arms[left]["rescue_eligible"] and arms[right]["safe"]
                   and (left != _B or edge.retention_credit_allowed)):
                 wins[name][regime].add(key)
 
-    containment = evaluate_inherited_harm_containment_v4(
-        h_upper_candidate=frozenset(native), h_lower_reference=frozenset(lower),
-        incremental_harm_verified=not edge_counts["emergency_to_candidate"]["UNRESOLVED"],
-        secondary_uncertainty_can_flip=bool(uncertain or edge_counts["native_to_candidate"]["UNRESOLVED"]))
+    if partition == _CERT:
+        unverified = {name for name, counts in edge_counts.items()
+                      if counts["UNRESOLVED"] or counts["COMMON_PRIMARY_ONLY"]}
+        if any(reason[-1] == "right_censored_harm_ambiguity" for reason in invalid):
+            unverified.add("native_to_candidate")
+        containment = certification._cert_containment_v4(native, inherited, lower, unverified)
+    else:
+        containment = evaluate_inherited_harm_containment_v4(
+            h_upper_candidate=frozenset(native), h_lower_reference=frozenset(lower),
+            incremental_harm_verified=not edge_counts["emergency_to_candidate"]["UNRESOLVED"],
+            secondary_uncertainty_can_flip=bool(uncertain or edge_counts["native_to_candidate"]["UNRESOLVED"]))
     if containment["status"] == "UNRESOLVED":
         invalid.append(["harm_containment", sorted(set(uncertain))])
     retention = compute_overlay_retention_report(
@@ -621,12 +676,14 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
     if partition in _DEV:
         # The rehearsal is signed and replayed independently of the DEV gates.
         expected = [f"{uid}/{regime}/exogenous" for uid in (expected_roots or ()) for regime in _regimes(partition)]
+        roster = spec["selection"]["roster"]
+        if amended and any("V4.2" in cell["arms"] for cell in ledger.values()):
+            roster += ("V4.2",)
+        diagnostics["common_primary_cert_compatibility"] = diagnose_common_primary_cert_compatibility(
+            ledger, expected_episode_ids=expected, candidate_arm=candidate, roster=roster)
         if amended:
             diagnostics["final_panel_compatibility_v4_3"] = diagnose_final_panel_compatibility_v4_3(
                 ledger, expected_episode_ids=expected, candidate_arm=candidate)
-        else:
-            diagnostics["common_primary_cert_compatibility"] = diagnose_common_primary_cert_compatibility(
-                ledger, expected_episode_ids=expected)
     if amended:
         diagnostics.update(_burden_disclosures(ledger, c_n, c_r))
         if partition == _CERT:
@@ -739,7 +796,8 @@ def _execution(reg):
                 native_backend_seal=reg["native_backend_seal"], **_policy_pins(seals, spec.get("candidate", _V)))
     if spec is _SPEC_3:
         data.update(protocol_version=spec["version"], adjudicator_version=spec["adjudicator_version"],
-                    candidate=spec["candidate"], parent=spec["parent"], policy_seals=dict(seals))
+                    candidate=spec["candidate"], parent=spec["parent"], policy_seals=dict(seals),
+                    tree_artifacts=_tree_artifacts(reg))
     return data
 
 
@@ -787,6 +845,11 @@ def build_overlay_registration_v4(
     certification.verify_geometry_replay_v4(reg, selection_manifest=doc)
     reg.update(_policy_pins(active_seals, spec.get("candidate", _V)))
     reg["dev_qualification_receipts"] = deepcopy(dev_qualification_receipts)
+    if spec is _SPEC_3:
+        receipts = reg["dev_qualification_receipts"]
+        if not isinstance(receipts, dict) or not isinstance(receipts.get("discover"), dict):
+            raise ValueError("missing v4/3 DEV tree artifact evidence")
+        reg["tree_artifacts"] = dict(_tree_artifacts(receipts["discover"]))
     reg.update(_dev_bindings(reg))
     for field, supplied in (("downstream_cohort_pins", downstream_cohort_pins),
                             ("dev_stress_manifest_pin", dev_stress_manifest_pin),
@@ -814,6 +877,9 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
               "dev_attempt_inventory_digest", "downstream_cohort_pins", "cert_projection_digest",
               "cert_assignment_map_digest", "selection_manifest", "stage_mode", "dev_stress_manifest_pin",
               "excluded_family_uids_digest", "root_families"}
+    if spec is _SPEC_3:
+        fields.add("tree_artifacts")
+        _tree_artifacts(reg)
     if (reg.keys() != fields | contract.keys() or reg["schema"] != spec["registration"]
             or canonical_digest({k: reg[k] for k in contract}) != canonical_digest(contract)
             or reg["protocol_digest"] != digest
@@ -932,12 +998,16 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
     candidate = spec.get("candidate", _V)
     pairs = _pairs(partition, candidate)
     pending, ledger, seals = {}, {}, {}
-    plans = {}
+    plans, tree_workers = {}, {}
+    pins = _attempt_pins(reg)
+    artifacts = reg.get("tree_artifacts")
     sources = screen.source_hashes_at(screen.PROJECT, None)
 
     def validate_attempt(name, row):
         # Startup can fail before reset. Any recorded provenance must still
         # agree with the final attempt, including on separately resumed shards.
+        if screen._validate_protocol_declarations_v4(row, **pins) != pins:
+            raise ValueError("unexpected v4 registration_digest before registration")
         matrix._check_follower_v4(row, reg["follower_cohort"])
         root = roots[str(row["root_id"])]
         for source in (row, row.get("root", {}), row.get("run") or {}):
@@ -951,10 +1021,24 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
                 raise ValueError("inconsistent v4/2 attempt policy")
 
     def ingest(name, row):
+        nonlocal artifacts
         uid, regime = row["root_id"], row["regime"]
         root = roots[str(uid)]
-        obs, arm, seal = _arm_evidence(matrix, reg, name, row, root, regime)
-        if partition == _CERT:
+        obs, arm, seal = _arm_evidence(matrix, reg, name, row, root, regime, attempt_pins=pins)
+        if spec is _SPEC_3:
+            if not arm["follower_tracking_ok"]:
+                raise ValueError("unverified_follower_tracking")
+            if name not in screen.COMPARATORS:
+                current = _tree_artifacts(arm)
+                if artifacts is not None and artifacts != current:
+                    raise ValueError("v4/3 tree roles must share the same tree and support artifacts")
+                artifacts = current
+                if partition in _DEV and name not in tree_workers:
+                    run = row["run"]
+                    keys = ("config", "native_backend", "prior_sha256", "authority_mode", "settings_digest")
+                    reset = dict(current, include_lane_geometry=True, **{k: run[k] for k in keys})
+                    tree_workers[name] = deepcopy(dict(reset=reset, plan=row["seal"]))
+        elif partition == _CERT:
             arm["follower_tracking_ok"] = row["metrics"]["follower_tracking_ok"]
         seals[name] = seal
         episode = f"{uid}/{regime}/exogenous"
@@ -977,7 +1061,8 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
                 for trial in (candidate, "V4.2"):
                     if trial != candidate and (spec is _SPEC or trial not in panel):
                         continue
-                    burden = paired_observed_horizon_burden_diagnostics(panel[_B][0], panel[trial][0])
+                    burden = paired_observed_horizon_burden_diagnostics(
+                        panel[_B][0], panel[trial][0], include_legacy_components=spec is _SPEC_3)
                     if spec is _SPEC_3:
                         burden["full_horizon_scalar"] = burden["paired_observed_horizon_burden"]
                     cell["burden" if trial == candidate else "v42_comparator_burden"] = burden
@@ -987,12 +1072,15 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
 
     accepted, inventory, digest = screen.reconcile_attempt_history_v4(
         _raw_rows(episodes), _expected(roots, partition, roster), transform_pass=ingest,
-        validate_attempt=validate_attempt, attempt_manifest=attempt_manifest)
+        validate_attempt=validate_attempt, attempt_manifest=attempt_manifest, **pins)
     for record in inventory:
         if record["status"] == "PASS":
             key = record["root_id"], record["regime"], record["arm"]
             accepted[key]["trajectory_digest"] = record["row_digest"]
-    return ledger, seals, dict(attempt_inventory=inventory, attempt_inventory_digest=digest)
+    history = dict(attempt_inventory=inventory, attempt_inventory_digest=digest)
+    if spec is _SPEC_3 and partition in _DEV:
+        history["tree_workers"] = tree_workers
+    return ledger, seals, history
 
 
 def _serialize(ledger):
@@ -1061,13 +1149,19 @@ def _replay_burden(burden, base, trial, amended):
         raise ValueError("inconsistent benign completion diagnostics")
     if amended:
         paired = min(base["ticks"], trial["ticks"])
+        numbers = ("C_progress", "C_brake", "C_steer", "legacy_profile_burden", "full_horizon_scalar",
+                   "paired_observed_horizon_burden", "legacy_speed_deficit", "legacy_effort")
+        if any(type(burden.get(k)) not in (float, int) or not isfinite(burden[k]) or burden[k] < 0 for k in numbers):
+            raise ValueError("invalid v4/3 burden components")
+        deficit, legacy = burden["legacy_speed_deficit"], burden["legacy_profile_burden"]
+        if (legacy != deficit + burden["legacy_effort"]
+                or paired == 157 and (deficit != burden["C_progress"] or legacy < burden["C_progress"])):
+            raise ValueError("inconsistent v4/3 legacy burden")
         scalar = burden["C_progress"] + burden["C_brake"] + burden["C_steer"]
         if (burden["follower_tracking_ok"] is not trial["follower_tracking_ok"]
                 or burden["paired_ticks"] != paired or burden["unmatched_base_ticks"] != base["ticks"] - paired
                 or burden["unmatched_candidate_ticks"] != trial["ticks"] - paired
-                or burden["full_horizon_scalar"] != scalar or burden["paired_observed_horizon_burden"] != scalar
-                or any(type(burden[k]) not in (float, int) or not isfinite(burden[k]) or burden[k] < 0
-                       for k in ("C_progress", "C_brake", "C_steer", "legacy_profile_burden", "full_horizon_scalar"))):
+                or burden["full_horizon_scalar"] != scalar or burden["paired_observed_horizon_burden"] != scalar):
             raise ValueError("inconsistent v4/3 full-horizon burden")
 
 
@@ -1082,6 +1176,7 @@ def _replay_ledger(report, partition, families, roster):
             or report.get("partition") != partition or candidate not in roster):
         raise ValueError("mixed v4 receipt identity")
     if amended:
+        artifacts = _tree_artifacts(report)
         seals = report.get("policy_seals")
         names = (_matched_roster(spec, seals) if partition in _DEV or partition == _SELECT
                  else spec["downstream_roster"])
@@ -1089,6 +1184,8 @@ def _replay_ledger(report, partition, families, roster):
                 or report.get("candidate") != candidate or report.get("parent") != _P
                 or tuple(roster) != names or not isinstance(seals, dict) or seals.keys() != set(names)):
             raise ValueError("mixed v4/3 receipt identity or roster")
+        if partition in _DEV:
+            _verify_dev_tree_workers(report, artifacts, names)
     inventory = report["attempt_inventory"]
     accepted = screen.validate_attempt_inventory_v4(inventory, _expected(families, partition, roster),
                                                     follower_cohort=report["follower_cohort"])
@@ -1106,10 +1203,15 @@ def _replay_ledger(report, partition, families, roster):
             for name, row in cell["arms"].items():
                 attempt = accepted[int(uid), regime, name]
                 profile = ContactProfile.from_dict(row["contact_profile"])
+                arm = arms[name] = dict(row, contact_profile=profile)
                 if amended:
-                    _verify_terminal_clock(row)
-                    if (type(row.get("follower_tracking_ok")) is not bool
-                            or row["rescue_eligible"] and not row["follower_tracking_ok"]):
+                    if name not in screen.COMPARATORS and _tree_artifacts(row) != artifacts:
+                        raise ValueError("mismatched v4/3 tree artifacts")
+                    _verify_terminal_clock(arm)
+                    if (row.get("follower_tracking_ok") is not True
+                            or arm.get("first_scene_collision_frame") is not None and not attempt["scene_contacts"]
+                            or not screen._scripts().matrix._follower_clock_ok_v43(
+                                arm, regime, profile, report["follower_cohort"])):
                         raise ValueError("unverified v4/3 follower evidence")
                 if (row["attempt_uid"] != attempt["attempt_uid"] or row["trajectory_digest"] != attempt["row_digest"]
                         or profile.raw_events is None or profile.event_count != attempt["collisions"]
@@ -1123,9 +1225,8 @@ def _replay_ledger(report, partition, families, roster):
                         or row["rescue_eligible"] and not profile.event_count
                         or row["censoring"] != contact_censoring_metadata(profile, last_applied_frame=row["ticks"])):
                     raise ValueError("unverified v4/2 arm evidence")
-                arms[name] = dict(row, contact_profile=profile)
                 if amended and partition == _CERT:
-                    issues = _final_arm_issues(name, arms[name], regime, candidate)
+                    issues = _final_arm_issues(name, arm, regime, candidate)
                     if issues:
                         raise ValueError("invalid final arm evidence: " + ", ".join(issues))
             if regime in ("N", "R"):
@@ -1162,16 +1263,13 @@ def _verified_panel(public_key, partition, roster, families_json, receipt_json):
     if (score["status"] != _passed(partition, version)
             or canonical_digest({k: receipt.get(k) for k in score}) != canonical_digest(score)):
         raise ValueError("failed or contradictory " + version + " " + partition + " evidence")
+    verified_fields = set(score)
+    if partition in _DEV and version == OVERLAY_PROTOCOL_V4_3_VERSION:
+        verified_fields.add("tree_workers")
     if partition == _CERT and version == OVERLAY_PROTOCOL_V4_3_VERSION:
-        verdict = receipt.get("incremental_certification")
-        if (not isinstance(verdict, dict) or verdict.get("approved") is not True
-                or verdict.get("protocol_digest") != receipt["protocol_digest"]
-                or verdict.get("policy_digest") != receipt["policy_seals"][receipt["candidate"]]
-                or receipt.get("cert_allocation") != "joint_95"
-                or receipt.get("W_net") != score["net_verified_E"]
-                or score["net_verified_E"] < _SPEC_3["certification_min_net_E"]):
-            raise ValueError("contradictory v4/3 certification verdict")
-    return canonical_digest(receipt), frozenset(score)
+        certification._verify_compact_certification_v4(receipt, ledger, score)
+        verified_fields.update(("incremental_certification", "cert_allocation", "W_net"))
+    return canonical_digest(receipt), frozenset(verified_fields)
 
 
 def _verify_panel(reg, partition, receipt, families, metadata):
@@ -1223,6 +1321,8 @@ def evaluate_dev_qualification_v4(panel, manifest, episodes, *, active_seals, ex
                follower_cohort=follower_cohort, protocol_version=protocol_version)
     _check_runtime(reg)
     ledger, _, history = _collect(reg, panel, roots, episodes, attempt_manifest=attempt_manifest)
+    if spec is _SPEC_3:
+        reg["tree_artifacts"] = _tree_artifacts(next(iter(ledger.values()))["arms"][_P])
     receipt = dict(_dev_metadata(reg, panel, doc["sha256"], _families(roots)), **history,
                    **_score(ledger, panel, expected_roots=roots, protocol_version=protocol_version),
                    episodes=_serialize(ledger))
@@ -1272,6 +1372,10 @@ def _metadata(reg, partition, ancestry):
     version = reg["protocol_version"]
     identity = (dict(protocol_version=version, candidate=reg["candidate"], parent=reg["parent"])
                 if version == OVERLAY_PROTOCOL_V4_3_VERSION else {})
+    if version == OVERLAY_PROTOCOL_V4_3_VERSION:
+        identity["tree_artifacts"] = _tree_artifacts(reg)
+        if partition == _CERT:
+            identity["cert_assignment_map_digest"] = reg["cert_assignment_map_digest"]
     return dict(schema=_receipt_schema(partition, version), partition=partition, **identity,
                 stage=reg["stage"] if partition == _SELECT else partition, automatic_stage3=False,
                 follower_cohort=reg["follower_cohort"],
@@ -1335,12 +1439,9 @@ def _certificate_statistics(reg, doc, roots, ledger, seal, score):
     from .cert_cohort_adapter import build_cert_expected_assignment_map
 
     candidate = reg.get("candidate", _V)
-    direct = {name: {k: cell["edges"][name] for k, cell in ledger.items()} for name in _pairs(_CERT, candidate)}
-    couplings = {n: {k: edge.coupling for k, edge in group.items()} for n, group in direct.items()}
-    panels = {tuple(k.split("/")): {(screen.TREE if n == candidate else n): dict(arm, family_uid=c["family_uid"])
-                                     for n, arm in c["arms"].items()} for k, c in ledger.items()}
+    episodes, direct = certification._matrix_pairs_v4(ledger, candidate, seal.digest(), roots)
     stats = certification.compute_incremental_overlay_statistics_v4(
-        seal, screen._dual_rows(panels, couplings, seal.digest(), roots), direct_edges=direct,
+        seal, episodes, direct_edges=direct,
         expected_assignment_map=build_cert_expected_assignment_map(doc),
         delta_by_regime=dict.fromkeys(certification.REGIMES, .05),
         **certification.JOINT_95_CERT_ALLOCATION)
