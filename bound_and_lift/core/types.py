@@ -8,7 +8,7 @@ from enum import Enum
 from fractions import Fraction
 from math import fsum, isfinite
 from numbers import Real
-from typing import Any, Iterable, Protocol, Sequence
+from typing import Any, Iterable, Protocol, Sequence, runtime_checkable
 
 from numpy.random import Generator
 
@@ -32,6 +32,7 @@ ARM_NAMES = (
     "M_frozen_inc",
     "P_feasible_first",
     "D_domain_rival",
+    "D_static",
 )
 
 Support = tuple[str, ...]
@@ -131,6 +132,7 @@ class BudgetLedger:
     n_false_cut_flags: int = 0
     overrun_cpu_sec: float = 0.0
     n_rejected_foreign_rows: int = 0
+    n_support_cuts: int = 0
 
     @property
     def total_cpu_sec(self) -> float:
@@ -207,6 +209,27 @@ class EvalResult:
         return self.h_ok and self.g_ok and self.status in (
             CertStatus.VERIFIED, CertStatus.NUMERICAL
         )
+
+
+@dataclass
+class RefinementResult:
+    """One local search endpoint, its best feasible point and any observations.
+
+    The endpoint evaluation may already carry a violation certificate. Exhaustion
+    ends restarts on this support and carries no proof of infeasibility.
+    """
+
+    candidate: Candidate
+    eval_result: EvalResult
+    best_feasible_candidate: Candidate | None = None
+    best_feasible_eval: EvalResult | None = None
+    observations: tuple[tuple[Candidate, EvalResult], ...] = ()
+    failure_signature: tuple[Any, ...] | None = None
+    active_constraints: tuple[str, ...] = ()
+    derivative_cache: dict[str, Any] = field(default_factory=dict)
+    cpu_sec: float = 0.0
+    exhausted: bool = False
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -306,6 +329,60 @@ class ArenaAdapter(Protocol):
 
     def run_domain_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float]
+    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
+
+
+@runtime_checkable
+class RefinementAdapter(Protocol):
+    """Shared local search with optional extraction via ViolationCertAdapter.
+
+    With start=None, draw a fresh start from the supplied restart stream.
+    Return None only for an exhausted support with no observation to record.
+    """
+
+    def refine(
+        self, box: BoxSpec, support: Support, start: Candidate | None, deadline_sec: float,
+        active_constraints: Sequence[str] = (), rng: Generator | None = None,
+        ranking_hint: dict[str, float] | None = None, extract_cert: bool = False,
+    ) -> RefinementResult | None: ...
+
+
+@runtime_checkable
+class ViolationCertAdapter(Protocol):
+    """Optional endpoint extraction for refiners that can reuse derivatives."""
+
+    def extract_violation_cert(
+        self, candidate: Candidate, ev: EvalResult, derivative_cache: dict[str, Any] | None = None,
+    ) -> ViolationCert | None: ...
+
+
+@runtime_checkable
+class SupportBoundAdapter(Protocol):
+    """Optional objective envelope for a single support in the given box."""
+
+    def support_bound(
+        self, box: BoxSpec, support: Support, resource_rows: Sequence[ResourceCutRow],
+    ) -> BoxBound | tuple[float, CertStatus] | None: ...
+
+
+@runtime_checkable
+class WarmStartAdapter(Protocol):
+    """Supply the same initial candidate for every full-space arm.
+
+    Before search or delegation, run_arm() evaluates and bills the candidate
+    once per arm. Only B1_null_only skips a non-null candidate. Delegates must
+    never re-inject an uncharged copy.
+    """
+
+    def warm_start_candidate(self) -> Candidate | None: ...
+
+
+@runtime_checkable
+class StaticRivalAdapter(Protocol):
+    """Optional static rival using failure-independent preprocessing."""
+
+    def run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
     ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
 
 

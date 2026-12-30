@@ -337,11 +337,19 @@ def test_repaired_witness_survives_halfstep_audit():
 
 
 def test_ten_arm_smoke():
+    from bound_and_lift.core import run_arm
+
     arena = WingArena(WingInstance(V_req=145))
     arena.prewarm()
     deadline = 0.6
-    runs = run_all_arms(arena, instance_id="wing-smoke", seed=1234, cpu_deadline_sec=deadline)
-    assert tuple(runs) == ARM_NAMES and len(runs) == 10
+    # Arena 1B wide-box screen is archived and predates D_static.
+    legacy_arms = tuple(a for a in ARM_NAMES if a != "D_static")
+    runs = {
+        arm: run_arm(arena, arm, instance_id="wing-smoke", seed=1234,
+                     cpu_deadline_sec=deadline, reset_caches=True)
+        for arm in legacy_arms
+    }
+    assert tuple(runs) == legacy_arms and len(runs) == 10
     bounds = {b.box_id: arena.compute_box_bound(b, (), np.random.default_rng(1)).upper_bound
               for b in arena.get_boxes()}
     for arm, result in runs.items():

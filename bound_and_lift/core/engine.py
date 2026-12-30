@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from ast import literal_eval
+from collections import deque
 from dataclasses import dataclass, field
 from fractions import Fraction
 from numbers import Real
@@ -16,7 +19,7 @@ from .interval import _exact
 from .types import (
     ARM_NAMES, ArenaAdapter, ArmRunResult, BoxBound, BoxSpec, BudgetLedger,
     Candidate, CertStatus, CutLogEntry, EvalResult, FrozenIncumbentWitness,
-    ResourceCutRow, Support, ViolationCert, _exact_incumbent, _pruning_threshold,
+    RefinementResult, ResourceCutRow, Support, ViolationCert, _exact_incumbent, _pruning_threshold,
 )
 
 _T = TypeVar("_T")
@@ -26,6 +29,14 @@ _CPU_CATEGORIES = ("relaxation_sec", "eval_base_sec", "eval_lift_sec", "cert_sec
 
 def _rng(seed: int, role: str) -> np.random.Generator:
     return np.random.default_rng(np.random.SeedSequence([seed, _ROLE_IDS[role]]))
+
+
+def _keyed_rng(instance_id: str, seed: int, box_id: str, support: Support,
+               restart_idx: int) -> np.random.Generator:
+    """Draw the same restart independently of scheduling and other supports."""
+    key = (instance_id, int(seed), box_id, list(support), int(restart_idx))
+    digest = hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).digest()
+    return np.random.default_rng(int.from_bytes(digest[:16], "big"))
 
 
 def _threshold(value: float, *, allow_missing: bool = False) -> float:
@@ -54,6 +65,7 @@ _POLICIES = {
     "M_frozen_inc": _Policy(bounds=True, routing=True, feedback=True, frozen=True),
     "P_feasible_first": _Policy(),
     "D_domain_rival": _Policy(bounds=True),
+    "D_static": _Policy(bounds=True),
 }
 
 
@@ -93,6 +105,8 @@ class _Budget:
             raise _Deadline
         if isinstance(value, EvalResult):
             self.split_cert_cost(value, category, cost)
+        elif isinstance(value, RefinementResult):
+            self.split_cert_cost(value.eval_result, category, cost)
         return value, end
 
     def split_cert_cost(self, ev: EvalResult, category: str, elapsed: float) -> None:
@@ -146,6 +160,8 @@ class _Box:
     scores: dict[str, float] = field(default_factory=dict)
     rows: dict[str, ResourceCutRow] = field(default_factory=dict)
     excluded: set[Support] = field(default_factory=set)
+    pruned_supports: dict[Support, float] = field(default_factory=dict)
+    active_constraints: dict[Support, tuple[str, ...]] = field(default_factory=dict)
     failed_bases: list[tuple[float, ...]] = field(default_factory=list)
     banned_centers: list[tuple[float, ...]] = field(default_factory=list)
     closed: bool = False
@@ -183,6 +199,63 @@ class _Box:
         scope = self.spec.scope_fingerprint
         return (evidence.box_id == self.spec.box_id
                 and (not scope or evidence.scope_fingerprint == scope))
+
+
+@dataclass
+class _ClassState:
+    boxes: list[_Box] = field(default_factory=list)
+    visits: int = 0
+    cpu: float = 0.0
+    gain: float = 0.0
+    feas_progress: float = 0.0
+    pending: dict[tuple[str, Support], _Box] = field(default_factory=dict)
+    ranked_turn: bool = True
+
+    @property
+    def live(self) -> bool:
+        return any(b.supports and not b.closed for b in self.boxes)
+
+    @property
+    def upper(self) -> float:
+        return max(b.estimate.upper_bound for b in self.boxes if b.supports and not b.closed)
+
+    def score(self, t: int, reference: float | None, bounds: bool) -> float:
+        progress = self.feas_progress if reference is None else self.gain
+        score = progress / max(self.cpu, 1e-6) + math.sqrt(math.log1p(t) / (1 + self.visits))
+        if bounds and reference is not None:
+            average = self.cpu / max(1, self.visits)
+            gap_rate = max(0., self.upper - reference) / max(average, 1e-6)
+            # A bounded bonus, including the limit at an infinite envelope.
+            score += 1.0 - 1.0 / (1.0 + gap_rate)
+        return score
+
+    def next_pair(self, rng: np.random.Generator) -> tuple[_Box, Support]:
+        """Alternate learned rankings with a random permutation without replacement."""
+        while True:
+            if not self.pending:
+                pairs = [(b, s) for b in self.boxes if not b.closed for s in b.supports]
+                rng.shuffle(pairs)
+                self.pending = {(b.spec.box_id, s): b for b, s in pairs}
+                self.ranked_turn = True
+            # All null diagnostics precede ranked lifts in the initial pass.
+            null = next(((b.spec.box_id, ()) for b in self.boxes
+                         if (b.spec.box_id, ()) in self.pending), None)
+            if null is not None:
+                key = null
+            else:
+                key = next(reversed(self.pending))
+                if self.ranked_turn and any(b.scores for b in self.boxes):
+                    key = max(self.pending, key=lambda k: sum(
+                        self.pending[k].scores.get(j, 0.) for j in k[1]
+                    ))
+                self.ranked_turn = not self.ranked_turn
+            box = self.pending.pop(key)
+            if not box.closed and key[1] in box.supports:
+                return box, key[1]
+            # One resource row can invalidate thousands of queued supports.
+            # Drop the whole stale batch before ranking the survivors again.
+            live = {(b.spec.box_id, s) for b in self.boxes if not b.closed for s in b.supports}
+            self.pending = {k: b for k, b in self.pending.items() if k in live}
 
 
 def _trace_feasible(row: dict[str, Any]) -> bool:
@@ -254,6 +327,7 @@ class _Search:
     def __init__(
         self, arena: ArenaAdapter, arm: str, instance_id: str, seed: int, budget: _Budget,
         frozen: FrozenIncumbentWitness | None, radius: float | None, k_ban: int,
+        scheduler_mode: str,
     ):
         self.arena = arena
         self.arm = arm
@@ -277,6 +351,18 @@ class _Search:
         self.bound_rng = _rng(seed, "bound")
         self.order_rng = _rng(seed, "scheduler")
         self.sample_rng = _rng(seed, "sampler")
+        self.scheduler_mode = scheduler_mode
+        self.refine = getattr(arena, "refine", None)
+        self.restart_counts: dict[tuple[str, Support], int] = {}
+        self.support_bounds: dict[tuple[str, Support, tuple[str, ...]], BoxBound | None] = {}
+        self.seen_cert_sigs: set[tuple[Any, ...]] = set()
+        self.proof_scopes: set[tuple[str, str, tuple[Any, ...]]] = set()
+        self.inconclusive_scopes: set[tuple[str, str]] = set()
+        self.local_eval_count = self.proof_calls = self.useful_proofs = 0
+        self.local_eval_cpu_total = self.proof_cpu_total = 0.0
+        self.avoided_supports_total = 0
+        if self.policy.feedback:
+            self.result.extra["proofs_skipped_by_gate"] = 0
 
     def solve_bound(self, box: _Box) -> None:
         # Recheck cached rows as well as newly submitted ones before a solve.
@@ -323,6 +409,59 @@ class _Search:
         box.closed = True
         result.pruned_box_ids.append(spec.box_id)
 
+    def pruning_incumbent(self) -> tuple[float | None, str | None]:
+        if self.policy.frozen:
+            if self.frozen is None:
+                return None, None
+            return _threshold(self.frozen.value), self.frozen.witness_id
+        value = self.result.best_verified_value
+        return (None if value is None else _threshold(value)), self.result.best_verified_witness_id
+
+    def close_covered(self, box: _Box, notes: str = "") -> None:
+        """Only a verified cover of the original support set can close the box."""
+        if box.closed or not all(s in box.excluded or s in box.pruned_supports
+                                 for s in box.spec.supports):
+            return
+        upper = max((v for s, v in box.pruned_supports.items() if s not in box.excluded),
+                    default=-math.inf)
+        threshold, witness = self.pruning_incumbent()
+        if upper != -math.inf and (threshold is None or not upper < threshold):
+            return
+        method = "verified support exclusions" if upper == -math.inf else "verified support bounds"
+        bound = BoxBound(upper, CertStatus.VERIFIED, method, notes=notes)
+        box.update(bound)
+        self.log_cut(box, bound, -math.inf if threshold is None else threshold, witness, False)
+
+    def prune_support(self, box: _Box, support: Support) -> bool:
+        solve = getattr(self.arena, "support_bound", None)
+        if not self.policy.bounds or not callable(solve):
+            return False
+        key = (box.spec.box_id, support, tuple(sorted(box.rows)))
+        if key not in self.support_bounds:
+            bound, _ = self.budget.call("relaxation_sec", solve, box.spec, support,
+                                        tuple(box.rows.values()))
+            if bound is not None and not isinstance(bound, BoxBound):
+                bound = BoxBound(*bound)
+            self.support_bounds[key] = bound
+        bound = self.support_bounds[key]
+        if bound is None or bound.status != CertStatus.VERIFIED:
+            return False
+        threshold, witness = self.pruning_incumbent()
+        upper = bound.upper_bound
+        if upper != -math.inf and (threshold is None or not upper < threshold):
+            return False
+        self.result.extra.setdefault("support_cuts", []).append({
+            "box_id": box.spec.box_id, "support": support, "upper_bound": upper,
+            "status": bound.status, "proof_method": bound.proof_method, "row_ids": key[2],
+            "incumbent_value": threshold, "incumbent_witness_id": witness,
+            "timestamp_cpu_sec": self.budget.check(),
+        })
+        self.result.ledger.n_support_cuts += 1
+        box.pruned_supports[support] = upper
+        box.supports.remove(support)
+        self.close_covered(box)
+        return True
+
     def compare(self, box: _Box) -> None:
         if box.closed or (not box.supports and box.verified.upper_bound != -math.inf):
             return
@@ -330,11 +469,7 @@ class _Search:
         live = result.best_verified_value
         if live is not None:
             live = _threshold(live)
-        threshold = live
-        witness = result.best_verified_witness_id
-        if self.policy.frozen:
-            threshold = _threshold(self.frozen.value) if self.frozen else None
-            witness = self.frozen.witness_id if self.frozen else None
+        threshold, witness = self.pruning_incumbent()
         upper = box.verified.upper_bound
         # An empty relaxation is an independent proof of infeasibility.
         # No finite bound can prune without a proof incumbent.
@@ -358,7 +493,8 @@ class _Search:
                 self.shadows.add(signature)
                 self.log_cut(box, estimate, threshold, witness, True)
 
-    def promote_proof(self, value: float, witness_id: str, candidate: Candidate) -> bool:
+    def promote_proof(self, value: float, witness_id: str | None,
+                      candidate: Candidate | None) -> bool:
         result = self.result
         if result.best_verified_value is not None and value <= result.best_verified_value:
             return False
@@ -421,30 +557,42 @@ class _Search:
             return False
         if result.first_feasible_cpu_sec is None:
             result.first_feasible_cpu_sec = stamp
-        # Report the observed objective even when certification supplies a
-        # different conservative threshold. Prefer direct verification on ties.
-        if (not result.feasible or ev.objective > result.returned_value
-                or (ev.objective == result.returned_value and ev.status == CertStatus.VERIFIED
+        return self.merge_feasible(ev.status, ev.objective, ev.candidate_id, candidate)
+
+    def merge_feasible(self, status: CertStatus, value: float, candidate_id: str | None,
+                       candidate: Candidate | None) -> bool:
+        """Prefer direct verification on ties, keeping observed and proof scores separate."""
+        result = self.result
+        if (not result.feasible or value > result.returned_value
+                or (value == result.returned_value and status == CertStatus.VERIFIED
                     and result.extra["returned_status"] != CertStatus.VERIFIED)):
             result.feasible = True
-            result.returned_value = ev.objective
+            result.returned_value = value
             result.returned_candidate = candidate
-            result.extra["returned_status"] = ev.status
-        if ev.status == CertStatus.VERIFIED:
-            return self.promote_proof(ev.objective, ev.candidate_id, candidate)
-        if result.best_numerical_value is not None and ev.objective <= result.best_numerical_value:
+            result.extra["returned_status"] = status
+        if status == CertStatus.VERIFIED:
+            return self.promote_proof(value, candidate_id, candidate)
+        if result.best_numerical_value is not None and value <= result.best_numerical_value:
             return False
-        result.best_numerical_value = ev.objective
+        result.best_numerical_value = value
         result.best_numerical_candidate = candidate
-        self.numerical_id = ev.candidate_id
+        self.numerical_id = candidate_id
         return True
 
-    def feedback(self, box: _Box, candidate: Candidate, cert: ViolationCert) -> None:
-        rows = list(cert.resource_rows)
-        prove = getattr(self.arena, "prove_resource_rows", None)
-        if prove is not None:
-            proved, _ = self.budget.call("proof_sec", prove, candidate, cert)
-            rows.extend(proved)
+    def proof_worthwhile(self, box: _Box) -> bool:
+        if self.proof_calls < 2 or self.local_eval_count < 2:
+            return True
+        p_useful = (self.useful_proofs + 1.0) / (self.proof_calls + 2.0)
+        n_avoided = (self.avoided_supports_total / self.useful_proofs
+                     if self.useful_proofs else max(1.0, 0.25 * len(box.supports)))
+        c_local = self.local_eval_cpu_total / self.local_eval_count
+        c_proof = self.proof_cpu_total / self.proof_calls
+        if p_useful * n_avoided * c_local <= 1.5 * c_proof:
+            self.result.extra["proofs_skipped_by_gate"] += 1
+            return False
+        return True
+
+    def apply_rows(self, box: _Box, rows: tuple[ResourceCutRow, ...]) -> bool:
         changed = False
         for row in rows:
             if not box.accepts(row):
@@ -458,10 +606,74 @@ class _Search:
             if row.excluded_supports:
                 box.exclude(row.excluded_supports)
             changed = True
+        return changed
+
+    def feedback(self, box: _Box, candidate: Candidate, cert: ViolationCert,
+                 sig: tuple[Any, ...]) -> None:
+        # Applied proofs live in the box's rows and exclusions for the whole run.
+        # Empty outcomes also suppress retries from different failure signatures.
+        box_scope = (box.spec.scope_fingerprint or box.spec.box_id, cert.scope_fingerprint or "")
+        scope = (*box_scope, sig)
+        changed = self.apply_rows(box, cert.resource_rows)
+        prove = getattr(self.arena, "prove_resource_rows", None)
+        before = len(box.supports)
+        attempted = (callable(prove) and scope not in self.proof_scopes
+                     and box_scope not in self.inconclusive_scopes and self.proof_worthwhile(box))
+        if attempted:
+            ledger = self.result.ledger
+            start = ledger.proof_sec
+            rows, _ = self.budget.call("proof_sec", prove, candidate, cert)
+            self.proof_cpu_total += ledger.proof_sec - start
+            self.proof_calls += 1
+            self.proof_scopes.add(scope)
+            if not rows:
+                self.inconclusive_scopes.add(box_scope)
+            # Some adapters promote a diagnostic to verified inside the proof.
+            if cert.support != candidate.support or cert.box_id != candidate.box_id:
+                raise ValueError("certificate does not describe the evaluated candidate")
+            if not box.route(cert):
+                ledger.n_rejected_foreign_rows += 1
+            new_rows = self.apply_rows(box, rows)
+            changed |= new_rows
         if changed:
-            self.result.trace[-1]["excluded_supports"] = tuple(sorted(box.excluded))
             self.solve_bound(box)
             self.compare(box)
+        if attempted:
+            avoided = before if box.closed else before - len(box.supports)
+            if new_rows or avoided:
+                self.useful_proofs += 1
+                self.avoided_supports_total += avoided
+
+    def route_endpoint(self, box: _Box, res: RefinementResult, trace: dict[str, Any],
+                       *, eager: bool) -> None:
+        candidate, ev = res.candidate, res.eval_result
+        if not self.policy.routing or box.closed or ev.feasible or ev.status == CertStatus.UNKNOWN:
+            return
+        sig = ((candidate.box_id, candidate.support, tuple(res.failure_signature))
+               if res.failure_signature is not None
+               else (candidate.box_id, candidate.support, ev.h_ok, ev.g_ok))
+        cert = ev.violation_cert
+        if cert is None and sig not in self.seen_cert_sigs:
+            extract = getattr(self.arena, "extract_violation_cert", None)
+            if callable(extract):
+                cert, _ = self.budget.call("cert_sec", extract, candidate, ev, res.derivative_cache)
+            elif not eager:
+                category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
+                diagnostic, _ = self.budget.call(category, self.arena.evaluate, candidate,
+                                                  extract_cert=True)
+                cert = diagnostic.violation_cert
+        self.seen_cert_sigs.add(sig)
+        if cert is None:
+            return
+        if cert.box_id != candidate.box_id or cert.support != candidate.support:
+            raise ValueError("certificate does not describe the evaluated candidate")
+        if not box.route(cert):
+            self.result.ledger.n_rejected_foreign_rows += 1
+            return
+        if self.policy.feedback:
+            self.feedback(box, candidate, cert, sig)
+        trace["excluded_supports"] = tuple(sorted(box.excluded))
+        self.close_covered(box, cert.notes)
 
     def sweep(self, active: list[_Box]) -> Iterator[tuple[_Box, Support]]:
         """Randomize ties. Visit unranked survivors as well as preferred repairs."""
@@ -498,57 +710,157 @@ class _Search:
             box.banned_centers.append(x)
             self.result.extra.setdefault("blacklisted_regions", []).append((box.spec.box_id, x))
 
-    def visit(self, box: _Box, support: Support) -> None:
-        # B3 retries a failed base before allowing a lift. Bans are heuristic,
-        # and never enter the proof cut log.
-        attempts = self.k_ban if self.arm == "B3_blacklist" and not support else 1
+    def search_classes(self) -> None:
+        groups: dict[str, _ClassState] = {}
+        for box in self.boxes:
+            if not box.closed and box.supports:
+                groups.setdefault(box.spec.class_id, _ClassState()).boxes.append(box)
+        classes = list(groups.values())
+        self.order_rng.shuffle(classes)
+        if self.policy.bounds:
+            classes.sort(key=lambda group: group.upper, reverse=True)
+        warmup = deque(classes)
+        rotation = deque(classes)
+        cyclic_cpu = ucb_cpu = 0.0
+        t = 0
+        while classes := [group for group in classes if group.live]:
+            start = self.budget.check()
+            result = self.result
+            reference = result.returned_value if result.feasible else result.best_verified_value
+            warming = bool(warmup)
+            cyclic = cyclic_cpu < 0.25 * (cyclic_cpu + ucb_cpu)
+            if warming:
+                group = warmup.popleft()
+                if not group.live:
+                    continue
+            elif cyclic:
+                while not rotation[0].live:
+                    rotation.popleft()
+                group = rotation[0]
+                rotation.rotate(-1)
+            else:
+                group = max(classes, key=lambda g: g.score(t, reference, self.policy.bounds))
+
+            # Screening a support does not consume the class's opportunity.
+            first = len(result.trace)
+            while group.live:
+                self.budget.check()
+                if self.visit(*group.next_pair(self.order_rng)):
+                    break
+            elapsed = max(self.budget.elapsed() - start, 1e-6)
+            group.cpu += elapsed
+            group.visits += 1
+            t += 1
+            if not warming:
+                if cyclic:
+                    cyclic_cpu += elapsed
+                else:
+                    ucb_cpu += elapsed
+            if reference is not None:
+                group.gain += max(0., result.returned_value - reference)
+            else:
+                # The two required feasibility checks give a common progress
+                # measure even for adapters with no continuous violation metric.
+                group.feas_progress = max(group.feas_progress, max((
+                    0.5 * (int(row["h_ok"]) + int(row["g_ok"]))
+                    for row in result.trace[first:] if row["status"] != CertStatus.UNKNOWN
+                ), default=0.))
+
+    def observe_refinement(self, box: _Box, support: Support, res: RefinementResult,
+                           stamp: float, *, eager: bool) -> None:
+        # A solver may include its best point and endpoint in the trace already.
+        # Record the entire completed batch before any interruptible proof work.
+        observations = list(res.observations)
+        if res.best_feasible_candidate is not None and res.best_feasible_eval is not None:
+            observations.append((res.best_feasible_candidate, res.best_feasible_eval))
+        observations.append((res.candidate, res.eval_result))
+        seen = {}
+        feasible = []
+        improved = False
+        for candidate, ev in observations:
+            if candidate.box_id != box.spec.box_id or candidate.support != support:
+                raise ValueError("refinement changed the requested box or support")
+            key = (ev.candidate_id, ev.status)
+            if key in seen:
+                continue
+            improved |= self.record(candidate, ev, stamp)
+            seen[key] = self.result.trace[-1]
+            if ev.feasible:
+                feasible.append((candidate, ev))
+        if self.policy.bounds:
+            for candidate, ev in feasible:
+                improved |= self.certify(candidate, ev)
+            if improved:
+                for other in self.boxes:
+                    self.compare(other)
+        endpoint = res.eval_result
+        if (self.arm == "B3_blacklist" and not support
+                and not endpoint.g_ok and endpoint.status != CertStatus.UNKNOWN):
+            self.blacklist(box, res.candidate.x)
+        self.route_endpoint(box, res, seen[endpoint.candidate_id, endpoint.status], eager=eager)
+
+    def visit(self, box: _Box, support: Support) -> bool:
+        """Return false if screening or exhaustion left this opportunity unused."""
+        if self.prune_support(box, support):
+            return False
+        refining = callable(self.refine)
+        legacy = self.scheduler_mode == "sweep" and not refining
+        # Preserve the legacy blacklist's consecutive null retries. Refiners
+        # get one quantum at a time, with bans tracked across restarts.
+        attempts = self.k_ban if legacy and self.arm == "B3_blacklist" and not support else 1
+        category = "eval_lift_sec" if support else "eval_base_sec"
+        key = (box.spec.box_id, support)
+        ledger = self.result.ledger
         for _ in range(attempts):
             self.budget.check()
-            candidate = self.arena.sample_candidate(
-                box.spec, support, self.sample_rng, ranking_hint=box.scores.copy() or None
+            restart = self.restart_counts.get(key, 0)
+            rng = self.sample_rng if legacy else _keyed_rng(
+                self.result.instance_id, self.result.seed, box.spec.box_id, support, restart
             )
-            self.budget.check()
-            if candidate is None:
-                box.supports.remove(support)
-                return
-            if candidate.box_id != box.spec.box_id or candidate.support != support:
-                raise ValueError("sampler changed the requested box or support")
-            if self.radius is not None and any(
-                math.dist(candidate.x, x) <= self.radius for x in box.banned_centers
-            ):
-                return
-            ev, stamp = self.budget.call(
-                "eval_base_sec" if candidate.is_null else "eval_lift_sec",
-                self.arena.evaluate, candidate, extract_cert=self.policy.routing,
-            )
-            improved = self.record(candidate, ev, stamp)
-            if self.policy.bounds:
-                # A lower-scoring observation may still improve the proof.
-                if self.certify(candidate, ev) or improved:
-                    for other in self.boxes:
-                        self.compare(other)
-            if (self.arm == "B3_blacklist" and candidate.is_null
-                    and not ev.g_ok and ev.status != CertStatus.UNKNOWN):
-                self.blacklist(box, candidate.x)
-                if not box.closed:
-                    continue
-            cert = ev.violation_cert
-            if self.policy.routing and cert is not None and not box.closed:
-                if cert.box_id != candidate.box_id or cert.support != support:
-                    raise ValueError("certificate does not describe the evaluated candidate")
-                if not box.route(cert):
-                    self.result.ledger.n_rejected_foreign_rows += 1
-                    return
-                self.result.trace[-1]["excluded_supports"] = tuple(sorted(box.excluded))
-                if self.policy.feedback:
-                    self.feedback(box, candidate, cert)
-                # Exhausted samples alone say nothing about infeasibility.
-                # Only a proof covering *every* original support closes a box.
-                if not box.closed and box.excluded.issuperset(box.spec.supports):
-                    box.update(BoxBound(-math.inf, CertStatus.VERIFIED,
-                                        "verified support exclusions", notes=cert.notes))
-                    self.compare(box)
-            return
+            self.restart_counts[key] = restart + 1
+            hint = box.scores.copy() or None
+            start = None
+            # With an explicit radius, inspect the proposed start before
+            # spending a quantum on a previously blacklisted neighborhood.
+            if not refining or (self.radius is not None and box.banned_centers):
+                start = self.arena.sample_candidate(box.spec, support, rng, ranking_hint=hint)
+                self.budget.check()
+                if start is None:
+                    box.supports.remove(support)
+                    return False
+                if start.box_id != box.spec.box_id or start.support != support:
+                    raise ValueError("sampler changed the requested box or support")
+                if self.radius is not None and any(
+                    math.dist(start.x, x) <= self.radius for x in box.banned_centers
+                ):
+                    return True
+            before = getattr(ledger, category)
+            if refining:
+                remaining = ledger.cpu_deadline_sec - self.budget.check()
+                quantum = min(remaining, max(0.5, ledger.cpu_deadline_sec / 12.0))
+                # None requests a fresh start from this support's own stream.
+                res, stamp = self.budget.call(
+                    category, self.refine, box.spec, support, start, quantum,
+                    active_constraints=box.active_constraints.get(support, ()),
+                    rng=rng, ranking_hint=hint, extract_cert=False,
+                )
+                if res is None:
+                    box.supports.remove(support)
+                    return False
+                box.active_constraints[support] = res.active_constraints
+                if res.exhausted:
+                    box.supports.remove(support)
+            else:
+                ev, stamp = self.budget.call(category, self.arena.evaluate, start,
+                                             extract_cert=self.policy.routing)
+                res = RefinementResult(start, ev)
+            # A skipped support avoids one local solve, including its internal evaluations.
+            self.local_eval_count += 1
+            self.local_eval_cpu_total += getattr(ledger, category) - before
+            self.observe_refinement(box, support, res, stamp, eager=not refining)
+            if (box.closed or res.eval_result.g_ok or res.eval_result.status == CertStatus.UNKNOWN):
+                break
+        return True
 
     def recover_prefix(self, output: ArmRunResult, start: float, end: float) -> None:
         """Retain only timestamped work when an atomic delegate is interrupted."""
@@ -586,28 +898,26 @@ class _Search:
             if status not in best or item["objective"] > best[status]["objective"]:
                 best[status] = item
 
-        if CertStatus.VERIFIED in best:
-            row = best[CertStatus.VERIFIED]
-            result.best_verified_value = row["objective"]
-            result.best_verified_witness_id = row.get("candidate_id")
-            result.best_verified_candidate = _prefix_candidate(row, output)
-        if CertStatus.NUMERICAL in best:
-            row = best[CertStatus.NUMERICAL]
-            result.best_numerical_value = row["objective"]
-            result.best_numerical_candidate = _prefix_candidate(row, output)
+        for status, row in best.items():
+            self.merge_feasible(status, row["objective"], row.get("candidate_id"),
+                                _prefix_candidate(row, output))
 
     def accept_atomic(self, output: ArmRunResult, start: float, end: float) -> None:
         """Merge a complete delegate ledger and rebase its timestamps once."""
-        ledger = self.budget.ledger
-        if output.ledger.total_cpu_sec > end - start:
+        result = self.result
+        ledger = result.ledger
+        # Subtracting the pre-delegation CPU can lose a last bit. The charge
+        # itself is still capped at the measured interval.
+        if output.ledger.total_cpu_sec > end - start + math.ulp(end):
             raise ValueError("delegate claims more CPU than its measured runtime")
-        output.arm = self.arm
-        output.instance_id = self.result.instance_id
-        output.seed = self.result.seed
-        output.ledger.cpu_deadline_sec = ledger.cpu_deadline_sec
-        output.ledger.relaxation_sec += ledger.relaxation_sec
+        self.budget.charge_partial(output.ledger, end - start)
+        for key, count in vars(output.ledger).items():
+            if key.startswith("n_"):
+                setattr(ledger, key, getattr(ledger, key) + count)
         if output.first_feasible_cpu_sec is not None:
-            output.first_feasible_cpu_sec += start
+            stamp = start + output.first_feasible_cpu_sec
+            if result.first_feasible_cpu_sec is None or stamp < result.first_feasible_cpu_sec:
+                result.first_feasible_cpu_sec = stamp
         for cut in output.cuts:
             cut.timestamp_cpu_sec += start
         for row in output.trace:
@@ -622,31 +932,36 @@ class _Search:
                     and row.get("objective") == output.best_numerical_value
                     and row.get("status") == CertStatus.NUMERICAL and _trace_feasible(row)):
                 output.best_numerical_candidate = _trace_candidate(row)
-        self.result = output
-        self.budget.ledger = output.ledger
-
-    def select_atomic_winner(self) -> None:
-        """Normalize the per-status summaries of an atomic rival."""
-        result = self.result
-        verified, numerical = result.best_verified_value, result.best_numerical_value
-        if numerical is not None and (verified is None or numerical > verified):
-            if result.best_numerical_candidate is None and numerical == result.returned_value:
-                result.best_numerical_candidate = result.returned_candidate
-            result.returned_candidate = result.best_numerical_candidate
-            result.returned_value = numerical
-            status = CertStatus.NUMERICAL
-        elif verified is not None:
-            if result.best_verified_candidate is None and verified == result.returned_value:
-                result.best_verified_candidate = result.returned_candidate
-            result.returned_candidate = result.best_verified_candidate
-            result.returned_value = verified
-            status = CertStatus.VERIFIED
-        else:
-            result.returned_value = self.arena.no_solution_floor
-            result.returned_candidate = None
-            status = CertStatus.UNKNOWN
-        result.feasible = status != CertStatus.UNKNOWN
-        result.extra["returned_status"] = status
+        result.trace.extend(output.trace)
+        result.cuts.extend(output.cuts)
+        result.resource_rows.extend(output.resource_rows)
+        result.pruned_box_ids.extend(output.pruned_box_ids)
+        result.counterfactual_pruned_box_ids.extend(output.counterfactual_pruned_box_ids)
+        result.extra.update({k: v for k, v in output.extra.items()
+                             if not k.startswith("warm_start_") and k != "returned_status"})
+        returned_status = output.extra.get("returned_status")
+        if output.feasible and returned_status in (CertStatus.VERIFIED, CertStatus.NUMERICAL):
+            # An atomic summary may report only the observed winner and a
+            # separately certified lower bound for that same candidate.
+            verified = returned_status == CertStatus.VERIFIED
+            fallback = output.best_verified_candidate if verified else output.best_numerical_candidate
+            self.merge_feasible(returned_status, output.returned_value,
+                                output.best_verified_witness_id if verified else None,
+                                output.returned_candidate or fallback)
+        for status, value, witness, candidate in (
+            (CertStatus.VERIFIED, output.best_verified_value, output.best_verified_witness_id,
+             output.best_verified_candidate),
+            (CertStatus.NUMERICAL, output.best_numerical_value, None, output.best_numerical_candidate),
+        ):
+            if value is None:
+                continue
+            if candidate is None and value == output.returned_value:
+                candidate = output.returned_candidate
+            if (status == CertStatus.VERIFIED and output.feasible
+                    and returned_status == CertStatus.NUMERICAL and value <= output.returned_value):
+                self.promote_proof(value, witness, candidate)
+            else:
+                self.merge_feasible(status, value, witness, candidate)
 
     def delegate(self) -> None:
         budget = self.budget
@@ -659,6 +974,11 @@ class _Search:
         try:
             if self.arm == "P_feasible_first":
                 output = self.arena.run_feasible_first(remaining, rng)
+            elif self.arm == "D_static":
+                static = getattr(self.arena, "run_static_rival", None)
+                if not callable(static):
+                    raise ValueError("D_static requires the arena to implement run_static_rival")
+                output = static(remaining, rng, initial)
             else:
                 output = self.arena.run_domain_rival(remaining, rng, initial)
         except _Deadline as exc:
@@ -673,7 +993,6 @@ class _Search:
                 self.result.extra["timed_out"] = True
             else:
                 self.accept_atomic(output, start, end)
-            self.select_atomic_winner()
             return
 
         stream = iter(output)
@@ -697,6 +1016,27 @@ class _Search:
             self.record(candidate, ev, end)
             start = budget.check()
 
+    def warm_start(self) -> None:
+        prepare = getattr(self.arena, "warm_start_candidate", None)
+        if not callable(prepare):
+            return
+        candidate, _ = self.budget.call("opt_overhead_sec", prepare)
+        if candidate is None or (self.arm == "B1_null_only" and not candidate.is_null):
+            return
+        specs = (self.arena.get_boxes() if self.arm == "P_feasible_first"
+                 else (box.spec for box in self.boxes))
+        matches = [spec for spec in specs if spec.box_id == candidate.box_id]
+        if len(matches) != 1 or candidate.support not in matches[0].supports:
+            raise ValueError("warm start requires a legal box and support")
+        category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
+        ev, stamp = self.budget.call(category, self.arena.evaluate, candidate, extract_cert=False)
+        self.record(candidate, ev, stamp)
+        self.result.extra.update(warm_start_evaluated=True, warm_start_feasible=ev.feasible)
+        if self.policy.bounds:
+            self.certify(candidate, ev)
+            for box in self.boxes:
+                self.compare(box)
+
     def run(self) -> ArmRunResult:
         try:
             if self.frozen is None:
@@ -717,15 +1057,19 @@ class _Search:
                     end = min(self.budget.elapsed(), ledger.cpu_deadline_sec)
                     ledger.proof_sec += max(0., end - start)
                     self.budget.check()
+            self.warm_start()
             if self.policy.bounds:
                 for box in self.boxes:
                     spec = box.spec
                     box.update(BoxBound(spec.initial_upper_bound, spec.upper_bound_status, "initial envelope"))
                     self.solve_bound(box)
-                    if self.arm != "D_domain_rival":
+                    if (self.arm not in ("D_domain_rival", "D_static")
+                            or self.result.extra.get("warm_start_evaluated")):
                         self.compare(box)
-            if self.arm in ("P_feasible_first", "D_domain_rival"):
+            if self.arm in ("P_feasible_first", "D_domain_rival", "D_static"):
                 self.delegate()
+            elif self.scheduler_mode == "two_level" and self.arm != "B2_flat_joint":
+                self.search_classes()
             else:
                 while active := [b for b in self.boxes if not b.closed and b.supports]:
                     self.budget.check()
@@ -734,6 +1078,13 @@ class _Search:
         except _Deadline:
             self.result.extra["timed_out"] = True
         result = self.result
+        if self.policy.feedback:
+            result.extra["proof_gate_stats"] = {
+                "proof_calls": self.proof_calls,
+                "useful_proofs": self.useful_proofs,
+                "proofs_skipped_by_gate": result.extra["proofs_skipped_by_gate"],
+                "inconclusive_scopes": len(self.inconclusive_scopes),
+            }
         result.extra.setdefault("timed_out", False)
         result.extra.setdefault("frontier", {
             b.spec.box_id: tuple(b.supports) for b in self.boxes if not b.closed and b.supports
@@ -747,6 +1098,7 @@ def run_arm(
     arena: ArenaAdapter, arm_name: str, *, instance_id: str, seed: int,
     cpu_deadline_sec: float, initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
     enable_blacklist_radius: float | None = None, k_ban: int = 2, reset_caches: bool = True,
+    scheduler_mode: str = "auto",
 ) -> ArmRunResult:
     """Run one policy with separate bound, scheduler and conditional sampler RNGs.
 
@@ -754,9 +1106,15 @@ def run_arm(
     It never counts as a returned design. Without it that arm disables
     objective pruning. Numerical comparisons are logged only. By default,
     clear instance-specific proof work before starting the arm's clock.
+    Auto scheduling selects two-level CPU allocation for refinement adapters
+    and the original sweep for sample-only adapters.
     """
     if arm_name not in ARM_NAMES:
         raise ValueError(f"unknown arm {arm_name!r}")
+    if scheduler_mode not in ("auto", "two_level", "sweep"):
+        raise ValueError(f"unknown scheduler mode {scheduler_mode!r}")
+    if scheduler_mode == "auto":
+        scheduler_mode = "two_level" if callable(getattr(arena, "refine", None)) else "sweep"
     if not math.isfinite(cpu_deadline_sec) or cpu_deadline_sec < 0:
         raise ValueError("deadline must be finite and nonnegative")
     witness = initial_frozen_incumbent
@@ -777,7 +1135,7 @@ def run_arm(
     budget = _Budget(cpu_deadline_sec)
     return _Search(
         arena, arm_name, instance_id, seed, budget, initial_frozen_incumbent,
-        enable_blacklist_radius, k_ban,
+        enable_blacklist_radius, k_ban, scheduler_mode,
     ).run()
 
 
@@ -785,7 +1143,7 @@ def run_all_arms(
     arena: ArenaAdapter, *, instance_id: str, seed: int, cpu_deadline_sec: float,
     initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
 ) -> dict[str, ArmRunResult]:
-    """Run all ten arms on the same immutable instance with fresh equal budgets."""
+    """Run all eleven arms on the same immutable instance with fresh equal budgets."""
     return {
         arm: run_arm(arena, arm, instance_id=instance_id, seed=seed,
                      cpu_deadline_sec=cpu_deadline_sec, reset_caches=True,

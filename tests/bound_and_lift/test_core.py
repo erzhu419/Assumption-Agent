@@ -28,7 +28,7 @@ from bound_and_lift.core.stats import (
     paired_max_t_bootstrap, proposition_b_counts, proposition_c_survival_curve,
     stronger_top_mq_mass,
 )
-from bound_and_lift.core.types import FrozenIncumbentWitness
+from bound_and_lift.core.types import FrozenIncumbentWitness, RefinementResult
 
 sys.path.pop(0)
 
@@ -212,17 +212,20 @@ class Grid:
                             None, None, ev.objective, True, ledger, first_feasible_cpu_sec=0,
                             best_verified_candidate=candidate)
 
+    def run_static_rival(self, deadline_sec, rng, initial_bounds):
+        return self.run_domain_rival(deadline_sec, rng, initial_bounds)
+
     def oracle_best_for_box(self, box):
         # Enumerate independently of the search, its bounds, certificates, and sampler.
         return max((v - x for v in self.scores[box.box_id].values()
                     if v is not None for x in (0, 1)), default=-math.inf)
 
 
-def test_all_ten_equal_budget_arms():
+def test_all_eleven_equal_budget_arms():
     arena = Grid()
     runs = run_all_arms(arena, **OPTIONS, initial_frozen_incumbent=replace(FROZEN, value=0.0))
     oracle = {b.box_id: arena.oracle_best_for_box(b) for b in arena.get_boxes()}
-    assert tuple(runs) == ARM_NAMES and len(runs) == 10
+    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
     for name, result in runs.items():
         assert result.arm == name and result.instance_id == "grid" and result.seed == 12
         ledger = result.ledger
@@ -266,7 +269,7 @@ def test_all_ten_equal_budget_arms():
     assert runs["D_domain_rival"].ledger.relaxation_sec > 0
 
     summary = format_arm_summary_markdown({"grid": runs})
-    assert summary.count("\n") == 11 and "| `M_full` | 1 | 12 | 100.0%" in summary
+    assert summary.count("\n") == 12 and "| `M_full` | 1 | 12 | 100.0%" in summary
 
 
 def test_public_arm_boundaries_reset_proof_work_once_unless_opted_out():
@@ -898,6 +901,178 @@ def test_atomic_summary_needs_completion_evidence_on_overrun(clock, late, timest
             assert run.first_feasible_cpu_sec == 0.5
 
 
+def test_static_rival_receives_verified_bounds_and_remaining_budget(clock):
+    class Static(Grid):
+        upper = {"improve": 90}
+
+        def compute_box_bound(self, *args):
+            clock.now += 0.125
+            return 20, VERIFIED
+
+        def run_domain_rival(self, *args):
+            pytest.fail("D_static must use its own delegate")
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            assert initial_bounds == {"improve": 20}
+            assert deadline_sec == 0.375
+            return self.run_feasible_first(deadline_sec, rng)
+
+    arena = Static()
+    result = run_arm(arena, "D_static", **OPTIONS)
+    assert result.returned_value == 8 and result.ledger.relaxation_sec == 0.125
+    arena.run_static_rival = None
+    with pytest.raises(ValueError):
+        run_arm(arena, "D_static", **OPTIONS)
+
+
+@pytest.mark.parametrize("arm", ARM_NAMES)
+def test_warm_start_charged_once_before_bounds_and_search(arm, clock):
+    class Warm(Grid):
+        upper = {"repair": 80}
+
+        def warm_start_candidate(self):
+            clock.now += 1 / 32
+            return FROZEN.candidate
+
+        def evaluate(self, candidate, extract_cert=True):
+            assert candidate == FROZEN.candidate and not extract_cert
+            assert not self.bound_calls and not self.hints
+            clock.now += 1 / 16
+            return super().evaluate(candidate, extract_cert)
+
+        def sample_candidate(self, box, support, rng, ranking_hint=None):
+            self.hints.append(support)
+            return None
+
+        def run_feasible_first(self, deadline_sec, rng):
+            assert deadline_sec == OPTIONS["cpu_deadline_sec"] - 3 / 32
+            return ()
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            return self.run_feasible_first(deadline_sec, rng)
+
+    result = run_arm(Warm(), arm, **OPTIONS)
+    ledger = result.ledger
+    assert ledger.opt_overhead_sec == 1 / 32
+    if arm == "B1_null_only":
+        assert not result.trace and not result.feasible and ledger.n_evals == 0
+        assert ledger.eval_lift_sec == 0
+        return
+    assert ledger.n_evals == ledger.n_lift_evals == len(result.trace) == 1
+    assert ledger.eval_lift_sec == 1 / 16 and ledger.total_cpu_sec == 3 / 32
+    assert result.first_feasible_cpu_sec == result.trace[0]["cpu_sec"] == 3 / 32
+    assert result.extra["warm_start_evaluated"] and result.extra["warm_start_feasible"]
+    assert result.returned_candidate == result.best_verified_candidate == FROZEN.candidate
+
+
+@pytest.mark.parametrize("arm", ["M_full", "P_feasible_first"])
+@pytest.mark.parametrize("bad", [Candidate("missing", (), (), {}), Candidate("tie", SIDE, (), {})])
+def test_warm_start_requires_a_legal_box_and_support(arm, bad):
+    arena = Grid()
+    arena.warm_start_candidate = lambda: bad
+    with pytest.raises(ValueError):
+        run_arm(arena, arm, **OPTIONS)
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("warm_status, ok, rival_status, score, verified, numerical", [
+    (NUMERICAL, True, VERIFIED, 8, 10, 12),
+    (NUMERICAL, True, VERIFIED, 12, 12, 12),
+    (NUMERICAL, True, NUMERICAL, 8, 10, 12),
+    (NUMERICAL, True, NUMERICAL, 13, 10, 13),
+    (VERIFIED, True, NUMERICAL, 13, 12, 13),
+    (VERIFIED, False, VERIFIED, 8, 8, None),
+    (UNKNOWN, False, VERIFIED, 8, 8, None),
+])
+def test_atomic_delegate_merges_warm_start_and_completed_observations(
+    clock, late, warm_status, ok, rival_status, score, verified, numerical,
+):
+    warm = FROZEN.candidate
+    rival = Candidate("repair", (), (1.0,), {})
+
+    class Atomic(Grid):
+        upper = {"repair": 80}
+
+        def warm_start_candidate(self):
+            return warm
+
+        def evaluate(self, candidate, extract_cert=True):
+            clock.now += 1 / 16
+            return EvalResult("warm", 12, 12, 0, True, ok, warm_status)
+
+        def certify_witness(self, candidate, ev):
+            clock.now += 1 / 32
+            return VERIFIED, 10, 0
+
+        def compute_box_bound(self, *args):
+            clock.now += 1 / 32
+            return super().compute_box_bound(*args)
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += deadline_sec + 1 / 32 if late else 3 / 32
+            ledger = BudgetLedger(deadline_sec, relaxation_sec=1 / 32, eval_base_sec=1 / 16,
+                                  n_evals=1, n_base_evals=1)
+            row = dict(cpu_sec=3 / 32, candidate=rival, candidate_id="rival", objective=score,
+                       status=rival_status, h_ok=True, g_ok=True)
+            direct = rival_status == VERIFIED
+            return ArmRunResult(
+                "D_static", "", 0, score if direct else None, "rival" if direct else None,
+                None if direct else score, None if direct else rival, score, True, ledger,
+                first_feasible_cpu_sec=3 / 32, trace=[row], returned_candidate=rival,
+                extra={"returned_status": rival_status},
+            )
+
+    result = run_arm(Atomic(), "D_static", **OPTIONS)
+    ledger = result.ledger
+    proof = 1 / 32 if warm_status == NUMERICAL else 0
+    assert result.extra["timed_out"] is late
+    assert result.extra["warm_start_evaluated"] and result.extra["warm_start_feasible"] is ok
+    assert ledger.n_evals == 2 and ledger.n_base_evals == ledger.n_lift_evals == 1
+    assert ledger.n_unknowns == int(warm_status == UNKNOWN)
+    assert ledger.n_failures == int(not ok and warm_status != UNKNOWN)
+    assert ledger.eval_lift_sec == ledger.eval_base_sec == ledger.relaxation_sec == 1 / 16
+    assert ledger.proof_sec == proof
+    assert ledger.total_cpu_sec == (0.5 if late else 3 / 16 + proof)
+    assert [row["candidate_id"] for row in result.trace] == ["warm", "rival"]
+    assert [row["cpu_sec"] for row in result.trace] == [1 / 16, 3 / 16 + proof]
+    assert result.first_feasible_cpu_sec == (1 / 16 if ok else 3 / 16 + proof)
+    assert result.best_verified_value == verified and result.best_numerical_value == numerical
+    assert result.best_verified_candidate == (rival if verified == score else warm)
+    assert result.best_verified_witness_id == ("rival" if verified == score else "warm")
+    if numerical is not None:
+        assert result.best_numerical_candidate == (warm if numerical == 12 else rival)
+    assert result.returned_candidate == (warm if ok and score < 12 else rival)
+    assert result.returned_value == (max(12, score) if ok else score)
+    assert result.extra["returned_status"] == (warm_status if ok and score < 12 else rival_status)
+
+
+def test_atomic_observed_winner_and_conservative_bound_are_merged_separately(clock):
+    class Summary(Grid):
+        upper = {"repair": 80}
+
+        def warm_start_candidate(self):
+            return Candidate("repair", SIDE, (0.,), {"side": 1.})
+
+        def evaluate(self, candidate, extract_cert=True):
+            clock.now += .25
+            return super().evaluate(candidate, extract_cert)
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += .1  # The measured difference .35 - .25 is just below .1.
+            ledger = BudgetLedger(deadline_sec, eval_lift_sec=.1, n_evals=1, n_lift_evals=1)
+            return ArmRunResult(
+                "", "", 0, 11, "lower", None, None, 12, True, ledger,
+                best_verified_candidate=FROZEN.candidate, returned_candidate=FROZEN.candidate,
+                extra={"returned_status": NUMERICAL, "warm_start_feasible": False},
+            )
+
+    run = run_arm(Summary(), "D_domain_rival", **OPTIONS)
+    assert run.best_verified_value == 11 and run.best_verified_witness_id == "lower"
+    assert run.best_numerical_value == run.returned_value == 12
+    assert run.returned_candidate == FROZEN.candidate and run.extra["warm_start_feasible"]
+    assert run.first_feasible_cpu_sec == .25 and run.ledger.total_cpu_sec == .35
+
+
 def test_proposition_b_exact_counts_and_survival():
     counts = proposition_b_counts(24, 4, 3, 6, 2)
     assert (counts["Z"], counts["C"]) == (216, 8)
@@ -1002,3 +1177,296 @@ def test_paired_zero_variance_and_interaction():
     varying = factorial_interaction([9, 7, 9], [4, 3, 5], [5, 4, 3], [2, 2, 2])
     assert varying["inferential_valid"] is True and varying["interaction"] == 7 / 3
     assert varying["ci"][0] < varying["interaction"] < varying["ci"][1]
+
+
+def test_refinement_records_batch_and_extracts_only_changed_failed_endpoints(clock):
+    class Endpoints(Grid):
+        upper = {"repair": 80}
+        scores = {"repair": {(): None}}
+        signatures = ("mode1", "mode1", "mode2", "unknown", "success")
+
+        def refine(self, box, support, start, deadline_sec, **options):
+            i = len(self.draws)
+            self.draws.append(options["rng"].random())
+            assert options["extract_cert"] is False
+            assert options["active_constraints"] == (("g",) if i else ())
+            assert options["ranking_hint"] == ({"side": 4} if i else None)
+            clock.now += 1 / 32
+            point = Candidate(box.box_id, support, (float(i),), {})
+            failed = EvalResult("trial", 20, 20, 0, False, True, VERIFIED)
+            best = replace(failed, candidate_id="best", objective=12, h_ok=True)
+            endpoint = replace(failed, candidate_id="endpoint", h_ok=i == 4,
+                               status=UNKNOWN if i == 3 else VERIFIED, objective=10)
+            return RefinementResult(
+                point, endpoint, point, best,
+                observations=((point, failed), (point, endpoint), (point, best)),
+                failure_signature=(self.signatures[i],), active_constraints=("g",),
+                derivative_cache={"i": i}, exhausted=i == 4, cpu_sec=999,
+            )
+
+        def extract_violation_cert(self, candidate, ev, derivative_cache):
+            assert ev.candidate_id == "endpoint"
+            clock.now += 1 / 64
+            self.hints.append(derivative_cache["i"])
+            return ViolationCert("mode", "repair", (), (), {"side": 4}, None, (), (), NUMERICAL, 0.)
+
+    arena = Endpoints()
+    run = run_arm(arena, "A2_cert_routing", **OPTIONS)
+    assert arena.hints == [0, 2] and not arena.proofs
+    assert run.returned_value == 12 and run.ledger.n_evals == len(run.trace) == 15
+    assert run.ledger.n_unknowns == 1 and run.ledger.n_failures == 8
+    assert run.ledger.cert_sec == 2 / 64 and run.ledger.eval_base_sec == 5 / 32
+    assert run.ledger.total_cpu_sec == 6 / 32 and not run.cuts
+
+
+def test_fallback_certificate_split_and_complete_proof_cache(clock):
+    class Cached(Grid):
+        upper = {"repair": 80}
+        scores = {"repair": {(): None, WEAK: None}}
+
+        def refine(self, box, support, start, deadline_sec, **options):
+            point = Candidate("repair", support, (len(self.draws),), {})
+            self.draws.append(support)
+            clock.now += 1 / 32
+            ev = EvalResult("fail", 0, 0, 0, True, False, VERIFIED)
+            if len(self.draws) == 2:  # A supplied certificate must also hit the proof cache.
+                ev.violation_cert = self.cert()
+            return RefinementResult(point, ev, exhausted=len(self.draws) == 3)
+
+        def cert(self):
+            return ViolationCert("mode", "repair", (), (), {}, None, (), (), NUMERICAL, 1 / 64)
+
+        def evaluate(self, candidate, extract_cert=True):
+            assert extract_cert and candidate.x == (0,)
+            clock.now += 1 / 32
+            return EvalResult("fail", 0, 0, 0, True, False, VERIFIED, self.cert())
+
+        def prove_resource_rows(self, candidate, cert):
+            clock.now += 1 / 64
+            cert.status, cert.excluded_supports = VERIFIED, (WEAK,)
+            return super().prove_resource_rows(candidate, cert)
+
+        def compute_box_bound(self, *args):
+            return 80, VERIFIED
+
+    arena = Cached()
+    run = run_arm(arena, "M_full", **OPTIONS)
+    assert arena.proofs == ["repair"] and arena.draws == [(), (), ()]
+    assert run.ledger.n_evals == 3 and run.ledger.n_resource_rows == 1
+    assert run.ledger.eval_base_sec == 6 / 64
+    assert run.ledger.cert_sec == 2 / 64  # One fallback and one embedded extraction.
+    assert run.ledger.proof_sec == 1 / 64
+    assert run.extra["proof_gate_stats"]["useful_proofs"] == 1
+    assert run.trace[0]["excluded_supports"] == (WEAK,) and not run.cuts
+
+
+@pytest.mark.parametrize("cost,calls,skipped", [(1 / 128, 2, 2), (1 / 256, 3, 0)])
+def test_proof_gate_equality_and_inconclusive_scope_cache(cost, calls, skipped, clock):
+    class Gated(Grid):
+        upper = {"first": 100, "second": 90, "third": 80}
+        scores = {key: {(): None} for key in upper}
+
+        def refine(self, box, support, start, deadline_sec, **options):
+            clock.now += 3 / 64
+            attempt = self.draws.count(box.box_id)
+            self.draws.append(box.box_id)
+            point = Candidate(box.box_id, support, (attempt,), {})
+            ev = EvalResult("fail", 0, 0, 0, True, False, VERIFIED)
+            return RefinementResult(point, ev, failure_signature=(attempt,), exhausted=attempt == 1)
+
+        def extract_violation_cert(self, candidate, ev, cache):
+            return ViolationCert("mode", candidate.box_id, (), (), {}, None, (), (), NUMERICAL, 0.)
+
+        def prove_resource_rows(self, candidate, cert):
+            self.proofs.append(candidate.box_id)
+            clock.now += cost
+            return ()
+
+    arena = Gated()
+    run = run_arm(arena, "M_full", **OPTIONS)
+    # After two inconclusive calls, 0.25 * 1 * (3/64) == 1.5 * (1/128).
+    assert arena.proofs == list(arena.upper)[:calls]
+    assert run.extra["proof_gate_stats"] == dict(
+        proof_calls=calls, useful_proofs=0, proofs_skipped_by_gate=skipped,
+        inconclusive_scopes=calls,
+    )
+    assert run.extra["proofs_skipped_by_gate"] == skipped
+    assert run.ledger.proof_sec == calls * cost and not run.cuts and not run.resource_rows
+    assert all(arena.draws.count(box_id) == 2 for box_id in arena.upper)
+
+
+class RestartGrid(Grid):
+    """Two random starts per support, with a common sampler for both APIs."""
+
+    upper = {"repair": 80}
+    scores = {"repair": {(): None, CENTER: 12, SIDE: 10}}
+
+    def sample_candidate(self, box, support, rng, ranking_hint=None):
+        candidate = super().sample_candidate(box, support, rng, ranking_hint)
+        if candidate is not None:
+            return replace(candidate, x=(self.draws[-1],))
+
+    def refine(self, box, support, start, deadline_sec, *, rng, ranking_hint, extract_cert,
+               active_constraints):
+        assert not extract_cert and deadline_sec > 0
+        candidate = self.sample_candidate(box, support, rng, ranking_hint)
+        assert candidate is not None
+        return RefinementResult(candidate, self.evaluate(candidate, False),
+                                exhausted=box.metadata["counts"][support] == 2)
+
+
+def test_refinement_ranks_survivors_and_restarts_only_after_a_complete_pass():
+    run = run_arm(RestartGrid(), "A2_cert_routing", **OPTIONS)
+    assert [t["support"] for t in run.trace] == [(), CENTER, SIDE] * 2
+    assert not run.cuts
+
+
+def test_refinement_radius_checks_starts_before_calling_the_kernel():
+    class Radius(Grid):
+        upper = {"repair": 80}
+        scores = {"repair": {(): None, SIDE: 10}}
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            self.draws.append(start)
+            point = start or Candidate("repair", (), (0.,), {})
+            return RefinementResult(point, self.evaluate(point, False), exhausted=True)
+
+    arena = Radius()
+    run = run_arm(arena, "B3_blacklist", enable_blacklist_radius=.5, k_ban=1, **OPTIONS)
+    assert run.extra["blacklisted_regions"] == [("repair", (0.,))]
+    assert run.returned_value == 9 and run.ledger.n_evals == 2
+    assert run.returned_candidate.x == (1.,) and not run.cuts
+
+
+@pytest.mark.parametrize("mode,refine", [("auto", True), ("sweep", True), ("two_level", False)])
+def test_pruning_does_not_advance_other_support_streams(mode, refine):
+    def search(prune):
+        arena = RestartGrid()
+        if not refine:
+            arena.refine = None
+        if prune:
+            arena.support_bound = lambda box, s, rows: (-math.inf, VERIFIED) if not s else None
+        run = run_arm(arena, "A1_bound_only", scheduler_mode=mode, **OPTIONS)
+        assert run.ledger.n_base_evals == (0 if prune else 2)
+        return [t["candidate_id"] for t in run.trace if t["support"] == CENTER]
+
+    stream = search(False)
+    assert len(set(stream)) == 2 and stream == search(True)
+
+
+def test_flat_refinement_cycles_through_all_pairs():
+    class Joint(RestartGrid):
+        upper = {"repair": 80, "improve": 90}
+        scores = {**RestartGrid.scores, "improve": {(): 5, SIDE: 8}}
+
+    arena = Joint()
+    run = run_arm(arena, "B2_flat_joint", **OPTIONS)
+    pairs = [(box, support) for box in arena.upper for support in arena.scores[box]]
+    visits = [(t["box_id"], t["support"]) for t in run.trace]
+    assert len(visits) == 2 * len(pairs)
+    assert set(visits[:len(pairs)]) == set(visits[len(pairs):]) == set(pairs)
+    with pytest.raises(ValueError, match="scheduler"):
+        run_arm(arena, "B2_flat_joint", scheduler_mode="random", **OPTIONS)
+
+
+@pytest.mark.parametrize("upper_bound", [1e100, math.inf])
+def test_class_warmup_and_cyclic_cpu_share_prevent_starvation(upper_bound, clock):
+    class Skewed(Grid):
+        def get_boxes(self):
+            return [BoxSpec(key, "hot", upper_bound, VERIFIED, ((),)) for key in ("a", "b")] + [
+                BoxSpec("many", "cold", 1e9, VERIFIED, tuple((str(i),) for i in range(32)))
+            ]
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            assert deadline_sec == pytest.approx(min(8 - clock.now, 8 / 12))
+            hot = box.class_id == "hot"
+            clock.now += .125 if hot else .0625
+            score = 1000 * clock.now if hot else 0.0
+            candidate = Candidate(box.box_id, support, (clock.now,), {})
+            ev = EvalResult(str(clock.now), score, score, 0, True, True, VERIFIED)
+            return RefinementResult(candidate, ev)
+
+    run = run_arm(Skewed(), "A1_bound_only", **{**OPTIONS, "cpu_deadline_sec": 8.0})
+    assert run.trace[0]["box_id"] in ("a", "b") and run.trace[1]["box_id"] == "many"
+    # A quarter of the remaining CPU buys ten full cyclic rounds at .1875 each.
+    cold = [t["support"] for t in run.trace if t["box_id"] == "many"]
+    assert len(cold) >= 10 and len(set(cold[:10])) == 10
+    assert run.ledger.total_cpu_sec == 8 and not run.cuts
+
+
+@pytest.mark.parametrize("arm,witness,status,expected", [
+    ("M_full", None, VERIFIED, {(), SIDE, ("near",)}),
+    ("M_full", None, NUMERICAL, {()}),
+    ("M_frozen_inc", replace(FROZEN, value=11), VERIFIED, {(), SIDE}),
+    ("M_frozen_inc", None, VERIFIED, {()}),
+])
+def test_support_bounds_require_strict_verified_threshold(arm, witness, status, expected, clock):
+    class Screen(RestartGrid):
+        scores = {"repair": {(): None, CENTER: 12, SIDE: 10, ("near",): 11, WEAK: 3, BLIND: 4}}
+
+        def warm_start_candidate(self):
+            return FROZEN.candidate
+
+        def evaluate(self, candidate, extract_cert=True):
+            return replace(super().evaluate(candidate, extract_cert), status=status)
+
+        def support_bound(self, box, support, resource_rows):
+            clock.now += .015625
+            if support == WEAK:
+                return -math.inf, NUMERICAL
+            if support == BLIND:
+                return 4, UNKNOWN
+            return BoxBound(self.scores["repair"][support] if support else -math.inf, VERIFIED)
+
+    arena = Screen()
+    run = run_arm(arena, arm, initial_frozen_incumbent=witness, **OPTIONS)
+    supports = set(arena.scores["repair"])
+    assert run.ledger.relaxation_sec == .015625 * len(supports)  # Once across both restarts.
+    assert run.ledger.n_support_cuts == len(expected)
+    assert {cut["support"] for cut in run.extra["support_cuts"]} == expected
+    assert {t["support"] for t in run.trace[1:]} == supports - expected
+    assert not run.cuts and not run.pruned_box_ids  # Exhaustion alone cannot close a box.
+
+
+def test_new_resource_rows_invalidate_cached_support_bounds():
+    scopes = []
+
+    class RowScreen(RestartGrid):
+        def support_bound(self, box, support, resource_rows):
+            if not support:
+                scopes.append(tuple(row.row_id for row in resource_rows))
+                if resource_rows:
+                    return -math.inf, VERIFIED
+
+    run = run_arm(RowScreen(), "M_full", **OPTIONS)
+    assert scopes == [(), ("floor",)]
+    assert run.ledger.n_support_cuts == run.ledger.n_base_evals == 1
+    assert not run.cuts
+
+
+@pytest.mark.parametrize("exclude_null", [False, True])
+@pytest.mark.parametrize("ceiling", [9, -math.inf])
+def test_box_cut_uses_complete_cover_of_verified_supports(exclude_null, ceiling):
+    class Cover(RestartGrid):
+        upper = {"repair": 80, "covered": 50}
+        scores = {"repair": {CENTER: 12},
+                  "covered": {(): None, WEAK: None, SIDE: 9 if ceiling == 9 else None}}
+
+        def warm_start_candidate(self):
+            return FROZEN.candidate
+
+        def support_bound(self, box, support, resource_rows):
+            if box.box_id == "covered" and (support or not exclude_null):
+                return (ceiling if support == SIDE else -math.inf), VERIFIED
+
+        def extract_violation_cert(self, candidate, ev, derivative_cache=None):
+            return ViolationCert("failure", "covered", (), (), {}, None, ((),), (), VERIFIED, 0.)
+
+    arena = Cover()
+    run = run_arm(arena, "M_no_res_fb", **OPTIONS)
+    assert run.ledger.n_support_cuts == 3 - int(exclude_null)
+    assert run.pruned_box_ids == ["covered"] and len(run.cuts) == 1
+    assert run.cuts[0].upper_bound == ceiling and run.cuts[0].support == ()
+    oracle = {b.box_id: arena.oracle_best_for_box(b) for b in arena.get_boxes()}
+    audit = verify_cuts_against_oracle(run, oracle)
+    assert audit["n_checked"] == 1 and audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
