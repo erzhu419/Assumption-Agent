@@ -2,8 +2,10 @@
 
 The cost clock starts at the incumbent's first RECOVERING/BASE decision.
 The tree retains ownership through RECOVERING. Only an unblocked BASE
-decision may start a new acceleration envelope. The cue-free sensitivity
-relaxes only clearance. Neither calculation proposes a controller action.
+decision may start a new acceleration envelope. Later interventions and
+terminal support checks qualify the ramp, never the earlier issue. The
+cue-free sensitivity relaxes only clearance. Neither calculation proposes
+a controller action.
 """
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -56,12 +58,9 @@ def _evidence(runs):
     return evidence
 
 
-def _blocked(step, t, retired):
-    receipt, obs = step["receipt"], step["observation"]
+def _incumbent_veto(receipt):
     if receipt["phase"] != "BASE" or receipt.get("protective_handoff_mode"):
         return "OWNERSHIP_NOT_RELINQUISHED"
-    if not recovery._fresh(obs) or obs["decision_ns"] != t * 50_000_000:
-        return "STALE_OR_MISSING_OBSERVATION"
     if recovery._preempted(receipt) or receipt.get("arbitration_reason") in (
             "physical_veto", "side_blocked", "rear_gap_reject"):
         return "PROTECTIVE_OBLIGATION"
@@ -70,13 +69,57 @@ def _blocked(step, t, retired):
         margin = monitor.get(key)
         if margin is not None and not margin > 0.:
             return "PROTECTIVE_OBLIGATION"
+    return None
+
+
+def _observer_veto(obs, t, retired):
+    if not recovery._fresh(obs) or obs["decision_ns"] != t * 50_000_000:
+        return "STALE_OR_MISSING_OBSERVATION"
     if any(c["kind"] in ("hazard", "crossing") and c["score"] > 0. for c in obs.get("front_cues", ())):
         return "ACTIVE_HAZARD_CUE"
+    ego = obs["ego"]
+    stop = ego.get("red_light_stop_dist_m")
+    if stop is not None and stop <= 2.:
+        return "LEAD_SIDE_OR_RED_LIGHT_OBLIGATION"
     for track in obs["visible_front_tracks"] + obs["visible_side_tracks"]:
         if track["speed_mps"] > .1 and (not retired or track.get("kind") == "occluder"):
             return "MOVING_LEAD_OR_SIDE_OBLIGATION"
-    # Stationary objects, stop lines and the rear use actual projection
-    # distances and continuous-time margins in _support_veto.
+        if (track["speed_mps"] == 0. and recovery._finite_geometry(ego.get("ego_half_width_m"))
+                and abs(track.get("lateral_m", 0.)) <= ego["ego_half_width_m"]):
+            # Already in the ego corridor within one tick even under
+            # immediate full braking. No future ramp is needed to tell.
+            travel, _ = recovery._brake_step(ego["speed_mps"], -BRAKE, strong=True)
+            if track["gap_m"] <= travel:
+                return "LEAD_SIDE_OR_RED_LIGHT_OBLIGATION"
+    # The offline check uses actual projection distances and continuous
+    # margins for stationary objects, upcoming stop lines and the rear.
+    return None
+
+
+def _issue_veto(steps, t, delay, launch, cap, limits):
+    """Use only delivered speed, previous feedback and offers through t."""
+    def clipped(u):
+        return {**u, **{k: min(limit, max(-limit, u[k])) for k, limit in limits.items()}}
+
+    v = steps[t]["observation"]["ego"]["speed_mps"]
+    previous = recovery._accel(steps[t-1]["receipt"]["u_applied"])
+    max_accel = ACCEL * limits.get("throttle", 1.)
+    max_brake = BRAKE * limits.get("brake", 1.)
+    for i in range(t - delay, t):
+        control = clipped(launch if i < 0 else steps[i]["receipt"]["u_selected"])
+        a = recovery._accel(control)
+        if (control.get("reverse") or control.get("hand_brake") or control["throttle"] and control["brake"]
+                or not -max_brake <= a <= max_accel or abs(a - previous) > SLEW + 1.e-10):
+            return "INFEASIBLE_COMMITTED_FIFO"
+        _, v = recovery._brake_step(v, a, strong=False)
+        previous = a
+    if not 0. <= v <= cap:
+        return "SPEED_LIMIT"
+    fastest = min(max_accel, previous + SLEW, recovery._ramp_limit(cap - v))
+    if fastest < -max_brake or fastest < previous - SLEW - 1.e-10:
+        return "SLEW_INFEASIBLE"
+    if fastest <= recovery._accel(clipped(steps[t]["receipt"]["u_selected"])):
+        return "NO_ACCELERATION_HEADROOM"
     return None
 
 
@@ -88,16 +131,9 @@ def _envelope(steps, t, start, cap, limits):
     brake) plant for the speed ceiling, retaining all three for the stop.
     """
     v = steps[start]["observation"]["ego"]["speed_mps"]
-    previous = recovery._accel(steps[t-1]["receipt"]["u_applied"])
+    previous = recovery._accel(steps[start-1]["receipt"]["u_applied"])
     max_accel = ACCEL * limits.get("throttle", 1.)
     max_brake = BRAKE * limits.get("brake", 1.)
-    for step in steps[t:start]:
-        control = step["receipt"]["u_applied"]
-        a = recovery._accel(control)
-        if (control.get("reverse") or control.get("hand_brake") or control["throttle"] and control["brake"]
-                or not -max_brake <= a <= max_accel or abs(a - previous) > SLEW + 1.e-10):
-            return None, "INFEASIBLE_COMMITTED_FIFO"
-        previous = a
     if not 0. <= v <= cap:
         return None, "SPEED_LIMIT"
     trace = recovery.Suffix([0.], [v], [], cap, weak=[0.], weak_speeds=[v], strong=[0.], strong_speeds=[v])
@@ -127,9 +163,8 @@ def _envelope(steps, t, start, cap, limits):
 def _support_veto(run, motion, follower, t, start, trace, brake_cap):
     """Check all three swept terminal stops, without a route completion requirement."""
     steps = run["decisions"]
-    ego = steps[start]["observation"]["ego"]
-    if not all(key in ego for key in ("relative_heading_rad", "ego_half_length_m", "ego_half_width_m",
-                                      "lane_width_m", "lateral_offset_m")):
+    ego = recovery._lane_ego(steps, start)
+    if ego is None:
         return recovery.INSUFFICIENT_LANE_SUFFIX_SUPPORT
     boxes = recovery._boxes(run, anchor=start)
     lane_end = boxes["ego"][-1][0] - boxes["ego"][start][0]
@@ -170,17 +205,25 @@ def _support_veto(run, motion, follower, t, start, trace, brake_cap):
     return None
 
 
-def _bound(base, motion, steps, t, start, trace, v_ref, rules, limits):
-    """The velocity deficit and mutable effort have different lower summation indices."""
+def _bound(base, motion, steps, t, start, trace, v_ref, rules, limits, *, last_speed_tick=HORIZON - 1):
+    """Upper-bound recoverable deficits, independently relaxing effort.
+
+    Before taper, the weak plant uses the largest acceleration allowed by
+    slew and clips. During taper, v + DT * _ramp_limit(cap - v) is
+    nondecreasing in v, so a slower profile cannot overtake. If the
+    measured launch differs enough from the issue-time projection to
+    prevent replay, allow the entire mutable deficit instead.
+    """
+    speeds = trace.weak_speeds if trace else base.speed_mps[start:HORIZON]
     speed = math.fsum(min(max(0., base.speed_mps[k] - motion.speed_mps[k]),
-                          max(0., trace.weak_speeds[k-start] - motion.speed_mps[k]))
-                      for k in range(start + 1, HORIZON)) / (HORIZON * v_ref)
+                          max(0., speeds[k-start] - motion.speed_mps[k]))
+                      for k in range(start + 1, last_speed_tick + 1)) / (HORIZON * v_ref)
     # Optimistically erase excess brake and steering independently. Even
     # this relaxation retains unavoidable initial braking and actuator clips.
     steer_cap = limits.get("steer", 1.)
     effort = 0.
-    for k in range(start, PREHISTORY):
-        brake_floor = max(0., -trace.accelerations[k-start] / BRAKE)
+    for k in range(start, min(PREHISTORY, last_speed_tick)):
+        brake_floor = max(0., -trace.accelerations[k-start] / BRAKE) if trace else 0.
         brake = max(0., motion.brake[k] - max(base.brake[k], brake_floor))
         steer = max(0., abs(base.steer[k] - motion.steer[k]) - max(0., abs(base.steer[k]) - steer_cap))
         effort += (brake + steer) / HORIZON
@@ -190,11 +233,41 @@ def _bound(base, motion, steps, t, start, trace, v_ref, rules, limits):
                 committed_accelerations_mps2=[recovery._accel(s["receipt"]["u_applied"]) for s in steps[t:start]],
                 previous_acceleration_mps2=recovery._accel(steps[start-1]["receipt"]["u_applied"]),
                 incumbent_acceleration_mps2=recovery._accel(steps[start]["receipt"]["u_applied"]),
-                mutable_accelerations_mps2=trace.accelerations, optimistic_speed_mps=trace.weak_speeds)
+                mutable_accelerations_mps2=trace.accelerations if trace else None,
+                optimistic_speed_mps=trace.weak_speeds if trace else None)
+
+
+def _supported_witness(run, base, motion, follower, t, start, cap, limits, retired):
+    """Refine a sampled cap for diagnostics only. Support need not be monotone."""
+    steps = run["decisions"]
+    low, high = motion.speed_mps[start], cap
+    best = None
+    for _ in range(12):
+        if high <= low:
+            break
+        mid = .5 * (low + high)
+        trace, reason = _envelope(steps, t, start, mid, limits)
+        if reason:
+            low = mid  # Too little room for the initial slew or improvement.
+            continue
+        if ((retired and min(trace.strong_speeds) < .75 * motion.speed_mps[t])
+                or _support_veto(run, motion, follower, t, start, trace, limits.get("brake", 1.))):
+            high = mid
+            continue
+        low = mid
+        # Actual nominal speed improvement, including any worsened deficits.
+        # Do not award the independently relaxed effort component to a witness.
+        savings = math.fsum(max(0., base.speed_mps[k] - motion.speed_mps[k])
+                            - max(0., base.speed_mps[k] - trace.speeds[k-start])
+                            for k in range(start + 1, HORIZON)) / (HORIZON * run["controller_speed_limit_mps"])
+        best = dict(cap_mps=mid, speed_savings_legacy=savings)
+    return best
 
 
 def _zero(reason):
     return dict(t_star=None, first_mutable_application=None, first_speed_tick=None, blocking_reason=reason,
+                support_relaxed=False, support_veto_reason=None, supported_fastest_ramp_ok=None,
+                best_supported_cap_witness=None, later_observer_veto_tick=None, authority_sensitivity=None,
                 headroom_bound_legacy=0., headroom_bound_speed=0., headroom_bound_effort=0.)
 
 
@@ -205,7 +278,7 @@ def audit_root(base_run, runs, *, evidence=None, banned=frozenset()):
     scan = evidence.scans["N"]
     run = runs["N"]
     steps = run["decisions"]
-    fifo, _ = recovery._plant(run)
+    fifo, launch = recovery._plant(run)
     fifo.verify(steps)
     limits = dict(fifo.limits)
     base, motion = map(reference_motion, (base_run, run))
@@ -217,37 +290,67 @@ def audit_root(base_run, runs, *, evidence=None, banned=frozenset()):
     follower = recovery._follower(runs["R"])
     end = HORIZON - 1 - fifo.delay
     rules = [r - banned for r in scan.rules]
-    start_tick = scan.release if scan.release is not None else end
+    start_tick = scan.release if scan.release is not None else HORIZON
     blockers = Counter()
-    strict = relaxed = None
-    first_eligible = None
-    # Never carry the optimistic ramp through reacquisition or an override.
-    # A later handback can become the first usable issue.
-    vetoes = {i: _blocked(steps[i], i, recovery.RETIREMENT in rules[i]) for i in range(start_tick, end)}
-    last_blocked = max((i for i in vetoes if vetoes[i]), default=-1)
+    incumbent = {i: _incumbent_veto(steps[i]["receipt"]) for i in range(start_tick, HORIZON)}
+    observer = {i: _observer_veto(steps[i]["observation"], i, recovery.RETIREMENT in rules[i])
+                for i in range(start_tick, HORIZON)}
+    eligible = {}
     for t in range(start_tick, end):
         start = t + fifo.delay
-        if t <= last_blocked:
-            blockers[vetoes[t] or "SUBSEQUENT_PROTECTIVE_OBLIGATION"] += 1
-            continue
-        cap = min(v_ref, steps[start]["observation"]["ego"]["speed_limit_mps"])
-        trace, reason = _envelope(steps, t, start, cap, limits)
-        if not reason and recovery.RETIREMENT in rules[t] and min(trace.strong_speeds) < .75 * motion.speed_mps[t]:
-            reason = "RETIREMENT_SPEED_FLOOR"
-        if not reason:
-            reason = _support_veto(run, motion, follower, t, start, trace, limits.get("brake", 1.))
+        cap = min(v_ref, steps[t]["observation"]["ego"]["speed_limit_mps"])
+        reason = incumbent[t] or observer[t] or _issue_veto(steps, t, fifo.delay, launch, cap, limits)
         if reason:
             blockers[reason] += 1
             continue
+        trace, reason = _envelope(steps, t, start, cap, limits)
         bound = _bound(base, motion, steps, t, start, trace, v_ref, rules[t], limits)
-        if first_eligible is None:
-            first_eligible = t
-        # Measured speeds and actuator states can make a later splice
-        # better. The cue-free ceiling includes every eligible splice.
-        if relaxed is None or bound["headroom_bound_legacy"] > relaxed["headroom_bound_legacy"]:
-            relaxed = bound
-        if strict is None and rules[t]:
-            strict = bound
+        eligible[t] = bound, trace, reason
+
+    # A measured later launch can dominate even the first cleared issue.
+    # Keep the causal clock separate from both maxima. Check support only
+    # for reported ramps, since a failed check cannot lower either ceiling.
+    cleared = [t for t in eligible if rules[t]]
+    first = next(iter(cleared), None)
+
+    def ceiling(t):
+        return eligible[t][0]["headroom_bound_legacy"]
+
+    peak = max(cleared, key=ceiling, default=None)
+    unconditional = max(eligible, key=ceiling, default=None)
+    for t in dict.fromkeys((first, peak, unconditional)):
+        if t is None:
+            continue
+        bound, trace, reason = eligible[t]
+        start = t + fifo.delay
+        retired = recovery.RETIREMENT in rules[t]
+        if trace:
+            reason = _support_veto(run, motion, follower, t, start, trace, limits.get("brake", 1.))
+            if not reason and retired and min(trace.strong_speeds) < .75 * motion.speed_mps[t]:
+                reason = "RETIREMENT_SPEED_FLOOR"
+        later = range(t + 1, HORIZON)
+        obligation = next((i for i in later if observer[i]), None)
+        witness = None
+        if obligation is not None:
+            reason = reason or observer[obligation]
+        elif reason and trace:
+            witness = _supported_witness(run, base, motion, follower, t, start, trace.speed_cap, limits, retired)
+        reentry = next((i for i in later if incumbent[i]), None)
+        sensitivity = None
+        if reentry is not None:
+            # Count only credits before the first re-entry command could
+            # change an application. This diagnostic never gates the root.
+            cutoff = min(HORIZON - 1, reentry + fifo.delay)
+            prefix = _bound(base, motion, steps, t, start, trace, v_ref, rules[t], limits, last_speed_tick=cutoff)
+            sensitivity = dict(incumbent_reentry_tick=reentry, reason=incumbent[reentry],
+                               uninterrupted_authority_bound_legacy=ceiling(t),
+                               pre_reentry_credit_legacy=prefix["headroom_bound_legacy"])
+        bound.update(support_relaxed=bool(reason), support_veto_reason=reason,
+                     supported_fastest_ramp_ok=not reason, best_supported_cap_witness=witness,
+                     later_observer_veto_tick=obligation, authority_sensitivity=sensitivity)
+
+    relaxed = eligible[unconditional][0] if unconditional is not None else None
+    strict = eligible[first][0] if first is not None else None
     if relaxed is None:
         reason = "NO_INCUMBENT_RELEASE" if scan.release is None else "OUTSIDE_BURDEN_HORIZON"
         relaxed = _zero(blockers.most_common(1)[0][0] if blockers else reason)
@@ -255,16 +358,23 @@ def audit_root(base_run, runs, *, evidence=None, banned=frozenset()):
         reason = relaxed["blocking_reason"]
         if start_tick < end and not any(rules[start_tick:end]):
             reason = "NO_VALID_CAUSAL_CLEARANCE"
-        strict = _zero(reason or "NO_SUPPORTED_CLEARED_ISSUE")
-    if not 0. <= strict["headroom_bound_legacy"] <= relaxed["headroom_bound_legacy"] <= spend + 1.e-12:
+        strict = _zero(reason or "NO_ELIGIBLE_CLEARED_ISSUE")
+    maximum = eligible[peak][0] if peak is not None else strict
+    if not 0. <= maximum["headroom_bound_legacy"] <= relaxed["headroom_bound_legacy"] <= spend + 1.e-12:
         raise AssertionError("headroom exceeds the available post-release burden")
+    # Keep the first issue's timing, ramp and support evidence at the top
+    # level. If the maximum differs, retain its complete evidence as well.
+    strict = dict(strict, first_issue_bound_legacy=strict["headroom_bound_legacy"], bound_issue_tick=peak,
+                  later_dominating_issue=maximum if peak != first else None)
+    for key in ("headroom_bound_legacy", "headroom_bound_speed", "headroom_bound_effort"):
+        strict[key] = maximum[key]
     return dict(incumbent_release_tick=scan.release, actuation_delay_ticks=fifo.delay, actuator_limits=limits,
                 first_ownership_tick=scan.owned, v5_legacy_cost=cost, post_release_spend=spend, v_ref_mps=v_ref,
                 disqualified_rules=sorted(banned), first_valid_clear_tick=scan.first(banned),
-                blocking_reason_counts=dict(blockers), controller_edit_authorized=False,
+                blocking_reason_counts=dict(blockers), controller_edit_authorized=False, simulator_rollouts_executed=0,
                 strict_cue_post_release_headroom=strict["headroom_bound_legacy"],
                 unconditional_post_handoff_headroom=relaxed["headroom_bound_legacy"],
-                unconditional_first_eligible_tick=first_eligible, unconditional=relaxed, **strict)
+                unconditional_first_eligible_tick=next(iter(eligible), None), unconditional=relaxed, **strict)
 
 
 def _summary(rows, archive):
@@ -277,6 +387,10 @@ def _summary(rows, archive):
         post_release_spend=math.fsum(r["post_release_spend"] for r in rows),
         r20_21_23_post_release_subtotal=math.fsum(by_id[i]["post_release_spend"] for i in (20, 21, 23) if i in by_id),
         strict_cue_post_release_headroom_sum=strict, unconditional_post_handoff_headroom_sum=unconditional,
+        support_relaxed_roots=[r["root_id"] for r in rows if r["support_relaxed"]
+                               or (r["later_dominating_issue"] or {}).get("support_relaxed")],
+        authority_sensitivity=[dict(root_id=r["root_id"], t_star=r["t_star"], **r["authority_sensitivity"])
+                               for r in rows if r["authority_sensitivity"]],
         required_recovery=REQUIRED_RECOVERY, gate_verdict=STOP if strict <= REQUIRED_RECOVERY else REVIEW,
         unconditional_at_or_below_threshold=unconditional <= REQUIRED_RECOVERY,
         controller_edit_authorized=False, simulator_rollouts_executed=0,
@@ -285,13 +399,17 @@ def _summary(rows, archive):
         model=dict(legacy_ticks=HORIZON, prehistory_ticks=PREHISTORY, dt_s=DT,
                    acceleration_limits_mps2=[-BRAKE, ACCEL], slew_mps2=SLEW,
                    eligibility="First unblocked BASE issue with an active panel-approved delivered clearance rule",
+                   strict="Maximum physical ceiling over all cleared issues, with first issue timing retained",
                    unconditional="Maximum over all physically eligible BASE issues, including the strict splice",
-                   fifo="Verified applied prefix and measured speed through t_star + delay before new acceleration",
+                   fifo="Project queued offers at issue. Score from measured application speed, relaxing to the "
+                        "mutable deficit if the projected ramp cannot be replayed.",
                    speed="Fastest weak-brake speed through tick 156, bounded by the registered deficit",
                    effort="Independent removable brake and steer effort from first mutable application through 69",
-                   terminal="Straight acceleration then slew-limited stop on three plants, recorded lane support",
-                   scope="DEV nominal headroom conditional on uninterrupted authority and supported envelopes. "
-                         "Paired rear stress and obstacle checks apply. No route completion or policy claim."))
+                   terminal="Three-plant lane, obstacle and rear checks qualify ramps. Reduced-cap witnesses are "
+                            "sampled diagnostics only. Unsupported ramps retain their physical upper bound.",
+                   authority="Assume uninterrupted authority for the ceiling. Report credit before the first "
+                             "incumbent re-entry could take effect separately, without retiming the issue.",
+                   scope="DEV nominal headroom only. No route completion or policy claim."))
     return dict(body, sha256=canonical_digest(body))
 
 

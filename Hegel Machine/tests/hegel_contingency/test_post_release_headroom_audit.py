@@ -105,31 +105,122 @@ def test_clear_fifo_and_slew_limited_ramp_credits_only_mutable_effort():
     assert summary.pop("sha256") == canonical_digest(summary)
 
 
-@pytest.mark.parametrize("blocker", ["lead", "side", "rear", "red", "monitor", "lane", "ownership", "reacquire"])
+@pytest.mark.parametrize("blocker", ["lead", "side", "red", "monitor", "ownership"])
 def test_obligations_veto_both_bounds(blocker):
-    runs = _twins(release=145, ticks=157 if blocker == "lane" else 300)
-    for t, step in enumerate(runs["N"]["decisions"][148:], 148):
+    runs = _twins(release=145)
+    for step in runs["N"]["decisions"][148:]:
         obs = step["observation"]
         vehicle = dict(kind="vehicle", speed_mps=0., lateral_m=0., gap_m=.1)
         if blocker == "lead":
             obs["visible_front_tracks"].append(vehicle)
         if blocker == "side":
             obs["visible_side_tracks"].append(vehicle)
-        if blocker == "rear" and t == 155:
-            obs["visible_rear_tracks"].append(dict(vehicle, speed_mps=22.))
-        if blocker == "red" and t == 148:
+        if blocker == "red":
             obs["ego"]["red_light_stop_dist_m"] = 2.
         if blocker == "monitor":
             step["receipt"]["monitor_record"] = {"unresolved_conflict": True}
         if blocker == "ownership":
             step["receipt"]["phase"] = "RECOVERING"
-        if blocker == "reacquire" and t >= 154:
-            step["receipt"]["phase"] = "COMMITTED"
     row = _audit(runs)
     assert row[audit.STRICT] == row[audit.UNCONDITIONAL] == 0.
     assert row["unconditional"]["blocking_reason"]
-    if blocker == "lane":
-        assert row["blocking_reason"] == "INSUFFICIENT_LANE_SUFFIX_SUPPORT"
+
+
+@pytest.mark.parametrize("reentry", ["override", "reacquire"])
+def test_t17_p1_09_tick_154_intervention_cannot_retime_tick_61(reentry):
+    runs = _twins()
+    original = _audit(runs)
+    assert original["authority_sensitivity"] is None
+    steps = runs["N"]["decisions"]
+    if reentry == "override":
+        steps[154]["receipt"]["monitor_record"] = {"override_applied": True}
+    else:
+        for step in steps[154:]:
+            step["receipt"]["phase"] = "COMMITTED"
+    row = _audit(runs)
+    assert row["t_star"] == row["unconditional_first_eligible_tick"] == 61
+    assert row["headroom_bound_legacy"] == original[audit.STRICT] == pytest.approx(.121999020088, abs=1.e-12)
+    sensitivity = row["authority_sensitivity"]
+    assert sensitivity["incumbent_reentry_tick"] == 154
+    assert sensitivity["uninterrupted_authority_bound_legacy"] == row[audit.STRICT]
+    assert sensitivity["pre_reentry_credit_legacy"] == pytest.approx(row[audit.STRICT] - 6. / (157 * 13.))
+    summary = audit._summary([dict(row, root_id=20)], {})
+    assert summary["authority_sensitivity"] == [dict(root_id=20, t_star=61, **sensitivity)]
+    assert summary["gate_verdict"] == audit.REVIEW
+    assert not summary["controller_edit_authorized"] and summary["simulator_rollouts_executed"] == 0
+
+
+@pytest.mark.parametrize("launch_speed", [10., 13.])
+def test_t17_p1_09_delayed_issue_uses_no_future_speed_or_observer_veto(launch_speed):
+    runs = _twins(delay=3)
+    steps = runs["N"]["decisions"]
+    steps[64]["observation"]["ego"]["speed_mps"] = launch_speed
+    steps[156]["observation"]["front_cues"].append(dict(kind="hazard", score=1.))
+    row = _audit(runs)
+    assert row["t_star"] == 61 and row["first_mutable_application"] == 64
+    assert row["support_relaxed"] and row["later_observer_veto_tick"] == 156
+    if launch_speed == 13.:
+        assert row["support_veto_reason"] == "NO_ACCELERATION_HEADROOM"
+        assert row["headroom_bound_legacy"] == pytest.approx((156 - 64) * 3. / (157 * 13.))
+    else:
+        assert row["support_veto_reason"] == "ACTIVE_HAZARD_CUE"
+        assert row["headroom_bound_legacy"] == _audit(_twins(delay=3))[audit.STRICT]
+
+
+def test_t17_p1_10_218_ticks_supported_11_5_mps_witness_cannot_be_lost():
+    runs = _twins(ticks=218)
+    run = runs["N"]
+    steps = run["decisions"]
+    motion = audit.reference_motion(run)
+    follower = audit.recovery._follower(runs["R"])
+    full, reason = audit._envelope(steps, 61, 61, 13., {})
+    assert reason is None
+    assert audit._support_veto(run, motion, follower, 61, 61, full, 1.) == "INSUFFICIENT_LANE_SUFFIX_SUPPORT"
+    witness, reason = audit._envelope(steps, 61, 61, 11.5, {})
+    assert reason is None
+    assert audit._support_veto(run, motion, follower, 61, 61, witness, 1.) is None
+    # Both tapes have zero brake and steering effort. B0 cruises at 13 m/s.
+    savings = math.fsum(v - 10. for v in witness.speeds[1:]) / (157 * 13.)
+    assert savings == pytest.approx(.064674179324, abs=1.e-12)
+    row = _audit(runs)
+    assert row["t_star"] == row["bound_issue_tick"] == row["unconditional_first_eligible_tick"] == 61
+    assert row["support_relaxed"] and not row["supported_fastest_ramp_ok"]
+    assert row["support_veto_reason"] == "INSUFFICIENT_LANE_SUFFIX_SUPPORT"
+    best = row["best_supported_cap_witness"]
+    assert 11.5 <= best["cap_mps"] < 13.
+    sampled, reason = audit._envelope(steps, 61, 61, best["cap_mps"], {})
+    assert reason is None and audit._support_veto(run, motion, follower, 61, 61, sampled, 1.) is None
+    assert row["headroom_bound_legacy"] >= best["speed_savings_legacy"] >= savings > audit.REQUIRED_RECOVERY
+    assert row["headroom_bound_legacy"] == pytest.approx(.121999020088, abs=1.e-12)
+    summary = audit._summary([dict(row, root_id=20)], {})
+    assert summary["support_relaxed_roots"] == [20]
+    assert summary["gate_verdict"] == audit.REVIEW
+
+
+@pytest.mark.parametrize("veto", ["REAR_OBLIGATION", "INSUFFICIENT_LANE_SUFFIX_SUPPORT",
+                                  "LEAD_SIDE_OR_RED_LIGHT_OBLIGATION"])
+def test_t17_p1_10_failed_ramp_retains_even_a_small_physical_ceiling(veto):
+    runs = _twins(release=145, ticks=157 if veto == "INSUFFICIENT_LANE_SUFFIX_SUPPORT" else 300)
+    obs = runs["N"]["decisions"][155]["observation"]
+    if veto == "REAR_OBLIGATION":
+        obs["visible_rear_tracks"].append(dict(kind="vehicle", gap_m=.1, speed_mps=22., lateral_m=0.))
+    if veto == "LEAD_SIDE_OR_RED_LIGHT_OBLIGATION":
+        obs["ego"]["red_light_stop_dist_m"] = 5.
+    row = _audit(runs)
+    assert row["t_star"] == 148
+    assert row["support_relaxed"] and row["support_veto_reason"] == veto
+    assert 0. < row[audit.STRICT] == row[audit.UNCONDITIONAL] < audit.REQUIRED_RECOVERY
+    assert audit._summary([dict(row, root_id=20)], {})["gate_verdict"] == audit.STOP
+
+
+def test_t17_p1_10_current_red_reserve_blocks_issue_and_survives_dropout_in_support_check():
+    runs = _twins(release=145)
+    runs["N"]["decisions"][148]["observation"]["ego"]["red_light_stop_dist_m"] = 2.
+    row = _audit(runs)
+    assert row["blocking_reason_counts"]["LEAD_SIDE_OR_RED_LIGHT_OBLIGATION"] == 1
+    assert row["t_star"] == 149
+    assert row["support_veto_reason"] == "LEAD_SIDE_OR_RED_LIGHT_OBLIGATION"
+    assert row["best_supported_cap_witness"] is None
 
 
 def test_strict_uses_a_current_cue_even_after_recovery_scan_would_close():
@@ -173,15 +264,16 @@ def test_last_useful_speed_tick_and_inclusive_stop():
     assert audit._summary([row], {})["gate_verdict"] == audit.STOP
 
 
-def test_later_unconditional_splice_can_dominate_first_strict_tick():
+def test_t17_p1_10_later_cleared_splice_can_dominate_without_retiming_first_issue():
     runs = _twins(release=148)
     # An archived acceleration spike gives a later splice a higher launch speed.
     for step in runs["N"]["decisions"][152:]:
         step["observation"]["ego"]["speed_mps"] = 10.5
     row = _audit(runs)
     assert row["t_star"] == row["unconditional_first_eligible_tick"] == 151
-    assert row["unconditional"]["t_star"] == 152
-    assert row[audit.UNCONDITIONAL] > row[audit.STRICT]
+    assert row["unconditional"]["t_star"] == row["bound_issue_tick"] == 152
+    assert row[audit.UNCONDITIONAL] == row[audit.STRICT] > row["first_issue_bound_legacy"]
+    assert row["later_dominating_issue"]["headroom_bound_legacy"] == row[audit.STRICT]
 
 
 @pytest.mark.parametrize("name", ["unopened_confirmation", "replication", "cert_cohort", "sealed_T", "Track N",

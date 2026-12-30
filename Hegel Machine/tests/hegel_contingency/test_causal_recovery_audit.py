@@ -730,6 +730,83 @@ def test_online_swept_lane_exit_counts_each_rejected_witness_once():
         "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": vetoes}
 
 
+@pytest.mark.parametrize("field", ["lane_width_m", "left_boundary_m", "ego_half_width_m", "ego_box_offset_y_m"])
+def test_t17_p1_11_missing_lane_geometry_at_tick_201_is_insufficient_support(field):
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        steps = run["decisions"]
+        del steps[201]["observation"]["ego"][field]
+        _refresh_ipc(steps)  # Optional on the wire, required to verify the terminal sweep.
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["frozen_online_causal_policy_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == 0.
+    summary = audit._summary([row])
+    assert row["controller_edit_authorized"] is summary["controller_edit_authorized"] is False
+    assert row["simulator_rollouts_executed"] == summary["simulator_rollouts_executed"] == 0
+    for key in ("lane_veto_reason_counts", "r_lane_veto_reason_counts"):
+        assert row[key] == summary[key] == {
+            "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 0}
+
+
+def test_t17_p1_11_measured_boundary_crossing_at_tick_201_is_verified():
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    steps = runs["N"]["decisions"]
+    steps[201]["observation"]["ego"].update(left_boundary_m=-2.6, right_boundary_m=.9)
+    for run in runs.values():
+        _refresh_ipc(run["decisions"])
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["oracle_distinction_tick"] == 103
+    assert row["frozen_online_causal_policy_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == 0.
+    assert row["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": 1}
+
+
+def test_t17_p1_11_online_missing_or_invalid_geometry_is_a_binding_support_veto():
+    steps = _run()["decisions"]
+    obs = steps[103]["observation"]
+    plans = {}
+    for field in ("lane_width_m", "left_boundary_m", "right_boundary_m", "ego_half_length_m",
+                  "ego_half_width_m", "relative_heading_rad", "lateral_offset_m"):
+        ego = obs["ego"].copy()
+        del ego[field]
+        plans[field] = audit._release(steps[:103], dict(obs, ego=ego), 13., 50., 0)
+    for field, value in (("yaw_rad", math.nan), ("right_boundary_m", "unknown")):
+        ego = {**obs["ego"], field: value}
+        plans["invalid_" + field] = audit._release(steps[:103], dict(obs, ego=ego), 13., 50., 0)
+    assert all(p.status == "LANE_GEOMETRY_VETO" and p.suffix is None for p in plans.values())
+    assert audit._online_lane_counts(plans) == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": len(plans), "VERIFIED_LANE_EXIT": 0}
+
+
+def test_t17_p1_11_explicit_edges_cannot_disappear_at_the_splice():
+    run = _run()
+    steps = run["decisions"]
+    obs = steps[103]["observation"]
+    del obs["ego"]["left_boundary_m"], obs["ego"]["right_boundary_m"]
+    plan = audit._release(steps[:103], obs, 13., 50., 0)
+    assert plan.suffix is None and plan.lane_veto_reason == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT
+    stations = [0., .5]
+    sweep = audit._sweep(obs["ego"], stations, [0.])
+    assert sweep is not None
+    veto = audit._incumbent_lane_veto(steps, audit._boxes(run), tree_telemetry.reference_motion(run),
+                                     103, [(stations, sweep)], [0.])
+    assert veto == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT
+
+
+def test_t17_p1_11_geometry_dropout_preserves_preemption_clock():
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    runs["N"]["decisions"][120]["observation"]["ego"]["geometry_valid"] = False
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["frozen_online_causal_policy_tick"] == 103
+    assert row["frozen_online_causal_policy_preempted_tick"] == 120
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 0}
+
+
 @pytest.mark.parametrize("rear_speed", [12., 11.])
 def test_strong_terminal_brake_keeps_delayed_follower_running_to_rest(rear_speed):
     from hegel_contingency.overlay_screen import _scripts

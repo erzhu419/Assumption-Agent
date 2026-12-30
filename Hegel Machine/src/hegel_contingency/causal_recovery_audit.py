@@ -430,6 +430,17 @@ def _fresh(obs):
             and all(obs.get(f"visible_{side}_tracks") is not None for side in ("front", "side", "rear")))
 
 
+def _finite_geometry(*values):
+    return all(type(value) in (float, int) and math.isfinite(value) for value in values)
+
+
+def _clearance_geometry_valid(ego):
+    return _finite_geometry(ego.get("relative_heading_rad"), ego.get("lateral_offset_m"),
+                            ego.get("lane_width_m"), ego.get("ego_half_length_m"), ego.get("ego_half_width_m"),
+                            ego.get("ego_box_offset_x_m", 0.), ego.get("left_boundary_m", 0.),
+                            ego.get("right_boundary_m", 0.))
+
+
 # Each fixed FIFO age carries its own near-face interval relative to the
 # bumper at acquisition. Subtracting the interval between consecutive
 # captures avoids accumulating correlated errors from the odometry origin.
@@ -611,8 +622,6 @@ def scan_clearance(decisions, *, brake_cap=1.):
                 crossing.invalid = True
             continue
         ego = obs["ego"]
-        heading = ego.get("relative_heading_rad", 0.)
-        max_heading = max(max_heading, abs(heading))
         if not closed and result.owned is not None and not _preempted(receipt):
             if phase == "RECOVERING":
                 result.handoff.append(t)
@@ -621,9 +630,10 @@ def scan_clearance(decisions, *, brake_cap=1.):
         front, side = obs["visible_front_tracks"], obs["visible_side_tracks"]
         vans = [tr for tr in front if tr.get("kind") == "occluder"]
         side_vans = [tr for tr in side if tr.get("kind") == "occluder"]
-        geometry = all(k in ego for k in ("ego_half_length_m", "ego_half_width_m", "lane_width_m",
-                                           "lateral_offset_m", "relative_heading_rad"))
-        if not geometry:
+        geometry = _clearance_geometry_valid(ego)
+        if geometry:
+            max_heading = max(max_heading, abs(ego["relative_heading_rad"]))
+        else:
             locus.blocked = True
         locus.advance(history, vans, side_vans)
         if locus.censored and result.passed is None:
@@ -639,8 +649,9 @@ def scan_clearance(decisions, *, brake_cap=1.):
                             for tr in front)
                     and locus.visible(history, positive=min(tr["gap_m"] for tr in front)))
         moving = [tr for tr in others if tr["speed_mps"] > .1]
-        if not negative and any(tr["speed_mps"] > .1 or abs(tr.get("lateral_m", 0.)) <=
-                                ego.get("ego_half_width_m", math.inf) + 1.1 for tr in others):
+        half_width = ego.get("ego_half_width_m")
+        if not negative and any(tr["speed_mps"] > .1 or not _finite_geometry(half_width) or
+                                abs(tr.get("lateral_m", 0.)) <= half_width + 1.1 for tr in others):
             if result.threat is None:
                 result.threat = t
                 if len(others) == len(moving) == 1 and moving[0].get("kind") in ("pedestrian", "cyclist", "vehicle"):
@@ -953,6 +964,7 @@ class Plan:
     status: str
     suffix: Suffix | None = None
     boundary: bool = False
+    lane_veto_reason: str | None = None
 
 
 def _accel(control):
@@ -1098,6 +1110,32 @@ def fastest_release(prefix, speed, station, v_ref, completion, delay=FIFO):
     return _ramp(prefix, speed, station, v_ref, completion, delay).suffix
 
 
+def _lane_geometry_valid(ego, *, baseline=None):
+    """Honor width-only tapes, but do not fill gaps in previously supplied geometry."""
+    if not ego or ego.get("geometry_valid") is not True or not _clearance_geometry_valid(ego):
+        return False
+    if (not _finite_geometry(ego.get("yaw_rad", 0.), ego.get("curvature_inv_m", 0.),
+                             ego.get("ego_box_offset_y_m", 0.), ego.get("ego_box_yaw_rad", 0.))
+            or min(ego["lane_width_m"], ego["ego_half_length_m"], ego["ego_half_width_m"]) <= 0.):
+        return False
+    if baseline and any(k in baseline and k not in ego for k in (
+            "left_boundary_m", "right_boundary_m", "yaw_rad", "curvature_inv_m",
+            "ego_box_offset_x_m", "ego_box_offset_y_m", "ego_box_yaw_rad")):
+        return False
+    if "left_boundary_m" not in ego and "right_boundary_m" not in ego:
+        return True
+    left, right = ego.get("left_boundary_m"), ego.get("right_boundary_m")
+    return (_finite_geometry(left, right) and left < 0. < right
+            and math.isclose(right - left, ego["lane_width_m"], rel_tol=0., abs_tol=1.e-3))
+
+
+def _lane_ego(steps, t):
+    """Validate the splice against the last delivered geometry, as in _release."""
+    ego = (steps[t].get("observation") or {}).get("ego")
+    previous = (steps[t-1].get("observation") or {}).get("ego") if t else None
+    return ego if _lane_geometry_valid(ego, baseline=previous) else None
+
+
 def _lane_edges(ego):
     return (ego.get("left_boundary_m", -.5 * ego["lane_width_m"]),
             ego.get("right_boundary_m", .5 * ego["lane_width_m"]))
@@ -1171,10 +1209,10 @@ def _front_limit(obs, suffix, retired):
 
 def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None, limits=()):
     """Online feasibility. No snapshots, future decisions, twins or costs."""
-    ego = obs["ego"]
-    if (not _fresh(obs) or not all(k in ego for k in ("relative_heading_rad", "ego_half_length_m",
-            "ego_half_width_m", "lateral_offset_m", "lane_width_m"))):
-        return Plan("LANE_GEOMETRY_VETO")
+    ego = (obs or {}).get("ego")
+    previous = (prefix[-1].get("observation") or {}).get("ego", {}) if prefix else {}
+    if not _lane_geometry_valid(ego, baseline=previous) or not _fresh(obs):
+        return Plan("LANE_GEOMETRY_VETO", lane_veto_reason=INSUFFICIENT_LANE_SUFFIX_SUPPORT)
     plan = _ramp(prefix, ego["speed_mps"], 0., v_ref, distance, delay, launch, limits=limits)
     trace = plan.suffix
     if trace is None:
@@ -1194,9 +1232,9 @@ def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None,
         trace.weak_stop = trace.terminal.weak[-1]
         trace.weak_swept = trace.terminal.weak_swept
         if not trace.terminal.nominal_swept or not trace.terminal.strong_swept:
-            return Plan("LANE_GEOMETRY_VETO")
+            return Plan("LANE_GEOMETRY_VETO", lane_veto_reason=VERIFIED_LANE_EXIT)
     if not trace.swept or not trace.weak_swept or not trace.strong_swept:
-        return Plan("LANE_GEOMETRY_VETO")
+        return Plan("LANE_GEOMETRY_VETO", lane_veto_reason=VERIFIED_LANE_EXIT)
     # The delayed follower integrates successive speed samples. When the
     # spike reaches rest inside a slot the trapezoid can overstate travel.
     trace.strong_swept.rear_loss += math.fsum(
@@ -1250,8 +1288,8 @@ def _plan_at(run, t, delay, *, retired=False, launch=None, limits=(), v_cap=None
     # The fixed route is 3.5 seconds of approach plus 56 m downstream.
     # Use delivered odometry, never a snapshot or a completion timestamp.
     egos = [(s.get("observation") or {}).get("ego", {}) for s in steps[:t+1]]
-    if any("relative_heading_rad" not in ego for ego in egos):
-        return Plan("LANE_GEOMETRY_VETO")
+    if any(not _finite_geometry(ego.get("relative_heading_rad")) for ego in egos):
+        return Plan("LANE_GEOMETRY_VETO", lane_veto_reason=INSUFFICIENT_LANE_SUFFIX_SUPPORT)
     speeds = [ego["speed_mps"] * math.cos(ego["relative_heading_rad"]) for ego in egos]
     progress = DT * math.fsum(min(a, b) for a, b in zip(speeds, speeds[1:]))
     return _release(prefix, obs, cap, 3.5 * reference + 56. - progress, delay,
@@ -1290,8 +1328,11 @@ def _projected_margin(boxes, t, ego, stations, swept):
 
 
 def _lane_profile(steps, boxes, t, end):
-    """Intersect lane edges, returning None on invalid geometry and [] on exhaustion."""
-    first = steps[t]["observation"]["ego"]
+    """Return the station profile and the reason for any binding veto."""
+    first = _lane_ego(steps, t)
+    if (not first or not _finite_geometry(end)
+            or t >= len(boxes["ego"]) or not _finite_geometry(*boxes["ego"][t])):
+        return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
     psi = first["relative_heading_rad"]
     lane_yaw = first.get("yaw_rad", 0.) - psi
     x0, y0, _, _ = boxes["ego"][t]
@@ -1299,12 +1340,16 @@ def _lane_profile(steps, boxes, t, end):
            + first.get("ego_box_offset_y_m", 0.) * math.cos(psi))
     profile = []
     previous = heading = curvature = tangent_y = bend_y = bend_heading = 0.
-    for step, (x, y, _, half) in zip(steps[t:], boxes["ego"][t:]):
+    baseline = first
+    for step, box in zip(steps[t:], boxes["ego"][t:]):
         e = (step.get("observation") or {}).get("ego", {})
+        if not _lane_geometry_valid(e, baseline=baseline) or not _finite_geometry(*box):
+            return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
+        baseline = e
+        x, y, _, half = box
         s = x - x0
-        if (s < previous or not e.get("geometry_valid") or "relative_heading_rad" not in e
-                or "lane_width_m" not in e or "lateral_offset_m" not in e):
-            return None
+        if s < previous or not math.isfinite(s):
+            return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
         ds = s - previous
         psi = e["relative_heading_rad"]
         yaw = math.remainder(e["yaw_rad"] - lane_yaw, 2. * math.pi) if "yaw_rad" in e else psi
@@ -1313,8 +1358,10 @@ def _lane_profile(steps, boxes, t, end):
         # Independent estimates from measured centreline, lane tangents and
         # curvature. Enclose both ends of every intervening profile segment.
         next_heading = bend_heading + .5 * ds * (curvature + k)
+        if not _finite_geometry(angle, next_heading):
+            return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
         if max(abs(angle), abs(next_heading), abs(psi)) >= math.pi / 2:
-            return None
+            return None, VERIFIED_LANE_EXIT
         tangent_y += .5 * ds * (math.sin(heading) + math.sin(angle))
         bend_y += .5 * ds * (math.sin(bend_heading) + math.sin(next_heading))
         dx, dy = e.get("ego_box_offset_x_m", 0.), e.get("ego_box_offset_y_m", 0.)
@@ -1326,14 +1373,16 @@ def _lane_profile(steps, boxes, t, end):
                  + first["ego_half_width_m"] * abs(math.cos(box_yaw)))
         offset = e["lateral_offset_m"] + dx * math.sin(psi) + dy * math.cos(psi)
         if min(offset - reach, y - y0 - half) <= left or max(offset + reach, y - y0 + half) >= right:
-            return None
+            return None, VERIFIED_LANE_EXIT
         pad = .5 * ds * max(abs(angle - heading), abs(next_heading - bend_heading))
-        profile.append((s, left + max(centre, tangent_y, bend_y) + pad,
-                        right + min(centre, tangent_y, bend_y) - pad))
+        segment = (s, left + max(centre, tangent_y, bend_y) + pad, right + min(centre, tangent_y, bend_y) - pad)
+        if not _finite_geometry(*segment):
+            return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
+        profile.append(segment)
         if s >= end:
-            return profile
+            return profile, None
         previous, heading, curvature, bend_heading = s, angle, k, next_heading
-    return []  # No evidence for the rest of the sweep beyond the last station.
+    return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
 
 
 def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
@@ -1342,11 +1391,17 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
 
 def _incumbent_lane_veto(steps, boxes, motion, t, paths, steers):
     """Check each sweep against every lane segment it crosses, even past the incumbent clock."""
-    first = steps[t]["observation"]["ego"]
+    first = _lane_ego(steps, t)
+    if not first:
+        return INSUFFICIENT_LANE_SUFFIX_SUPPORT
     psi = first["relative_heading_rad"]
     x_offset = first.get("ego_box_offset_x_m", 0.) * math.cos(psi) - first.get("ego_box_offset_y_m", 0.) * math.sin(psi)
     intervals = []
     for stations, planned in paths:
+        if len(stations) < 2 or not _finite_geometry(*stations):
+            return INSUFFICIENT_LANE_SUFFIX_SUPPORT
+        # With validated geometry, _sweep returns None only on a boundary
+        # or heading violation.
         if planned is None:
             return VERIFIED_LANE_EXIT
         n = len(stations) - 1
@@ -1358,13 +1413,14 @@ def _incumbent_lane_veto(steps, boxes, motion, t, paths, steers):
         intervals.append(planned.intervals)
         if driven is not planned:
             intervals.append(driven.intervals)
+    if not intervals or not all(intervals) or any(
+            not _finite_geometry(*box) for sweep in intervals for box in sweep):
+        return INSUFFICIENT_LANE_SUFFIX_SUPPORT
     # A front corner may enter the next lane segment before the centre.
     end = max(b[1] for sweep in intervals for b in sweep) - x_offset
-    profile = _lane_profile(steps, boxes, t, end)
-    if profile is None:
-        return VERIFIED_LANE_EXIT
-    if not profile:
-        return INSUFFICIENT_LANE_SUFFIX_SUPPORT
+    profile, reason = _lane_profile(steps, boxes, t, end)
+    if reason:
+        return reason
     for sweep in intervals:
         j = 0
         for x0, x1, lo, hi in sweep:
@@ -1572,14 +1628,18 @@ def _verify(run, boxes, follower, motion, t, trace, *, lane_counts=None):
     front = _projected_margin(boxes_t, t, ego, trace.stations, trace.swept)
     prefix = motion.speed_mps[:t]
     rear = _rear_margin(follower, prefix + trace.speeds) - trace.swept.rear_loss
-    # _corridor_yaw requires the ego ID and its snapshot at each anchor.
-    if yaw_0 is None or yaw_t is None or _preemption_tick(steps, t, trace) is not None:
-        return INFEASIBLE, front, rear
 
     def lane_veto(reason):
         if lane_counts is not None:
             lane_counts[reason] += 1
         return "LANE_GEOMETRY_VETO", front, rear
+
+    # Missing geometry may itself have interrupted the online replay.
+    stop_tick = _preemption_tick(steps, t, trace)
+    if stop_tick is not None and _lane_ego(steps, stop_tick) is None:
+        return lane_veto(INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+    if yaw_0 is None or yaw_t is None or stop_tick is not None:
+        return INFEASIBLE, front, rear
 
     lane_end = boxes_t["ego"][-1][0] - boxes_t["ego"][t][0]
     if trace.weak_stop > lane_end:
@@ -1624,7 +1684,7 @@ def _preemption_tick(steps, t, suffix):
 def _candidate(run, boxes, follower, base, motion, t, suffix, *, lane_counts=None):
     status, front, rear = _verify(run, boxes, follower, motion, t, suffix, lane_counts=lane_counts)
     steps = run["decisions"]
-    stop = _preemption_tick(steps, t, suffix) if status == INFEASIBLE else None
+    stop = _preemption_tick(steps, t, suffix) if status in (INFEASIBLE, "LANE_GEOMETRY_VETO") else None
     handback = None if stop is None else stop + suffix.delay
     decisions = steps[:t]
     for a, v, steer in zip(suffix.accelerations, suffix.speeds, suffix.steers):
@@ -1807,10 +1867,8 @@ def _decomposition(incumbent, candidates, nominal, banned):
 
 
 def _online_lane_counts(plans):
-    # Online failures check geometry and swept bounds only. Station support
-    # is first consulted during offline verification of the surviving plans.
-    return {VERIFIED_LANE_EXIT: sum(p.status == "LANE_GEOMETRY_VETO" for p in plans.values()),
-            INSUFFICIENT_LANE_SUFFIX_SUPPORT: 0}
+    counts = Counter(plan.lane_veto_reason for plan in plans.values())
+    return {reason: counts[reason] for reason in (VERIFIED_LANE_EXIT, INSUFFICIENT_LANE_SUFFIX_SUPPORT)}
 
 
 def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset()):
@@ -1936,6 +1994,7 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
         applied = applied[:frozen.preempted_at - chosen + delay]
     return dict(
         plant_model=model, recovery_fifo_ticks=delay,
+        controller_edit_authorized=False, simulator_rollouts_executed=0,
         obs_delay_ticks=n["timeline"].get("obs_delay_ticks", 0),
         actuation_delay_ticks=fifo.delay, actuation_limits=dict(fifo.limits),
         fifo_boundary_infeasibility_count=sum(p.boundary for p in plans.values()) +
@@ -2074,6 +2133,7 @@ def _summary(ledger):
     signed_values = [r["frozen_online_causal_policy_signed"] for r in ledger]
     return dict(
         roots=len(ledger), required_recovery=REQUIRED_RECOVERY, plant_model=ledger[0]["plant_model"],
+        controller_edit_authorized=False, simulator_rollouts_executed=0,
         gate_verdict=gate_verdict(signed, oracle, strict, upper_bound=upper_bound, premature=early + early_rear,
                                   unsafe_credits=unsafe + unverified),
         corrected_first_eligible_sum=first, later_causal_retry_increment=retry,
@@ -2217,6 +2277,7 @@ def _join_panel(episodes):
                    sources_sha256=SOURCE_HASHES[commit], panel_digest=PANEL_DIGEST, pass_episodes=len(seen),
                    policy_seal_digests={a: POLICIES[commit][a] for a in ARMS}, retained_failures=failures)
     receipt = dict(schema=SCHEMA, archive=archive, ledger=ledgers[MATCHED],
+                   controller_edit_authorized=False, simulator_rollouts_executed=0,
                    conservative_6tick_fifo_ledger=ledgers[CONSERVATIVE],
                    summary=dict(summaries[MATCHED], **summaries),
                    analysis_module_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
