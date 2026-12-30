@@ -48,7 +48,8 @@ geometry_evidence_bundle at every stage. Only the complete certification matrix
 and its producer attempt manifests can yield a prospective v4 approval.
 Use --retain-dev-retries when collecting the DEV inputs for v4/3 qualification.
 For prospective v4/4 DEV acquisition, also pass --protocol-version overlay-protocol-v4/4.
-Keep the <shard>.checkpoints.jsonl file alongside each v4/4 attempt manifest.
+Keep the <shard>.checkpoints.jsonl file and any B0 <shard>.calibration.jsonl
+ledger alongside each v4/4 attempt manifest.
 This checks the frozen roles and records the protocol pins before registration.
 DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
 Use --manifest-criticality-v1 with --partition dev_criticality or its dev_stress
@@ -110,6 +111,7 @@ from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
 from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.contact_adjudication import (
+    PhysicalPrefixV44, physical_callbacks_v44,
     compare_contact_profiles, contact_censoring_metadata, extract_contact_profile, validate_trajectory_frames,
 )
 from hegel_contingency.firewall import (
@@ -616,8 +618,9 @@ def _benign_burden(base, trial):
 def _motion_for_burden(row):
     """Older diagnostic rows predate the geometric completion flag."""
     metrics = row.get("metrics", {})
-    if "geometric_completed" in metrics or row.get("protocol_version") == "v4":
-        return telemetry.reference_motion_from_final_row(row)
+    version = row.get("protocol_version", row["run"].get("protocol_version"))
+    if "geometric_completed" in metrics or version in ("v4", _V44):
+        return telemetry.reference_motion_from_final_row(row, use_task_horizon=version == _V44)
     return telemetry.reference_motion(dict(row["run"], metrics=metrics))
 
 
@@ -1215,6 +1218,12 @@ def _checkpoint_path_v44(path):
     return path
 
 
+def _calibration_path_v44(path):
+    path = Path(str(path) + ".calibration.jsonl")
+    assert_no_forbidden_eval_path(path)
+    return path
+
+
 def _append_durable_v44(stream, data):
     _append_jsonl_row(stream, data, False)
     os.fsync(stream.fileno())
@@ -1241,7 +1250,8 @@ def _failed_attempt_v44(row, exc, episode, writer):
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
     infra = _infra_failure_class_v44(row["error"])
     worker = getattr(episode, "worker_request_pending", False)
-    unknown = bool(getattr(episode, "applied_rpc_pending", False) or writer.failed
+    unknown = bool(run.get("unobserved_final_rpc_effect")
+                   or getattr(episode, "applied_rpc_pending", False) or writer.failed
                    or not getattr(episode, "callback_drain_complete", True))
     start = run.get("timeline", {}).get("observation_start_frame")
     if start is not None:
@@ -1270,153 +1280,194 @@ def _failed_attempt_v44(row, exc, episode, writer):
     return row["attempt_index"] <= MAX_INFRA_RETRIES_V44
 
 
-def _checkpoint_contacts_v44(run, end):
-    start = run.get("timeline", {}).get("observation_start_frame")
-    roles = {actor: role for role, actor in run.get("actors", {}).items() if type(actor) is int}
-    contacts = []
-    for channel, key in (("ego", "collisions"), ("scene", "scene_contacts")):
-        for hit in run[key]:
-            if type(start) is not int or type(hit.get("frame")) is not int or hit["frame"] < start:
-                raise ValueError("invalid prefix contact clock")
-            tick = hit["frame"] - start
-            if tick > end:
-                continue
-            actor = roles.get(hit.get("actor_id"), hit.get("actor_role", "ego" if channel == "ego" else None))
-            other = roles.get(hit.get("other_actor_id"), "external")
-            count = hit.get("raw_event_count", 1) if channel == "scene" else 1
-            if (not actor or "actor_id" in hit and hit["actor_id"] not in roles
-                    or actor != hit.get("actor_role", actor) or other != hit.get("other_role", other)
-                    or (actor == "ego") != (channel == "ego") or type(hit.get("other_actor_id")) is not int
-                    or type(count) is not int or count < 1):
-                raise ValueError("invalid prefix contact roles or count")
-            contacts.extend([[tick, channel, actor, other]] * count)
-    return sorted(contacts)
+def _checkpoint_frames_v44(end, contacts):
+    return sorted({0, end, *range(20, end + 1, 20), *(event[0] for event in contacts)})
 
 
-def _attempt_checkpoint_v44(run, last_confirmed_frame=None, *, attempt_uid=None):
-    """Rebuild the two independent prefix hashes on a relative, role-aligned clock."""
-    decisions = run["decisions"]
-    end = len(decisions) if last_confirmed_frame is None else last_confirmed_frame
-    start = run.get("timeline", {}).get("observation_start_frame")
-    if type(end) is not int or not 0 <= end <= len(decisions) or end and type(start) is not int:
-        raise ValueError("invalid checkpoint horizon")
-    commands, states = hashlib.sha256(), hashlib.sha256()
-    for tick, step in enumerate(decisions[:end]):
-        applied = step["receipt"]["u_applied"]
-        if (step["frame"] != start + tick or step["applied_frame"] != start + tick + 1
-                or type(applied.get("gear")) is not int):
-            raise ValueError("missing applied checkpoint evidence")
-        commands.update(encode_msg(dict(tick=tick, applied=applied)).encode("utf-8"))
-    if start is not None:
-        roles = _spawned_actor_run_v43(run)["actors"]
-        roster = {actor: role for role, actor in roles.items() if type(actor) is int}
-        snapshots = [s for s in run["snapshots"] if start <= s["frame"] <= start + end]
-        if len(snapshots) != end + 1 or "ego" not in roles or len(roster) != len(roles):
-            raise ValueError("missing prefix actor or snapshot evidence")
-        fields = ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll")
-        for tick, snapshot in enumerate(snapshots):
-            actors = []
-            for state in snapshot["actors"]:
-                if (state["frame"] != start + tick or state["actor_id"] not in roster
-                        or any(type(state[k]) not in (int, float) or not math.isfinite(state[k]) for k in fields)):
-                    raise ValueError("invalid prefix actor clock or identity")
-                actors.append([roster[state["actor_id"]], [float(state[k]) or 0. for k in fields]])
-            expected = set(roster).difference(snapshot.get("missing_actor_ids", ()))
-            if (snapshot["frame"] != start + tick or len(actors) != len(expected)
-                    or {role for role, _ in actors} != {roster[i] for i in expected}):
-                raise ValueError("incomplete role-aligned checkpoint")
-            states.update(encode_msg(dict(tick=tick, actors=sorted(actors))).encode("utf-8"))
+def _attempt_checkpoint_v44(run, last_confirmed_frame=None, *, attempt_uid=None, prefix=None,
+                            callbacks=None, pending=()):
+    """Extend the same role-normalized tape used for physical identity."""
+    end = len(run["decisions"]) if last_confirmed_frame is None else last_confirmed_frame
+    if run.get("diagnostic_only") or "archived_scene_sensor_coverage" in run:
+        raise ValueError("archived tapes cannot authorize recovery")
+    if prefix is None:
+        prefix = PhysicalPrefixV44(run)
+    commands, states = prefix.advance(end)
+    if callbacks is None:
+        callbacks = physical_callbacks_v44(run)
     result = dict(attempt_uid=attempt_uid or run["attempt_uid"], last_confirmed_frame=end,
-                  applied_commands_digest=commands.hexdigest(), actor_states_digest=states.hexdigest(),
+                  applied_commands_digest=commands, actor_states_digest=states,
                   callback_watermarks=dict(ego_collisions_drained_frame=end, scene_contacts_drained_frame=end),
-                  observed_contacts=_checkpoint_contacts_v44(run, end))
+                  observed_contacts=[hit for hit in callbacks if hit[0] <= end])
+    if pending:
+        result["pending_contacts"] = pending
     return dict(result, sha256=canonical_digest(result))
 
 
-def _verified_checkpoint_v44(checkpoint):
+def _tape_checkpoints_v44(run):
+    """One forward pass for a verified reused tape or an offline producer."""
+    prefix = PhysicalPrefixV44(run)
+    contacts = physical_callbacks_v44(run)
+    end = len(run["decisions"])
+    return [_attempt_checkpoint_v44(run, tick, prefix=prefix, callbacks=contacts)
+            for tick in _checkpoint_frames_v44(end, contacts)]
+
+
+def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
     if not isinstance(checkpoint, Mapping):
         return False
     body = dict(checkpoint)
     digest = body.pop("sha256", None)
     end, contacts = body.get("last_confirmed_frame"), body.get("observed_contacts")
+    pending = body.get("pending_contacts", [])
     if (type(end) is not int or end < 0 or type(body.get("attempt_uid")) is not str or not body["attempt_uid"]
             or any(type(body.get(k)) is not str or not re.fullmatch("[0-9a-f]{64}", body[k])
                    for k in ("applied_commands_digest", "actor_states_digest"))
             or body.get("callback_watermarks") != dict(ego_collisions_drained_frame=end, scene_contacts_drained_frame=end)
             or any(type(v) is not int for v in body["callback_watermarks"].values())
-            or not isinstance(contacts, list)):
+            or not isinstance(contacts, list) or not isinstance(pending, list)
+            or "pending_contacts" in body and (not allow_pending or not pending)):
         return False
-    for event in contacts:
-        if (not isinstance(event, list) or len(event) != 4 or type(event[0]) is not int or not 0 <= event[0] <= end
-                or not all(type(v) is str and v for v in event[1:]) or event[1] not in ("ego", "scene")
-                or (event[1] == "ego") != (event[2] == "ego")):
+    for events, confirmed in ((contacts, True), (pending, False)):
+        for event in events:
+            if (not isinstance(event, list) or len(event) != 5 or type(event[0]) is not int or event[0] < 0
+                    or (event[0] <= end) != confirmed or not all(type(v) is str and v for v in event[1:4])
+                    or event[1] not in ("ego", "scene") or (event[1] == "ego") != (event[2] == "ego")
+                    or not isinstance(event[4], list) or len(event[4]) not in (1, 3)
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in event[4])
+                    or len(event[4]) == 1 and event[4][0] < 0):
+                return False
+        if events != sorted(events):
             return False
-    return contacts == sorted(contacts) and digest == canonical_digest(body)
+    return digest == canonical_digest(body)
+
+
+def _validate_checkpoint_chain_v44(finish, chain):
+    """The ordered sidecar is independent evidence, never inferred from a FINISH."""
+    if not isinstance(chain, list) or not chain:
+        raise ValueError("missing v4/4 checkpoint chain")
+    last = -1
+    frames, pending = set(), Counter()
+    for cp in chain:
+        if not _verified_checkpoint_v44(cp, allow_pending=True) or cp["attempt_uid"] != finish["attempt_uid"]:
+            raise ValueError("invalid acquisition checkpoint")
+        end = cp["last_confirmed_frame"]
+        seen = Counter((t, ch, a, b, tuple(impulse)) for t, ch, a, b, impulse in
+                       cp["observed_contacts"] + cp.get("pending_contacts", []))
+        if end < last or pending - seen:
+            raise ValueError("regressing checkpoint or lost callback")
+        pending, last = seen, end
+        frames.add(end)
+    final = chain[-1]
+    contacts = final["observed_contacts"]
+    if (final.get("pending_contacts") or finish.get("checkpoint_digest") != final["sha256"]
+            or finish.get("checkpoint_chain_digest") != canonical_digest([cp["sha256"] for cp in chain])
+            or not set(_checkpoint_frames_v44(last, contacts)) <= frames
+            or any(cp["observed_contacts"] != [hit for hit in contacts if hit[0] <= cp["last_confirmed_frame"]]
+                   for cp in chain)):
+        raise ValueError("incomplete or inconsistent v4/4 checkpoint chain")
 
 
 class _CheckpointWriterV44:
-    """Callbacks publish immediately, including hits awaiting RPC confirmation."""
+    """Publish raw notifications immediately and seal each contact tick after drainage."""
 
     def __init__(self, stream, run):
         self.stream, self.run = stream, run
         self.lock = RLock()
         self.confirmed = self.drained = 0
         self.pending = self.failed = self.closed = False
+        self.chain = []
 
     def attach(self, e):
+        if set(e.scene_logs) != set(self.run["scene_sensor_roles"]):
+            raise ValueError("incomplete v4/4 live scene sensor logs")
         self.episode = e
         self.logs = [e.log, *e.scene_logs.values()]
-        for log in self.logs:
-            log.on_contact = self.on_contact
-        self.flush()
+        self.prefix = PhysicalPrefixV44(self.run, live=True)
+        with self.lock:
+            for log in self.logs:
+                log.on_contact = self.on_contact
+            self._seal(0, self._callbacks())
+
+    def _callbacks(self):
+        start = self.run["timeline"]["observation_start_frame"]
+        live = dict(self.run, collisions=[h for h in self.episode.log.snapshot() if h["frame"] >= start],
+                    scene_contacts=[dict(h, actor_role=role) for role, log in self.episode.scene_logs.items()
+                                    for h in log.snapshot() if h["frame"] >= start])
+        return physical_callbacks_v44(live)
+
+    def _append(self, checkpoint):
+        _append_durable_v44(self.stream, checkpoint)
+        self.chain.append(checkpoint)
+
+    def _seal(self, tick, contacts):
+        # Multiple contact frames may already have been dispatched in one drain.
+        # Preserve the later notifications until their own state is sealed.
+        beyond = [event for event in contacts if event[0] > tick]
+        self._append(_attempt_checkpoint_v44(self.run, tick, prefix=self.prefix,
+                                             callbacks=contacts, pending=beyond))
+        self.drained = tick
+        self.pending = bool(beyond)
 
     def on_contact(self, hit):
-        try:
-            self.flush()
-        except Exception:
-            # The simulator dispatches callbacks on other threads. Propagate
-            # persistence failures to the acquisition thread at its next step.
-            self.failed = True
+        with self.lock:
+            if self.closed:
+                return
+            try:
+                callbacks = self._callbacks()
+                if hit["frame"] > self.run["timeline"]["observation_start_frame"] + self.drained:
+                    # Do not claim that a partially observed tick has been drained.
+                    self._seal(self.drained, callbacks)
+            except Exception:
+                self.failed = True
+
+    def confirm(self, tick):
+        if self.failed or tick < self.confirmed:
+            raise RuntimeError("collision checkpoint persistence failed")
+        if tick > (self.confirmed // 20 + 1) * 20:
+            raise ValueError("skipped periodic acquisition checkpoint")
+        self.confirmed = tick
+        if tick % 20 == 0 or self.pending:
+            for log in self.logs:
+                log.drain()
+            with self.lock:
+                contacts = self._callbacks()
+                self._seal_contacts(contacts, tick)
+                if tick % 20 == 0 and self.drained < tick:
+                    self._seal(tick, contacts)
+
+    def _seal_contacts(self, contacts, tick):
+        for frame in sorted({hit[0] for hit in contacts if self.drained < hit[0] <= tick}):
+            self._seal(frame, contacts)
+        self.pending = any(hit[0] > tick for hit in contacts)
 
     def close(self):
-        # Serialize FINISH after the last in-flight callback checkpoint.
         with self.lock:
             self.closed = True
             for log in getattr(self, "logs", ()):
                 log.on_contact = None
 
-    def confirm(self, tick):
-        if self.failed:
-            raise RuntimeError("collision checkpoint persistence failed")
-        with self.lock:
-            self.confirmed = tick
-        if tick % 20 == 0:
-            for log in self.logs:
-                log.drain()
-            self.drained = tick
-            self.flush()
-        elif self.pending:
-            self.flush()
-
-    def flush(self):
-        with self.lock:
-            if self.closed:
-                return
-            start = self.run["timeline"]["observation_start_frame"]
-            live = dict(self.run, collisions=[h for h in self.episode.log.snapshot() if h["frame"] >= start],
-                        scene_contacts=[dict(h, actor_role=role) for role, log in self.episode.scene_logs.items()
-                                        for h in log.snapshot() if h["frame"] >= start])
-            checkpoint = _attempt_checkpoint_v44(live, self.confirmed)
-            beyond = [event for event in _checkpoint_contacts_v44(live, math.inf) if event[0] > self.confirmed]
-            self.pending = bool(beyond)
-            checkpoint["pending_contacts"] = beyond
-            for key in checkpoint["callback_watermarks"]:
-                checkpoint["callback_watermarks"][key] = self.drained
-            del checkpoint["sha256"]
-            _append_durable_v44(self.stream, dict(checkpoint, sha256=canonical_digest(checkpoint)))
+    def finish(self, row):
+        """Sensors are stopped. Publish final evidence before the FINISH event."""
+        self.close()
+        run = row["run"]
+        if "checkpoint" in row and row["checkpoint"] is None:
+            return self.chain
+        if not self.chain:
+            if run["decisions"] and not run.get("shared_prefix_execution", {}).get("carla_rollout_reused"):
+                raise ValueError("missing initial live checkpoint")
+            for cp in _tape_checkpoints_v44(run):
+                self._append(cp)
+        else:
+            end = len(run["decisions"])
+            contacts = physical_callbacks_v44(run)
+            self._seal_contacts(contacts, end)
+            self._seal(end, contacts)
+        row["checkpoint"] = self.chain[-1]
+        return self.chain
 
 
-def _attempt_event_v44(row, event, total, directory):
+def _attempt_event_v44(row, event, total, directory, checkpoints=()):
     body = dict(schema="attempt-manifest-v4/4", event_type=event, total_attempts_recorded=total,
                 timestamp_utc=datetime.now(timezone.utc).isoformat(), telemetry_dir=directory,
                 cell=[row["root_id"], row["regime"], row["arm"]], parent_attempt_uid=row["parent_attempt_uid"])
@@ -1424,6 +1475,7 @@ def _attempt_event_v44(row, event, total, directory):
     if event == "FINISH":
         body.update(status=row["status"], attempt_class=row["attempt_class"],
                     unobserved_final_rpc_effect=row["unobserved_final_rpc_effect"],
+                    checkpoint_chain_digest=canonical_digest([cp["sha256"] for cp in checkpoints]),
                     checkpoint_digest=(row.get("checkpoint") or {}).get("sha256"), row_digest=make_packet_digest(row))
     return dict(body, sha256=canonical_digest(body))
 
@@ -1450,7 +1502,9 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
         self.total += 1
         return _attempt_event_v44(row, "START", self.total, self.telemetry_dir)
 
-    def record(self, row):
+    def record(self, row, checkpoints=None):
+        if checkpoints is None:
+            raise ValueError("missing producer v4/4 checkpoints")
         cell = row["root_id"], row["regime"], row["arm"]
         if self.active != (cell, row["attempt_uid"]):
             raise ValueError("attempt FINISH without matching START")
@@ -1459,10 +1513,13 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
         if row["status"] == "PASS":
             row.setdefault("attempt_class", "PASS")
             row.setdefault("unobserved_final_rpc_effect", False)
-        if "checkpoint" not in row:
-            row["checkpoint"] = _attempt_checkpoint_v44(row["run"])
         self.remember(row)
-        return _attempt_event_v44(row, "FINISH", self.total, self.telemetry_dir)
+        finish = _attempt_event_v44(row, "FINISH", self.total, self.telemetry_dir, checkpoints)
+        if not row["unobserved_final_rpc_effect"]:
+            _validate_checkpoint_chain_v44(finish, checkpoints)
+            if checkpoints[-1] != row["checkpoint"] or row["checkpoint"]["last_confirmed_frame"] != len(row["run"]["decisions"]):
+                raise ValueError("mismatched final acquisition checkpoint")
+        return finish
 
     def remember(self, row):
         self.seen.add(row["attempt_uid"])
@@ -1515,22 +1572,28 @@ def read_attempt_manifest_v4(path):
         checkpoint_path = _checkpoint_path_v44(path)
         if not checkpoint_path.is_file():
             raise ValueError("missing external v4/4 checkpoints")
-        pending = {r["attempt_uid"]: r.get("checkpoint_digest") for r in records if r["event_type"] == "FINISH"}
-        latest, contacts, confirmed = {}, {}, {}
+        # Attach each independently read sidecar chain for raw-row reconciliation.
+        # Only the ordered digest is part of the signed FINISH payload.
+        finishes = [r for r in records if r.get("event_type") == "FINISH"]
+        by_uid = {r["attempt_uid"]: [] for r in finishes}
+        if len(records) != 2 * len(by_uid) or len(finishes) != len(by_uid):
+            raise ValueError("MISSING_OR_ORPHAN_ATTEMPT")
         with checkpoint_path.open("rb") as stream:
             for line in stream:
-                body = decode_msg(line)
-                digest = body.pop("sha256", None)
-                uid = body["attempt_uid"]
-                seen = Counter(tuple(e) for e in body["observed_contacts"] + body.get("pending_contacts", []))
-                if (uid not in pending or digest != canonical_digest(body)
-                        or body["last_confirmed_frame"] < confirmed.get(uid, 0)
-                        or contacts.get(uid, Counter()) - seen):
-                    raise ValueError("orphan or invalid acquisition checkpoint")
-                confirmed[uid], contacts[uid] = body["last_confirmed_frame"], seen
-                latest[uid] = digest
-        if pending != latest:
-            raise ValueError("missing final acquisition checkpoint")
+                checkpoint = decode_msg(line)
+                if not isinstance(checkpoint, Mapping) or checkpoint.get("attempt_uid") not in by_uid:
+                    raise ValueError("orphan acquisition checkpoint")
+                by_uid[checkpoint["attempt_uid"]].append(checkpoint)
+        calibration = _calibration_history_v44(path, records[0], None)
+        for finish in finishes:
+            if finish.get("sha256") != canonical_digest({k: v for k, v in finish.items() if k != "sha256"}):
+                raise ValueError("invalid v4/4 FINISH checkpoint commitment")
+            chain = by_uid[finish["attempt_uid"]]
+            _validate_checkpoint_chain_v44(finish, chain)
+            finish["checkpoints"] = chain
+            cell = (finish["root_id"], finish["regime"], "exogenous", finish["arm"])
+            if cell in calibration:
+                finish["calibration_history"] = calibration[cell]
     return records
 
 
@@ -1540,6 +1603,11 @@ def _manifest_pairs_v44(records):
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT")
     last, closed = {}, set()
     for total, (start, finish) in enumerate(zip(records[::2], records[1::2]), 1):
+        finish = dict(finish)
+        chain = finish.pop("checkpoints", None)
+        prior = finish.pop("calibration_history", ())
+        calibration = {tuple(prior[-1]["cell"]): prior} if prior else {}
+        _validate_checkpoint_chain_v44(finish, chain)
         for kind, entry in (("START", start), ("FINISH", finish)):
             body = dict(entry)
             digest = body.pop("sha256", None)
@@ -1566,7 +1634,7 @@ def _manifest_pairs_v44(records):
         last[cell] = index + 1, uid
         if finish["status"] == "PASS":
             closed.add(cell)
-        yield start, finish
+        yield start, finish, chain, calibration
 
 
 class _AttemptManifestV4:
@@ -1577,7 +1645,8 @@ class _AttemptManifestV4:
             raise ValueError("missing producer attempt_manifest")
         if isinstance(shards[0], Mapping):
             shards = [shards]
-        self.pending, self.sidecars, self.starts = {}, {}, {}
+        self.pending, self.sidecars, self.starts, self.checkpoints = {}, {}, {}, {}
+        self.calibrations = {}
         revision = None
         fields = {*_ATTEMPT_FIELDS_V4, "schema", "row_digest", "total_attempts_recorded", "telemetry_dir"}
         for records in shards:
@@ -1589,11 +1658,12 @@ class _AttemptManifestV4:
                 raise ValueError("mixed producer attempt_manifest schemas")
             revision = amended
             if amended:
-                for start, finish in _manifest_pairs_v44(records):
+                for start, finish, chain, calibration in _manifest_pairs_v44(records):
                     uid = start["attempt_uid"]
                     if uid in self.pending:
                         raise ValueError("duplicate v4/4 producer attempt UID")
-                    self.pending[uid], self.starts[uid] = finish, start
+                    self.pending[uid], self.starts[uid], self.checkpoints[uid] = finish, start, chain
+                    self.calibrations[uid] = calibration
             for total, entry in enumerate(() if amended else records, 1):
                 body = dict(entry)
                 digest = body.pop("sha256", None)
@@ -1618,7 +1688,7 @@ class _AttemptManifestV4:
                     raise ValueError("invalid or shared v4/2 telemetry directory")
                 self.sidecars[directory] = _SidecarVerifierV4(Path(directory))
 
-    def verify(self, row, row_digest):
+    def verify(self, row, row_digest, *, physical_prefix=None):
         entry = self.pending.pop(row.get("attempt_uid"), None)
         if (entry is None or entry["row_digest"] != row_digest
                 or _registered_attempt_v43(row) and "registration_digest" not in entry
@@ -1630,6 +1700,9 @@ class _AttemptManifestV4:
             raise ValueError("attempt manifest schema does not match protocol")
         if start is not None:
             checkpoint = row.get("checkpoint")
+            chain = self.checkpoints.pop(row["attempt_uid"])
+            _verify_calibration_v44(row, self.calibrations.pop(row["attempt_uid"]))
+            run = row["run"]
             if (not _verified_checkpoint_v44(checkpoint)
                     or checkpoint["attempt_uid"] != row["attempt_uid"]
                     or checkpoint["sha256"] != entry["checkpoint_digest"]
@@ -1637,8 +1710,22 @@ class _AttemptManifestV4:
                     or row.get("attempt_class") != entry["attempt_class"]
                     or row.get("unobserved_final_rpc_effect") is not entry["unobserved_final_rpc_effect"]
                     or row["run"].get("attempt_uid") != row["attempt_uid"]
-                    or checkpoint != _attempt_checkpoint_v44(row["run"])):
+                    or run.get("unobserved_final_rpc_effect")
+                    or checkpoint != chain[-1] or checkpoint["last_confirmed_frame"] != len(run["decisions"])):
                 raise ValueError("mismatched v4/4 attempt, checkpoint or prefix")
+            prefix = physical_prefix if physical_prefix is not None else PhysicalPrefixV44(run)
+            if (type(prefix) is not PhysicalPrefixV44 or prefix.run is not run or prefix.end != -1
+                    or prefix.live or prefix.archived):
+                raise ValueError("expected a fresh physical tape for checkpoint replay")
+            callbacks = physical_callbacks_v44(run)
+            if callbacks != checkpoint["observed_contacts"]:
+                raise ValueError("inconsistent final callback evidence")
+            for recorded in chain:
+                expected = _attempt_checkpoint_v44(
+                    run, recorded["last_confirmed_frame"], prefix=prefix, callbacks=callbacks,
+                    pending=recorded.get("pending_contacts", ()))
+                if recorded != expected:
+                    raise ValueError("mismatched v4/4 physical checkpoint prefix")
         directory = entry["telemetry_dir"]
         if directory is not None:
             self.sidecars[directory].verify(row)
@@ -1690,7 +1777,7 @@ def _bind_attempt_protocol_v4(row, pins, *, stamp=False):
         raise ValueError("mismatched v4 attempt root protocol or registration")
 
 
-def _publish_attempt_v4(entry, stream, row, baseline):
+def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
     """Flush the producer record before the trajectory. A partial write blocks resume."""
     _bind_attempt_protocol_v4(row, getattr(entry, "v4_protocol_pins", None), stamp=True)
     episode = telemetry.build_episode_manifest(row)
@@ -1702,13 +1789,12 @@ def _publish_attempt_v4(entry, stream, row, baseline):
             row["telemetry_digest"] = _write_telemetry(
                 entry.telemetry_dir, episode, row, baseline, entry.worker_python, retained=True)
     finally:
-        record = entry.attempt_ledger.record(row)
         if row.get("protocol_version") == _V44:
-            if row.get("checkpoint"):
-                _append_durable_v44(entry.checkpoint_stream, row["checkpoint"])
+            chain = writer.finish(row)
+            record = entry.attempt_ledger.record(row, chain)
             _append_durable_v44(entry.attempt_stream, record)
         else:
-            _append_jsonl_row(entry.attempt_stream, record, False)
+            _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
         _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
     return baseline
 
@@ -1975,6 +2061,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
             inputs = paths + [_attempt_manifest_path_v4(p) for p in paths]
             if reg["protocol_version"] == _V44:
                 inputs.extend(_checkpoint_path_v44(p) for p in paths)
+                inputs.extend(_calibration_path_v44(p) for p in paths)
             inputs.extend(Path(shard[0]["telemetry_dir"]) / name for shard in manifests
                           if shard and shard[0].get("telemetry_dir") for name in SIDECARS)
             return _write_summary(summary, summary_json, inputs)
@@ -2928,7 +3015,8 @@ class _Episode(fixtures.Episode):
 
     def __init__(self, harness, run, include_lane_geometry=False):
         self.min_speed_limit_mps = self.base_speed_limit_mps = _root_physics(run)["ego_speed_mps"]
-        super().__init__(harness, run, include_lane_geometry=include_lane_geometry)
+        super().__init__(harness, run, include_lane_geometry=include_lane_geometry,
+                         instrument_all_scene_actors=run.get("protocol_version") == _V44)
         self.policy_args = harness.args
         protocol = getattr(self.policy_args, "protocol_version", None)
         if protocol in ("v3", "v4") and include_lane_geometry is not True:
@@ -2980,10 +3068,14 @@ class _Episode(fixtures.Episode):
                                  angular_velocity=fixtures.xyz(sample.get_angular_velocity()),
                                  extent=fixtures.xyz(actor.bounding_box.extent),
                                  box_offset=fixtures.xyz(actor.bounding_box.location)))
+                if self.run.get("protocol_version") == _V44:
+                    rows[-1]["command"] = self.actor_command(role, actor)
             self.frame = snapshot.frame
             self.run["missing_actor_ids"] = missing
             self.run["snapshots"].append(dict(frame=self.frame, timestamp=snapshot.timestamp.elapsed_seconds,
                                                actors=rows, missing_actor_ids=missing))
+            # The server snapshot above accounts for the pending tick.
+            self.run.pop("unobserved_final_rpc_effect", None)
             return self.frame
 
     def position(self, actor):
@@ -3071,6 +3163,17 @@ def _trigger_entry(args, root, cached_triggers=None):
 
 
 @contextmanager
+def _setup_rpc_v44(run):
+    """Keep uncertainty even if episode construction fails before yielding."""
+    try:
+        yield
+    except BaseException:
+        if run.get("protocol_version") == _V44:
+            run["unobserved_final_rpc_effect"] = True
+        raise
+
+
+@contextmanager
 def _episode(api, client, world, args, root, run, transparent_cache=None, cached_triggers=None):
     _idle(world)
     no_rendering = bool(getattr(args, "no_rendering_rollout", False))
@@ -3132,12 +3235,13 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
                 mid_settings.tile_stream_distance = 650.
             if isinstance(getattr(mid_settings, "actor_active_distance", None), (int, float)):
                 mid_settings.actor_active_distance = 650.
-            world.apply_settings(mid_settings)
-            spec.set_transform(api.Transform(
-                api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
-            if hasattr(world, "wait_for_tick"):
-                for _ in range(5):
-                    world.wait_for_tick()
+            with _setup_rpc_v44(run):
+                world.apply_settings(mid_settings)
+                spec.set_transform(api.Transform(
+                    api.Location(x=float(ax), y=float(ay), z=float(az) + 20.)))
+                if hasattr(world, "wait_for_tick"):
+                    for _ in range(5):
+                        world.wait_for_tick()
         # Streaming can lag even when the spectator is already in place.
         if hasattr(world, "ground_projection") and hasattr(world, "wait_for_tick"):
             mid_loc = api.Location(x=float(ax), y=float(ay), z=float(az) + 2.)
@@ -3162,13 +3266,14 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
     if entry is not None:
         triggers = json.loads(json.dumps(entry["triggers"], allow_nan=False))
     elif transparent_cache is None or key not in transparent_cache:
-        triggers = fixtures.verify_corridor_transparent_triggers(
-            api, world, path, root["sign"], ray_origin=empty_ray_origin)
-        # The fixture scans from index 0 through 22. Cover the extension too.
-        for end in range(0, extension_points, 22):
-            offset = min(end + 22, extension_points)
-            triggers.extend(fixtures.verify_corridor_transparent_triggers(
-                api, world, path[offset:], root["sign"], ray_origin=empty_ray_origin))
+        with _setup_rpc_v44(run):
+            triggers = fixtures.verify_corridor_transparent_triggers(
+                api, world, path, root["sign"], ray_origin=empty_ray_origin)
+            # The fixture scans from index 0 through 22. Cover the extension too.
+            for end in range(0, extension_points, 22):
+                offset = min(end + 22, extension_points)
+                triggers.extend(fixtures.verify_corridor_transparent_triggers(
+                    api, world, path[offset:], root["sign"], ray_origin=empty_ray_origin))
         if transparent_cache is not None:
             # Freeze the nested points so each episode gets its own evidence list.
             transparent_cache[key] = json.dumps(triggers, allow_nan=False)
@@ -3198,12 +3303,13 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
         settings.actor_active_distance = 650.
     manager = None
     try:
-        world.apply_settings(settings)
-        world.reset_all_traffic_lights()
-        world.set_pedestrians_seed(run["seed"])
-        manager = client.get_trafficmanager(args.tm_port)
-        manager.set_synchronous_mode(True)
-        manager.set_random_device_seed(run["seed"])
+        with _setup_rpc_v44(run):
+            world.apply_settings(settings)
+            world.reset_all_traffic_lights()
+            world.set_pedestrians_seed(run["seed"])
+            manager = client.get_trafficmanager(args.tm_port)
+            manager.set_synchronous_mode(True)
+            manager.set_random_device_seed(run["seed"])
         config = run.get("config", {})
         cls = _BranchEpisode if "continuation_policy" in config else _Episode
         e = cls(harness, run, include_lane_geometry=_include_lane_geometry(args, config))
@@ -3214,15 +3320,17 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
             e.worker_healthy = False
             raise
         finally:
-            e.close()
-            if hasattr(world, "tick"):
-                world.tick()
+            with _setup_rpc_v44(run):
+                e.close()
+                if hasattr(world, "tick"):
+                    world.tick()
     finally:
-        try:
-            if manager is not None:
-                manager.set_synchronous_mode(False)
-        finally:
-            world.apply_settings(previous)
+        with _setup_rpc_v44(run):
+            try:
+                if manager is not None:
+                    manager.set_synchronous_mode(False)
+            finally:
+                world.apply_settings(previous)
 
 
 def _check_settle_floor(e):
@@ -3263,8 +3371,9 @@ def _setup(e, root, tight):
         lane = e.path[16 + int(reference / 5.)].transform
         tf = e.api.Transform(fixtures.transformed(e.api, lane, 0., root["emergence_m"], .25),
                              e.api.Rotation(yaw=lane.rotation.yaw - e.sign * 90.))
-        response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(actor.id, tf)], False)
-        fixtures.check(not response.error, "cannot orient crossing vehicle")
+        with _setup_rpc_v44(e.run):
+            response, = e.client.apply_batch_sync([e.api.command.ApplyTransform(actor.id, tf)], False)
+            fixtures.check(not response.error, "cannot orient crossing vehicle")
     targets = [(e.ego, phys["ego_speed_mps"])]
     if m == "lead_hard_brake":
         targets.append((actor, phys["lead_speed_mps"]))
@@ -3319,9 +3428,10 @@ def _hazard(e, mechanism, actor, elapsed, phys=None):
                                           speed=phys["ped_speed_mps"] if e.sign * y > -3. else 0.)
             cmd = e.api.command.ApplyWalkerControl(actor.id, control)
             e.applied_rpc_pending = True
-            response, = e.client.apply_batch_sync([cmd], False)
+            with _setup_rpc_v44(e.run):
+                response, = e.client.apply_batch_sync([cmd], False)
+                fixtures.check(not response.error, "walker command failed")
             e.applied_rpc_pending = False
-            fixtures.check(not response.error, "walker command failed")
         elif mechanism == "adj_cut_in":
             # Move from the parked position into the lane and accelerate away.
             yaw = fixtures.angle_delta(actor.get_transform().rotation.yaw,
@@ -3714,9 +3824,12 @@ def _max_corner_abs_y(lateral, yaw, dx, dy, hx, hy, box_yaw):
     return abs(centre) + hx * abs(math.sin(yaw)) + hy * abs(math.cos(yaw))
 
 
+_LANE_FOOTPRINT_TOLERANCE_M = .10
+
+
 def _inside_lane(lateral, yaw, dx, dy, hx, hy, box_yaw, width):
     max_lat = _max_corner_abs_y(lateral, yaw, dx, dy, hx, hy, box_yaw)
-    return max_lat <= width / 2. + .10
+    return max_lat <= width / 2. + _LANE_FOOTPRINT_TOLERANCE_M
 
 
 def _lane_footprint(ego, path):
@@ -4149,9 +4262,15 @@ def _csv(value, choices):
 
 
 def _baseline(run, *, final_row=None):
-    return dict(motion=_motion_for_burden(final_row) if final_row is not None else telemetry.reference_motion(run),
-                controls={d["observation"]["decision_ns"]: d["receipt"]["u_applied"]
-                          for d in run["decisions"]})
+    if final_row is not None:
+        motion = _motion_for_burden(final_row)
+    else:
+        # A run-only diagnostic has no finalized outcome. Use the same task
+        # clock while retaining the entire control tape for divergence tags.
+        task = telemetry._task_run(run, run.get("metrics", {})) if run.get("protocol_version") == _V44 else run
+        motion = telemetry.reference_motion(task)
+    return dict(motion=motion, controls={d["observation"]["decision_ns"]: d["receipt"]["u_applied"]
+                                         for d in run["decisions"]})
 
 
 def _freeze_b0_t0(t0_ref, row):
@@ -4226,12 +4345,35 @@ def _load_t0_reference(path, *, expected_roots=None, legacy_b5=False, stabilized
     return t0_ref
 
 
+def _reject_v44_shard(path):
+    """A missing DEV flag must never downgrade a shard, even after a partial write."""
+    message = ("existing v4/4 acquisition requires --retain-dev-retries and --protocol-version " + _V44
+               + " for DEV, or its matching v4/4 registration")
+    if _checkpoint_path_v44(path).exists() or _calibration_path_v44(path).exists():
+        raise ValueError(message)
+    for source in (_attempt_manifest_path_v4(path), path):
+        if source.exists() and source.stat().st_size:
+            for row in iter_jsonl(source):
+                for stamp in _attempt_protocol_sources_v4(row) + [row.get("root")]:
+                    if isinstance(stamp, Mapping) and (stamp.get("protocol_version") == _V44
+                                                       or stamp.get("schema") == "attempt-manifest-v4/4"):
+                        raise ValueError(message)
+
+
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
                probe=None, expected_partition=None, expected_manifest_digest=None, protocol_version=None,
                attempt_ledger=None, protocol_pins=None):
     done, roots = set(), {}
     attempts_by_cell = {}
     amended = (protocol_pins or {}).get("protocol_version") == _V44
+    if not amended:
+        _reject_v44_shard(path)
+    elif (protocol_pins.get("registration_digest") is None
+          and (protocol_version != _V44 or not isinstance(attempt_ledger, _AttemptLedgerV44))):
+        raise ValueError("v4/4 DEV resume requires --retain-dev-retries and its v4/4 ledger")
+    elif (protocol_version not in ("v4", _V44)
+          or attempt_ledger is not None and not isinstance(attempt_ledger, _AttemptLedgerV44)):
+        raise ValueError("mismatched v4/4 resume protocol or ledger")
     if protocol_version in _FROZEN_PROTOCOLS:
         if not protocol_pins or protocol_pins.get("protocol_version") != protocol_version:
             raise ValueError("missing v4/3 resume protocol pins")
@@ -4241,6 +4383,10 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
         raise ValueError("missing v4/3 resume registration pins")
     if (protocol_version == "v4" or amended or _registered_attempt_v43(protocol_pins or {})) and attempt_ledger is None:
         attempt_ledger = _AttemptLedgerV44() if amended else _AttemptLedgerV4()
+    if amended:
+        if _calibration_path_v44(path).exists() and not resume:
+            raise ValueError("use --resume to continue an existing v4/4 calibration ledger")
+        attempt_ledger.calibration_history = _calibration_history_v44(path, protocol_pins, expected_manifest_digest)
     if attempt_ledger is not None and not (path.exists() and path.stat().st_size):
         manifest = _attempt_manifest_path_v4(path)
         if manifest.exists() and manifest.stat().st_size:
@@ -4818,27 +4964,141 @@ def _discarded_retry_attempt(retries, exc, run):
     return receipt
 
 
+_CALIBRATION_CAP = 3
+
+
+def _calibration_history_v44(path, pins, manifest_digest=None):
+    """Reopen only completed, matching calibration pairs. A restart cannot reset the cap."""
+    history, uids, pending = {}, set(), None
+    ledger = _calibration_path_v44(path)
+    if not ledger.exists():
+        return history
+    for record in iter_jsonl(ledger):
+        body = dict(record)
+        digest = body.pop("sha256", None)
+        if digest != canonical_digest(body):
+            raise ValueError("invalid v4/4 calibration digest")
+        phase = body.pop("phase", None)
+        timestamp = body.pop("timestamp_utc", None)
+        uid = body.get("calibration_uid")
+        cell = tuple(body.get("cell", ()))
+        if (body.get("event_type") != "CALIBRATION" or body.get("schema") != "calibration-v4/4"
+                or not isinstance(timestamp, str) or datetime.fromisoformat(timestamp).tzinfo is None
+                or not isinstance(uid, str) or not uid or len(cell) != 4 or cell[-1] != "B0"
+                or any(k not in body or body[k] != pins[k] for k in _PROTOCOL_FIELDS_V4)
+                or manifest_digest is not None and body.get("source_manifest_digest") != manifest_digest):
+            raise ValueError("invalid or mismatched v4/4 calibration")
+        prior = history.setdefault(cell, [])
+        if phase == "START":
+            if (pending is not None or uid in uids or len(prior) >= _CALIBRATION_CAP
+                    or _calibrated_t0_v44(prior) is not None
+                    or body.get("calibration_index") != len(prior) + 1
+                    or body.get("parent_calibration_uid") != (prior[-1]["calibration_uid"] if prior else None)):
+                raise ValueError("broken calibration chain or exceeded calibration cap")
+            uids.add(uid)
+            pending = body
+        elif (phase == "FINISH" and pending is not None and all(body.get(k) == v for k, v in pending.items())
+              and body.get("status") in ("OBSERVED", "SETTLE_MISMATCH")
+              and (body["status"] == "OBSERVED") == isinstance(body.get("observation"), str)
+              and body.get("collisions") == [] and body.get("scene_contacts") == []
+              and body.get("unobserved_final_rpc_effect") is False):
+            prior.append(record)
+            pending = None
+        else:
+            raise ValueError("failed or mismatched v4/4 calibration")
+    if pending is not None:
+        raise ValueError("unfinished v4/4 calibration")
+    return history
+
+
+def _calibrated_t0_v44(prior):
+    """The first exact repeat binds the live observation. Three distinct probes yield no pin."""
+    seen = set()
+    for record in prior:
+        if record["status"] == "FAILED":
+            raise ValueError("failed v4/4 calibration")
+        if record["status"] == "OBSERVED":
+            if record["observation"] in seen:
+                return record["observation"]
+            seen.add(record["observation"])
+    return None
+
+
+def _verify_calibration_v44(row, history):
+    cell = (row["root_id"], row["regime"], row.get("timing"), row["arm"])
+    prior = history.get(cell)
+    if not prior:
+        if "calibration_uid" in row or "calibration_digest" in row:
+            raise ValueError("missing v4/4 calibration ledger")
+        return
+    expected = _calibrated_t0_v44(prior)
+    run = row["run"]
+    if (row.get("calibration_uid") != prior[-1]["calibration_uid"]
+            or row.get("calibration_digest") != prior[-1]["sha256"]
+            or run.get("source_manifest_digest") != prior[-1]["source_manifest_digest"]
+            or expected is None and len(prior) < _CALIBRATION_CAP
+            or expected is not None and run["decisions"] and encode_msg(run["decisions"][0]["observation"]) != expected):
+        raise ValueError("B0 disagrees with v4/4 calibration")
+
+
 def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, versions,
                            manifest_digest, config, transparent_cache):
     """Accept the first exact repeat across at most three independent wheel settles."""
-    seen = set()
-    name = "%02d/%s/%s/B0" % (root["root_id"], regime, timing)
-    for _ in range(3):
+    cell = (root["root_id"], regime, timing, "B0")
+    name = "%02d/%s/%s/%s" % cell
+    pins = getattr(args, "v4_protocol_pins", None) or {}
+    amended = pins.get("protocol_version") == _V44
+    seen, prior = set(), []
+    if amended:
+        if not hasattr(args, "calibration_history_v44"):
+            args.calibration_history_v44 = _calibration_history_v44(args.out_jsonl, pins, manifest_digest)
+        prior = args.calibration_history_v44.setdefault(cell, [])
+        repeated = _calibrated_t0_v44(prior)
+        if repeated is not None:
+            return repeated
+        seen.update(r["observation"] for r in prior if r["status"] == "OBSERVED")
+
+    def publish(phase, **fields):
+        body = dict(identity, phase=phase, timestamp_utc=datetime.now(timezone.utc).isoformat(), **fields)
+        record = dict(body, sha256=canonical_digest(body))
+        with _calibration_path_v44(args.out_jsonl).open("ab") as stream:
+            _append_durable_v44(stream, record)
+        return record
+
+    for index in range(len(prior), _CALIBRATION_CAP):
         run = _new_run(args, root, name, regime, config, versions, manifest_digest)
+        if amended:
+            run.update(pins)
+            identity = dict(pins, schema="calibration-v4/4", event_type="CALIBRATION", cell=list(cell),
+                            source_manifest_digest=manifest_digest, calibration_uid=uuid4().hex,
+                            calibration_index=index + 1,
+                            parent_calibration_uid=prior[-1]["calibration_uid"] if prior else None)
+            publish("START")
+        status, observation = "FAILED", None
         try:
             with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
                 _setup(e, root, regime in REAR_DELAYS)
-                # Calibration has no rollout loop. Apply the same overlap
-                # check at sensor drain before accepting this observation.
+                # Calibration has no rollout loop. Check overlap after sensor drain.
                 run["timeline"] = dict(observation_start_frame=e.frame)
                 step, _ = _corridor_observation(e)
-        except _PhysXT0Mismatch:
             if run.get("collisions") or run.get("scene_contacts"):
+                raise RuntimeError("contact during canonical largemap t=0 calibration")
+            if amended and run.get("unobserved_final_rpc_effect"):
+                raise RuntimeError("unobserved RPC effect during calibration")
+            observation = encode_msg(step)
+            status = "OBSERVED"
+        except _PhysXT0Mismatch:
+            if (run.get("collisions") or run.get("scene_contacts")
+                    or amended and run.get("unobserved_final_rpc_effect")):
                 raise
+            status = "SETTLE_MISMATCH"
             continue
-        if run.get("collisions") or run.get("scene_contacts"):
-            raise RuntimeError("contact during canonical largemap t=0 calibration")
-        observation = encode_msg(step)
+        finally:
+            if amended:
+                prior.append(publish("FINISH", status=status, observation=observation,
+                                     ray_origin=run.get("largemap_ray_origin"),
+                                     collisions=run["collisions"], scene_contacts=run["scene_contacts"],
+                                     unobserved_final_rpc_effect=bool(run.get("unobserved_final_rpc_effect"))))
         if observation in seen:
             return observation
         seen.add(observation)
@@ -5421,7 +5681,7 @@ def _applied_poses_v44(row):
         yield (tick, snapshot, states[0], *_snapshot_route_v43(geometry, states[0]))
 
 
-def _contact_aware_legality_v44(row, profile, *, poses=None):
+def _contact_aware_legality_v44(row, profile=None, *, poses=None):
     """Measure raw excess from the painted boundary, keeping the original footprint test."""
     invalid = dict(contact_legality_class="INVALID_CHRONOLOGY", legal_full=False, legal_pre_contact=False,
                    first_illegal_applied_frame=None, first_ego_contact_frame=None, first_scene_contact_frame=None,
@@ -5430,9 +5690,10 @@ def _contact_aware_legality_v44(row, profile, *, poses=None):
     try:
         run, metrics = row["run"], row["metrics"]
         start = run["timeline"]["observation_start_frame"]
-        if extract_contact_profile(_spawned_actor_run_v43(run)) != profile:
+        measured = extract_contact_profile(_spawned_actor_run_v43(run))
+        if profile is not None and measured != profile:
             return invalid
-        contact = profile.first_tick
+        contact = measured.first_tick
         scene = min((hit["frame"] - start for hit in run["scene_contacts"]), default=None)
         yaw = run["decisions"][0]["observation"]["ego"]["ego_box_yaw_rad"]
         first, pre, post = None, [], []
@@ -5444,15 +5705,15 @@ def _contact_aware_legality_v44(row, profile, *, poses=None):
                 continue
             heading = math.radians(fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
             extent = _max_corner_abs_y(offset, heading, *state["box_offset"][:2], *state["extent"][:2], yaw)
-            if not math.isfinite(extent):
+            # Match _inside_lane's operation order at the tolerance boundary.
+            tolerated = extent - (lane.lane_width / 2. + _LANE_FOOTPRINT_TOLERANCE_M)
+            if not math.isfinite(tolerated):
                 return invalid
-            if first is None and not _snapshot_lane_footprint_v43(state, lane, offset, yaw):
+            if first is None and tolerated > 0.:
                 first = tick
             before = contact is None or tick < contact
             (pre if before else post).append(extent - lane.lane_width / 2.)
-            # Preserve the exact order of operations in _inside_lane at a
-            # boundary where subtracting .10 from raw excess can change sign.
-            (tolerated_pre if before else tolerated_post).append(extent - (lane.lane_width / 2. + .10))
+            (tolerated_pre if before else tolerated_post).append(tolerated)
         if metrics["legal"] is not (first is None) or len(pre) + len(post) != metrics["ticks"]:
             return invalid
         if first is None:
@@ -5463,7 +5724,7 @@ def _contact_aware_legality_v44(row, profile, *, poses=None):
             label = "SAME_FRAME_BOUNDARY_AMBIGUITY"
         else:
             label = "POST_CONTACT_ONLY"
-        return dict(legal_full=first is None, legal_pre_contact=label != "PRE_CONTACT_ILLEGAL",
+        return dict(legal_full=first is None, legal_pre_contact=max(tolerated_pre, default=0.) <= 0.,
                     first_illegal_applied_frame=first, first_ego_contact_frame=contact, first_scene_contact_frame=scene,
                     max_tolerated_lane_excess_pre_contact_m=max(tolerated_pre, default=None),
                     max_tolerated_lane_excess_post_contact_m=max(tolerated_post, default=None),
@@ -5756,7 +6017,8 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
         pool.release(entry.worker_python, script, worker, healthy=healthy)
 
     # Only physical evidence crosses arms. Policy authority and retry history belong to this execution.
-    physical = ("actors", "collisions", "scene_contacts", "snapshots", "rays", "verified_transparent_triggers",
+    physical = ("actors", "collisions", "scene_contacts", "scene_sensor_roles", "snapshots", "rays",
+                "verified_transparent_triggers",
                 "timeline", "origin_frame", "origin_m", "start_m", "reference_m", "largemap_ray_origin",
                 "largemap_origin_stabilized",
                 "posted_speed_limit_mps", "controller_speed_limit_mps", "follower_cohort", "follower_control",
@@ -6153,6 +6415,7 @@ def _load_arm_batch(args):
             outputs.append(_attempt_manifest_path_v4(entry.out_jsonl).resolve())
             if getattr(args, "protocol_version_exact", None) == _V44:
                 outputs.append(_checkpoint_path_v44(entry.out_jsonl).resolve())
+                outputs.append(_calibration_path_v44(entry.out_jsonl).resolve())
         if entry.telemetry_dir:
             outputs.append(entry.telemetry_dir.resolve())
             for name in SIDECARS:
@@ -6537,6 +6800,10 @@ def _plan_seals(entry, arms):
 def _collect_matrix(args, shards, *, batch=False):
     regimes = _stage_regimes(args)
     amended = getattr(args, "protocol_version_exact", None) == _V44
+    if not amended or not (getattr(args, "retain_dev_retries", False) or args.protocol_version == "v4"):
+        for entry, _ in shards:
+            if entry.out_jsonl:
+                _reject_v44_shard(entry.out_jsonl)
     v3 = args.protocol_version == "v3"
     registered_worker = v3 or args.protocol_version == "v4"
     retain_attempts = args.protocol_version == "v4" or getattr(args, "retain_dev_retries", False)
@@ -6553,6 +6820,7 @@ def _collect_matrix(args, shards, *, batch=False):
                     outputs.append(_attempt_manifest_path_v4(entry.out_jsonl))
                     if amended:
                         outputs.append(_checkpoint_path_v44(entry.out_jsonl))
+                        outputs.append(_calibration_path_v44(entry.out_jsonl))
                 if entry.telemetry_dir:
                     outputs.extend(entry.telemetry_dir / name for name in SIDECARS)
                 if protected.intersection(p.resolve() for p in outputs):
@@ -6714,11 +6982,13 @@ def _collect_matrix(args, shards, *, batch=False):
             done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
                                         cohort=args.follower_cohort, t0_ref=t0_ref,
                                         attempt_ledger=entry.attempt_ledger,
-                                        protocol_version=args.protocol_version,
+                                        protocol_version=_V44 if amended else args.protocol_version,
                                         protocol_pins=getattr(entry, "v4_protocol_pins", None),
                                         expected_partition=args.partition if partition is not None else None,
                                         expected_manifest_digest=manifest["sha256"] if partition is not None else None,
                                         probe=CROSSED_PROBE if probe_builder else None)
+            if amended:
+                entry.calibration_history_v44 = entry.attempt_ledger.calibration_history
         if batch and any(key[3] not in seals for key in done):
             raise ValueError("unexpected arm in batch shard")
         for i, root in previous.items():
@@ -6818,8 +7088,35 @@ def _collect_matrix(args, shards, *, batch=False):
         references = [(p, cache) for p, cache in ((b0_plan, b0_completed), (emg_plan, emg_completed),
                                                   (parent_tree_plan, parent_tree_completed))
                       if p is not None]
-        current_town = stabilized_corridor = None
+        current_town = stabilized_corridor = world = None
         transparent_cache = {}
+
+        def prepare_town(root, key, plan, run):
+            nonlocal current_town, stabilized_corridor, world
+            entry = plan.args
+            if current_town != root["town"]:
+                current_town = root["town"]
+                world = _load_rollout_town(client, current_town, args)
+                transparent_cache.clear()
+                stabilized_corridor = None
+            corridor = current_town, root.get("corridor_uid", root["root_id"])
+            stabilize = current_town in LARGEMAP_TOWNS and (
+                not args.t0_reference_jsonl or key in t0_ref_stabilized
+            )
+            if stabilize:
+                if stabilized_corridor != corridor:
+                    _stabilize_largemap_origin(carla, world, root, entry)
+                    stabilized_corridor = corridor
+                run["largemap_origin_stabilized"] = True
+            if (key not in t0_ref and plan.arm == "B0" and current_town in LARGEMAP_TOWNS
+                    and hasattr(world, "get_spectator")):
+                expected = _canonical_largemap_t0(
+                    carla, client, world, entry, root, key[1], key[2], versions,
+                    source_manifest_digest, plan.config, transparent_cache)
+                if expected is not None:
+                    t0_ref[key] = expected
+            return stabilize
+
         pending_cells = deque(keys)
         while pending_cells:
             i, regime, timing, plan = pending_cells.popleft()
@@ -6838,25 +7135,24 @@ def _collect_matrix(args, shards, *, batch=False):
             if probe_builder:
                 row["probe"] = CROSSED_PROBE
             if amended:
+                # Calibration has its own durable START/FINISH pairs. Only the
+                # scored rollout may execute within the attempt manifest pair.
+                need_stabilize = prepare_town(root, key, plan, run)
+                calibration = entry.calibration_history_v44.get((*key, arm))
+                if calibration:
+                    row.update(calibration_uid=calibration[-1]["calibration_uid"],
+                               calibration_digest=calibration[-1]["sha256"])
+                    _verify_calibration_v44(row, entry.calibration_history_v44)
+                    calibrated = _calibrated_t0_v44(calibration)
+                    if calibrated is not None and t0_ref.get(key) != calibrated:
+                        raise ValueError("changed v4/4 B0 calibration reference")
                 row.update(entry.v4_protocol_pins)
                 _append_durable_v44(entry.attempt_stream, entry.attempt_ledger.start(row))
                 writer = _CheckpointWriterV44(entry.checkpoint_stream, run)
                 episode = None
             try:
-                if current_town != root["town"]:
-                    current_town = root["town"]
-                    world = _load_rollout_town(client, current_town, args)
-                    transparent_cache.clear()
-                    stabilized_corridor = None
-                corridor = current_town, root.get("corridor_uid", root["root_id"])
-                need_stabilize = current_town in LARGEMAP_TOWNS and (
-                    not args.t0_reference_jsonl or key in t0_ref_stabilized
-                )
-                if need_stabilize:
-                    if stabilized_corridor != corridor:
-                        _stabilize_largemap_origin(carla, world, root, entry)
-                        stabilized_corridor = corridor
-                    run["largemap_origin_stabilized"] = True
+                if not amended:
+                    need_stabilize = prepare_town(root, key, plan, run)
                 expected_t0 = t0_ref.get(key)
                 refs = {}
                 check_prefix = (arm in ("B0_emg", "B5", "HEGEL_TREE")
@@ -6911,13 +7207,6 @@ def _collect_matrix(args, shards, *, batch=False):
                                                    source_manifest_digest, transparent_cache)
                         if source:
                             prefix_refs.append(("B0", source, ext_b0["run"].get("verified_transparent_triggers")))
-                if (expected_t0 is None and arm == "B0" and current_town in LARGEMAP_TOWNS
-                        and hasattr(world, "get_spectator")):
-                    expected_t0 = _canonical_largemap_t0(
-                        carla, client, world, entry, root, regime, timing, versions,
-                        source_manifest_digest, plan.config, transparent_cache)
-                    if expected_t0 is not None:
-                        t0_ref[key] = expected_t0
                 rollout_options = dict(expected_t0_obs=expected_t0)
                 if amended:
                     rollout_options.update(protocol_version=_V44, checkpoint_writer=writer)
@@ -6955,11 +7244,9 @@ def _collect_matrix(args, shards, *, batch=False):
                             run["largemap_origin_stabilized"] = True
                 safe = _finalize_rollout(run, metrics, regime, rear_samples, plan.seal["settings"])
                 if amended:
-                    profile = extract_contact_profile(_spawned_actor_run_v43(run))
-                    metrics.update(_contact_aware_legality_v44(row, profile))
+                    metrics.update(_contact_aware_legality_v44(row))
                     if metrics["contact_legality_class"] == "INVALID_CHRONOLOGY" or writer.failed:
                         raise ValueError("invalid applied legality or durable checkpoint")
-                    row["checkpoint"] = _attempt_checkpoint_v44(run)
                     entry.attempt_ledger.verify_recovery(row)
                 if arm == "B0" and key not in t0_ref:
                     _freeze_b0_t0(t0_ref, row)
@@ -6986,9 +7273,10 @@ def _collect_matrix(args, shards, *, batch=False):
                         completed[key] = row
                 if retain_attempts:
                     baseline = _publish_attempt_v4(entry, streams[entry.out_jsonl], row,
-                                                   baselines.get(key) if baselines else None)
-                    if baseline and arm == "B0" and row["status"] == "PASS":
-                        baselines[key] = baseline
+                                                   baselines.get(key) if baselines else None,
+                                                   writer=writer if amended else None)
+                    if baselines is not None and arm == "B0" and row["status"] == "PASS" and (baseline or amended):
+                        baselines[key] = baseline or _baseline(run, final_row=row)
                 else:
                     attempt = telemetry.build_episode_manifest(row)
                     row.update({field: attempt[field] for field in telemetry.JOIN_KEYS})
@@ -7263,6 +7551,7 @@ def _run_cli(parser, args):
         outputs.append(_attempt_manifest_path_v4(args.out_jsonl).resolve())
         if getattr(args, "protocol_version_exact", None) == _V44:
             outputs.append(_checkpoint_path_v44(args.out_jsonl).resolve())
+            outputs.append(_calibration_path_v44(args.out_jsonl).resolve())
     inputs = _input_paths(args) + [p.resolve() for p in overlay_inputs]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")

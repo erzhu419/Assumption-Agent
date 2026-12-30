@@ -500,6 +500,12 @@ def _validate_direct_edge_v44(edge, outcome, flags):
     post = data["verified_post_primary_policy_divergence"]
     kind = data["divergence_kind"]
     boundary = edge.classification in ("IMPACT_INTERVAL_AMBIGUITY", "COMMON_PRIMARY_ONLY")
+    if "clipped_ineffective_policy_diff_tick" in data:
+        clipped = data["clipped_ineffective_policy_diff_tick"]
+        if (type(clipped) is not int or type(end) is not int or not 0 <= clipped < end
+                or edge.classification != "STRICT_CAUSAL" or outcome.reason != "no_divergence"
+                or first is not None or p is not None or data["first_gear_divergence_tick"] is not None):
+            raise ValueError("invalid ineffective selection evidence")
     if (any(t is not None and (type(t) is not int or t < 0) for t in (
             s, q, p, f, c, data["first_gear_divergence_tick"], data["missing_gear_tick"]))
             or c != data["ref_first_contact_tick"] or s != data["actuation_source_tick"]

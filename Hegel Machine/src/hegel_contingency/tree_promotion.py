@@ -1484,20 +1484,25 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
     "harm": "episode-local joint containment over the complete evidence horizon",
     "attempts": "retain every START, checkpoint and FINISH, first complete equivalent PASS only",
     "dev_diagnostic": "both signed compatibility rehearsals bind registration",
-    "certification": {**OVERLAY_PROTOCOL_V4_3_SPEC["certification"], "max_exposure_harm": .25},
+    "certification": {**OVERLAY_PROTOCOL_V4_3_SPEC["certification"], "max_exposure_harm": .25,
+                      "exposure_gate": "factorized exposure-harm upper bound <= 0.25"},
     "legality_semantics": {
         "clock": "all applied poses relative to observation start, ego and scene contacts separate",
         "footprint": "v4/3 oriented box at nearest 3D lane sample, historical 0.10 m tolerance",
         "full_required": "N, R and every collision-free trajectory",
         "invalid": "missing or inconsistent pose, contact or signed excess chronology",
         "binding": "first illegal frame before or at first ego contact",
-        "post_contact_only": "strictly later with nonempty pre-contact maximum excess <= 0 m",
-        "departure_veto": "earlier candidate actuation difference and legal emergency or incremental harm",
+        "post_contact_only": "strictly later with nonempty pre-contact tolerated excess <= 0 m "
+                             "(raw <= 0.10 m), retain raw maxima before and after contact",
+        "departure_veto": "applied difference before candidate exit and any of legal emergency, earlier exit, "
+                          "post-contact raw excess greater by more than 1e-6 m, or incremental harm",
         "sensitivity": "report all historical full-horizon departures",
     },
     "joint_harm_containment": {
         "witness": "signed exact role-normalized scenario, FIFO, applied controls, gear, states, "
                    "ego and scene callbacks, terminal clocks, legality and uncensored follow-up",
+        "physical_evidence": "all non-ego roles instrumented, every callback impulse, role-aligned poses, "
+                             "linear and angular velocities, box parameters and actor commands",
         "scope": "physical identity of emergency and candidate eliminates only duplicated harm uncertainty",
         "lower": "uncensored strict native to emergency atoms, or secondary_role and earlier_secondary "
                  "strictly after a verified common-primary FIFO policy effect",
@@ -1509,27 +1514,30 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
         "shared_primary": {"f<c": "STRICT_CAUSAL", "f=c": "IMPACT_INTERVAL_AMBIGUITY",
                            "f>c": "COMMON_PRIMARY_ONLY"},
         "non_strict": "no rescue, retention or exposure credit, preserve independent strict comparisons",
+        "ineffective_selection": "verified symmetric clipping and identical physical tapes imply no divergence",
         "unexplained": "UNRESOLVED",
     },
     "attempt_recovery_policy": {
         "schema": "attempt-manifest-v4/4", "max_infra_retries_per_cell": 2, "checkpoint_interval": 20,
-        "checkpoint": "durable at intervals, callbacks and finish, bind both drained watermarks",
-        "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks and no contacts",
+        "checkpoint": "ordered at 0, each interval, each contact tick and final tick, "
+                      "bind both drained watermarks and seal checkpoint_chain_digest in FINISH",
+        "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks, no contacts and no uncertain RPC effect",
+        "calibration": "separate durable calibration UID and timestamp per setup, at most three attempts",
         "recoverable": ("INFRA_TIMEOUT_ZERO_CONTACT", "INFRA_TIMEOUT_CONTACT_BEARING"),
-        "prefix": "exact commands, role-aligned states and all observed ego and scene role-frame contacts",
+        "prefix": "exact commands, role-aligned states and all individual role-frame callback impulses",
         "fail_closed": ("CONTROLLER_OR_MODEL_EXCEPTION", "MISSING_OR_ORPHAN_ATTEMPT",
                         "UNOBSERVED_FINAL_RPC_EFFECT"),
     },
     "post_contact_observation": {
         "task": "latch outcome and burden at first registered terminal tick A",
         "evidence": "live ego callback drain at A, same closed loop through max(A, c + 40), reconcile at close",
-        "followup_applied_frames": 40, "censoring": "all arms, retain early route exit or actor loss",
+        "followup_applied_frames": 40, "censoring": "any censored mandatory arm invalidates every prospective stage",
     },
     "dev_registration_readiness": {
         "panels": ("dev_criticality", "discover", "dev_stress"),
         "required": "signed qualification, both compatibility gates, valid attempts, matched execution and policies",
         "zero": ("unresolved_binding_edges", "incremental_harm_atoms", "extra_native_harm_atoms", "LostT1"),
-        "exposure": "family Clopper-Pearson one-sided 95% upper bound <= 0.25",
+        "exposure": "coupling failure family one-sided 95% upper bound <= 0.25 and zero observed incremental harm",
         "geometry_manifest_sha256": "0f6190f64a06bd6f5682ecc5fc9b83ae33d7f52977e7fa22ebd8978db4c5979f",
         "geometry_commitment_sha256": "6d0fd561465daa39d690a226f2b85524641f975af5fa6e2732f2fe7db98b7291",
     },

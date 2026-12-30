@@ -2,11 +2,12 @@
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
+from hashlib import sha256
 from math import fsum, hypot, isfinite
 import re
 from typing import FrozenSet, Optional, Tuple
 
-from .ipc_protocol import make_packet_digest
+from .ipc_protocol import encode_msg, make_packet_digest
 
 
 _WINDOWS_MS = (100, 250, 500, 1000, 2000)
@@ -167,37 +168,172 @@ def _impulse_norm(event):
     return abs(float(norm))  # Canonicalize a supplied negative zero as well.
 
 
-def normalized_physical_contacts_v44(run, profile):
-    """Retain callback multiplicity and measured impulses, omitting simulator IDs."""
-    start = run["timeline"]["observation_start_frame"]
-    roles = {actor: role for role, actor in run["actors"].items() if actor is not None}
+def _number_v44(value):
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError("expected finite physical measurement")
+    return float(value) or 0.
+
+
+def _vector_v44(vector):
+    if not isinstance(vector, (tuple, list)) or len(vector) != 3:
+        raise ValueError("expected three measured components")
+    return [_number_v44(x) for x in vector]
+
+
+def _callback_impulses_v44(hit, count, archived):
+    norm = _impulse_norm(hit)
+    if "impulse_norm" in hit and norm != _impulse_norm({"impulse_norm": hit["impulse_norm"]}):
+        raise ValueError("inconsistent callback impulse measurements")
+    first = (_vector_v44(hit["normal_impulse"]) if "normal_impulse" in hit
+             else [] if norm is None else [norm])
+    if "raw_impulses" not in hit:
+        if not archived and (count != 1 or not first):
+            raise ValueError("missing individual callback impulses")
+        # An old grouped scene record attests to its first impulse only.
+        return [first] + [[] for _ in range(count - 1)]
+    raw = hit["raw_impulses"]
+    if not isinstance(raw, (list, tuple)) or len(raw) != count:
+        raise ValueError("callback impulse count mismatch")
+    impulses = []
+    for vector in raw:
+        if isinstance(vector, (list, tuple)) and len(vector) == 1:
+            impulses.append([_impulse_norm(dict(impulse_norm=vector[0]))])
+        else:
+            impulses.append(_vector_v44(vector))
+    if first not in impulses:
+        raise ValueError("grouped callback omits original impulse")
+    return impulses
+
+
+def physical_callbacks_v44(run, *, archived=False):
+    """One record per sensor callback, sorted by relative tick and directed roles.
+
+    Both directions of a bilateral impact retain their own impulse and sensor.
+    The same representation handles live logs and grouped final scene records.
+    """
+    start = run.get("timeline", {}).get("observation_start_frame")
+    actors = run.get("actors", {})
+    roles = {i: r for r, i in actors.items() if type(i) is int}
+    events = []
+    for channel, key in (("ego", "collisions"), ("scene", "scene_contacts")):
+        for hit in run[key]:
+            frame, other_id = hit.get("frame"), hit.get("other_actor_id")
+            role = hit.get("actor_role", "ego" if channel == "ego" else None)
+            actor_id = hit.get("actor_id", actors.get(role))
+            actor, other = roles.get(actor_id), roles.get(other_id, "external")
+            count = hit.get("raw_event_count", 1)
+            if (type(start) is not int or type(frame) is not int or frame < start
+                    or type(actor_id) is not int or actor is None or type(other_id) is not int
+                    or actor != hit.get("actor_role", actor) or other != hit.get("other_role", other)
+                    or (actor == "ego") != (channel == "ego") or type(count) is not int
+                    or count < 1 or channel == "ego" and count != 1):
+                raise ValueError("invalid callback clock, roles or count")
+            for impulse in _callback_impulses_v44(hit, count, archived):
+                events.append([frame - start, channel, actor, other, impulse])
+    return sorted(events)
+
+
+def normalized_physical_contacts_v44(run, profile, *, callbacks=None):
+    """Return the immutable role-aligned ego and scene timelines."""
     if profile.raw_events is None:
         raise ValueError("missing raw collision chronology")
-    for hit in run["collisions"]:
-        other = roles.get(hit["other_actor_id"], "external")
-        if hit.get("actor_role", "ego") != "ego" or hit.get("other_role", other) != other:
-            raise ValueError("unbound ego callback role")
-    for channel in ("collisions", "scene_contacts"):
-        for hit in run[channel]:
-            if ("normal_impulse" in hit and "impulse_norm" in hit
-                    and _impulse_norm(hit) != _impulse_norm({"impulse_norm": hit["impulse_norm"]})):
-                raise ValueError("inconsistent callback impulse measurements")
-    ego = [(tick, "ego", role, impulse) for tick, role, _, impulse in profile.raw_events]
-    scene = []
-    for hit in run["scene_contacts"]:
-        actor_id = hit.get("actor_id", run["actors"].get(hit.get("actor_role")))
-        actor = roles[actor_id]
-        other = roles.get(hit["other_actor_id"], "external")
-        count = hit.get("raw_event_count", 1)
-        if (actor == "ego" or hit.get("actor_role", actor) != actor or hit.get("other_role", other) != other
-                or type(count) is not int or count < 1):
-            raise ValueError("invalid scene callback role or multiplicity")
-        scene.append((hit["frame"] - start, actor, other, _impulse_norm(hit), count))
+    if callbacks is None:
+        callbacks = physical_callbacks_v44(run)
+    return tuple(tuple((t, actor, other, tuple(vector) or None) for t, source, actor, other, vector in callbacks
+                       if source == channel) for channel in ("ego", "scene"))
 
-    def key(event):
-        return event[:3], -1. if event[3] is None else event[3], event[4:]
 
-    return tuple(sorted(ego, key=key)), tuple(sorted(scene, key=key))
+class PhysicalPrefixV44:
+    """Incrementally hash role-aligned state and applied commands on the observation clock.
+
+    Only the evidence snapshot at zero and its successors participate. An in-flight
+    writer may advance as observations arrive. Replay starts with a fresh instance.
+    """
+
+    def __init__(self, run, *, archived=False, retain_trace=False, live=False):
+        self.run = run
+        self.start = run.get("timeline", {}).get("observation_start_frame")
+        self.archived = archived
+        self.live = live
+        self.commands, self.actors = sha256(), sha256()
+        self.states, self.controls = ([], []) if retain_trace else (None, None)
+        self.end = -1
+        actors = {r: i for r, i in run.get("actors", {}).items() if i is not None}
+        startup = self.start is None and not run["decisions"]
+        self.roles = {i: r for r, i in actors.items() if type(i) is int and _role(r)}
+        if len(self.roles) != len(actors) or not startup and (type(self.start) is not int or "ego" not in actors):
+            raise ValueError("missing or ambiguous physical actor identities")
+        if archived:
+            if (run.get("diagnostic_only") is not True or run.get("archived_scene_sensor_coverage") != ["rear"]
+                    or run.get("protocol_version") != "overlay-protocol-v4/3"):
+                raise ValueError("expected explicitly archived v4/3 observations")
+        else:
+            coverage = run.get("scene_sensor_roles", [] if startup else None)
+            if (not isinstance(coverage, list) or not all(_role(role) for role in coverage)
+                    or set(coverage) != set(actors) - {"ego"} or len(coverage) != len(set(coverage))):
+                raise ValueError("incomplete v4/4 scene sensor coverage")
+        if startup:
+            return
+        self.offset = 0
+        for snapshot in run["snapshots"]:
+            if type(snapshot["frame"]) is not int:
+                raise ValueError("invalid physical snapshot clock")
+            if snapshot["frame"] >= self.start:
+                break
+            self.offset += 1
+
+    def _state(self, tick, snapshot):
+        frame = self.start + tick
+        samples = {}
+        for state in snapshot["actors"]:
+            actor = state["actor_id"]
+            if (type(actor) is not int or actor not in self.roles or actor in samples
+                    or type(state["frame"]) is not int or state["frame"] != frame):
+                raise ValueError("unbound or repeated physical sample")
+            measured = [_number_v44(state[k]) for k in ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll")]
+            for key in ("angular_velocity", "extent", "box_offset"):
+                measured.append(None if self.archived and key not in state else _vector_v44(state[key]))
+            command = state.get("command")
+            if not self.archived and (not isinstance(command, Mapping) or not command):
+                raise ValueError("missing measured actor command")
+            samples[actor] = (self.roles[actor], measured, command)
+        missing = set(snapshot.get("missing_actor_ids", ()))
+        terminal_missing = set(self.run.get("missing_actor_ids", ())) if tick == len(self.run["decisions"]) else set()
+        if (type(snapshot["frame"]) is not int or snapshot["frame"] != frame
+                or missing != terminal_missing
+                or not missing <= self.roles.keys() or samples.keys() != self.roles.keys() - missing):
+            raise ValueError("incomplete role-aligned snapshot")
+        self.actors.update(encode_msg(dict(tick=tick, actors=sorted(samples.values()))).encode())
+        if self.states is not None:
+            self.states.append((tick, self.actors.digest()))
+
+    def _command(self, tick, step):
+        u = step["receipt"]["u_applied"]
+        flags = tuple(u.get(k, False) for k in ("reverse", "hand_brake", "manual_gear_shift"))
+        if (type(step["frame"]) is not int or step["frame"] != self.start + tick
+                or type(step["applied_frame"]) is not int or step["applied_frame"] != self.start + tick + 1
+                or type(u.get("gear")) is not int or not all(type(flag) is bool for flag in flags)):
+            raise ValueError("missing applied checkpoint evidence")
+        control = tuple(_number_v44(u[k]) for k in ("throttle", "brake", "steer")) + flags + (u["gear"],)
+        self.commands.update(encode_msg(dict(tick=tick, applied=control)).encode())
+        if self.controls is not None:
+            self.controls.append((tick, control))
+
+    def advance(self, end):
+        decisions = self.run["decisions"]
+        if type(end) is not int or not max(0, self.end) <= end <= len(decisions):
+            raise ValueError("invalid checkpoint horizon")
+        if self.start is not None:
+            snapshots = self.run["snapshots"]
+            if len(snapshots) <= self.offset + end or (
+                    end == len(decisions) and len(snapshots) > self.offset + end + 1 + int(self.live)):
+                raise ValueError("missing or extra physical snapshot")
+            for tick in range(self.end + 1, end + 1):
+                if tick:
+                    self._command(tick - 1, decisions[tick - 1])
+                self._state(tick, snapshots[self.offset + tick])
+        self.end = end
+        return self.commands.hexdigest(), self.actors.hexdigest()
 
 
 def validate_trajectory_frames(run, start, *, require_decision_frames=False):
@@ -339,7 +475,11 @@ def extract_normalized_contact_episodes(run: Mapping, *, separation_ticks: int =
                     or role is not None and roles[actor] != role
                     or event.get("other_role", roles.get(other, "external")) != roles.get(other, "external")):
                 raise ValueError("invalid contact clock or actor pair")
-            grouped[actor, other].append((frame - start, _impulse_norm(event)))
+            if "raw_impulses" in event:
+                vectors = _callback_impulses_v44(event, event.get("raw_event_count", 1), False)
+                grouped[actor, other].extend((frame - start, hypot(*vector)) for vector in vectors)
+            else:
+                grouped[actor, other].append((frame - start, _impulse_norm(event)))
 
         episodes = []
         for (actor, other), callbacks in grouped.items():

@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import asdict
 from functools import lru_cache
 from hashlib import sha256
 from math import fsum, isfinite
@@ -218,7 +219,7 @@ def _verify_dev_tree_workers(report, artifacts, names):
             raise ValueError("unregistered v4/3 comparator settings for " + name)
 
 
-def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
+def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, physical_prefix=None):
     """Replay the existing worker seal and feedback before authorizing v4 endpoints."""
     pins = attempt_pins or _attempt_pins(reg, root.get("partition"))
     if screen._validate_protocol_declarations_v4(row, **pins) != pins:
@@ -281,8 +282,12 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
                         max_ticks=matrix._max_ticks(run["prehistory_s"]))
         if v44:
             evidence.update(matrix._terminal_evidence_v44(row, profile))
-            observed = screen._physical_trace_v44(contact_row, observed)
-            evidence["physical_evidence_digest"] = observed.physical_evidence_digest
+            # Reuse only the same row's independently reconciled checkpoint hashes.
+            observed = screen._physical_trace_v44(row, observed, physical_prefix=physical_prefix)
+            evidence.update(physical_evidence_digest=observed.physical_evidence_digest,
+                            applied_commands_digest=observed.applied_commands_digest,
+                            physical_callbacks_digest=observed.physical_callbacks_digest,
+                            actor_states_digest=observed.actor_states_digest)
         else:
             evidence.update(matrix._terminal_evidence_v43(row, profile))
         evidence.update(matrix._follower_evidence_v43(row, profile))
@@ -293,6 +298,8 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
             evidence["scene_contact_events"] = [
                 [hit["frame"], roles[hit["actor_id"]] if "actor_id" in hit else hit["actor_role"],
                  roles.get(hit["other_actor_id"], "external")] for hit in run["scene_contacts"]]
+        if v44:
+            screen.verify_attempt_contacts_v44(evidence, row)
         if not evidence["follower_tracking_ok"] or evidence["censoring"]["right_censored"]:
             evidence["rescue_eligible"] = False
         _verify_terminal_clock(evidence, regime, reg["follower_cohort"], v44=v44,
@@ -463,7 +470,7 @@ def _final_arm_issues(name, arm, regime, candidate, *, v44=False):
     else:
         if incomplete and (benign and name != candidate or not benign and not (contact or arm["timeout"])):
             issues.append("incomplete_final_trajectory")
-    if contact and arm["censoring"]["right_censored"] and (v44 or incomplete or name == candidate):
+    if (v44 or contact and (incomplete or name == candidate)) and arm["censoring"]["right_censored"]:
         issues.append("right_censored_harm_ambiguity")
     return issues
 
@@ -607,8 +614,12 @@ def _legality_decision_v44(arm, regime, *, emergency=None, first_applied_diff_vs
     veto = False
     if expected == "POST_CONTACT_ONLY" and regime in ("E", "E_R", "T"):
         earlier = first_applied_diff_vs_emg is not None and first_applied_diff_vs_emg < departure
-        veto = bool(emergency is not None and earlier and (emergency["legal_full"] or incremental))
-        binding = pre is None or pre > 0. or veto
+        if emergency is not None and earlier:
+            emg_l = emergency["first_illegal_applied_frame"]
+            emg_post = emergency["max_lane_excess_post_contact_m"]
+            veto = (emergency["legal_full"] or emg_l is None or departure < emg_l
+                    or emg_post is None or post > emg_post + 1e-6 or bool(incremental))
+        binding = pre is None or pre_out or veto
     return dict(binding_failure=binding, first_applied_diff_vs_emg=first_applied_diff_vs_emg,
                 candidate_post_contact_departure_ok=not binding,
                 candidate_post_contact_departure_veto=veto)
@@ -711,25 +722,29 @@ def _binding_edges_v44(cell, joint):
     unresolved = []
     pairs = _direct_pairs(_CANDIDATE_44)
     for label, edge in cell["edges"].items():
-        if edge.classification == "UNRESOLVED":
+        left, right = (cell["arms"][name] for name in pairs[label])
+        if (edge.classification == "UNRESOLVED"
+                or left["censoring"]["right_censored"] or right["censoring"]["right_censored"]):
             unresolved.append(label)
         elif edge.classification != "STRICT_CAUSAL":
-            left, right = (cell["arms"][name] for name in pairs[label])
-            if (left["censoring"]["right_censored"] or right["censoring"]["right_censored"]
-                    or left["rescue_eligible"] and right["safe"]
+            if (left["rescue_eligible"] and right["safe"]
                     or joint["status"] == "UNRESOLVED" and label in (
                         "native_to_candidate", "emergency_to_candidate", "native_to_emergency")):
                 unresolved.append(label)
     return sorted(unresolved)
 
 
-def _exposure_v44(ledger):
-    families, failed = set(), set()
+def _exposure_v44(ledger, incremental=(), *, certification_gate=False):
+    """Use the same family projection as certification._exposure, keeping the DEV gate separate."""
+    families, failed, exposed = set(), set(), set()
+    harmed = {atom.family_uid for atom in incremental}
     common, impact = [], []
     for key, cell in sorted(ledger.items()):
         family = cell["family_uid"]
         families.add(family)
         edge = cell["edges"]["emergency_to_candidate"]
+        if edge.coupling.diverged:
+            exposed.add(family)
         if not edge.exposure_verified:
             failed.add(family)
             if edge.classification == "COMMON_PRIMARY_ONLY":
@@ -738,19 +753,23 @@ def _exposure_v44(ledger):
                 impact.append(key)
     upper = certification.clopper_pearson_upper(len(failed), len(families), .95)
     limit = _SPEC_4["certification"]["max_exposure_harm"]
+    exposed -= failed
+    bound = certification.exposure_factorized_harm_bound(
+        len(families), len(exposed), len(exposed & harmed), len(failed))
+    dev_ok = upper <= limit and not harmed
+    cert_ok = bound.upper_bound <= limit
     return dict(exposure_failure_families=sorted(failed), total_families=len(families),
                 common_primary_exposure_failures=common, impact_interval_exposure_failures=impact,
                 exposure_failure_ucb_95=upper, max_exposure_harm=limit, zero_exposure_failures=not failed,
-                exposure_bound_compatible=upper <= limit)
+                coupling_failure_ucb_95=upper, exposure_bound=dict(asdict(bound), upper_bound=bound.upper_bound),
+                dev_coupling_and_zero_harm_compatible=dev_ok, certification_exposure_bound_compatible=cert_ok,
+                exposure_bound_compatible=cert_ok if certification_gate else dev_ok)
 
 
-def _diagnose_panel_v44(ledger, expected_episode_ids, candidate, roster, *, archived=False):
-    """Rehearse the same registered final decisions on live and compact DEV cells."""
+def _diagnose_edges_v44(ledger, expected_episode_ids, candidate, roster):
+    """Evaluate direct comparisons, episode-local containment and family exposure."""
     issues = {k: [] for k in ("invalid_evidence", "out_of_horizon_edges", "binding_edge_failures",
-                              "right_censored_harm_ambiguity", "unresolved_native_containment",
-                              "binding_legality_failures", "benign_failures", "observed_adverse_noncompletion",
-                              "candidate_post_contact_departure_veto", "unverified_follower_tracking",
-                              "trajectory_evidence_incomplete", "original_all_arm_completion_would_reject")}
+                              "unresolved_native_containment", "common_primary_only_edges", "impact_interval_edges")}
     invalid = issues["invalid_evidence"]
     if not isinstance(ledger, Mapping) or any(type(k) is not str for k in ledger):
         ledger = {}
@@ -777,15 +796,49 @@ def _diagnose_panel_v44(ledger, expected_episode_ids, candidate, roster, *, arch
                 if not _edge_within_matched_horizon(edge, arms[left], arms[right]):
                     issues["out_of_horizon_edges"].append([key, label])
                 _verify_edge_endpoints(edge, arms[left], arms[right], v44=True)
+                if edge.classification == "COMMON_PRIMARY_ONLY":
+                    issues["common_primary_only_edges"].append([key, label])
+                elif edge.classification == "IMPACT_INTERVAL_AMBIGUITY":
+                    issues["impact_interval_edges"].append([key, label])
             joint = decisions[key] = evaluate_episode_joint_containment_v44(key, cell)
             valid[key] = cell
             incremental.update(joint["incremental_atoms"])
             if joint["status"] == "UNRESOLVED":
                 issues["unresolved_native_containment"].append(key)
             issues["binding_edge_failures"].extend([key, n] for n in _binding_edges_v44(cell, joint))
+        except _ERRORS as exc:
+            invalid.append([key, str(exc) or "invalid_episode_evidence"])
+    exposure = _exposure_v44(valid, incremental)
+    summary = _joint_summary_v44(decisions.values())
+    binding = len(issues["binding_edge_failures"])
+    status = ("OUT_OF_HORIZON_EDGE" if issues["out_of_horizon_edges"] else "INVALID_EVIDENCE" if invalid else
+              "UNRESOLVED" if binding or summary["status"] == "UNRESOLVED" else
+              "INCOMPATIBLE" if summary["status"] != "CONTAINED" or not exposure["exposure_bound_compatible"]
+              else "COMPATIBLE")
+    report = dict(issues, **exposure, compatible=status == "COMPATIBLE", diagnostic_status=status,
+                  certification_ready=False, unresolved_binding_edges=binding,
+                  inherited_harm_containment=summary["status"], incremental_harm_atoms=serialize_harm_atoms(incremental),
+                  extra_native_harm_atoms=serialize_harm_atoms(summary["extra_atoms"]))
+    return report, valid, decisions
+
+
+def _diagnose_trajectories_v44(edges, valid, decisions, *, archived=False):
+    """Apply the full matrix trajectory gates on top of the direct comparison results."""
+    candidate = _CANDIDATE_44
+    issues = {k: [] for k in ("right_censored_harm_ambiguity", "binding_legality_failures", "benign_failures",
+                              "observed_adverse_noncompletion", "candidate_post_contact_departure_veto",
+                              "unverified_follower_tracking", "trajectory_evidence_incomplete",
+                              "original_all_arm_completion_would_reject")}
+    invalid = list(edges["invalid_evidence"])
+    for key, cell in valid.items():
+        arms, regime, joint = cell["arms"], cell["regime"], decisions[key]
+        mandatory = ROSTER_V4_4 if _P in arms else _SPEC_4["downstream_roster"]
+        try:
             for name, arm in sorted(arms.items()):
                 p = arm["contact_profile"]
-                _digest(arm["physical_evidence_digest"])
+                for field in ("physical_evidence_digest", "applied_commands_digest", "actor_states_digest",
+                              "physical_callbacks_digest"):
+                    _digest(arm[field])
                 if (type(p) is not ContactProfile or p.raw_events is None
                         or any(type(arm[k]) is not bool for k in ("completed", "timeout", "safe", "legal"))
                         or arm["safe"] != (arm["completed"] and arm["legal"] and not p.event_count)
@@ -814,28 +867,22 @@ def _diagnose_panel_v44(ledger, expected_episode_ids, candidate, roster, *, arch
                     issues["observed_adverse_noncompletion"].append([key, name])
         except _ERRORS as exc:
             invalid.append([key, str(exc) or "invalid_episode_evidence"])
-    exposure = _exposure_v44(valid)
-    summary = _joint_summary_v44(decisions.values())
-    binding = len(issues["binding_edge_failures"])
-    status = ("OUT_OF_HORIZON_EDGE" if issues["out_of_horizon_edges"] else "INVALID_EVIDENCE" if invalid else
-              "UNRESOLVED" if binding or summary["status"] == "UNRESOLVED" else
-              "INCOMPATIBLE" if summary["status"] != "CONTAINED" or incremental
-              or issues["binding_legality_failures"] or issues["benign_failures"]
-              or not exposure["exposure_bound_compatible"] else "COMPATIBLE")
-    return dict(issues, **exposure, compatible=status == "COMPATIBLE", diagnostic_status=status,
-                certification_ready=False, unresolved_binding_edges=binding,
-                inherited_harm_containment=summary["status"], incremental_harm_atoms=serialize_harm_atoms(incremental),
-                extra_native_harm_atoms=serialize_harm_atoms(summary["extra_atoms"]))
+    status = edges["diagnostic_status"]
+    if invalid and status != "OUT_OF_HORIZON_EDGE":
+        status = "INVALID_EVIDENCE"
+    elif status == "COMPATIBLE" and (issues["binding_legality_failures"] or issues["benign_failures"]):
+        status = "INCOMPATIBLE"
+    return dict(edges, **issues, invalid_evidence=invalid, compatible=status == "COMPATIBLE", diagnostic_status=status)
 
 
 def diagnose_common_primary_cert_compatibility_v4_4(dev_ledger, *, expected_episode_ids=None,
                                                     candidate_arm=_CANDIDATE_44, roster=None):
-    return _diagnose_panel_v44(dev_ledger, expected_episode_ids, candidate_arm, roster)
+    return _diagnose_edges_v44(dev_ledger, expected_episode_ids, candidate_arm, roster)[0]
 
 
 def diagnose_final_panel_compatibility_v4_4(dev_ledger, *, expected_episode_ids=None,
                                             candidate_arm=_CANDIDATE_44, roster=None):
-    return _diagnose_panel_v44(dev_ledger, expected_episode_ids, candidate_arm, roster)
+    return _diagnose_trajectories_v44(*_diagnose_edges_v44(dev_ledger, expected_episode_ids, candidate_arm, roster))
 
 
 def _mean(values):
@@ -925,6 +972,9 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
                 illegal.append(key)
             if legality["candidate_post_contact_departure_veto"]:
                 departures.append(key)
+            if partition != _CERT:
+                invalid.extend([key, name, "right_censored_harm_ambiguity"] for name in sorted(arms)
+                               if arms[name]["censoring"]["right_censored"])
             for name in mandatory:
                 if name != candidate:
                     if _legality_decision_v44(arms[name], regime)["binding_failure"]:
@@ -991,11 +1041,15 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
             invalid.append(["unresolved_binding_edges", binding])
         if departures:
             failed.append("candidate_post_contact_departure_veto")
-        diagnostics.update(_exposure_v44(ledger), attempt_history_valid=not archived,
+        diagnostics.update(_exposure_v44(ledger, incremental, certification_gate=partition == _CERT),
+                           attempt_history_valid=not archived,
                            unresolved_binding_edges=len(binding), binding_edge_failures=binding,
                            historical_v4_3_illegal_episodes=historical, candidate_post_contact_departure_veto=departures)
-        if partition == _CERT and not diagnostics["exposure_bound_compatible"]:
-            failed.append("exposure_harm_ucb")
+        if partition == _CERT:
+            if not diagnostics["exposure_bound_compatible"]:
+                failed.append("exposure_harm_ucb")
+            if diagnostics["exposure_failure_families"]:
+                failed.append("uncoupled_pairs")
     elif partition == _CERT:
         unverified = {name for name, counts in edge_counts.items()
                       if counts["UNRESOLVED"] or counts["COMMON_PRIMARY_ONLY"]}
@@ -1049,9 +1103,9 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
         if amended and any("V4.2" in cell["arms"] for cell in ledger.values()):
             roster += ("V4.2",)
         if v44:
-            rehearsal = _diagnose_panel_v44(ledger, expected, candidate, roster, archived=archived)
-            diagnostics["common_primary_cert_compatibility"] = rehearsal
-            diagnostics["final_panel_compatibility_v4_4"] = deepcopy(rehearsal)
+            rehearsal = _diagnose_edges_v44(ledger, expected, candidate, roster)
+            diagnostics["common_primary_cert_compatibility"] = rehearsal[0]
+            diagnostics["final_panel_compatibility_v4_4"] = _diagnose_trajectories_v44(*rehearsal, archived=archived)
         else:
             diagnostics["common_primary_cert_compatibility"] = diagnose_common_primary_cert_compatibility(
                 ledger, expected_episode_ids=expected, candidate_arm=candidate, roster=roster)
@@ -1226,6 +1280,10 @@ def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READI
                     reasons.append(panel + "." + field)
             if receipt.get("status") != _QUALIFIED:
                 reasons.append(panel + ".status")
+            if (receipt.get("invalid_evidence")
+                    or any(arm["censoring"]["right_censored"] for cell in receipt.get("episodes", {}).values()
+                           for arm in cell["arms"].values())):
+                reasons.append(panel + ".invalid_evidence")
             for field in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
                 if receipt.get(field, {}).get("compatible") is not True:
                     reasons.append(panel + "." + field)
@@ -1451,8 +1509,11 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
     candidate = spec.get("candidate", _V)
     if set(panel) != set(roster):
         raise ValueError("unexpected v4 arm")
-    identity = screen._scenario_identity_v4(panel[_B][0])
-    if not identity or any(screen._scenario_identity_v4(r) != identity for r, _, _ in panel.values()):
+    # All /4 arm traces were just reconstructed from their own row. Avoid
+    # re-encoding every corridor and trigger list for each matched comparison.
+    identities = {obs.scenario if spec is _SPEC_4 and isinstance(obs, screen._PhysicalTraceV44)
+                  else screen._scenario_identity_v4(row) for row, obs, _ in panel.values()}
+    if len(identities) != 1 or None in identities:
         raise ValueError("unmatched scenario or exogenous world")
     for extra in panel.keys() - spec["selection"]["roster"]:
         panel[_B][1].fifo.require_symmetric(panel[extra][1].fifo)
@@ -1472,7 +1533,8 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
             if trial != candidate and (spec is _SPEC or trial not in panel):
                 continue
             burden = paired_observed_horizon_burden_diagnostics(
-                panel[_B][0], panel[trial][0], include_legacy_components=spec is not _SPEC)
+                panel[_B][0], panel[trial][0], include_legacy_components=spec is not _SPEC,
+                use_task_horizon=spec is _SPEC_4)
             if spec is not _SPEC:
                 burden["full_horizon_scalar"] = burden["paired_observed_horizon_burden"]
             cell["burden" if trial == candidate else "v42_comparator_burden"] = burden
@@ -1508,11 +1570,12 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
             if plans.setdefault(name, row["seal"]) != row["seal"]:
                 raise ValueError("inconsistent v4/2 attempt policy")
 
-    def ingest(name, row):
+    def ingest(name, row, *, physical_prefix=None):
         nonlocal artifacts
         uid, regime = row["root_id"], row["regime"]
         root = roots[str(uid)]
-        obs, arm, seal = _arm_evidence(matrix, reg, name, row, root, regime, attempt_pins=pins)
+        obs, arm, seal = _arm_evidence(matrix, reg, name, row, root, regime, attempt_pins=pins,
+                                       physical_prefix=physical_prefix)
         if spec is not _SPEC:
             if not arm["follower_tracking_ok"]:
                 raise ValueError("unverified_follower_tracking")
@@ -1539,7 +1602,8 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
 
     accepted, inventory, digest = screen.reconcile_attempt_history_v4(
         _raw_rows(episodes), _expected(roots, partition, roster), transform_pass=ingest,
-        validate_attempt=validate_attempt, attempt_manifest=attempt_manifest, **pins)
+        validate_attempt=validate_attempt, attempt_manifest=attempt_manifest,
+        use_physical_prefix=spec is _SPEC_4, **pins)
     for record in inventory:
         if record["status"] == "PASS":
             key = record["root_id"], record["regime"], record["arm"]
@@ -1567,6 +1631,10 @@ def _edge_within_matched_horizon(edge, left, right):
     if prefix is None or not 0 <= prefix <= matched_horizon:
         return False
     if receipt.get("schema") == "direct-edge-v4/4":
+        clipped = receipt.get("clipped_ineffective_policy_diff_tick")
+        if clipped is not None and (type(clipped) is not int or not 0 <= clipped < matched_horizon
+                                    or coupling.reason != "no_divergence"):
+            return False
         if any(receipt[k] is not None and not 0 <= receipt[k] < matched_horizon for k in (
                 "selection_tick", "applied_decision_tick", "first_gear_divergence_tick")):
             return False
@@ -1611,6 +1679,10 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False):
     if (edge.strict_receipt.get("schema") == "direct-edge-v4/4") != v44:
         raise ValueError("mixed direct edge version")
     if v44 and edge.strict_receipt["prefix_verified"]:
+        if ("clipped_ineffective_policy_diff_tick" in edge.strict_receipt
+                and any(left[k] != right[k] for k in ("physical_evidence_digest", "actor_states_digest",
+                                                      "applied_commands_digest", "physical_callbacks_digest"))):
+            raise ValueError("ineffective selection contradicts physical evidence")
         effect = edge.strict_receipt["effective_state_frame"]
         if effect is not None:
             def prefix(arm):
@@ -1781,6 +1853,10 @@ def _replay_ledger(report, partition, families, roster, limits):
                         _digest(arm["physical_evidence_digest"])
                         screen.verify_attempt_contacts_v44(arm, attempt)
                         _legality_decision_v44(arm, regime)
+                        if arm["censoring"]["right_censored"] and (
+                                report.get("status") != _INVALID
+                                or [key, name, "right_censored_harm_ambiguity"] not in report.get("invalid_evidence", ())):
+                            raise ValueError("right_censored_harm_ambiguity")
                     # The missing-actor break precedes the final footprint check.
                     lateral = arm["route_lateral_m"]
                     if (arm["legal"] and not arm["missing_actor_ids"]
@@ -1806,6 +1882,9 @@ def _replay_ledger(report, partition, families, roster, limits):
                     raise ValueError("unverified v4/2 arm evidence")
                 if amended and partition == _CERT:
                     issues = _final_arm_issues(name, arm, regime, candidate, v44=v44)
+                    if v44 and "right_censored_harm_ambiguity" in issues:
+                        # Retain the censored tape only in an explicitly invalid receipt.
+                        issues.remove("right_censored_harm_ambiguity")
                     if issues:
                         raise ValueError("invalid final arm evidence: " + ", ".join(issues))
             if regime in ("N", "R"):
@@ -1955,6 +2034,28 @@ def build_v43_to_v44_decision_change_ledger(historical, amended):
     return dict(v43={k: historical[k] for k in fields}, v44={k: amended[k] for k in fields}, episodes=changes)
 
 
+def _official_v43_attempt_history_status(inventory, expected_cells, *, follower_cohort=None):
+    """Replay the original DEV inventory including all retained failures and startup discards."""
+    # An interrupted tree worker may have no seal. Recover its registered name
+    # only through the producer's explicit previous-attempt links.
+    inventory = [dict(item) for item in inventory]
+    by_uid = {item["attempt_uid"]: item for item in inventory}
+    for item in inventory:
+        if item["status"] != "PASS":
+            continue
+        previous = by_uid.get(item["previous_attempt_uid"])
+        while previous and previous["arm"] == screen.TREE and item["arm"] != screen.TREE:
+            previous["arm"] = item["arm"]
+            previous = by_uid.get(previous["previous_attempt_uid"])
+    try:
+        screen.validate_attempt_inventory_v4(
+            sorted(inventory, key=lambda item: item["attempt_uid"]), expected_cells,
+            follower_cohort=follower_cohort, protocol_version=OVERLAY_PROTOCOL_V4_3_VERSION)
+    except ValueError as exc:
+        return "REJECTED_INVALID_ATTEMPT_HISTORY_V4: " + str(exc)
+    return "VALID_ATTEMPT_HISTORY_V4"
+
+
 def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisition_commit, source_protocol,
                               analysis_commit, source_attempt_manifest_digest, active_seals,
                               source_attempt_manifest=None, controller_runtime_digest=None,
@@ -1987,7 +2088,7 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
     pairs = _pairs(panel, _CANDIDATE_44)
     expected = _expected(roots, panel, roster)
     historical, amended, pending = {}, {}, {}
-    retained, seen = [], set()
+    retained, seen, inventory = [], set(), []
     sources = screen.source_hashes_at(screen.PROJECT, source_acquisition_commit)
     reg = None
     for item in _raw_rows(archived_rows):
@@ -2005,6 +2106,13 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
         digest = make_packet_digest(row)
         if producer is not None:
             producer.verify(row, digest)
+        run = row.get("run") or {}
+        record = screen._attempt_inventory_item_v4(name, row, run, digest)
+        record["discarded_retry_attempts"] = [
+            retry["attempt_uid"] for source in (row, run) for retry in source.get("discarded_retry_attempts", ())]
+        if row["status"] == "PASS" and record["scene_contacts"]:
+            record["rear_first_scene_contact_frame"] = matrix._first_rear_scene_contact(run)
+        inventory.append(record)
         if row["status"] != "PASS":
             retained.append(dict(attempt_uid=attempt, status=row["status"], row_digest=digest))
             continue
@@ -2033,10 +2141,14 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
             if legality["contact_legality_class"] == "INVALID_CHRONOLOGY":
                 raise ValueError("missing archived legality chronology")
             facts = dict(legality, task_terminal_tick=endpoint["ticks"], evidence_terminal_tick=endpoint["ticks"])
-            tape = dict(raw, metrics=dict(raw["metrics"], **facts))
+            coverage = dict(archived_scene_sensor_coverage=["rear"], diagnostic_only=True)
+            tape = dict(raw, metrics=dict(raw["metrics"], **facts),
+                        run=dict(raw["run"], protocol_version=source_protocol, **coverage))
             trace = screen._physical_trace_v44(tape, observation)
-            reconstructed[n] = tape, trace, dict(endpoint, **facts,
-                                                  physical_evidence_digest=trace.physical_evidence_digest)
+            reconstructed[n] = tape, trace, dict(
+                endpoint, **facts, **coverage, physical_evidence_digest=trace.physical_evidence_digest,
+                applied_commands_digest=trace.applied_commands_digest, actor_states_digest=trace.actor_states_digest,
+                physical_callbacks_digest=trace.physical_callbacks_digest)
         amended[key] = _matched_cell_v4(reconstructed, root["family_uid"], regime, roster, pairs, _SPEC_4)
         del pending[key]
     if producer is not None:
@@ -2049,11 +2161,15 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
                                              native_backend=_worker_backend(reg)))
     if controller_runtime_digest is not None and controller_runtime_digest != runtime_digest:
         raise ValueError("archived controller runtime digest mismatch")
+    official = _official_v43_attempt_history_status(
+        inventory, _expected(roots, panel, roster), follower_cohort=reg["follower_cohort"])
     old = _score(historical, panel, expected_roots=roots, protocol_version=source_protocol)
     new = _score(amended, panel, expected_roots=roots, protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION, archived=True)
     old["episodes"], new["episodes"] = _serialize(historical), _serialize(amended)
     censoring = {k: {n: a["censoring"] for n, a in cell["arms"].items()} for k, cell in amended.items()}
     return dict(diagnostic_only=True, registration_ready=False, partition=panel, manifest_sha256=doc["sha256"],
+                archived_scene_sensor_coverage=["rear"], official_v43_attempt_history_status=official,
+                provisional_pass_only_v43_status=old["status"], diagnostic_v44_status=new["status"],
                 source_acquisition_commit=source_acquisition_commit, source_protocol=source_protocol,
                 source_protocol_digest=OVERLAY_PROTOCOL_V4_3_DIGEST, source_policy_seals=dict(active_seals),
                 source_attempt_manifest=source_attempt_manifest_digest, source_manifest_verified=producer is not None,

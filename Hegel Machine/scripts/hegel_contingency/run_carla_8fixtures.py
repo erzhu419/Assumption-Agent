@@ -455,10 +455,12 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
 
 class Episode:
     min_speed_limit_mps = 0.0
+    instrument_all_scene_actors = False
 
-    def __init__(self, harness, run, include_lane_geometry: bool = False):
+    def __init__(self, harness, run, include_lane_geometry: bool = False, *, instrument_all_scene_actors=False):
         self.api, self.world, self.run = harness.api, harness.world, run
         self.include_lane_geometry = include_lane_geometry
+        self.instrument_all_scene_actors = instrument_all_scene_actors
         self.client = getattr(harness, "client", None)
         self.path, self.sign = harness.path, harness.sign
         self.ego_spawn_transform = getattr(harness, "ego_spawn_transform", None)
@@ -476,12 +478,30 @@ class Episode:
         self.scene_logs = {}
         self.blueprints = self.world.get_blueprint_library()
 
+    @contextmanager
+    def rpc_guard(self):
+        """Keep an enclosing drive pending through feedback, even across nested setup calls."""
+        if not self.instrument_all_scene_actors:
+            yield
+            return
+        pending = getattr(self, "applied_rpc_pending", False)
+        self.applied_rpc_pending = True
+        try:
+            yield
+        except BaseException:
+            # A failed ego spawn may precede the runner receiving the Episode.
+            self.run["unobserved_final_rpc_effect"] = True
+            raise
+        else:
+            self.applied_rpc_pending = pending
+
     def apply_controls(self, pairs):
         """Synchronously queue vehicle controls before the next server tick."""
         cmds = [self.api.command.ApplyVehicleControl(actor.id, ctrl) for actor, ctrl in pairs]
         if cmds:
-            responses = self.client.apply_batch_sync(cmds, False)
-            check(all(not r.error for r in responses), "apply_batch_sync failed")
+            with self.rpc_guard():
+                responses = self.client.apply_batch_sync(cmds, False)
+                check(all(not r.error for r in responses), "apply_batch_sync failed")
 
     def spawn(self, role, model, x, y=0.):
         if role == "ego" and self.ego_spawn_transform is not None:
@@ -503,30 +523,47 @@ class Episode:
             bp.set_attribute("is_invincible", "false")
         if role == "ego" and bp.has_attribute("role_name"):
             bp.set_attribute("role_name", "hero")
-        actor = self.world.try_spawn_actor(bp, transform)
+        with self.rpc_guard():
+            actor = self.world.try_spawn_actor(bp, transform)
         check(actor is not None, "blocked spawn for " + role)
         self.actors[role] = actor
         self.run["actors"][role] = actor.id
         self.run["models"][role] = model
         if role == "ego":
             self.ego = actor
-            self.sensor = self.world.spawn_actor(self.blueprints.find("sensor.other.collision"),
-                                                 self.api.Transform(), attach_to=actor)
-            self.sensor.listen(self.log)
-        elif role == "rear" and callable(getattr(self.world, "spawn_actor", None)):
+            with self.rpc_guard():
+                self.sensor = self.world.spawn_actor(self.blueprints.find("sensor.other.collision"),
+                                                     self.api.Transform(), attach_to=actor)
+                self.sensor.listen(self.log)
+        elif self.instrument_all_scene_actors or role == "rear" and callable(getattr(self.world, "spawn_actor", None)):
             try:
                 sensor_bp = self.blueprints.find("sensor.other.collision")
             except KeyError:  # Vehicle-only blueprint dictionaries in offline fixtures.
                 sensor_bp = None
+            if self.instrument_all_scene_actors:
+                check(sensor_bp is not None, "missing collision sensor for " + role)
             if sensor_bp is not None:
                 self.scene_logs[role] = CollisionLog(self.run["name"] + ":" + role)
-                self.scene_sensors[role] = self.world.spawn_actor(sensor_bp, self.api.Transform(), attach_to=actor)
-                self.scene_sensors[role].listen(self.scene_logs[role])
+                with self.rpc_guard():
+                    self.scene_sensors[role] = self.world.spawn_actor(sensor_bp, self.api.Transform(), attach_to=actor)
+                    self.scene_sensors[role].listen(self.scene_logs[role])
+        if self.instrument_all_scene_actors:
+            self.run["scene_sensor_roles"] = sorted(self.scene_sensors)
         if model != PERSON:
             self.apply_controls([(actor, self.api.VehicleControl(hand_brake=True, brake=1.))])
         return actor
 
     def tick(self, controls=(), target_velocities=()):
+        with self.rpc_guard():
+            return self._tick_snapshot(controls, target_velocities)
+
+    def actor_command(self, role, actor):
+        if role != "pedestrian":
+            return command(actor)
+        control = actor.get_control()
+        return dict(speed=control.speed, direction=xyz(control.direction), jump=control.jump)
+
+    def _tick_snapshot(self, controls, target_velocities):
         if controls or target_velocities:
             cmds = [self.api.command.ApplyVehicleControl(actor.id, ctrl) for actor, ctrl in controls]
             cmds.extend(self.api.command.ApplyTargetVelocity(
@@ -552,12 +589,7 @@ class Episode:
                        pitch=tf.rotation.pitch, roll=tf.rotation.roll,
                        angular_velocity=xyz(sample.get_angular_velocity()),
                        extent=xyz(actor.bounding_box.extent), box_offset=xyz(actor.bounding_box.location))
-            if role == "pedestrian":
-                control = actor.get_control()
-                row["command"] = dict(speed=control.speed, direction=xyz(control.direction),
-                                      jump=control.jump)
-            else:
-                row["command"] = command(actor)
+            row["command"] = self.actor_command(role, actor)
             rows.append(row)
         self.run["snapshots"].append(dict(frame=frame, timestamp=snapshot.timestamp.elapsed_seconds,
                                           actors=rows))
@@ -602,11 +634,13 @@ class Episode:
                 self.tick([(a, self.api.VehicleControl()) for a in moving], targets)
 
     def launch(self, vehicle, velocity):
-        vehicle.set_target_velocity(vehicle.get_transform().get_forward_vector() * velocity)
+        with self.rpc_guard():
+            vehicle.set_target_velocity(vehicle.get_transform().get_forward_vector() * velocity)
 
     def walk(self):
         direction = self.path[9].transform.get_right_vector() * -self.sign
-        self.actors["pedestrian"].apply_control(self.api.WalkerControl(direction=direction, speed=2.2))
+        with self.rpc_guard():
+            self.actors["pedestrian"].apply_control(self.api.WalkerControl(direction=direction, speed=2.2))
 
     def policy(self, mode, config=None):
         self.run["timeline"] = dict(observation_start_frame=self.frame)
@@ -801,14 +835,20 @@ class Episode:
             except Exception as exc:
                 failures.append(str(exc))
 
+        def cleanup_rpc(fn):
+            def guarded():
+                with self.rpc_guard():
+                    check(fn() is not False, "actor destruction returned false")
+            attempt(guarded)
+
         if self.sensor is not None:
             attempt(self.log.drain)
-            attempt(self.sensor.stop)
-            attempt(self.sensor.destroy)
+            cleanup_rpc(self.sensor.stop)
+            cleanup_rpc(self.sensor.destroy)
         for role, sensor in self.scene_sensors.items():
             attempt(self.scene_logs[role].drain)
-            attempt(sensor.stop)
-            attempt(sensor.destroy)
+            cleanup_rpc(sensor.stop)
+            cleanup_rpc(sensor.destroy)
 
         # A settle callback can arrive after observation begins. Recheck only
         # after all sensors stop, and finish cleanup even on a late overlap.
@@ -830,13 +870,19 @@ class Episode:
                     contacts[key] = dict(event, actor_role=role, raw_event_count=0,
                                          other_role=roles.get(other, "external") if valid else "external")
                 contacts[key]["raw_event_count"] += 1
+                if self.instrument_all_scene_actors:
+                    vector = event.get("normal_impulse", [event.get("impulse_norm")])
+                    contacts[key].setdefault("raw_impulses", []).append(list(vector))
+        if self.instrument_all_scene_actors:
+            for hit in contacts.values():
+                hit["raw_impulses"].sort()
         self.run["scene_contacts"] = list(contacts.values())
         self.callback_drain_complete = not failures and overlap is None
         if self.tm is not None:
-            attempt(lambda: self.actors["rear"].set_autopilot(False, self.tm.get_port()))
-            attempt(lambda: self.tm.set_synchronous_mode(False))
+            cleanup_rpc(lambda: self.actors["rear"].set_autopilot(False, self.tm.get_port()))
+            cleanup_rpc(lambda: self.tm.set_synchronous_mode(False))
         for actor in reversed(list(self.actors.values())):
-            attempt(actor.destroy)
+            cleanup_rpc(actor.destroy)
         if self.worker is not None:
             pool = getattr(self, "worker_pool", None)
             if pool is None:

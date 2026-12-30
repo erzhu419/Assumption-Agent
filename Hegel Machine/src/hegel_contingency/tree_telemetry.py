@@ -400,20 +400,17 @@ def reference_motion(run):
     return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9), completed)
 
 
-def _task_motion(row):
-    run, metrics = row["run"], row["metrics"]
+def _task_run(run, metrics):
     decisions, timeline = run.get("decisions", ()), run.get("timeline", {})
-    if "task_terminal_tick" in metrics or "task_terminal_tick" in timeline:
-        # /4 may keep driving to measure late contacts after the task ended.
-        task = metrics.get("task_terminal_tick", timeline.get("task_terminal_tick"))
-        if (type(task) is not int or not 1 <= task <= len(decisions)
-                or any(source.get("task_terminal_tick", task) != task
-                       or source.get("task_burden_ticks", task) != task
-                       or source.get("evidence_terminal_tick", len(decisions)) != len(decisions)
-                       for source in (metrics, timeline))):
-            raise ValueError("invalid task burden horizon")
-        row = dict(row, run=dict(run, decisions=decisions[:task]))
-    return reference_motion_from_final_row(row)
+    # /4 may keep driving to measure late contacts after the task ended.
+    task = metrics.get("task_terminal_tick", timeline.get("task_terminal_tick"))
+    if (type(task) is not int or not 1 <= task <= len(decisions)
+            or any(source.get("task_terminal_tick", task) != task
+                   or source.get("task_burden_ticks", task) != task
+                   or source.get("evidence_terminal_tick", len(decisions)) != len(decisions)
+                   for source in (metrics, timeline))):
+        raise ValueError("invalid task burden horizon")
+    return dict(run, decisions=decisions[:task])
 
 
 def validate_duplicate_completion_fields(row) -> None:
@@ -430,7 +427,7 @@ def validate_duplicate_completion_fields(row) -> None:
                 raise ValueError("conflicting duplicate completion field " + field)
 
 
-def reference_motion_from_final_row(row):
+def reference_motion_from_final_row(row, *, use_task_horizon: bool = False):
     """Use the metrics finalized after contact drain and rear tracking cutoff."""
     validate_duplicate_completion_fields(row)
     run, metrics = row["run"], row["metrics"]
@@ -439,6 +436,8 @@ def reference_motion_from_final_row(row):
         raise ValueError("completed disagrees with geometry or follower tracking")
     if completed and metrics["timeout"]:
         raise ValueError("completed trajectory cannot time out")
+    if use_task_horizon:
+        run = _task_run(run, metrics)
     return reference_motion(dict(run, completed=completed, metrics=metrics))
 
 
@@ -569,9 +568,11 @@ def compute_legacy_profile_burden(
 
 
 def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_ticks=87,
-                                               include_legacy_components=True) -> dict:
+                                               include_legacy_components=True,
+                                               use_task_horizon: bool = False) -> dict:
     """Keep matched observations distinct from the fixed-window admission score."""
-    base, trial = map(_task_motion, (base_row, trial_row))
+    base, trial = (reference_motion_from_final_row(row, use_task_horizon=use_task_horizon)
+                   for row in (base_row, trial_row))
     speeds = [source["criticality_profile"]["ego_speed_mps"]
               for row in (base_row, trial_row) for source in (row["run"], row.get("root", {}))
               if "criticality_profile" in source]

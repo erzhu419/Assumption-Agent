@@ -116,6 +116,11 @@ class ExposureBoundResult:
     ucb_harm: float
     conditional_harm_unknown: bool
 
+    @property
+    def upper_bound(self) -> float:
+        """Factorized family harm limit, including the cost of failed coupling."""
+        return self.ucb_harm
+
 
 def exposure_factorized_harm_bound(
     n_total: int, n_coupled_exposed: int, n_exposed_harm: int,
@@ -367,7 +372,6 @@ def _certify(
     harm_confidence: float, efficacy_confidence: float, exposure_confidence: float,
     max_exposure_harm: float | None, coupling_guaranteed_by_design: bool,
     native_rescues: Mapping[str, tuple[bool, bool]] | None = None,
-    exposure_failure_bound_v44: bool = False,
 ) -> CertificationVerdict:
     _digest(policy_digest)
     for confidence in (harm_confidence, efficacy_confidence, exposure_confidence):
@@ -409,11 +413,7 @@ def _certify(
         failed.append("no_coupled_exposure")
     if max_exposure_harm is None:
         max_exposure_harm = min(1., fsum(delta_by_regime.values()))
-    # The /4 exposure gate uses the exact family failure count. Preserve
-    # the historical factorized estimate alongside it as a sensitivity.
-    upper = (clopper_pearson_upper(exposure.n_coupling_failures, exposure.n_total, exposure_confidence)
-             if exposure_failure_bound_v44 else exposure.ucb_harm)
-    if upper > max_exposure_harm:
+    if exposure.ucb_harm > max_exposure_harm:
         failed.append("exposure_harm_ucb")
     b5 = sum(report.b5_rescues for report in reports.values())
     retained = sum(report.retained_b5_rescues for report in reports.values())
@@ -423,7 +423,7 @@ def _certify(
             failed.append("no_b5_rescues")
         elif retention < min_b5_retention:
             failed.append("b5_retention")
-    if exposure.n_coupling_failures and not exposure_failure_bound_v44:
+    if exposure.n_coupling_failures:
         failed.append("uncoupled_pairs")
     return CertificationVerdict(not failed, policy_digest, tuple(failed), reports, exposure, retention)
 
@@ -1017,9 +1017,11 @@ class IncrementalOverlayCertificationVerdictV4(CertificationVerdict):
         if self.exposure_failure_families is not None:
             count = len(self.exposure_failure_families)
             upper = clopper_pearson_upper(count, self.exposure_bound.n_total, .95)
+            result["exposure_bound"]["upper_bound"] = self.exposure_bound.upper_bound
             result.update(impact_interval_edges=[list(k) for k in self.impact_interval_edges],
                           exposure_failure_families=list(self.exposure_failure_families),
-                          exposure_failure_ucb_95=upper, exposure_bound_compatible=upper <= .25,
+                          exposure_failure_ucb_95=upper, coupling_failure_ucb_95=upper,
+                          exposure_bound_compatible=self.exposure_bound.upper_bound <= .25,
                           zero_exposure_failures=count == 0)
         return dict(result, status=self.status, protocol_digest=self.protocol_digest,
                     assignment_map_digest=self.assignment_map_digest,
@@ -1357,8 +1359,8 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
         digest, emergency_rows, delta_by_regime=delta_by_regime, protected_regimes=REGIMES,
         discovery_roots=discovery_roots, min_b5_retention=.70, native_rescues=rescues,
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
-        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
-        coupling_guaranteed_by_design=False, exposure_failure_bound_v44=v44)
+        exposure_confidence=exposure_confidence, max_exposure_harm=.25 if v44 else max_exposure_harm,
+        coupling_guaranteed_by_design=False)
     failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
     diagnostics = {}
     if v44:
