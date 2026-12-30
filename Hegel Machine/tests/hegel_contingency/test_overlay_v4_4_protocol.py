@@ -1568,6 +1568,35 @@ def test_r4_physx_pre_divergence_substep_tolerance_and_strict_bounds():
                 assert edge.coupling.reason == "pre_divergence_physics_mismatch", field
                 assert edge.first_mismatch_tick == 3, field
 
+    # Post-contact numerical drift with no policy difference stays COMMON_PRIMARY_ONLY,
+    # while drift strictly before the common primary contact remains UNRESOLVED.
+    left_c, right_c = (_row(name, [(4, 2)], ticks=10) for name in (B, M))
+    right_c["run"]["snapshots"][6]["actors"][0]["y"] = 0.05
+    edge_post = screen.reconstruct_direct_edge_v44(left_c, right_c)
+    assert edge_post.classification == "COMMON_PRIMARY_ONLY"
+    assert edge_post.coupling.reason == "post_contact_numerical_divergence"
+    assert edge_post.first_mismatch_tick == 6
+    right_c["run"]["snapshots"][2]["actors"][0]["y"] = 0.05
+    edge_pre = screen.reconstruct_direct_edge_v44(left_c, right_c)
+    assert edge_pre.classification == "UNRESOLVED"
+    assert edge_pre.coupling.reason == "pre_divergence_physics_mismatch"
+    assert edge_pre.first_mismatch_tick == 2
+
+    # Role-aligned terminal missing actors match even with distinct CARLA actor IDs.
+    left_m, right_m = (_row(name, ticks=6) for name in (B, M))
+    for row, offset in ((left_m, 0), (right_m, 100)):
+        run = row["run"]
+        run["actors"] = {r: i + offset for r, i in run["actors"].items()}
+        for snap in run["snapshots"]:
+            for st in snap["actors"]:
+                st["actor_id"] += offset
+        run["missing_actor_ids"] = [2 + offset]
+        last = run["snapshots"][-1]
+        last["missing_actor_ids"] = [2 + offset]
+        last["actors"] = [st for st in last["actors"] if st["actor_id"] != 2 + offset]
+    right_m["run"]["snapshots"][1]["actors"][0]["roll"] = 1e-7
+    assert screen.reconstruct_direct_edge_v44(left_m, right_m).coupling.reason == "no_divergence"
+
     # The archived diagnostic can lack box measurements on both tapes.
     for row in (ref, trial):
         row["run"].update(protocol_version=historical.V43, diagnostic_only=True,

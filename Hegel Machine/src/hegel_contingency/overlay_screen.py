@@ -1320,7 +1320,8 @@ def _first_physical_drift_v44(ref_row, cand_row, raw_drift, *, stop, archived_di
         end = min(end, stop)
     for tick in range(raw_drift, end):
         a, b = snaps_a[tick], snaps_b[tick]
-        if set(a.get("missing_actor_ids", ())) != set(b.get("missing_actor_ids", ())):
+        if ({roles_a[i] for i in a.get("missing_actor_ids", ())}
+                != {roles_b[i] for i in b.get("missing_actor_ids", ())}):
             return tick
         left = {roles_a[s["actor_id"]]: s for s in a["actors"]}
         right = {roles_b[s["actor_id"]]: s for s in b["actors"]}
@@ -1435,7 +1436,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         error = _GEAR_ONLY
     elif p is not None and obs is not None and obs <= p:
         error = "observation_mismatch"
-    elif drift is not None and (f is None or drift < f):
+    elif drift is not None and (drift < f if f is not None else common is None or drift < common):
         error = "pre_divergence_physics_mismatch"
     elif p is not None:
         if contact is not None and contact < f:
