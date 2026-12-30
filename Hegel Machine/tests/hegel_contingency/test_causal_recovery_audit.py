@@ -679,6 +679,57 @@ def _verify_terminal(n, follower, trace):
     return audit._verify(n, audit._boxes(n), follower, tree_telemetry.reference_motion(n), 103, trace)
 
 
+@pytest.mark.parametrize("ticks", [253, 255])
+def test_straight_lane_evidence_exhaustion_is_distinct_from_lane_exit(ticks):
+    # A single eligible tick. At 253 samples even the weak stop is unsupported.
+    # At 255 the centre fits but the projected front corner needs more road.
+    base = _run(speed=13.)
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        run["reference_m"] = 45.5
+    short = {w: dict(run, decisions=run["decisions"][:ticks], snapshots=run["snapshots"][:ticks])
+             for w, run in runs.items()}
+    truncated = audit.audit_root(base, short)
+    assert truncated["lane_veto_reason_counts"] == truncated["r_lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 0}
+
+    extended = audit.audit_root(base, runs)
+    assert extended["recovery_status"] == audit.ADMISSIBLE
+    assert extended["maximum_recoverable_cost"] > 0.
+    assert extended["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": 0}
+
+    # Measured incumbent footprint crosses the right edge during the stop.
+    runs["N"]["snapshots"][201]["actors"][0]["y"] = 1.
+    crossing = audit.audit_root(base, runs)
+    assert crossing["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": 1}
+    for row in (truncated, crossing):
+        assert row["frozen_online_causal_policy_tick"] == extended["frozen_online_causal_policy_tick"] == 103
+        assert row["witness_status_counts"] == {"LANE_GEOMETRY_VETO": 1}
+        assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+        assert row["maximum_recoverable_cost"] == 0.
+    summary = audit._summary([truncated, crossing])
+    assert summary["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 1}
+    assert summary["strict_admissible_opportunity_sum"] == 0.
+    assert summary["gate_verdict"] == "BOUNDED_SEARCH_INCONCLUSIVE"
+    historical = [{k: v for k, v in row.items() if not k.endswith("lane_veto_reason_counts")}
+                  for row in (truncated, crossing)]
+    assert audit._summary(historical) == dict(summary, lane_veto_reason_counts=None, r_lane_veto_reason_counts=None)
+
+
+def test_online_swept_lane_exit_counts_each_rejected_witness_once():
+    runs = _twins()
+    for step in runs["N"]["decisions"][103:]:
+        step["observation"]["ego"]["relative_heading_rad"] = .04
+    row = audit.audit_root(_run(speed=13.), runs)
+    vetoes = row["witness_status_counts"]["LANE_GEOMETRY_VETO"]
+    assert vetoes > 1 and row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": vetoes}
+
+
 @pytest.mark.parametrize("rear_speed", [12., 11.])
 def test_strong_terminal_brake_keeps_delayed_follower_running_to_rest(rear_speed):
     from hegel_contingency.overlay_screen import _scripts

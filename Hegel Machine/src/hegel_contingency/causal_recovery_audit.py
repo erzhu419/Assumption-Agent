@@ -42,6 +42,8 @@ NEGATIVE = "informative_negative_beyond_emergence"
 RETIREMENT = "explicit_positive_hazard_retirement"
 ADMISSIBLE = "ADMISSIBLE_RECOVERY_CONTINUATION"
 INFEASIBLE = "INFEASIBLE_CONTINUATION"
+VERIFIED_LANE_EXIT = "VERIFIED_LANE_EXIT"
+INSUFFICIENT_LANE_SUFFIX_SUPPORT = "INSUFFICIENT_LANE_SUFFIX_SUPPORT"
 WORLDS = ("N", "E", "R", "E_R")
 ARMS = ("B0", "B0_emg", "V4.2", "V5_full")
 DEV = "dev_criticality"
@@ -1288,7 +1290,7 @@ def _projected_margin(boxes, t, ego, stations, swept):
 
 
 def _lane_profile(steps, boxes, t, end):
-    """Intersect measured and reconstructed lane edges at each road station."""
+    """Intersect lane edges, returning None on invalid geometry and [] on exhaustion."""
     first = steps[t]["observation"]["ego"]
     psi = first["relative_heading_rad"]
     lane_yaw = first.get("yaw_rad", 0.) - psi
@@ -1331,10 +1333,14 @@ def _lane_profile(steps, boxes, t, end):
         if s >= end:
             return profile
         previous, heading, curvature, bend_heading = s, angle, k, next_heading
-    return None  # There is no lane evidence beyond the last observed station.
+    return []  # No evidence for the rest of the sweep beyond the last station.
 
 
 def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
+    return _incumbent_lane_veto(steps, boxes, motion, t, paths, steers) is None
+
+
+def _incumbent_lane_veto(steps, boxes, motion, t, paths, steers):
     """Check each sweep against every lane segment it crosses, even past the incumbent clock."""
     first = steps[t]["observation"]["ego"]
     psi = first["relative_heading_rad"]
@@ -1342,21 +1348,23 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
     intervals = []
     for stations, planned in paths:
         if planned is None:
-            return False
+            return VERIFIED_LANE_EXIT
         n = len(stations) - 1
         applied = motion.steer[t:t+n]
         applied.extend([0.] * (n - len(applied)))
         driven = planned if applied == steers[:n] else _sweep(first, stations, applied)
         if driven is None:
-            return False
+            return VERIFIED_LANE_EXIT
         intervals.append(planned.intervals)
         if driven is not planned:
             intervals.append(driven.intervals)
     # A front corner may enter the next lane segment before the centre.
     end = max(b[1] for sweep in intervals for b in sweep) - x_offset
     profile = _lane_profile(steps, boxes, t, end)
+    if profile is None:
+        return VERIFIED_LANE_EXIT
     if not profile:
-        return False
+        return INSUFFICIENT_LANE_SUFFIX_SUPPORT
     for sweep in intervals:
         j = 0
         for x0, x1, lo, hi in sweep:
@@ -1369,11 +1377,11 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
             while True:
                 station, left, right = profile[k]
                 if lo <= left or hi >= right:
-                    return False
+                    return VERIFIED_LANE_EXIT
                 if station >= s1:
                     break
                 k += 1
-    return True
+    return None
 
 
 def _capture_geometry(run, steps, anchor=0):
@@ -1550,7 +1558,7 @@ def _episode_front_limit(run, boxes, t, sweeps, anchor=0):
     return min(limit - x0, stop_limit)
 
 
-def _verify(run, boxes, follower, motion, t, trace):
+def _verify(run, boxes, follower, motion, t, trace, *, lane_counts=None):
     """Offline witness checks. A failure cannot retime the frozen action."""
     steps = run["decisions"]
     ego = steps[t]["observation"]["ego"]
@@ -1567,14 +1575,23 @@ def _verify(run, boxes, follower, motion, t, trace):
     # _corridor_yaw requires the ego ID and its snapshot at each anchor.
     if yaw_0 is None or yaw_t is None or _preemption_tick(steps, t, trace) is not None:
         return INFEASIBLE, front, rear
+
+    def lane_veto(reason):
+        if lane_counts is not None:
+            lane_counts[reason] += 1
+        return "LANE_GEOMETRY_VETO", front, rear
+
     lane_end = boxes_t["ego"][-1][0] - boxes_t["ego"][t][0]
     if trace.weak_stop > lane_end:
-        return "LANE_GEOMETRY_VETO", front, rear
+        return lane_veto(INSUFFICIENT_LANE_SUFFIX_SUPPORT)
     stop = trace.terminal or _terminal_paths(trace, ego, dict(_plant(run)[0].limits).get("brake", 1.))
     furthest = max(stations[-1] for stations, _, _ in stop.plants)
     paths = ((trace.stations, trace.swept),) + tuple((stations, sweep) for stations, _, sweep in stop.plants)
-    if furthest > lane_end or not _incumbent_lane_ok(steps, boxes_t, motion, t, paths, stop.steers):
-        return "LANE_GEOMETRY_VETO", front, rear
+    if furthest > lane_end:
+        return lane_veto(INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+    lane_reason = _incumbent_lane_veto(steps, boxes_t, motion, t, paths, stop.steers)
+    if lane_reason is not None:
+        return lane_veto(lane_reason)
     limit = _episode_front_limit(run, boxes_t, t, [sweep for _, sweep in paths], anchor=anchor)
     if trace.stations[-1] >= limit or front is not None and front <= 0.:
         return "FRONT_MARGIN_VETO", front, rear
@@ -1604,8 +1621,8 @@ def _preemption_tick(steps, t, suffix):
                  if _preempted(steps[i]["receipt"]) or not _fresh(steps[i]["observation"])), None)
 
 
-def _candidate(run, boxes, follower, base, motion, t, suffix):
-    status, front, rear = _verify(run, boxes, follower, motion, t, suffix)
+def _candidate(run, boxes, follower, base, motion, t, suffix, *, lane_counts=None):
+    status, front, rear = _verify(run, boxes, follower, motion, t, suffix, lane_counts=lane_counts)
     steps = run["decisions"]
     stop = _preemption_tick(steps, t, suffix) if status == INFEASIBLE else None
     handback = None if stop is None else stop + suffix.delay
@@ -1789,6 +1806,13 @@ def _decomposition(incumbent, candidates, nominal, banned):
     return best, increments
 
 
+def _online_lane_counts(plans):
+    # Online failures check geometry and swept bounds only. Station support
+    # is first consulted during offline verification of the surviving plans.
+    return {VERIFIED_LANE_EXIT: sum(p.status == "LANE_GEOMETRY_VETO" for p in plans.values()),
+            INSUFFICIENT_LANE_SUFFIX_SUPPORT: 0}
+
+
 def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset()):
     """Score one root with a panel-frozen rule set (or a singleton panel)."""
     if model not in (MATCHED, CONSERVATIVE):
@@ -1825,7 +1849,9 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
     upper_bound = _upper_bound(base, motion, steps, split, v_ref, incumbent.legacy)
     remaining, remaining_full = _remaining(base, motion, v_ref, eligible)
     released, released_full = _remaining(base, motion, v_ref, nominal.release)
-    candidates = {t: _candidate(n, boxes, follower, base, motion, t, p.suffix)
+    # One count per witness tick. Cap probes never replace a lane veto.
+    lane_counts = _online_lane_counts(plans)
+    candidates = {t: _candidate(n, boxes, follower, base, motion, t, p.suffix, lane_counts=lane_counts)
                   for t, p in plans.items() if p.suffix is not None}
     frozen = incumbent if chosen is None else candidates[chosen]
 
@@ -1862,11 +1888,12 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
     r_boxes = _boxes(r)
     r_start = None
     r_status = {}
+    r_lane_counts = _online_lane_counts(r_plans)
     for t, plan in r_plans.items():
         r_status[t] = plan.status
         if plan.suffix is None:
             continue
-        verdict, _, margin = _verify(r, r_boxes, follower, r_motion, t, plan.suffix)
+        verdict, _, margin = _verify(r, r_boxes, follower, r_motion, t, plan.suffix, lane_counts=r_lane_counts)
         if verdict == ADMISSIBLE and margin < r_before:
             verdict = "REAR_MARGIN_VETO"
         r_status[t] = verdict
@@ -1931,6 +1958,7 @@ def audit_root(base_run, runs, model=MATCHED, *, evidence=None, banned=frozenset
         first_eligible_status=status_at(eligible) if eligible is not None else status,
         witness_status_counts=dict(Counter(status_at(t) for t in plans)),
         r_witness_status_counts=dict(Counter(r_status.values())),
+        lane_veto_reason_counts=lane_counts, r_lane_veto_reason_counts=r_lane_counts,
         false_early_clear_on_E=bool(evidence.premature["E"]),
         false_early_clear_on_E_R=bool(evidence.premature["E_R"]),
         oracle_distinction_tick=split, oracle_distinction_channels=evidence.channels,
@@ -2002,6 +2030,12 @@ def _summary(ledger):
     def total(key):
         return math.fsum(row[key] for row in ledger)
 
+    def lane_totals(key):
+        if any(key not in row for row in ledger):
+            return None  # Historical ledgers lack the split. Never infer zero vetoes.
+        return {reason: sum(row[key][reason] for row in ledger)
+                for reason in (VERIFIED_LANE_EXIT, INSUFFICIENT_LANE_SUFFIX_SUPPORT)}
+
     first = total("corrected_first_eligible")
     retry = total("later_causal_retry_increment")
     handoff = total("recovering_handoff_increment")
@@ -2053,6 +2087,8 @@ def _summary(ledger):
         frozen_online_causal_policy_regressed_roots=sum(x < 0. for x in signed_values),
         frozen_policy_unverified_count=unverified, unsafe_credit_count=unsafe,
         fifo_boundary_infeasibility_count=sum(r["fifo_boundary_infeasibility_count"] for r in ledger),
+        lane_veto_reason_counts=lane_totals("lane_veto_reason_counts"),
+        r_lane_veto_reason_counts=lane_totals("r_lane_veto_reason_counts"),
         zero_prefix_divergence_where_no_evidence=True,
         v5_legacy_mean=total("v5_legacy_cost") / len(ledger),
         v5_full_horizon_mean=total("v5_full_horizon_cost") / len(ledger),
