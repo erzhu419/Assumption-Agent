@@ -312,6 +312,14 @@ class MissingActorMismatchV44(ValueError):
         self.tick = tick
 
 
+class RigidGeometryMismatchV44(ValueError):
+    """A role's local bounding box changed on the observation clock."""
+
+    def __init__(self, tick):
+        super().__init__("inconsistent rigid actor geometry")
+        self.tick = tick
+
+
 class PhysicalPrefixV44:
     """Incrementally hash role-aligned state and applied commands on the observation clock.
 
@@ -327,6 +335,7 @@ class PhysicalPrefixV44:
         self.live = live
         self.commands, self.actors = sha256(), sha256()
         self.states, self.controls = ([], []) if retain_trace else (None, None)
+        self.rigid_boxes = {}
         self.end = -1
         actors = {r: i for r, i in run.get("actors", {}).items() if i is not None}
         startup = self.start is None and not run["decisions"]
@@ -367,6 +376,9 @@ class PhysicalPrefixV44:
             command = state.get("command")
             role = roles[actor]
             if not self.archived:
+                box = (tuple(state["extent"]), tuple(state["box_offset"]))
+                if self.rigid_boxes.setdefault(role, box) != box:
+                    raise RigidGeometryMismatchV44(tick)
                 _validate_actor_command_v44(role, command)
                 if role == "ego" and tick:
                     ego = _vehicle_control_v44(command)

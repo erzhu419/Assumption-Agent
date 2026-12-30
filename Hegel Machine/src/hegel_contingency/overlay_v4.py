@@ -1533,7 +1533,8 @@ def _raw_rows(episodes):
 
 def _needs_non_gear_prefixes_v44(receipt, left, right):
     return receipt["prefix_verified"] and (
-        receipt["reason"] == "post_contact_numerical_divergence" or left["ticks"] != right["ticks"])
+        receipt["reason"] == "post_contact_numerical_divergence" or left["ticks"] != right["ticks"]
+        or _first_applied_diff_v44(receipt) is not None)
 
 
 def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
@@ -1561,7 +1562,8 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
                 horizon = min(left["ticks"], right["ticks"])
                 tick = _first_applied_diff_v44(receipt)
                 for name in (a, b):
-                    panel[name][1].bind_non_gear_prefixes(cell["arms"][name], horizon, tick)
+                    row, trace, arm = panel[name]
+                    trace.bind_non_gear_prefixes(arm, horizon, tick, row["run"]["decisions"])
         cell["emergency_candidate_identity_witness"] = screen._identity_witness_from_traces_v44(
             panel[_M][0], panel[candidate][0], panel[_M][1], panel[candidate][1])
         key = f"{panel[_B][0]['root_id']}/{regime}/exogenous"
@@ -1771,6 +1773,11 @@ def _verify_command_commitments_v44(receipt, left, right):
         at = [proof(arm, "compact_non_gear_ticks", tick) for arm in (left, right)]
         if before[0] != before[1] or at[0] == at[1]:
             raise ValueError(error)
+        # The observation at the applied tick precedes that decision's effect.
+        obs_left, obs_right = (proof(arm, "compact_observation_prefixes", tick) for arm in (left, right))
+        numerical = receipt["reason"] == "post_contact_numerical_divergence"
+        if (obs_left != obs_right) != numerical:
+            raise ValueError("observation prefixes contradict the applied divergence reason")
 
 
 def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=None):

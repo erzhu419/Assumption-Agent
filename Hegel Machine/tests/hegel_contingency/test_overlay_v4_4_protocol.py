@@ -282,8 +282,9 @@ def _edge_arms_v44(edge, left, right):
     arms = [_arm(row, trace) for row, trace in zip((left, right), traces)]
     if v4._needs_non_gear_prefixes_v44(edge.strict_receipt, *arms):
         horizon = min(arm["ticks"] for arm in arms)
-        for trace, arm in zip(traces, arms):
-            trace.bind_non_gear_prefixes(arm, horizon, v4._first_applied_diff_v44(edge.strict_receipt))
+        tick = v4._first_applied_diff_v44(edge.strict_receipt)
+        for row, trace, arm in zip((left, right), traces, arms):
+            trace.bind_non_gear_prefixes(arm, horizon, tick, row["run"]["decisions"])
     return arms
 
 
@@ -838,6 +839,7 @@ def test_r11_p0_04_resigned_departure_cannot_move_or_erase_first_response(ticks)
         assert ledger[E]["first_applied_diff_vs_emg"] == 8
         assert "compact_non_gear_prefixes" not in ledger[E]["arms"][B5]
         assert all("compact_non_gear_ticks" not in a for a in ledger["1/N/exogenous"]["arms"].values())
+        assert all("compact_observation_prefixes" not in a for a in ledger["1/N/exogenous"]["arms"].values())
     cell = report["episodes"][E]
     arms, edges = cell["arms"], cell["edges"]
     assert arms[B]["applied_without_gear_digest"] == arms[M]["applied_without_gear_digest"]
@@ -845,6 +847,7 @@ def test_r11_p0_04_resigned_departure_cannot_move_or_erase_first_response(ticks)
     for name in (B, M, V):
         assert arms[name]["compact_non_gear_prefixes"].keys() == {"8", "157"}
         assert arms[name]["compact_non_gear_ticks"].keys() == {"8"}
+        assert arms[name]["compact_observation_prefixes"].keys() == {"8"}
     assert arms[M]["compact_non_gear_prefixes"]["157"] != arms[V]["compact_non_gear_prefixes"]["157"]
 
     def reject(replacement, tick, reason):
@@ -864,7 +867,7 @@ def test_r11_p0_04_resigned_departure_cannot_move_or_erase_first_response(ticks)
         # Even a locally consistent pair of substituted prefix proofs cannot
         # contradict the independent native comparison with an identical tape.
         for name in (M, V):
-            for field in ("compact_non_gear_prefixes", "compact_non_gear_ticks"):
+            for field in ("compact_non_gear_prefixes", "compact_non_gear_ticks", "compact_observation_prefixes"):
                 arms[name][field]["12"] = arms[name][field]["8"]
             item = next(i for i in report["attempt_inventory"] if i["attempt_uid"] == arms[name]["attempt_uid"])
             item["compact_non_gear_digest"] = screen._compact_non_gear_digest_v44(arms[name])
@@ -875,6 +878,81 @@ def test_r11_p0_04_resigned_departure_cannot_move_or_erase_first_response(ticks)
         reject(altered, None, "command commitments")
         del receipt["matched_horizon"]
         reject(altered, None, "matched horizon")
+
+
+@pytest.mark.parametrize("ticks", (157, 158))
+def test_r12_signed_replay_cannot_replace_post_contact_feedback_with_policy(ticks):
+    # A later native brake keeps all three command tapes distinct, so no
+    # identical-tape chronology check can reject the substitution for us.
+    rows = {n: _row(n, [(4, 2)], changes=(24,)) for n in (B, B5)}
+    hits = [(4, 2), (20, 4)]
+    rows[M] = _row(M, hits, ticks=ticks)
+    rows[V] = _row(V, hits, departure=12)
+    if ticks == 158:
+        rows[M]["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _r9_feedback(rows[M], obs=6, policy=8)
+    live, report = _compact_certificate(None, emergency=rows)
+    replay = _replay_certificate_v44(report)
+    for ledger in (live, replay):
+        cell = ledger[E]
+        assert cell["candidate_post_contact_departure_veto"]
+        joint = v4.evaluate_episode_joint_containment_v44(E, cell)
+        assert joint["inherited_atoms"] and not joint["inherited_lower"]
+        for label in ("native_to_emergency", "emergency_to_candidate"):
+            edge = cell["edges"][label]
+            assert edge.coupling.reason == "post_contact_numerical_divergence"
+            assert edge.first_mismatch_tick == 6 and edge.strict_receipt["post_drift_applied_decision_tick"] == 8
+
+    for tick in (8, 12):
+        policy = _row(M, hits, ticks=ticks, changes=(tick,))
+        for label, left, right in (("native_to_emergency", rows[B], policy),
+                                   ("emergency_to_candidate", policy, _row(V, hits))):
+            replacement = screen.reconstruct_direct_edge_v44(left, right)
+            assert replacement.coupling.reason == "post_primary_policy_divergence"
+            assert replacement.strict_receipt["applied_decision_tick"] == tick
+            forged = deepcopy(report)
+            cell = forged["episodes"][E]
+            cell["edges"][label] = replacement.to_dict()
+            joint = v4.evaluate_episode_joint_containment_v44(E, cell)
+            cell.update(v4._departure_v44(v4._live_cell_v44(cell), joint), joint_harm_containment=joint["status"])
+            if label == "native_to_emergency":
+                assert [atom.kind for atom in joint["inherited_lower"]] == ["secondary_role"]
+            else:
+                assert cell["candidate_post_contact_departure_veto"] is (tick == 8)
+            forged.pop("signature")
+            v4._sign_receipt(dict(selection_public_key=PUBLIC), forged, KEY)
+            error = "observation prefixes" if tick == 8 else "matched command commitments"
+            with pytest.raises(ValueError, match=error):
+                _replay_certificate_v44(forged)
+
+
+def test_r12_observation_prefix_is_bound_to_pass_inventory(post_certificate_v44):
+    report = deepcopy(post_certificate_v44[1])
+    report["episodes"][E]["arms"][M]["compact_observation_prefixes"]["114"] = "0"*64
+    report.pop("signature")
+    v4._sign_receipt(dict(selection_public_key=PUBLIC), report, KEY)
+    with pytest.raises(ValueError, match="compact physical commitments"):
+        _replay_certificate_v44(report)
+
+
+@pytest.mark.parametrize("tick,shifted,classification", [
+    (2, 3, "STRICT_CAUSAL"), (3, 4, "IMPACT_INTERVAL_AMBIGUITY"), (4, 2, "COMMON_PRIMARY_ONLY")])
+def test_r12_equal_horizon_effect_binds_applied_tick_and_inclusive_observations(tick, shifted, classification):
+    left = _row(M, [(4, 2)])
+    right = _row(V, [(4, 2)], changes=(tick,))
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == classification
+    a, b = _edge_arms_v44(edge, left, right)
+    expected = canonical_digest([step["observation"] for step in right["run"]["decisions"][:tick + 1]])
+    assert a["compact_observation_prefixes"] == b["compact_observation_prefixes"] == {str(tick): expected}
+    assert v4._replay_edge(edge.to_dict(), a, b, v44=True) == edge
+    moved = screen.reconstruct_direct_edge_v44(left, _row(V, [(4, 2)], changes=(shifted,)))
+    with pytest.raises(ValueError, match="matched command commitments"):
+        v4._replay_edge(moved.to_dict(), a, b, v44=True)
+    for proof, error in (({}, "command commitments"), ({str(tick): "z"*64}, "SHA-256"),
+                         ({str(tick): "0"*64}, "observation prefixes")):
+        with patch.dict(b, compact_observation_prefixes=proof), pytest.raises(ValueError, match=error):
+            v4._replay_edge(edge.to_dict(), a, b, v44=True)
 
 
 @pytest.fixture(scope="module")
@@ -888,10 +966,8 @@ def impact_pair_v44():
     return left, right
 
 
-@pytest.mark.parametrize("field", ("command", "extent", "box_offset", "missing_actor_ids"))
-def test_r11_p0_05_scripted_actor_must_match_at_effective_impact_frame(impact_pair_v44, field):
-    left, right = impact_pair_v44
-    frame = right["run"]["snapshots"][115]
+def _assert_lead_mismatch_v44(left, right, tick, field):
+    frame = right["run"]["snapshots"][tick]
     lead = frame["actors"][1]
     assert lead["actor_id"] == right["run"]["actors"]["lead"]
     if field == "missing_actor_ids":
@@ -904,6 +980,47 @@ def test_r11_p0_05_scripted_actor_must_match_at_effective_impact_frame(impact_pa
     assert edge.classification == "UNRESOLVED"
     assert edge.coupling.reason == "pre_divergence_physics_mismatch"
     assert not edge.strict_receipt["prefix_verified"]
+
+
+@pytest.mark.parametrize("field", ("command", "extent", "box_offset", "missing_actor_ids"))
+def test_r11_p0_05_scripted_actor_must_match_at_effective_impact_frame(impact_pair_v44, field):
+    _assert_lead_mismatch_v44(*impact_pair_v44, 115, field)
+
+
+@pytest.mark.parametrize("common", (4, None))
+@pytest.mark.parametrize("field", ("command", "extent", "box_offset", "missing_actor_ids"))
+def test_r12_non_ego_must_match_at_effective_frame_before_impact_or_rescue(common, field):
+    left = _row(M, [(4, 2)], ticks=10)
+    right = _row(V, [(common, 2)] if common else (), ticks=10, changes=(2,))
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "STRICT_CAUSAL" and edge.strict_receipt["effective_state_frame"] == 3
+    assert edge.rescue_credit_allowed is (common is None)
+    _assert_lead_mismatch_v44(left, right, 3, field)
+
+
+@pytest.mark.parametrize("field", ("extent", "box_offset"))
+def test_r12_after_effective_frame_rear_control_can_change_but_geometry_cannot(field):
+    left = _row(M, [(4, 2)], regime="E_R", ticks=10)
+    right = _row(V, regime="E_R", ticks=10, changes=(2,))
+    run = right["run"]
+    rear = run["snapshots"][4]["actors"][2]
+    assert rear["actor_id"] == run["actors"]["rear"]
+    rear["command"]["steer"] = 3e-6
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "STRICT_CAUSAL" and edge.rescue_credit_allowed
+
+    start, finish = _attempts([right])
+    rear[field][2] += 1e-7
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "UNRESOLVED" and not edge.rescue_credit_allowed
+    assert edge.coupling.reason == "missing_physical_evidence"
+    # Re-seal the changed row so reconciliation reaches the physical tape.
+    chain = finish["checkpoints"]
+    finish = matrix._attempt_event_v44(right, "FINISH", 1, None, chain)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="rigid actor geometry"):
+        screen.reconcile_attempt_history_v4(
+            [(V, right)], {(1, "E_R", V)}, attempt_manifest=[start, dict(finish, checkpoints=chain)],
+            protocol_version=VERSION)
 
 
 def test_r11_p0_06_gear_only_cannot_replace_a_strict_effect_in_signed_replay():
@@ -1002,16 +1119,18 @@ def test_r10_p0_05_exact_actor_prefix_includes_impact_even_after_ego_pose_drift(
     _r9_feedback(right)
     frames = right["run"]["snapshots"]
     frames[4]["actors"][0]["y"] = .05
-    for tick in (3, 4, 5):
+    for tick in (3, 4, 5, 9):
         actor = frames[tick]["actors"][1]
         changed = dict(actor[field], steer=.01) if field == "command" else [1., 2., 3.]
         with patch.dict(actor, {field: changed}):
             edge = screen.reconstruct_direct_edge_v44(left, right)
-            if tick <= 4:
+            if tick in (5, 9) and field == "command":
+                # After the shared primary contact, post-contact numerical drift
+                # may already affect non-ego commands through post_drift + 1.
+                assert edge.coupling.reason == "post_contact_numerical_divergence"
+            else:
                 assert edge.classification == "UNRESOLVED"
                 assert edge.coupling.reason == "pre_divergence_physics_mismatch"
-            else:
-                assert edge.coupling.reason == "post_contact_numerical_divergence"
     # A pure state mismatch reaches the no-policy branch of the classifier.
     right = _row(V, [(4, 2)], ticks=10)
     actor = right["run"]["snapshots"][4]["actors"][1]
@@ -1251,9 +1370,14 @@ def test_r3_p0_01_resigned_rotated_primary_contradicts_compact_prefix(post_certi
         [(B, base)], {(1, "E", B)}, attempt_manifest=_attempts([base]), **pins)
     inventory = report["attempt_inventory"]
     index = next(i for i, a in enumerate(inventory) if a["attempt_uid"] == attempt["attempt_uid"])
+    # Rotating the impulse leaves the original commands and observations
+    # unchanged. Retain their proofs for the judgments under test.
+    arm = raw["arms"][B]
+    for field in ("compact_non_gear_prefixes", "compact_non_gear_ticks", "compact_observation_prefixes"):
+        arm[field] = live[E]["arms"][B][field]
+    attempt["compact_non_gear_digest"] = inventory[index]["compact_non_gear_digest"]
     inventory[index] = attempt
     report["attempt_inventory_digest"] = canonical_digest(inventory)
-    arm = raw["arms"][B]
     report["episodes"][E]["arms"][B] = dict(arm, contact_profile=arm["contact_profile"].to_dict(),
                                             trajectory_digest=attempt["row_digest"])
     report.pop("signature")
@@ -1518,8 +1642,12 @@ def test_r1_p0_04_complete_actor_state_and_individual_impulse_vectors():
                          ("extent", [2., 1., .9]), ("box_offset", [0., 0., .4])):
         with patch.dict(state, {field: value}):
             assert not _witness(left, right)["verified"]
-            assert matrix._attempt_checkpoint_v44(left["run"])["actor_states_digest"] != (
-                matrix._attempt_checkpoint_v44(right["run"])["actor_states_digest"])
+            if field in ("extent", "box_offset"):
+                with pytest.raises(ValueError, match="rigid actor geometry"):
+                    matrix._attempt_checkpoint_v44(right["run"])
+            else:
+                assert matrix._attempt_checkpoint_v44(left["run"])["actor_states_digest"] != (
+                    matrix._attempt_checkpoint_v44(right["run"])["actor_states_digest"])
     with patch.dict(right["run"]["collisions"][-1], normal_impulse=[0., 125., 0.]):
         assert not _witness(left, right)["verified"]
     right["run"]["scene_contacts"][0]["raw_impulses"][1] = [99., 0., 0.]
@@ -2717,7 +2845,8 @@ def test_r5_physx_contact_impulse_ulp_tolerance_and_compact_parity():
         left["attempt_uid"]: matrix.physical_callbacks_v44(left["run"]),
         right["attempt_uid"]: matrix.physical_callbacks_v44(right["run"]),
     }
-    assert v4._verify_edge_endpoints(edge, _arm(left), _arm(right), v44=True, observed_contacts=obs) == edge
+    arms = _edge_arms_v44(edge, left, right)
+    assert v4._verify_edge_endpoints(edge, *arms, v44=True, observed_contacts=obs) == edge
 
     # Physical identity witness and recovery checkpoints remain 100% bit-exact (no impulse tolerance).
     twin = _row(V, [(113, 2), (114, 2)], ticks=157)
@@ -2744,7 +2873,7 @@ def test_r5_physx_contact_impulse_ulp_tolerance_and_compact_parity():
         right["attempt_uid"]: matrix.physical_callbacks_v44(right["run"]),
     }
     with pytest.raises(ValueError, match="compact physical callback"):
-        v4._verify_edge_endpoints(edge, _arm(left), _arm(right), v44=True, observed_contacts=obs_bad)
+        v4._verify_edge_endpoints(edge, *_edge_arms_v44(edge, left, right), v44=True, observed_contacts=obs_bad)
 
     # Multi-callback permutation matching handles swapped tie-break order within tolerance.
     a_cb = [[10, "scene", "lead", "van", [100.0, 1.0, 0.0]], [10, "scene", "lead", "van", [100.0, 1.00001, 0.0]]]
@@ -2794,7 +2923,8 @@ def test_r5_tier_l_r4_production_edge_cases():
         left_g["attempt_uid"]: matrix.physical_callbacks_v44(left_g["run"]),
         right_g["attempt_uid"]: matrix.physical_callbacks_v44(right_g["run"]),
     }
-    assert v4._verify_edge_endpoints(edge_g, _arm(left_g), _arm(right_g), v44=True, observed_contacts=obs_g) == edge_g
+    arms_g = _edge_arms_v44(edge_g, left_g, right_g)
+    assert v4._verify_edge_endpoints(edge_g, *arms_g, v44=True, observed_contacts=obs_g) == edge_g
 
     # R4-P1-01 pre-attach & R4-P1-02 nonfinite impulse durable invalid FINISH.
     ep = _fake_episode()

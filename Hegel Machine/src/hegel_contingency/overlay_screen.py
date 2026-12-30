@@ -1287,9 +1287,12 @@ def _applied_without_gear_digest_v44(controls):
 def _compact_non_gear_digest_v44(arm):
     prefixes = arm.get("compact_non_gear_prefixes", {})
     ticks = arm.get("compact_non_gear_ticks", {})
-    if prefixes or ticks:
-        return canonical_digest(dict(prefixes=prefixes, ticks=ticks))
-    return None
+    if not prefixes and not ticks and "compact_observation_prefixes" not in arm:
+        return None
+    proof = dict(prefixes=prefixes, ticks=ticks)
+    if "compact_observation_prefixes" in arm:
+        proof["observations"] = arm["compact_observation_prefixes"]
+    return canonical_digest(proof)
 
 
 class _PhysicalTraceV44(NamedTuple):
@@ -1308,16 +1311,20 @@ class _PhysicalTraceV44(NamedTuple):
     physical_callbacks_digest: str
     diagnostic_only: bool
 
-    def bind_non_gear_prefixes(self, arm, horizon, tick):
-        """Keep only the matched prefix and the two sides of the first difference."""
+    def bind_non_gear_prefixes(self, arm, horizon, tick, decisions):
+        """Bind commands before and at the first difference and observations through it."""
         prefixes = arm.setdefault("compact_non_gear_prefixes", {})
         if str(horizon) not in prefixes:
             prefixes[str(horizon)] = (arm["applied_without_gear_digest"] if horizon == len(self.controls)
                                       else _applied_without_gear_digest_v44(self.controls[:horizon]))
         if tick is not None:
-            if str(tick) not in prefixes:
-                prefixes[str(tick)] = _applied_without_gear_digest_v44(self.controls[:tick])
-            arm.setdefault("compact_non_gear_ticks", {})[str(tick)] = make_packet_digest(self.controls[tick][1][:-1])
+            index = str(tick)
+            if index not in prefixes:
+                prefixes[index] = _applied_without_gear_digest_v44(self.controls[:tick])
+            arm.setdefault("compact_non_gear_ticks", {})[index] = make_packet_digest(self.controls[tick][1][:-1])
+            observations = arm.setdefault("compact_observation_prefixes", {})
+            if index not in observations:
+                observations[index] = canonical_digest([step["observation"] for step in decisions[:tick + 1]])
 
     def compact_evidence(self, start):
         """Keep the same role-aligned impulses for standalone and checkpoint replay."""
@@ -1530,8 +1537,8 @@ def _clipped_selections_match_v44(left, right, fifo):
 
 
 def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drift, *,
-                              stop, ego_stop, archived_diagnostic):
-    """Return the first physical mismatch and the first exact command or structural mismatch."""
+                              stop, ego_stop, archived_diagnostic, feedback_primary=None):
+    """Return the first physical drift and the first disallowed command or structural mismatch."""
     from .contact_adjudication import PhysicalPrefixV44
 
     # Bound the scan by the original traces even if an iterator truncated a tape.
@@ -1570,7 +1577,12 @@ def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drif
             # Match the prefix's JSON command representation, including signed zero.
             if (x.get("command") is not y.get("command")
                     and make_packet_digest(x.get("command")) != make_packet_digest(y.get("command"))):
-                return (tick if drift is None else drift), tick
+                if drift is None:
+                    drift = tick
+                # Post-contact feedback and autonomous gear changes have
+                # separate diagnoses after the shared primary contact.
+                if feedback_primary is None or ego_stop is None or not feedback_primary < tick <= ego_stop:
+                    return drift, tick
             for key in ("extent", "box_offset"):
                 if archived_diagnostic and key not in x and key not in y:
                     continue
@@ -1687,7 +1699,7 @@ def first_contact_mismatch_v44(left_callbacks, right_callbacks, *, stop=None):
 
 def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_evidence):
     """A verified post-primary policy difference can support secondary attribution only."""
-    from .contact_adjudication import MissingActorMismatchV44
+    from .contact_adjudication import MissingActorMismatchV44, RigidGeometryMismatchV44
     from .receipts import (ActuationMismatchV4, EpisodeCouplingOutcome, _GEAR_ONLY,
                            _UNEXPLAINED, build_direct_edge_evidence_v44)
     from .tree_telemetry import classify_trace_divergence_v4, control_diverged
@@ -1730,13 +1742,14 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
             right_cb = [(t, ch, act, oth, vec)
                         for ch, log in zip(("ego", "scene"), b.contacts) for t, act, oth, vec in log]
             contact = first_contact_mismatch_v44(left_cb, right_cb, stop=None if p is None else p + 1)
-        # Ego actuation and motion may change at p+1. Scripted commands,
-        # geometry and role coverage must still match at a simultaneous impact.
+        # At p+1 ego actuation and motion may change, but other actors'
+        # commands were computed before the intervention took effect.
         ego_stop = None if p is None else p + 1
-        stop = common + 1 if common is not None and ego_stop == common else ego_stop
+        stop = None if ego_stop is None else ego_stop + 1
         if raw_drift is not None and (stop is None or raw_drift < stop):
             drift, cmd_drift = _first_physical_drift_v44(
                 ref_row, cand_row, a, b, raw_drift, stop=stop, ego_stop=ego_stop,
+                feedback_primary=common if kind in ("post_contact_numerical_divergence", _GEAR_ONLY) else None,
                 archived_diagnostic=a.diagnostic_only or b.diagnostic_only)
         else:
             drift = raw_drift
@@ -1760,8 +1773,8 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
                 error = _UNEXPLAINED
     except ActuationMismatchV4 as exc:
         error = exc.reason
-    except MissingActorMismatchV44 as exc:
-        # Inconsistent missing IDs fail prefix validation before a state hash exists.
+    except (MissingActorMismatchV44, RigidGeometryMismatchV44) as exc:
+        # Structural mismatches fail prefix validation before a state hash exists.
         drift = cmd_drift = exc.tick
         error = "missing_physical_evidence"
     except (KeyError, TypeError, ValueError, OverflowError, IndexError, AttributeError):
@@ -1787,7 +1800,9 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         end = min(end, obs)
     elif missing is not None:
         error = "missing_applied_gear"
-    elif cmd_drift is not None and common is not None and cmd_drift <= common:
+    elif cmd_drift is not None and (
+            common is not None and cmd_drift <= common
+            or f is not None and cmd_drift <= f):
         error = "pre_divergence_physics_mismatch"
     elif gear is not None and (p is None or gear < p):
         error = _GEAR_ONLY
