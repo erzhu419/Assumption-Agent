@@ -1,0 +1,3171 @@
+{
+  "N": 84,
+  "P_share": {
+    "0": {
+      "exact": [
+        "3977071934563271787412058150276947688861139454845170197537/602601766597121353328235784627935975945826122668547313238016",
+        "27839508394904558822499357618241869521626988187564951372569/4218212366179849473297650492395551831620782858679831192666112"
+      ],
+      "outward_6dp": [
+        0.006599,
+        0.0066
+      ],
+      "outward_8dp": [
+        0.00659983,
+        0.00659984
+      ]
+    },
+    "6": {
+      "exact": [
+        "35963032236127127277481024650246615253214501308949989/2681867196515305502127107297513041071332793463821303808",
+        "71926072056232438627125758100258217445578661532803401/5363734393030611004254214595026082142665586927642607616"
+      ],
+      "outward_6dp": [
+        0.013409,
+        0.01341
+      ],
+      "outward_8dp": [
+        0.01340969,
+        0.01340971
+      ]
+    }
+  },
+  "amplification_ratio_interval": {
+    "exact": [
+      "56564958735043857918167914355485492253631973386800315498496/27839508394904558822499357618241869521626988187564951372569",
+      "56564964699326989174407764194302270462161317946565644255232/27839503541942902511884407051938633822027976183916191382759"
+    ],
+    "outward_6dp": [
+      2.031823,
+      2.031824
+    ],
+    "outward_8dp": [
+      2.03182318,
+      2.03182376
+    ]
+  },
+  "analysis_executable_commit": "06cc3ffc416660204e6648f6ea580e7097e5e922",
+  "bracket_basis": "Published six-tick tight and gear-free dual lower bounds paired with R7 nominal and gear-robust shared action-bank upper witnesses, respectively.",
+  "causal_frontier_o2_sha256": "0dba564e77a7f542b249a3f0b425dfc1ca667bd7445c8d9b3542b2a8929f380c",
+  "certificate_method": {
+    "aggregation": "Per-class fractions are sums. Divide by 84 for each mean. Subtract intervals using opposite endpoints and divide positive price intervals the same way. Exact endpoints are fraction strings. Decimal endpoints round outwards.",
+    "dual": "For A z <= b use y=min(inequality marginals,0). Evaluate y^T b + min_box (c-A^T y)^T z exactly over binary64 coefficients. Class fractions are sums and variant fractions are root means.",
+    "interior_margin": 2e-08,
+    "primal": "HiGHS IPM on a shrunken interior. Project tied accelerations by union-find, integrate speeds and hinge costs over exact binary64 fractions and check every original CSR inequality and box before evaluating the objective.",
+    "primal_solver": "scipy.optimize.linprog/highs-ipm",
+    "six_tick_absolute_tolerance_exclusive": "1/10000000000000",
+    "solver": "scipy.optimize.linprog/highs"
+  },
+  "class_count": 43,
+  "controller_edit_authorized": false,
+  "display_6dp": {
+    "with_ER": [
+      "0.040851 <= C_shared* <= 0.134108",
+      "0.040456 <= C_shared_gear* <= 0.142047"
+    ],
+    "without_ER": [
+      "0.040851 <= C_shared* <= 0.098296",
+      "0.040456 <= C_shared_gear* <= 0.109020"
+    ]
+  },
+  "empirical_interpretation": "The Turn-15 ecf3dc7 V5 burden of 0.05062264 is about 23.9% above the six-tick shared lower bound, with a larger zero-queue gap. Proximity to the engineering budget does not establish an empirical causal floor. The bounded recovery search found no verified way across the remaining budget gap.",
+  "exceeds_2x": true,
+  "factorial_attribution_correction": {
+    "brake_only_necessary": 2,
+    "delay_only_necessary": 1,
+    "interpretation": "All 15 multiple-substitution roots admit brake response plus actuation delay. Only 14 require both in every successful combination. On r57 brake response also succeeds with actor dimensions. r20 and r51 remain unresolved. This establishes sufficiency in the hybrid replay model only.",
+    "jointly_necessary": 14,
+    "multiple_substitutions_required": [
+      0,
+      3,
+      9,
+      12,
+      15,
+      33,
+      36,
+      39,
+      45,
+      48,
+      57,
+      60,
+      69,
+      81,
+      93
+    ],
+    "neither_individually_necessary_or_unresolved": 3,
+    "r57_alternative_minimal_sufficient_sets": [
+      [
+        "brake_response",
+        "actor_dimensions"
+      ],
+      [
+        "brake_response",
+        "actuation_delay"
+      ]
+    ],
+    "root_ids_by_category": {
+      "brake_only_necessary": [
+        29,
+        57
+      ],
+      "delay_only_necessary": [
+        63
+      ],
+      "jointly_necessary": [
+        0,
+        3,
+        9,
+        12,
+        15,
+        33,
+        36,
+        39,
+        45,
+        48,
+        60,
+        69,
+        81,
+        93
+      ],
+      "neither_individually_necessary_or_unresolved": [
+        20,
+        41,
+        51
+      ]
+    },
+    "total_replays": 320,
+    "unresolved_root_ids": [
+      20,
+      51
+    ]
+  },
+  "gear_model_conditioning_note": "_gear_training() uses leave-one-family-out cells keyed strictly by (1[g_t >= 1], ceil(v_t / 2)). Neither control nor grade enters the key.",
+  "information_clock_version": "obs_current_applied_feedback_1tick_delayed/1",
+  "input_class_audit": {
+    "digest_source": "recomputed from every member at tick 40",
+    "legacy_clock": false,
+    "matching_input_digests": {
+      "with_ER": 43,
+      "without_ER": 43
+    },
+    "membership_verified": true
+  },
+  "input_world_digest": "f425f383df74737affc07825832c2aec2ce8daa67ad407f2330386c91938f0df",
+  "interaction": {
+    "exact": [
+      "28725450340139299095668556737243622732004985199235364125927/4218212366179849473297650492395551831620782858679831192666112",
+      "28725461157384086662523357142363636640133341762649452872473/4218212366179849473297650492395551831620782858679831192666112"
+    ],
+    "outward_6dp": [
+      0.006809,
+      0.00681
+    ],
+    "outward_8dp": [
+      0.00680986,
+      0.00680987
+    ]
+  },
+  "module_sha256": "d0e576df69665d33cc407ca33a4a7842f8faa64458e4cc4f273725f370dd4347",
+  "numpy_version": "1.26.4",
+  "outward_rounded_6dp_brackets": {
+    "with_ER": {
+      "C_shared": [
+        0.040851,
+        0.134108
+      ],
+      "C_shared_gear": [
+        0.040456,
+        0.142047
+      ]
+    },
+    "without_ER": {
+      "C_shared": [
+        0.040851,
+        0.098296
+      ],
+      "C_shared_gear": [
+        0.040456,
+        0.10902
+      ]
+    }
+  },
+  "partition": "dev_criticality",
+  "per_class": [
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 303,
+          "dual_fraction_str": "961951848797989186683776296511212030673511857/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 5117,
+          "optimistic_delivery_ticks": [
+            101,
+            95,
+            107
+          ],
+          "primal_fraction_str": "31521269490636479520752188338335952321735126354339/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 594,
+          "dual_fraction_str": "49521585505358291384410493171551359445432326439/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5699,
+          "optimistic_delivery_ticks": [
+            101,
+            95,
+            107
+          ],
+          "primal_fraction_str": "6338767121822725865472001339407298486104332111133/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 594,
+          "dual_fraction_str": "49521585505358291384410493171551359445432326439/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5699,
+          "optimistic_delivery_ticks": [
+            101,
+            95,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 321,
+          "dual_fraction_str": "142118461294968444608439214560849617848432129371/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5153,
+          "optimistic_delivery_ticks": [
+            101,
+            95,
+            107
+          ],
+          "primal_fraction_str": "145529314951972083849366172600097357597227254419187/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 630,
+          "dual_fraction_str": "189959289594802421003511238418336754466062845357/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5771,
+          "optimistic_delivery_ticks": [
+            101,
+            95,
+            107
+          ],
+          "primal_fraction_str": "48629581551228542925276630820339361815819513799901/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "c5d4bd25215ae1f785e46f7444d078655d0638542207d37a497803abb61323d2",
+      "root_ids": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "e5463284c22b1ff4a42ca0f83fa2ebed978e0327d187d7cb18bacf0559a830b6",
+      "root_ids": [
+        2
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 195,
+          "dual_fraction_str": "632779941797886274908096833324998273494622660605/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 3413,
+          "optimistic_delivery_ticks": [
+            100,
+            95
+          ],
+          "primal_fraction_str": "40497920805057516635972096823111495570284991653085/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 1706
+        },
+        "shared_tight": {
+          "acceleration_ties": 290,
+          "dual_fraction_str": "13431235615650585599467713751823621135921482581/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 3603,
+          "optimistic_delivery_ticks": [
+            100,
+            95
+          ],
+          "primal_fraction_str": "220057387301848028434811089696745889189778400935959/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 1706
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 290,
+          "dual_fraction_str": "13431235615650585599467713751823621135921482581/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 3603,
+          "optimistic_delivery_ticks": [
+            100,
+            95
+          ],
+          "variable_boxes": 1706
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 207,
+          "dual_fraction_str": "405246408220204218658157047393653731293778746349/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 3437,
+          "optimistic_delivery_ticks": [
+            100,
+            95
+          ],
+          "primal_fraction_str": "103743085987750603049997634008956371262629162904421/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 1706
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 308,
+          "dual_fraction_str": "649758812791693046968032363368349173180873827295/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 3639,
+          "optimistic_delivery_ticks": [
+            100,
+            95
+          ],
+          "primal_fraction_str": "1330706108528428483106329544981164615299559888935303/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 1706
+        }
+      },
+      "pre_decision_info_digest": "0fcc37a56ee8ae4bfd70b1565a7b07bddde98a1fffe734de7d28f03d0deeca7a",
+      "root_ids": [
+        4,
+        5
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "1356631399434900192840731863812079545/191561942608236107294793378393788647952342390272950272",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "1356631399434900192840731863812079545/191561942608236107294793378393788647952342390272950272",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "af60f52be74eb6c3f76b31f4dec241cdeaff58ea6c43376407341d8dc48ff24e",
+      "root_ids": [
+        6
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 110,
+          "dual_fraction_str": "238105759458776934288684280020176288232166942685/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 1703,
+          "optimistic_delivery_ticks": [
+            110
+          ],
+          "primal_fraction_str": "243820306993707125683053529754391859422901915033041/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 110,
+          "dual_fraction_str": "238105759458776934288684280020176288232166942685/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 1703,
+          "optimistic_delivery_ticks": [
+            110
+          ],
+          "primal_fraction_str": "243820306993707125683053529754391859422901915033041/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 110,
+          "dual_fraction_str": "238105759458776934288684280020176288232166942685/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 1703,
+          "optimistic_delivery_ticks": [
+            110
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 116,
+          "dual_fraction_str": "1194338412278543343521489342800162161994063777/45671926166590716193865151022383844364247891968",
+          "inequality_rows": 1715,
+          "optimistic_delivery_ticks": [
+            110
+          ],
+          "primal_fraction_str": "156544328130822693343235087952582327609967476636885/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 116,
+          "dual_fraction_str": "1194338412278543343521489342800162161994063777/45671926166590716193865151022383844364247891968",
+          "inequality_rows": 1715,
+          "optimistic_delivery_ticks": [
+            110
+          ],
+          "primal_fraction_str": "156544328130822693343235087952582327609967476636885/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "1db39fc14cfe8d362a3365cbfcb845360416ac01991b621bf96e2cc438305576",
+      "root_ids": [
+        7
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 315,
+          "dual_fraction_str": "2748661388602970842012768001955538738323240505821/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5127,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "1407314658526961153571672561377936508021494340046907/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "3871896577028923431610093957311775865697292537679/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5729,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "3964822160683833295994088685375037046165178433165119/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "3871896577028923431610093957311775865697292537679/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5729,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 333,
+          "dual_fraction_str": "7440691376702637777281209638105236891793935379149/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5163,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "7619268100560251746260897098869252271351456176309391/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 652,
+          "dual_fraction_str": "714424865562515092935796671252182341967600090285/2923003274661805836407369665432566039311865085952",
+          "inequality_rows": 5801,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "731571074529195630554762590374071454729481737073463/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "6ac7acd97730ae00c1a70636a6c17b295d319ba3b79f782ea95e9eae85d52e95",
+      "root_ids": [
+        8,
+        9,
+        11
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "4052224610076008382344249887006343/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "4052224610076008382344249887006343/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "2787f08add64a4eb2338536a4bbd013134749174f534484f7845271749ed2db9",
+      "root_ids": [
+        10
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 301,
+          "dual_fraction_str": "1016411793143405161895713703842508712002349490389/374144419156711147060143317175368453031918731001856",
+          "inequality_rows": 5109,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "16262596325305153158198451273799865602987278857609/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 589,
+          "dual_fraction_str": "296800134994943654979094510540881029540560812009/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5685,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "1187201033507725207855778906687715270863977043673/374144419156711147060143317175368453031918731001856",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 589,
+          "dual_fraction_str": "296800134994943654979094510540881029540560812009/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5685,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 319,
+          "dual_fraction_str": "2487883484947295744245741614863102586040643296647/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5145,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "79612276998863210840393442693329213997772290545553/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 625,
+          "dual_fraction_str": "711053113868605048126079825006161549135807517319/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5757,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "182029607299297398223375595345765637223769220987225/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "f040b0b4864ea09a32178dc821735575faa9cac3d542ecc22279928b58bad98a",
+      "root_ids": [
+        12,
+        13,
+        15
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "17767991717493382267989988496243637/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "17767991717493382267989988496243637/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "180c80a3b4baec96bfea308d13823c75e45022e8ee35a9730728cd1c98601bff",
+      "root_ids": [
+        14
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 315,
+          "dual_fraction_str": "183010452786253036041552258561206538934127014680425/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 6064,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "732041822669942338559838012979750864043821166016205/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "57928974674278031591171392848311733250519572329553/187072209578355573530071658587684226515959365500928",
+          "inequality_rows": 6666,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "primal_fraction_str": "926863605454482168547461796698058434341613394722713/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "1765754011194027581386289977172315805049918419073/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5730,
+          "optimistic_delivery_ticks": [
+            103,
+            99,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 334,
+          "dual_fraction_str": "231074022511276060719117007767184881719548868028857/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 6102,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "924296100705424955606438949669994176471537238935171/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 654,
+          "dual_fraction_str": "154959493543344491137780918149177819388262054196967/374144419156711147060143317175368453031918731001856",
+          "inequality_rows": 6742,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "1239675961779763819698052257439257711205037375869813/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "22461084b76a78ec95de08d2c77f4ab0dd443a6623021d42d76f6f3f8d2d72a1",
+      "root_ids": [
+        20,
+        21,
+        23
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2134,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2134,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "717ad85d626a2fe63442e17855b5f77db319c0432347567de877481230350660",
+      "root_ids": [
+        22
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 306,
+          "dual_fraction_str": "1506342892839049424730586554673746883135202368915/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 6055,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "192811903052910150333949801241043410088622657836225/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 601,
+          "dual_fraction_str": "58218680702917652947668843105284444682824449770697/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 6645,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "58218684316765600946000722690507841459379523951341/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 601,
+          "dual_fraction_str": "3260793051470246176360526199980642517765414954787/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5709,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 324,
+          "dual_fraction_str": "83080747825385561252509993786807919451097134004667/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 6091,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "20770187904435527083271357255019749858695381508859/187072209578355573530071658587684226515959365500928",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 637,
+          "dual_fraction_str": "3712383969643123843371352432379809236929015395001/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 6717,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "237592583150517417457791261928377570857732778176877/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "580cf0e2d9d94d035d66dea85a4b0623534df39a8f374eb22b49700bc6957401",
+      "root_ids": [
+        24,
+        25,
+        27
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2110,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "11952597212558307652784867211/23384026197294446691258957323460528314494920687616",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2110,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "11952597212558307652784867211/23384026197294446691258957323460528314494920687616",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "1231602094797896323905406160726277/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "1231602094797896323905406160726277/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "2b92f56631e507cacf21d7eea2107adc6a11d4b0a59ac506f7e60ee26ceef3a7",
+      "root_ids": [
+        26
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 311,
+          "dual_fraction_str": "229211439106425517593022196172883070307088780679493/2993155353253689176481146537402947624255349848014848",
+          "inequality_rows": 6064,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            110
+          ],
+          "primal_fraction_str": "114605722630151679925361741919065953300830446902035/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 610,
+          "dual_fraction_str": "9773104286573919038782238229079585048836992741303/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 6662,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            110
+          ],
+          "primal_fraction_str": "625478688844604320115095112029142397452269160553801/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 610,
+          "dual_fraction_str": "2320352036976550334039441291488777108787074050933/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5726,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            110
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 329,
+          "dual_fraction_str": "2615060274352304670405893071617590124001641560169185/23945242826029513411849172299223580994042798784118784",
+          "inequality_rows": 6100,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            110
+          ],
+          "primal_fraction_str": "2615060321498129634753529058612936275303803550916727/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 646,
+          "dual_fraction_str": "2107671711000446879514753045104294541169098922803/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 6734,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            110
+          ],
+          "primal_fraction_str": "8633023484605751015467604289248869987837455197788053/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "c47b0b133acf4a44a46202711c484bd57ef04a1701b29c547fe7cedcc06fa4fb",
+      "root_ids": [
+        28,
+        29,
+        31
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "4142018180105992507893298538773227/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "4142018180105992507893298538773227/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "b3ae44be02dd2d03a84165803b18b007a3a5161eaf4c6d08da45de3e044ed118",
+      "root_ids": [
+        30
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 316,
+          "dual_fraction_str": "4866041798007326694555835823339059182490326349907/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5230,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "622853361080717767428182259226737484946098234355261/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 618,
+          "dual_fraction_str": "3413346594283151824405471116203548637898433091129/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5834,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "873816740404484892845761976315444767648717273555427/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 618,
+          "dual_fraction_str": "3413346594283151824405471116203548637898433091129/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5834,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 334,
+          "dual_fraction_str": "1598063365637027865487615686919011655203476170763/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5266,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "102276056899427113197697994081298516165894728166533/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 654,
+          "dual_fraction_str": "302802312793388887533863488727937085357786647479/1461501637330902918203684832716283019655932542976",
+          "inequality_rows": 5906,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "4961113160902467192207078476088236058633936361266601/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "05ab5cd15ed4e9b73ae8e1ecae16a207da988920637ccb1568b39a73380480ce",
+      "root_ids": [
+        32,
+        33,
+        35
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "55724242044712531663662541251037837034265/50216813883093446110686315385661331328818843555712276103168",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "55724242044712531663662541251037837034265/50216813883093446110686315385661331328818843555712276103168",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "8522a136da60d5afec07d75b06d1bedc4d4269670d43df90edd8e266b986d245",
+      "root_ids": [
+        34
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 302,
+          "dual_fraction_str": "4994181097233608459861730194278211666902074665/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5115,
+          "optimistic_delivery_ticks": [
+            100,
+            95,
+            107
+          ],
+          "primal_fraction_str": "639256127784097933564865923089282317943383755935/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 592,
+          "dual_fraction_str": "449234263910753438986338558186854536740600648019/374144419156711147060143317175368453031918731001856",
+          "inequality_rows": 5695,
+          "optimistic_delivery_ticks": [
+            100,
+            95,
+            107
+          ],
+          "primal_fraction_str": "14375512452420410595279917438212687422285228377277/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 592,
+          "dual_fraction_str": "449234263910753438986338558186854536740600648019/374144419156711147060143317175368453031918731001856",
+          "inequality_rows": 5695,
+          "optimistic_delivery_ticks": [
+            100,
+            95,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 320,
+          "dual_fraction_str": "247507998666804631750470706525285410607810670035/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5151,
+          "optimistic_delivery_ticks": [
+            100,
+            95,
+            107
+          ],
+          "primal_fraction_str": "1013792845426680275514310993656981342151717008612597/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 628,
+          "dual_fraction_str": "2373534014210681201603754597388191466465051441105/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5767,
+          "optimistic_delivery_ticks": [
+            100,
+            95,
+            107
+          ],
+          "primal_fraction_str": "18988273339481935868630725994447850816331117805547/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "dab26e2aaa72e0e1e0a9009e9ce7339f6c6978a9187f6c90c00aa79bb76f59aa",
+      "root_ids": [
+        36,
+        37,
+        39
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "213096367862016970333290147339027/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "213096367862016970333290147339027/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "f0ce21744b83038999baa51a003ba3f54bb626a44ec6cff58c2a8611e34e2746",
+      "root_ids": [
+        38
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 309,
+          "dual_fraction_str": "1713357569796953637927677930249517315999874998469/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5124,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            110
+          ],
+          "primal_fraction_str": "877239100518595641516106291320696991053902664548529/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 605,
+          "dual_fraction_str": "1143227392584642921342733132869566056759355028247/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5716,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            110
+          ],
+          "primal_fraction_str": "2341329757916863489368168795246048769680554229830733/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 605,
+          "dual_fraction_str": "1143227392584642921342733132869566056759355028247/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5716,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            110
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 327,
+          "dual_fraction_str": "1232836241511079116054899398977172425405563894627/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5160,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            110
+          ],
+          "primal_fraction_str": "2524848666193661974985861723560555331108135241135339/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 641,
+          "dual_fraction_str": "1962277018672114355344402899178648564013071499357/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5788,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            110
+          ],
+          "primal_fraction_str": "8037486827094067193681225224663756276647560327532129/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "953b8e9e2fc5649622c3993fa735846cd32533797bb24bb8f287c704c393e6b4",
+      "root_ids": [
+        40,
+        41,
+        43
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "afa85074272e9f40f3a97d74ef6f74abaa1cacc9aaf7f3d481b6e49270ae4364",
+      "root_ids": [
+        42
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 315,
+          "dual_fraction_str": "694836392139987591055291500922162083964169720401/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5128,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "1423024957732714146573037887011859932241354934928633/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 615,
+          "dual_fraction_str": "3867674743004815471964103616437640838846547162417/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5728,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "3960498995472924781245228817405835727114637395840363/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 615,
+          "dual_fraction_str": "3867674743004815471964103616437640838846547162417/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5728,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 333,
+          "dual_fraction_str": "1824788924065289858672301539235652864622787462897/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5164,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "7474335552999855976920909950423154634543182580673569/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 651,
+          "dual_fraction_str": "177029645726508049262714446700177518647407621395/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 5800,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "5800907521593907595827133040952713448504175011263797/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "2872ccd06bbe8129b73bb118ef7c1574c41ec4a7acbbf4ee57e85deabae52fa4",
+      "root_ids": [
+        44,
+        45,
+        47
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "7484853399758518020565217156145733/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "7484853399758518020565217156145733/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "849fc461fdf2920173efa0ff65926568f2d383ac76096999d8b731086cf2d636",
+      "root_ids": [
+        46
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 306,
+          "dual_fraction_str": "421413097806522191482057453483575707161342044547/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 6059,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            107
+          ],
+          "primal_fraction_str": "26970442434638295267858016283659163792868326786727/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 602,
+          "dual_fraction_str": "1002293559242830972878846620053430528779806586463/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 6651,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            107
+          ],
+          "primal_fraction_str": "501146851493633728366270632089379859108339875483/46768052394588893382517914646921056628989841375232",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 602,
+          "dual_fraction_str": "564525463926454045221090571751845255726706653173/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5715,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 324,
+          "dual_fraction_str": "26909182999612286797250754517799974859752507161/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 6095,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            107
+          ],
+          "primal_fraction_str": "55110009398038387033882087550274329857964243643915/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 638,
+          "dual_fraction_str": "80612374180287089741686195476745259046777789007/1461501637330902918203684832716283019655932542976",
+          "inequality_rows": 6723,
+          "optimistic_delivery_ticks": [
+            102,
+            97,
+            107
+          ],
+          "primal_fraction_str": "165094149483411060401398431375384231041706270009051/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "e499350a212e2b36457a461ebaa5f88bd4cbc3117145748d4598371dda06a48a",
+      "root_ids": [
+        48,
+        49,
+        51
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "7483041518622560862924980391/11692013098647223345629478661730264157247460343808",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "7483041518622560862924980391/11692013098647223345629478661730264157247460343808",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "dab6738675ad05c44421a64bd7a560d26f513105b4e8e8609be435b723cd8ae4",
+      "root_ids": [
+        50
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 313,
+          "dual_fraction_str": "20917244585118123816229101134330720928255058195587/187072209578355573530071658587684226515959365500928",
+          "inequality_rows": 5120,
+          "optimistic_delivery_ticks": [
+            102,
+            98,
+            113
+          ],
+          "primal_fraction_str": "83668979818585367518398413830861735570205894182237/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 611,
+          "dual_fraction_str": "462871894848372433583603597768759474534859731053/2923003274661805836407369665432566039311865085952",
+          "inequality_rows": 5716,
+          "optimistic_delivery_ticks": [
+            102,
+            98,
+            113
+          ],
+          "primal_fraction_str": "473980826347573550422717993593701381304307223007979/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 611,
+          "dual_fraction_str": "462871894848372433583603597768759474534859731053/2923003274661805836407369665432566039311865085952",
+          "inequality_rows": 5716,
+          "optimistic_delivery_ticks": [
+            102,
+            98,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 331,
+          "dual_fraction_str": "876540769833750638445479123218658736899911535289/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5156,
+          "optimistic_delivery_ticks": [
+            102,
+            98,
+            113
+          ],
+          "primal_fraction_str": "1795155522805202415883319687882773677132664300297075/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 647,
+          "dual_fraction_str": "1271356708128504702688901848012253467550217857845/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5788,
+          "optimistic_delivery_ticks": [
+            102,
+            98,
+            113
+          ],
+          "primal_fraction_str": "5207477152802179144779564131879023140842463292023679/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "578160a98936f9822235ff09e1ec75d7de5a566596801c3b36469c820d97fef2",
+      "root_ids": [
+        56,
+        57,
+        59
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "300359523250632431175533884189582167/95780971304118053647396689196894323976171195136475136",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "300359523250632431175533884189582167/95780971304118053647396689196894323976171195136475136",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "513b3cda4b10042e2703e79507bd37b55f9c680161a7114821650635de0b35c0",
+      "root_ids": [
+        58
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 301,
+          "dual_fraction_str": "558705892271922636170618715984484407975429795921/187072209578355573530071658587684226515959365500928",
+          "inequality_rows": 5109,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "71514385033739647211380191904715530201115325483051/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 589,
+          "dual_fraction_str": "324400469280697683237310432031264450439303478271/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5685,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "2595204736431652039796370214641480765865863698985/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 589,
+          "dual_fraction_str": "324400469280697683237310432031264450439303478271/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5685,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 319,
+          "dual_fraction_str": "619149090012919573707223558248827667845820816021/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5145,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "317004355429408251243500432576023301485236987153153/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 625,
+          "dual_fraction_str": "725996733485929772091526208520974901724068780153/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5757,
+          "optimistic_delivery_ticks": [
+            100,
+            94,
+            107
+          ],
+          "primal_fraction_str": "185855173826726765550449791327878093120679534210665/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "a21d74263bc8708aca28d8873b47b88880fc94f64edc0be0a062acb738ea687b",
+      "root_ids": [
+        60,
+        61,
+        63
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "e40bf265b28ecd4f920e078fccd64366d6c01de861268c6f415475e1c4541a44",
+      "root_ids": [
+        62
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 307,
+          "dual_fraction_str": "1556888433280591166437663401979170979518207978083/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5120,
+          "optimistic_delivery_ticks": [
+            101,
+            96,
+            110
+          ],
+          "primal_fraction_str": "3188507601265101430043900605114836486534685456564947/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 600,
+          "dual_fraction_str": "4145138436292130703873391928223469522821781571567/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5706,
+          "optimistic_delivery_ticks": [
+            101,
+            96,
+            110
+          ],
+          "primal_fraction_str": "4244621858992820094360774412145048364961524415868037/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 600,
+          "dual_fraction_str": "4145138436292130703873391928223469522821781571567/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5706,
+          "optimistic_delivery_ticks": [
+            101,
+            96,
+            110
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 325,
+          "dual_fraction_str": "17910930889890983799813448362000670363615512227/182687704666362864775460604089535377456991567872",
+          "inequality_rows": 5156,
+          "optimistic_delivery_ticks": [
+            101,
+            96,
+            110
+          ],
+          "primal_fraction_str": "2347621573910460664656595201563032613327960835155651/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 636,
+          "dual_fraction_str": "3520858986523475354781760732408122948699741232933/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5778,
+          "optimistic_delivery_ticks": [
+            101,
+            96,
+            110
+          ],
+          "primal_fraction_str": "3605359674129430171004406634562414521590039260660373/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "d06f266c5520fafa78db334a86e98a91f44c62ab0961ffb7a183061b8e235915",
+      "root_ids": [
+        64,
+        65,
+        67
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "c16025d2831a125aedb56c264171ef6913094413bc321bdc3cdf0e0a9c797891",
+      "root_ids": [
+        66
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 314,
+          "dual_fraction_str": "5231479311572608702219022695739977027780652218885/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5126,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            113
+          ],
+          "primal_fraction_str": "669629363469338261915627564776772327960498813743679/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 613,
+          "dual_fraction_str": "7321418921762480969623343390868578633892572443047/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5724,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            113
+          ],
+          "primal_fraction_str": "468570817533794856639075533632812361424872015250289/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 613,
+          "dual_fraction_str": "7321418921762480969623343390868578633892572443047/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5724,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 332,
+          "dual_fraction_str": "216867653427729550468555106370585284713705294233/1461501637330902918203684832716283019655932542976",
+          "inequality_rows": 5162,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            113
+          ],
+          "primal_fraction_str": "14212638746879841551539084713342835996482352588703867/95780971304118053647396689196894323976171195136475136",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 649,
+          "dual_fraction_str": "5270664516536131334171409043141763675272065727405/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5796,
+          "optimistic_delivery_ticks": [
+            103,
+            98,
+            113
+          ],
+          "primal_fraction_str": "42165316758722408757433377455379766780273922230057/187072209578355573530071658587684226515959365500928",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "1e03f90c4bafca5ab79afa5ebe82658a13affb81a4675a192be792abf302d064",
+      "root_ids": [
+        68,
+        69,
+        71
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "26629589034917891161741628844960217/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "26629589034917891161741628844960217/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "274244945003615195194396900573340319/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "274244945003615195194396900573340319/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "72495bad8855232d95111fc3a3fef2307f15a33530ad6af2b26e86820bc3c4b5",
+      "root_ids": [
+        70
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 313,
+          "dual_fraction_str": "441119657959444446972434461698351499861115147258179/5986310706507378352962293074805895248510699696029696",
+          "inequality_rows": 6068,
+          "optimistic_delivery_ticks": [
+            103,
+            100,
+            110
+          ],
+          "primal_fraction_str": "441119667972300912197214793788678472819158027155841/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "155574744670966206429315899329854840225630105690977/1496577676626844588240573268701473812127674924007424",
+          "inequality_rows": 6674,
+          "optimistic_delivery_ticks": [
+            103,
+            100,
+            110
+          ],
+          "primal_fraction_str": "311149495310770194123203362267030507583394434678259/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 616,
+          "dual_fraction_str": "1152937791387062728737041192368699608846359608947/11692013098647223345629478661730264157247460343808",
+          "inequality_rows": 5738,
+          "optimistic_delivery_ticks": [
+            103,
+            100,
+            110
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 331,
+          "dual_fraction_str": "1192874173096262702836663410720271291389593246086061/11972621413014756705924586149611790497021399392059392",
+          "inequality_rows": 6104,
+          "optimistic_delivery_ticks": [
+            103,
+            100,
+            110
+          ],
+          "primal_fraction_str": "4771496762531964470247510432069173131918050391514595/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 652,
+          "dual_fraction_str": "14624732767821373216702119719378565821088775583667/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 6746,
+          "optimistic_delivery_ticks": [
+            103,
+            100,
+            110
+          ],
+          "primal_fraction_str": "1871965820535351193195152946649902937310881118573261/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "b8a3f27113f666d9ab67fcd66a8a781b400b723d84cd887188628136c726bd82",
+      "root_ids": [
+        76,
+        77,
+        79
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "13816186271911619496429543972708891/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "13816186271911619496429543972708891/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "90fdc4cf5c4f6f04fd7b049acd648d50210f41849065dea695e396fbb7609644",
+      "root_ids": [
+        78
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 315,
+          "dual_fraction_str": "89362508953519865828926966302186934507952112496579/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 5128,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "2859600338995877148920919171075776006650633539667539/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 615,
+          "dual_fraction_str": "7773257864728413260594780713781346478143768740787/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5728,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "3979908089650526462493082219687668399975575236611091/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 615,
+          "dual_fraction_str": "7773257864728413260594780713781346478143768740787/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5728,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 333,
+          "dual_fraction_str": "3671190092787377793627247106949786531994113069371/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5164,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "939824678775358545098409110189565771784387242126319/5986310706507378352962293074805895248510699696029696",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 651,
+          "dual_fraction_str": "711305427582180473441046344219774762226693272871/2923003274661805836407369665432566039311865085952",
+          "inequality_rows": 5800,
+          "optimistic_delivery_ticks": [
+            104,
+            98,
+            113
+          ],
+          "primal_fraction_str": "728376769155104012341417451932975270514762395064197/2993155353253689176481146537402947624255349848014848",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "97307231bada21ba9b965f71c56d5712c5ef42ac7cb43eb797d064f1d6020950",
+      "root_ids": [
+        80,
+        81,
+        83
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "147104818052911872660382642644781083/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "147104818052911872660382642644781083/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "201496115263479970275049379191177353/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "201496115263479970275049379191177353/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "2764f1baaf35c3114e12565c4f830c9fe11584b5803142882ecc759a5c4bda19",
+      "root_ids": [
+        82
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 306,
+          "dual_fraction_str": "208463320402362827695400509130737650204793091186081/2993155353253689176481146537402947624255349848014848",
+          "inequality_rows": 6055,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "104231666190019676520113391947529648767711409198987/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 601,
+          "dual_fraction_str": "254186038393372882096767070253842235634014791369379/2993155353253689176481146537402947624255349848014848",
+          "inequality_rows": 6645,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "15886628256340133177852023433723717995316392013829/187072209578355573530071658587684226515959365500928",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 601,
+          "dual_fraction_str": "3600779576813119067983823224714099946435890399097/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5709,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 324,
+          "dual_fraction_str": "43662895992711587068223905373409509616501025076811/374144419156711147060143317175368453031918731001856",
+          "inequality_rows": 6091,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "174651590616993443443134226121638408794729185879247/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 637,
+          "dual_fraction_str": "125030015514564583500764990202369051065335325305401/748288838313422294120286634350736906063837462003712",
+          "inequality_rows": 6717,
+          "optimistic_delivery_ticks": [
+            103,
+            96,
+            107
+          ],
+          "primal_fraction_str": "125030019709751720549705815016467883891805532188099/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "d73ce6100ba315f1673e66400fea90733df9fa48df35829a25945981156ba6ca",
+      "root_ids": [
+        84,
+        85,
+        87
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "64359653220458263056111051027/1298074214633706907132624082305024",
+          "inequality_rows": 2110,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "37100946099704342979143736532482726938131537677/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "64359653220458263056111051027/1298074214633706907132624082305024",
+          "inequality_rows": 2110,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "37100946099704342979143736532482726938131537677/748288838313422294120286634350736906063837462003712",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 85,
+          "dual_fraction_str": "64359653220458263056111051027/1298074214633706907132624082305024",
+          "inequality_rows": 1798,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "380393676023007128836886684703/1298074214633706907132624082305024",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "14034066002657549766444056170129566847809772246365/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 91,
+          "dual_fraction_str": "380393676023007128836886684703/1298074214633706907132624082305024",
+          "inequality_rows": 2122,
+          "optimistic_delivery_ticks": [
+            85
+          ],
+          "primal_fraction_str": "14034066002657549766444056170129566847809772246365/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "eb665fdbc21146febd6a89ac3011b7018e795964083b8bbffcf6d25c40f1914a",
+      "root_ids": [
+        86
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 308,
+          "dual_fraction_str": "3366404674649861457621533664898463679572552868201/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5122,
+          "optimistic_delivery_ticks": [
+            102,
+            96,
+            110
+          ],
+          "primal_fraction_str": "861799619977253588021832447658051916600784304504305/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 602,
+          "dual_fraction_str": "4441351712666133204427022243424340574527829354673/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5710,
+          "optimistic_delivery_ticks": [
+            102,
+            96,
+            110
+          ],
+          "primal_fraction_str": "4547944259382245611734827561151394081100707566542073/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 602,
+          "dual_fraction_str": "4441351712666133204427022243424340574527829354673/46768052394588893382517914646921056628989841375232",
+          "inequality_rows": 5710,
+          "optimistic_delivery_ticks": [
+            102,
+            96,
+            110
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 326,
+          "dual_fraction_str": "75680187903247289552808944906027835698210159629/730750818665451459101842416358141509827966271488",
+          "inequality_rows": 5158,
+          "optimistic_delivery_ticks": [
+            102,
+            96,
+            110
+          ],
+          "primal_fraction_str": "154993027321313859900559838459697246967943519981337/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 638,
+          "dual_fraction_str": "956645777483972316355239468647377896782835648261/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5782,
+          "optimistic_delivery_ticks": [
+            102,
+            96,
+            110
+          ],
+          "primal_fraction_str": "1959210588367744946552090959007655774804740264246313/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "3caaa115ab868fae93a60d297b38f04e4cbcc7efea438134e64fd44b08fb876d",
+      "root_ids": [
+        88,
+        89,
+        91
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 88,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1804,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "49865639200625885819108594440706157/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 94,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1816,
+          "optimistic_delivery_ticks": [
+            88
+          ],
+          "primal_fraction_str": "49865639200625885819108594440706157/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "0da491c76914aad0edd3c247cb0450447959c3fa188b31a9aae3658559062c1d",
+      "root_ids": [
+        90
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 316,
+          "dual_fraction_str": "2610691017904655361970801757498763524602333085745/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5134,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "5346695307767616037910087251402185226888071444146901/47890485652059026823698344598447161988085597568237568",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "acceleration_ties": 618,
+          "dual_fraction_str": "3774399285918364540124583665305606707692146900195/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5738,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "3864984948866231746295947199817822867585853398304963/23945242826029513411849172299223580994042798784118784",
+          "variable_boxes": 2559
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 618,
+          "dual_fraction_str": "3774399285918364540124583665305606707692146900195/23384026197294446691258957323460528314494920687616",
+          "inequality_rows": 5738,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "variable_boxes": 2559
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 334,
+          "dual_fraction_str": "13940422459799197006827864538119073689590364812529/93536104789177786765035829293842113257979682750464",
+          "inequality_rows": 5170,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "1784374104457487599049312011555582108635757700316393/11972621413014756705924586149611790497021399392059392",
+          "variable_boxes": 2559
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 654,
+          "dual_fraction_str": "1381309878368590058252723457489493553166906544483/5846006549323611672814739330865132078623730171904",
+          "inequality_rows": 5810,
+          "optimistic_delivery_ticks": [
+            104,
+            99,
+            113
+          ],
+          "primal_fraction_str": "45262762800281465421322864111833365682804356026505695/191561942608236107294793378393788647952342390272950272",
+          "variable_boxes": 2559
+        }
+      },
+      "pre_decision_info_digest": "be95a1cde457eedeab82c2c597492b2fd53745e688c935ee462327afa0ec131d",
+      "root_ids": [
+        92,
+        93,
+        95
+      ]
+    },
+    {
+      "0": {
+        "independent_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "10541445685295233219432577119975397/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "10541445685295233219432577119975397/1496577676626844588240573268701473812127674924007424",
+          "variable_boxes": 853
+        },
+        "shared_tight_gear_free": {
+          "acceleration_ties": 91,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1810,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "variable_boxes": 853
+        }
+      },
+      "6": {
+        "independent_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        },
+        "shared_tight": {
+          "absolute_difference_from_published": "0",
+          "acceleration_ties": 97,
+          "dual_fraction_str": "0",
+          "inequality_rows": 1822,
+          "optimistic_delivery_ticks": [
+            91
+          ],
+          "primal_fraction_str": "0",
+          "variable_boxes": 853
+        }
+      },
+      "pre_decision_info_digest": "795dca0c4b14cc1d8bb60d1b1383e57e9b81c0fc7e2b9026cec538df2b691b76",
+      "root_ids": [
+        94
+      ]
+    }
+  ],
+  "published_lp_environment": {
+    "numpy_version": "1.26.4",
+    "scipy_version": "1.12.0"
+  },
+  "python_version": "3.11.11",
+  "schema": "o2-actuation-information-interaction/1",
+  "scipy_version": "1.12.0",
+  "scope_and_assumptions": {
+    "acceleration_bounds_mps2": [
+      -6.0,
+      3.0
+    ],
+    "clocks": "The original observation delays and brake response model are fixed. Issue t applies at t+d and first affects speed at t+d+1. Six queued commands are zero at d=6. At d=0 the first acceleration is slew limited relative to zero.",
+    "decision_tick": 40,
+    "dropped": [
+      "rear R and ER constraints",
+      "completion and deadline",
+      "later occupancy",
+      "between-sample collision constraints",
+      "other obstacles",
+      "steering costs"
+    ],
+    "dt_s": 0.05,
+    "emergency": "Every E twin must avoid contact throughout the horizon, including timeouts. Linear obstacle interpolation gives connected occupancy between consecutive occupied samples. If maximum entry station cannot clear the expanded far edge, continuity requires staying behind throughout the first such interval. Keep sampled near-edge inequalities with equality allowed. Omit E when pass-before remains possible or no occupied sample exists.",
+    "gear_hull": "Canonical tight variants assume fixed V5-derived plant gear. For gear 0 and vmax>6 the chord from (6,-6) to (vmax,-3.65) lies below the piecewise acceleration floor. Retain the -6 floor everywhere.",
+    "horizon_samples": 157,
+    "information": "Deterministic acceleration commands depend on v_ref, observation delay, prior commands, B0 speed, acceleration and occluder returns through t, applied B0 brake, steer and gear through t-1 and delivered signals. No other distinguishing cue, including future V5 gear, is available.",
+    "measured_B0_emg_zero_fifo_traces": 51,
+    "nonanticipativity": "D=max(hazard onset, earliest sight)+lag. Tie N/E for t<FIFO+D. Within each tick-40 class shared variants tie every N pair for t<FIFO+min(first exogenous history split,D_i,D_j). Relax other ties even if actual delivery is later or indistinguishable.",
+    "objective": "Root mean of sum([B0 speed-v_N]_+)/(H*v_ref) over H samples plus sum([-a_N/6-B0 brake]_+)/H over prehistory. Optimistic 1/6 normalization undercharges effort when available braking is weaker.",
+    "prehistory_ticks": 70,
+    "scope": "Two-sided bounds for the four represented finite longitudinal LPs only. They omit 2D lateral intervention, rear and completion constraints and full CARLA dynamics.",
+    "shared_tight_gear_free": "O2-P1-01 sensitivity drops the chord. Every gear may brake at 6 m/s^2, covering uncertain gear with this authority bound and unchanged acceleration commands and information model.",
+    "slew_mps2_per_tick": 0.5,
+    "tight": "v[t+1] <= max(B0 speeds through max(0,t-FIFO)). Earliest sight uses trapezoidal displacement under these caps starting at launch speed."
+  },
+  "sha256": "6c72ec2fc2c2c0bd3886604263f3ea58d36e51758cd319db49307746a1f92b7c",
+  "shared_lower_bound_o2_sha256": "6c76c733f03d00fdf44db532d213e88f714e5b20e33eb5dd638cc92aaba30fe9",
+  "simulator_rollouts_executed": 0,
+  "source_lp_receipt_sha256": "ca9901039237f9ccfa424bf7ba714c4a6d02beb8baf8b6d1e408e686869ecc19",
+  "source_o2_receipt_sha256": "ebf05eb0ab00368a6addcf208ce79636eaf8cbb3d747b58f3d93b0c0a84ddd35",
+  "variants": {
+    "0": {
+      "independent_tight": {
+        "exact": [
+          "1356968547089918297452354674093896883239198368366729/71835728478088540235547516897670742982128396352356352",
+          "79681542746135049977233580415112110186659180892060721513241/4218212366179849473297650492395551831620782858679831192666112"
+        ],
+        "outward_6dp": [
+          0.018889,
+          0.01889
+        ],
+        "outward_8dp": [
+          0.01888988,
+          0.01888989
+        ]
+      },
+      "shared_tight": {
+        "exact": [
+          "2136251256626406361443161715409174442463858069498875/83808349891103296941472103047282533479149795744415744",
+          "107521048863972616267985771883832062543034825612841580135193/4218212366179849473297650492395551831620782858679831192666112"
+        ],
+        "outward_6dp": [
+          0.025489,
+          0.02549
+        ],
+        "outward_8dp": [
+          0.02548971,
+          0.02548972
+        ]
+      },
+      "shared_tight_gear_free": {
+        "dual_fraction_str": "786536980699108649977517333061661028743757574428311/31428131209163736353052038642730950054681173404155904",
+        "rational_dual_lower_bound_mean": 0.025026527204702904
+      }
+    },
+    "6": {
+      "independent_tight": {
+        "exact": [
+          "18398839196029642157414183617105250555918342598176553/670466799128826375531776824378260267833198365955325952",
+          "220786075137467938052500509604039857117673583768170961/8045601589545916506381321892539123213998380391463911424"
+        ],
+        "outward_6dp": [
+          0.027441,
+          0.027442
+        ],
+        "outward_8dp": [
+          0.02744183,
+          0.02744184
+        ]
+      },
+      "shared_tight": {
+        "exact": [
+          "366824968577956830228731678074530918389862821088193/8979466059761067529443439612208842872766049544044544",
+          "219116785624469575886439227037100221892925402318215825/5363734393030611004254214595026082142665586927642607616"
+        ],
+        "outward_6dp": [
+          0.040851,
+          0.040852
+        ],
+        "outward_8dp": [
+          0.04085153,
+          0.04085154
+        ]
+      }
+    }
+  }
+}
