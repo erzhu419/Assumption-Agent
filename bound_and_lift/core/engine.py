@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import time
@@ -1168,6 +1169,16 @@ class _Search:
         ledger = budget.ledger
         initial = {b.spec.box_id: b.verified.upper_bound for b in self.boxes}
         rng = _rng(self.result.seed, "rival")
+        if self.arm == "D_static":
+            # Charge signature inspection before the origin of the delegate's cut timestamps.
+            static = getattr(self.arena, "run_static_rival")
+            params = inspect.signature(static).parameters
+            kwargs = {"instance_id": self.result.instance_id, "seed": self.result.seed}
+            if not any(p.kind == p.VAR_KEYWORD for p in params.values()):
+                kwargs = {
+                    p.name: kwargs[p.name] for p in params.values()
+                    if p.name in kwargs and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+                }
         start = budget.check()
         remaining = ledger.cpu_deadline_sec - start
         interrupted = False
@@ -1175,8 +1186,7 @@ class _Search:
             if self.arm == "P_feasible_first":
                 output = self.arena.run_feasible_first(remaining, rng)
             elif self.arm == "D_static":
-                static = getattr(self.arena, "run_static_rival")
-                output = static(remaining, rng, initial)
+                output = static(remaining, rng, initial, **kwargs)
             else:
                 output = self.arena.run_domain_rival(remaining, rng, initial)
         except _Deadline as exc:

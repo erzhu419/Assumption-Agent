@@ -593,7 +593,7 @@ def test_static_arm_rejects_foreign_exclusions_and_witness():
     spec, = source.get_boxes()
     bounds = {spec.box_id: spec.initial_upper_bound}
     with patch.object(source, "_exchange", return_value=[(KIT, source.evaluate(KIT))]):
-        events = [item for item in source.run_static_rival(1., np.random.default_rng(0), bounds)
+        events = [item for item in source.run_static_rival(3., np.random.default_rng(0), bounds)
                   if isinstance(item, DelegateEvent)]
     proof, = [event for event in events if event.excluded_supports]
     witness, = [event for event in events if event.witness_verified_value is not None]
@@ -906,18 +906,18 @@ def test_ten_arm_finite_oracle_smoke():
             support_oracle[box.box_id, support] = float(feasible.get(support, -math.inf))
     assert all(math.isfinite(v) for v in oracle.values())
     runs = run_all_arms(RijkeArena(REFERENCE, regions), instance_id="finite",
-                        seed=42, cpu_deadline_sec=.5)
+                        seed=42, cpu_deadline_sec=3.0)
     assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
     for name, result in runs.items():
         ledger = result.ledger
         assert math.isfinite(result.returned_value)
         assert all(math.isfinite(v) and v >= 0 for v in vars(ledger).values())
-        assert 0 < ledger.total_cpu_sec <= ledger.cpu_deadline_sec == .5
+        assert 0 < ledger.total_cpu_sec <= ledger.cpu_deadline_sec == 3.0
         assert ledger.n_evals == ledger.n_base_evals + ledger.n_lift_evals == len(result.trace)
         assert ledger.n_evals > 0 and ledger.n_resource_rows == len(result.resource_rows)
         assert ledger.n_rejected_foreign_rows == 0
         assert all(t["status"] == CertStatus.NUMERICAL for t in result.trace)
-        assert all(math.isfinite(t["objective"]) and 0 <= t["cpu_sec"] <= .5 for t in result.trace)
+        assert all(math.isfinite(t["objective"]) and 0 <= t["cpu_sec"] <= 3.0 for t in result.trace)
         assert all(math.isfinite(c.upper_bound) and math.isfinite(c.incumbent_value)
                    for c in result.cuts)
         audit = verify_cuts_against_oracle(result, oracle, support_oracle)

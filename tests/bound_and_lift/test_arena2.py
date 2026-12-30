@@ -17,7 +17,7 @@ from bound_and_lift.arenas.arena2_opamp import (
     generate_instance, generate_instances, make_candidate, rayleigh_bound_mhz, rayleigh_majorant,
 )
 from bound_and_lift.core import ARM_NAMES, CertStatus
-from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
+from bound_and_lift.core.engine import _keyed_rng, run_all_arms, run_arm, verify_cuts_against_oracle
 from bound_and_lift.core.interval import S, frac, root
 from bound_and_lift.core.types import (
     DelegateEvent, RefinementAdapter, StaticRivalAdapter, ViolationCertAdapter,
@@ -576,6 +576,25 @@ def test_refinement_stops_before_next_exact_evaluation(monkeypatch):
     assert result.cpu_sec == pytest.approx(.004 * len(result.observations))
     assert result.observation_cpu_offsets == pytest.approx(
         [.004 * (i + 1) for i in range(len(result.observations))])
+
+
+def test_static_rival_uses_keyed_start_on_first_non_null_visit(monkeypatch):
+    arena = Arena2Adapter()
+    box = next(b for b in arena.get_boxes() if b.box_id == "n2-c1")
+    monkeypatch.setattr(arena, "get_boxes", lambda: [box])
+    instance_id, seed = "opamp-keyed", 17
+    run = run_arm(arena, "D_static", instance_id=instance_id, seed=seed, cpu_deadline_sec=.3)
+    first = next(t for t in run.trace if t["support"])
+    support = first["support"]
+    keyed = _keyed_rng(instance_id, seed, box.box_id, support, 0)
+    expected = arena.sample_candidate(box, support, keyed)
+    assert first["candidate_id"] == arena.evaluate(expected, extract_cert=False).candidate_id
+
+    stream = arena.run_static_rival(1., np.random.default_rng(8), {})
+    candidate, _ = next(item for item in stream if not isinstance(item, DelegateEvent))
+    fallback_seed = int(np.random.default_rng(8).integers(0, 2**31))
+    keyed = _keyed_rng(arena.arena_id, fallback_seed, box.box_id, support, 0)
+    assert candidate == arena.sample_candidate(box, support, keyed)
 
 
 def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch):

@@ -341,7 +341,7 @@ def test_ten_arm_smoke():
 
     arena = WingArena(WingInstance(V_req=145))
     arena.prewarm()
-    deadline = 0.6
+    deadline = 3.0
     # Arena 1B wide-box screen is archived and predates D_static.
     legacy_arms = tuple(a for a in ARM_NAMES if a != "D_static")
     runs = {

@@ -15,6 +15,7 @@ import json
 import math
 import time
 import warnings
+from collections import Counter
 from dataclasses import FrozenInstanceError, dataclass
 from fractions import Fraction as F
 from functools import lru_cache
@@ -25,6 +26,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy import optimize, signal
 
+from bound_and_lift.core.engine import _keyed_rng
 from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
@@ -1058,6 +1060,7 @@ class Arena2Adapter:
 
     def run_static_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
     ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
         """Charge box-only proofs up front, then stream trials on ranked supports."""
         t0 = time.process_time()
@@ -1174,15 +1177,22 @@ class Arena2Adapter:
                     if ev.status == _VERIFIED:
                         candidate = proposal
 
-        first = True
+        base_id = self.arena_id if instance_id is None else instance_id
+        base_seed = int(rng.integers(0, 2**31)) if seed is None else seed
+        restarts = Counter()
         while plans:
             for j in range(max(len(live) for _, live, _, _ in plans)):
                 for box, live, _, _ in plans:
                     if box.box_id in pruned_boxes or j >= len(live):
                         continue
                     support = live[j]
-                    start = (_start(box, support) if first
-                             else _values(self.sample_candidate(box, support, rng)))
+                    if support:
+                        key = (box.box_id, support)
+                        keyed = _keyed_rng(base_id, base_seed, box.box_id, support, restarts[key])
+                        restarts[key] += 1
+                        start = _values(self.sample_candidate(box, support, keyed))
+                    else:
+                        start = _start(box, ())
                     try:
                         for candidate, ev in size_support(box, support, start):
                             yield candidate, ev
@@ -1191,7 +1201,6 @@ class Arena2Adapter:
                                 break
                     except TimeoutError:
                         return
-            first = False
             plans = [plan for plan in plans if plan[0].box_id not in pruned_boxes]
 
 
