@@ -1298,15 +1298,31 @@ def _startup_discard_reason_v44(error):
 def _require_zero_contact_v44(item):
     """A retained contact clock is evidence even if the callback arrays were emptied."""
     run = item.get("run") or {}
-    for source in (item, run, item.get("timeline", {}), run.get("timeline", {}),
-                   item.get("metrics", {}), run.get("metrics", {})):
+    timelines = (item.get("timeline", {}), run.get("timeline", {}))
+    for source in (item, run, *timelines, item.get("metrics", {}), run.get("metrics", {})):
         if (not isinstance(source, Mapping)
                 or any(source.get(k) is not None for k in (
-                    "first_collision_frame", "live_ego_contact_first_tick", "post_collision_route_exit_frame",
-                    "first_ego_contact_frame", "first_scene_contact_frame"))
+                    "first_collision_frame", "first_scene_collision_frame", "rear_collision_frame",
+                    "tracking_cutoff_frame", "live_ego_contact_first_tick", "post_collision_route_exit_frame",
+                    "first_ego_contact_frame", "first_scene_contact_frame", "rear_first_scene_contact_frame"))
+                or source.get("collisions") or source.get("scene_contacts")
                 or source.get("live_ego_snapshot_count") not in (None, 0)
+                or source.get("post_contact_extension_ticks") not in (None, 0)
                 or source.get("post_collision_route_exit") not in (None, False)):
             raise ValueError("contradictory v4/4 zero-contact discard chronology")
+        if "contact_profile" in source:
+            profile = source["contact_profile"]
+            if (not isinstance(profile, Mapping) or type(profile.get("event_count")) is not int
+                    or profile["event_count"] != 0 or profile.get("raw_events") not in ([], ())
+                    or profile.get("first_tick") is not None
+                    or any(profile.get(k) for k in ("first_tick_by_role", "primary_roles", "all_roles"))):
+                raise ValueError("contradictory v4/4 zero-contact discard profile")
+    for timeline in timelines:
+        for key, value in timeline.items():
+            # Frame and tick zero indicate exposure. Settle ground hits precede observation.
+            if (key != "settle_ground_contacts_cleared" and ("collision" in key or "contact" in key)
+                    and (value or value is not None and key.endswith(("_frame", "_tick")))):
+                raise ValueError("contradictory v4/4 zero-contact discard timeline")
     if ("observation_start_frame" in run.get("timeline", {})
             and extract_contact_profile(_spawned_actor_run_v43(run)).event_count):
         raise ValueError("contact-bearing v4/4 discard")
@@ -1388,7 +1404,8 @@ def _validate_pre_divergence_discard_v44(item, finish=None):
                 or run.get("collisions") != [] or run.get("scene_contacts") != []
                 or run.get("unobserved_final_rpc_effect")):
             raise ValueError("inconsistent raw v4/4 pre-divergence discard")
-        if (item["pre_divergence_prefix_digest"] != _pre_divergence_prefix_digest_v44(run["decisions"], tick)
+        if (checkpoint["applied_commands_digest"] != PhysicalPrefixV44(run).advance(tick)[0]
+                or item["pre_divergence_prefix_digest"] != _pre_divergence_prefix_digest_v44(run["decisions"], tick)
                 or item["pre_divergence_mismatch_obs_digest"] != _pre_divergence_observation_digest_v44(
                     ref["mismatch_observation"], tick)
                 or item["pre_divergence_ref_obs_digest"] != ref.get("ref_obs_digest")):
@@ -5491,6 +5508,11 @@ def _verify_calibration_v44(row, history):
         raise ValueError("B0 disagrees with v4/4 calibration")
 
 
+def _calibration_drained_v44(episode):
+    return (getattr(episode, "callback_drain_complete", False) is True
+            and not any(getattr(log, "late_after_freeze", False) for log in _collision_logs_v44(episode)))
+
+
 def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, versions,
                            manifest_digest, config, transparent_cache):
     """Accept the first exact repeat across at most three independent wheel settles."""
@@ -5508,12 +5530,13 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
             return repeated
         seen.update(r["observation"] for r in prior if r["status"] == "OBSERVED")
 
-    def publish(phase, **fields):
+    def calibration_record(phase, **fields):
         body = dict(identity, phase=phase, timestamp_utc=datetime.now(timezone.utc).isoformat(), **fields)
-        record = dict(body, sha256=canonical_digest(body))
+        return dict(body, sha256=canonical_digest(body))
+
+    def publish(record):
         with _calibration_path_v44(args.out_jsonl).open("ab") as stream:
             _append_durable_v44(stream, record)
-        return record
 
     for index in range(len(prior), _CALIBRATION_CAP):
         run = _new_run(args, root, name, regime, config, versions, manifest_digest)
@@ -5523,8 +5546,8 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                             source_manifest_digest=manifest_digest, calibration_uid=uuid4().hex,
                             calibration_index=index + 1,
                             parent_calibration_uid=prior[-1]["calibration_uid"] if prior else None)
-            publish("START")
-        status, observation = "FAILED", None
+            publish(calibration_record("START"))
+        status, observation, e = "FAILED", None, None
         try:
             with _episode(carla, client, world, args, root, run, transparent_cache=transparent_cache) as e:
                 _setup(e, root, regime in REAR_DELAYS)
@@ -5535,10 +5558,6 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                 raise RuntimeError("contact during canonical largemap t=0 calibration")
             if amended and run.get("unobserved_final_rpc_effect"):
                 raise RuntimeError("unobserved RPC effect during calibration")
-            if amended and (getattr(e, "callback_drain_complete", False) is not True or any(
-                    getattr(log, "late_after_freeze", False) for log in _collision_logs_v44(e))):
-                run["unobserved_final_rpc_effect"] = True
-                raise RuntimeError("incomplete collision callback drain during calibration")
             observation = encode_msg(step)
             status = "OBSERVED"
         except _PhysXT0Mismatch:
@@ -5546,13 +5565,37 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                     or amended and run.get("unobserved_final_rpc_effect")):
                 raise
             status = "SETTLE_MISMATCH"
-            continue
         finally:
             if amended:
-                prior.append(publish("FINISH", status=status, observation=observation,
-                                     ray_origin=run.get("largemap_ray_origin"),
-                                     collisions=run["collisions"], scene_contacts=run["scene_contacts"],
-                                     unobserved_final_rpc_effect=bool(run.get("unobserved_final_rpc_effect"))))
+                # Setup and settle exceptions also leave the episode through close().
+                if not _calibration_drained_v44(e):
+                    run["unobserved_final_rpc_effect"] = True
+                    status, observation = "FAILED", None
+                finish = calibration_record(
+                    "FINISH", status=status, observation=observation, ray_origin=run.get("largemap_ray_origin"),
+                    collisions=run["collisions"], scene_contacts=run["scene_contacts"],
+                    unobserved_final_rpc_effect=bool(run.get("unobserved_final_rpc_effect")))
+                published = False
+                try:
+                    publish(finish)
+                    published = True
+                finally:
+                    # A complete line can reach disk even if flush or fsync raises.
+                    # Never cache a repeat before checking callbacks across that write.
+                    drained = _calibration_drained_v44(e)
+                    if not published or not drained and not finish["unobserved_final_rpc_effect"]:
+                        run["unobserved_final_rpc_effect"] = True
+                        status = "FAILED"
+                        invalid = calibration_record("INVALIDATE", invalidated_digest=finish["sha256"],
+                                                     status=status, observation=None, unobserved_final_rpc_effect=True)
+                        prior.append(invalid)
+                        publish(invalid)
+                    else:
+                        prior.append(finish)
+        if status == "FAILED":
+            raise RuntimeError("incomplete collision callback drain during calibration")
+        if status == "SETTLE_MISMATCH":
+            continue
         if observation in seen:
             return observation
         seen.add(observation)

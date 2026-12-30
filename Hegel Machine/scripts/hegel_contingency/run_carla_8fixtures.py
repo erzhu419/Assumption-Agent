@@ -492,17 +492,26 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     return verified
 
 
-def _verify_drive_trace_v44(offer, final):
-    """The unified worker binds the offer digest into a new command/1 receipt."""
-    if "observation_digest" not in offer and "observation_digest" not in final:
-        if "trace_digest" in offer:
-            check(final.get("trace_digest") == offer["trace_digest"], "worker feedback trace mismatch")
-        return
+def _verify_drive_trace_v44(step, offer, final):
+    """Bind both unified-worker command/1 receipts to the step actually sent."""
+    step_digest = canonical_digest(step)
+    check(offer.get("observation_digest") == final.get("observation_digest") == step_digest,
+          "worker observation digest mismatch")
     # Mirror CommandReceipt.create on the Python 3.8 CARLA side. Both receipts
     # use the same decision and commands, with different applied control and memory.
-    bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
-    if final["arm"] != "B0":
-        bindings["settings_digest"] = final["settings_digest"]
+    keys = ("observation_digest", "front_history_digest", "prior_sha256")
+    if final.get("arm") != "B0":
+        keys += ("settings_digest",)
+    shared = keys + ("arm", "decision_state_digest", "u_base", "u_proposed", "u_selected",
+                     "arbitration_reason", "guard_state")
+    if "command_guard_state" in offer or "command_guard_state" in final:
+        shared += ("command_guard_state",)
+    check(all(k in offer and k in final for k in shared) and "controller_memory_digest" in final,
+          "missing worker command binding")
+    check(encode_msg({k: offer[k] for k in shared}) == encode_msg({k: final[k] for k in shared})
+          and encode_msg(offer.get("u_applied")) == encode_msg(offer["u_selected"]),
+          "worker offer and feedback decision mismatch")
+    bindings = {k: final[k] for k in keys}
     path = dict(schema="command/1", u_base=final["u_base"], u_proposed=final["u_proposed"],
                 u_selected=final["u_selected"], arbitration_reason=final["arbitration_reason"],
                 guard_state=final.get("command_guard_state", final["guard_state"]))
@@ -521,11 +530,9 @@ def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     episode.worker_request_pending = False
     check(isinstance(final, Mapping), "missing worker feedback")
     if getattr(episode, "instrument_all_scene_actors", False):
-        for field in ("u_selected", "u_applied"):
+        for field in ("u_base", "u_proposed", "u_selected", "u_applied"):
             validate_feedback(dict(cmd="feedback", applied=final.get(field)))
-        check(encode_msg(final["u_selected"]) == encode_msg(offer["u_selected"]),
-              "worker feedback selected command mismatch")
-        _verify_drive_trace_v44(offer, final)
+        _verify_drive_trace_v44(step, offer, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
     episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
                                          policy_ns=latency, offered_trace=offer.get("trace_digest"),

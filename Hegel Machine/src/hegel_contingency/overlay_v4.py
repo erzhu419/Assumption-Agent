@@ -638,6 +638,24 @@ def _live_cell_v44(cell):
     return dict(cell, arms=arms, edges=edges)
 
 
+def _first_applied_diff_v44(receipt):
+    tick = receipt["applied_decision_tick"]
+    return receipt.get("post_drift_applied_decision_tick") if tick is None else tick
+
+
+def _verify_command_chronology_v44(arms, edges):
+    """Two identical tapes have the same first difference against any third tape."""
+    tapes = {name: (arm["ticks"], arm["applied_without_gear_digest"]) for name, arm in arms.items()}
+    pairs = _direct_pairs(_CANDIDATE_44)
+    differences = {}
+    for label, edge in edges.items():
+        left, right = pairs[label]
+        key = frozenset((tapes[left], tapes[right]))
+        tick = _first_applied_diff_v44(edge.strict_receipt)
+        if differences.setdefault(key, tick) != tick:
+            raise ValueError("inconsistent first applied decision across identical command commitments")
+
+
 def evaluate_episode_joint_containment_v44(episode_id, cell):
     """Admit only harm supported in this episode's joint evidence.
 
@@ -646,6 +664,7 @@ def evaluate_episode_joint_containment_v44(episode_id, cell):
     """
     cell = _live_cell_v44(cell)
     arms, edges = cell["arms"], cell["edges"]
+    _verify_command_chronology_v44(arms, edges)
     candidate = _CANDIDATE_44
     reference = edges["native_to_emergency"]
     trial = edges["emergency_to_candidate"]
@@ -709,12 +728,9 @@ def _joint_summary_v44(results):
 def _departure_v44(cell, joint):
     arms = cell["arms"]
     receipt = cell["edges"]["emergency_to_candidate"].strict_receipt
-    first_applied_diff = receipt["applied_decision_tick"]
-    if first_applied_diff is None:
-        first_applied_diff = receipt.get("post_drift_applied_decision_tick")
     return _legality_decision_v44(
         arms[_CANDIDATE_44], cell["regime"], emergency=arms[_M],
-        first_applied_diff_vs_emg=first_applied_diff,
+        first_applied_diff_vs_emg=_first_applied_diff_v44(receipt),
         incremental=joint["incremental_atoms"])
 
 
@@ -1515,6 +1531,11 @@ def _raw_rows(episodes):
             yield name, row
 
 
+def _needs_non_gear_prefixes_v44(receipt, left, right):
+    return receipt["prefix_verified"] and (
+        receipt["reason"] == "post_contact_numerical_divergence" or left["ticks"] != right["ticks"])
+
+
 def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
     """Match complete named arms before reconstructing any decision endpoint."""
     candidate = spec.get("candidate", _V)
@@ -1533,6 +1554,14 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
     edges = {k: reconstruct(panel[a][0], panel[b][0], panel[a][1], panel[b][1]) for k, (a, b) in pairs.items()}
     cell = dict(family_uid=family, regime=regime, edges=edges, burden=None, arms={n: panel[n][2] for n in roster})
     if spec is _SPEC_4:
+        for label, (a, b) in pairs.items():
+            receipt = edges[label].strict_receipt
+            left, right = cell["arms"][a], cell["arms"][b]
+            if _needs_non_gear_prefixes_v44(receipt, left, right):
+                horizon = min(left["ticks"], right["ticks"])
+                tick = _first_applied_diff_v44(receipt)
+                for name in (a, b):
+                    panel[name][1].bind_non_gear_prefixes(cell["arms"][name], horizon, tick)
         cell["emergency_candidate_identity_witness"] = screen._identity_witness_from_traces_v44(
             panel[_M][0], panel[candidate][0], panel[_M][1], panel[candidate][1])
         key = f"{panel[_B][0]['root_id']}/{regime}/exogenous"
@@ -1645,10 +1674,12 @@ def _edge_within_matched_horizon(edge, left, right):
     if prefix is None or not 0 <= prefix <= matched_horizon:
         return False
     if receipt.get("schema") == "direct-edge-v4/4":
+        if coupling.reason == "post_contact_numerical_divergence" and (
+                type(receipt.get("matched_horizon")) is not int or receipt["matched_horizon"] != matched_horizon):
+            return False
         if "post_drift_applied_decision_tick" in receipt:
             tick = receipt["post_drift_applied_decision_tick"]
             if (coupling.reason != "post_contact_numerical_divergence" or receipt["applied_decision_tick"] is not None
-                    or receipt.get("matched_horizon") != matched_horizon
                     or type(tick) is not int or edge.first_mismatch_tick is None
                     or not edge.first_mismatch_tick <= tick < matched_horizon):
                 return False
@@ -1699,6 +1730,49 @@ def _replay_edge(data, left, right, *, v44=False, observed_contacts=None):
     return _verify_edge_endpoints(edge, left, right, v44=v44, observed_contacts=observed_contacts)
 
 
+def _verify_command_commitments_v44(receipt, left, right):
+    """Compare the same applied interval, excluding autonomous gear changes."""
+    for arm in (left, right):
+        _digest(arm.get("applied_commands_digest"))
+        _digest(arm.get("applied_without_gear_digest"))
+    same_commands = left["applied_commands_digest"] == right["applied_commands_digest"]
+    same_non_gear = left["applied_without_gear_digest"] == right["applied_without_gear_digest"]
+    tick = _first_applied_diff_v44(receipt)
+    if receipt["reason"] == "no_divergence" and (not same_commands or not same_non_gear or any(
+            left.get(k) != right.get(k) for k in ("ticks", "completed", "timeout", "legal", "safe",
+                                                  "geometric_completed", "follower_tracking_ok"))):
+        raise ValueError("no divergence contradicts command commitments or outcomes")
+    if tick is not None and (same_commands or left["ticks"] == right["ticks"] and same_non_gear):
+        raise ValueError("applied divergence contradicts command commitments")
+    if not _needs_non_gear_prefixes_v44(receipt, left, right):
+        return
+
+    horizon = min(left["ticks"], right["ticks"])
+    error = "post-drift or applied decision contradicts matched command commitments"
+
+    def proof(arm, field, index):
+        values = arm.get(field)
+        if not isinstance(values, Mapping) or str(index) not in values:
+            raise ValueError(error)
+        value = values[str(index)]
+        _digest(value)
+        return value
+
+    matched = []
+    for arm in (left, right):
+        digest = proof(arm, "compact_non_gear_prefixes", horizon)
+        if arm["ticks"] == horizon and digest != arm["applied_without_gear_digest"]:
+            raise ValueError(error)
+        matched.append(digest)
+    if (matched[0] == matched[1]) != (tick is None):
+        raise ValueError(error)
+    if tick is not None:
+        before = [proof(arm, "compact_non_gear_prefixes", tick) for arm in (left, right)]
+        at = [proof(arm, "compact_non_gear_ticks", tick) for arm in (left, right)]
+        if before[0] != before[1] or at[0] == at[1]:
+            raise ValueError(error)
+
+
 def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=None):
     """Check the permissions and contact clock against this episode's two arms."""
     from .receipts import build_direct_edge_evidence_v44
@@ -1709,25 +1783,10 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
     if v44 and receipt["prefix_verified"]:
         effect = receipt["effective_state_frame"]
         reason = edge.coupling.reason
-        drift_tick = receipt.get("post_drift_applied_decision_tick")
-        for arm in (left, right):
-            _digest(arm["applied_commands_digest"])
-        same_commands = left["applied_commands_digest"] == right["applied_commands_digest"]
-        if (receipt["applied_decision_tick"] is not None or drift_tick is not None) and same_commands:
-            raise ValueError("applied divergence contradicts command commitments")
         if reason == "post_contact_numerical_divergence":
-            if drift_tick is not None and not _edge_within_matched_horizon(edge, left, right):
+            if not _edge_within_matched_horizon(edge, left, right):
                 raise ValueError("post-drift applied decision outside matched horizon")
-            if left["ticks"] == right["ticks"] and not same_commands:
-                for arm in (left, right):
-                    _digest(arm.get("applied_without_gear_digest"))
-                gear_only = left["applied_without_gear_digest"] == right["applied_without_gear_digest"]
-                if gear_only != (drift_tick is None):
-                    raise ValueError("post-drift applied decision contradicts command commitments")
-        if reason == "no_divergence" and (not same_commands or any(
-                left.get(k) != right.get(k) for k in ("ticks", "completed", "timeout", "legal", "safe",
-                                                      "geometric_completed", "follower_tracking_ok"))):
-            raise ValueError("no divergence contradicts command commitments or outcomes")
+        _verify_command_commitments_v44(receipt, left, right)
         # The profile retains scalar norms only. Rebind every vector to its
         # arm before comparing both channels up to the same causal boundary.
         callbacks = [screen._endpoint_callbacks_v44(arm) for arm in (left, right)]
