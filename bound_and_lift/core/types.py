@@ -294,7 +294,11 @@ class ArmRunResult:
 
 @dataclass
 class DelegateEvent:
-    """Completed delegate work with incremental charges and cuts timed since delegation."""
+    """Completed delegate work with incremental charges and cuts timed since delegation.
+
+    For scoped boxes, standalone exclusions need a box scope unless a verified
+    row in this event covers them. A witness always carries its own scope.
+    """
 
     proof_sec: float = 0.0
     cert_sec: float = 0.0
@@ -306,6 +310,8 @@ class DelegateEvent:
     witness_verified_value: float | None = None
     box_cuts: tuple[CutLogEntry, ...] = ()
     support_cuts: tuple[CutLogEntry, ...] = ()
+    box_scopes: dict[str, str] = field(default_factory=dict)
+    witness_scope_fingerprint: str = ""
 
 
 class ArenaAdapter(Protocol):

@@ -401,10 +401,53 @@ def test_oracle_catches_false_support_cut_only_with_its_own_optimum():
     arena.upper = {"repair": 80}
     arena.support_bound = lambda box, s, rows: (-math.inf, VERIFIED) if s == CENTER else None
     run = run_arm(arena, "A1_bound_only", **OPTIONS)
+    _assert_false_center_cut(run)
+
+
+@pytest.mark.parametrize("arm,source", [
+    ("M_no_res_fb", "certificate"),
+    ("M_no_res_fb", "compatible"),
+    ("M_full", "row"),
+])
+def test_oracle_catches_verified_exclusion_of_optimal_support(arm, source, clock):
+    class Faulty(Grid):
+        upper = {"repair": 80}
+
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="local") for box in super().get_boxes()]
+
+        def evaluate(self, candidate, extract_cert=True):
+            clock.now += 1 / 32
+            ev = super().evaluate(candidate, extract_cert)
+            if ev.violation_cert:
+                # Isolate the faulty decision from Grid's usual WEAK and BLIND exclusions.
+                ev.violation_cert = replace(
+                    ev.violation_cert, scope_fingerprint="local",
+                    compatible_supports=(WEAK, BLIND, SIDE) if source == "compatible" else None,
+                    excluded_supports=(CENTER,) if source == "certificate" else (),
+                )
+            return ev
+
+        def prove_resource_rows(self, candidate, cert):
+            row, _ = super().prove_resource_rows(candidate, cert)
+            return (replace(row, scope_fingerprint="local", excluded_supports=(CENTER,)),)
+
+    run = run_arm(Faulty(), arm, **OPTIONS)
+    assert run.ledger.n_resource_rows == int(source == "row")
+    assert run.trace[0]["excluded_supports"] == (CENTER,)
+    _assert_false_center_cut(run)
+    cut, = run.support_cuts
+    assert cut.scope_fingerprint == "local" and cut.timestamp_cpu_sec == 1 / 32
+    assert cut.incumbent_value == -math.inf and cut.incumbent_witness_id is None
+
+
+def _assert_false_center_cut(run):
     assert run.returned_value == 10 and not run.cuts and run.ledger.n_support_cuts == 1
     cut, = run.support_cuts
     assert cut.box_id == "repair" and cut.support == CENTER and not cut.shadow_only
-    assert cut.upper_bound == -math.inf
+    assert cut.upper_bound == -math.inf and cut.status == VERIFIED and cut.proof_method
+    mirror, = run.extra["support_cuts"]
+    assert mirror["cut_id"] == cut.cut_id and mirror["support"] == CENTER
     oracle = {"repair": 12.}
     report = verify_cuts_against_oracle(run, oracle, {("repair", CENTER): 12.})
     assert report["n_checked"] == report["n_unaudited_support_cuts"] == 0
@@ -416,6 +459,36 @@ def test_oracle_catches_false_support_cut_only_with_its_own_optimum():
         report = verify_cuts_against_oracle(run, oracle, missing)
         assert report["n_unaudited_support_cuts"] == 1
         assert report["n_support_checked"] == run.ledger.n_false_cut_flags == 0
+
+
+def test_bound_then_certificate_and_row_log_one_support_cut():
+    class Overlap(Grid):
+        upper = {"repair": 80}
+        scores = {"repair": {(): None, WEAK: None, CENTER: 12}}
+
+        def support_bound(self, box, support, resource_rows):
+            if not support:
+                return BoxBound(-math.inf, VERIFIED, "null bound")
+
+        def evaluate(self, candidate, extract_cert=True):
+            ev = super().evaluate(candidate, extract_cert)
+            if candidate.support == WEAK and extract_cert:
+                ev.violation_cert = ViolationCert(
+                    "failure", "repair", WEAK, (), {}, None, ((),), (), VERIFIED, 0.,
+                )
+            return ev
+
+        def prove_resource_rows(self, candidate, cert):
+            row, _ = super().prove_resource_rows(candidate, cert)
+            return (replace(row, excluded_supports=cert.excluded_supports),)
+
+    run = run_arm(Overlap(), "M_full", **OPTIONS)
+    assert run.ledger.n_base_evals == 0 and run.returned_value == 12
+    row, = run.resource_rows
+    assert row.excluded_supports == ((),)
+    assert run.ledger.n_support_cuts == len(run.extra["support_cuts"]) == 1
+    cut, = run.support_cuts
+    assert cut.support == () and cut.proof_method == "null bound"
 
 
 def test_oracle_replays_legacy_support_dicts_and_skips_shadows():
@@ -650,6 +723,9 @@ def test_certified_support_exhaustion_and_unverified_hints():
     assert run.pruned_box_ids == ["empty"] and run.returned_value == 12
     assert run.cuts[0].notes.startswith("Certified infeasible")
     assert run.cuts[0].incumbent_witness_id is None
+    assert [(cut.box_id, cut.support) for cut in run.support_cuts] == [
+        ("empty", ()), ("empty", WEAK),
+    ]
     assert not run.resource_rows
 
 
@@ -671,7 +747,7 @@ def test_foreign_certificate_cannot_exclude_null_or_restrict_lifts(scope):
     arena = Replay()
     run = run_arm(arena, "M_full", **OPTIONS)
     assert run.ledger.n_rejected_foreign_rows == 2
-    assert not run.cuts and not run.resource_rows and not arena.proofs
+    assert not run.cuts and not run.support_cuts and not run.resource_rows and not arena.proofs
     assert {t["support"] for t in run.trace} == set(arena.scores["repair"])
     assert run.returned_value == 12
 
@@ -705,7 +781,10 @@ def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
     run = run_arm(arena, arm, **OPTIONS)
     assert run.returned_value == 12
     supports = [t["support"] for t in run.trace]
+    excluded = {cut.support for cut in run.support_cuts}
+    assert run.ledger.n_support_cuts == len(excluded)
     if arm == "M_no_res_fb":
+        assert excluded == {WEAK, BLIND}
         assert not run.resource_rows and arena.bound_calls == [("repair", ())]
         assert supports.count(()) == 2 and SIDE in supports
     else:
@@ -713,7 +792,7 @@ def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
         assert run.ledger.n_resource_rows == len(run.resource_rows) == 1
         assert arena.bound_calls == [("repair", ()), ("repair", ("cached",))]
         assert supports == [(), CENTER, CENTER]
-        assert set(run.trace[0]["excluded_supports"]) == {(), SIDE, WEAK, BLIND}
+        assert excluded == set(run.trace[0]["excluded_supports"]) == {(), SIDE, WEAK, BLIND}
 
 
 def test_deferred_row_excludes_last_support_even_with_a_loose_bound():
@@ -967,6 +1046,25 @@ def test_static_rival_receives_verified_bounds_and_remaining_budget(clock):
         run_arm(arena, "D_static", **OPTIONS)
 
 
+def test_static_frontier_omits_boxes_proved_empty_before_delegation():
+    class Static(Grid):
+        upper = {"empty": 100, "repair": 80}
+
+        def compute_box_bound(self, box, resource_rows, rng):
+            if box.box_id == "empty":
+                return BoxBound(-math.inf, VERIFIED, "initial infeasibility proof")
+            return super().compute_box_bound(box, resource_rows, rng)
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            assert initial_bounds == {"empty": -math.inf, "repair": 80}
+            return ()
+
+    run = run_arm(Static(), "D_static", **OPTIONS)
+    assert run.extra["frontier"] == {"repair": tuple(Grid.scores["repair"])}
+    assert run.pruned_box_ids == ["empty"] and run.ledger.n_cuts == 1
+    assert run.cuts[0].proof_method == "initial infeasibility proof"
+
+
 def _delegate_cut(box_id, offset, *, support=(), shadow=False):
     return CutLogEntry(
         cut_id=f"delegate:{box_id}:{support}", model_version=Grid.model_version, box_id=box_id,
@@ -1000,6 +1098,7 @@ def test_streamed_delegate_merges_proofs_and_cuts_between_evaluations(clock):
             yield DelegateEvent(
                 proof_sec=1 / 16, cert_sec=1 / 32, relaxation_sec=1 / 32,
                 resource_rows=(row, row, foreign), excluded_supports={"repair": (BLIND,)},
+                box_scopes={"repair": "grid-1"}, witness_scope_fingerprint="grid-1",
                 witness_candidate=FROZEN.candidate, witness_id="lower", witness_verified_value=11,
                 box_cuts=(_delegate_cut("empty", 1 / 64),
                           _delegate_cut("repair", 1 / 16, shadow=True)),
@@ -1024,9 +1123,88 @@ def test_streamed_delegate_merges_proofs_and_cuts_between_evaluations(clock):
     assert run.returned_value == 12 and run.extra["returned_status"] == NUMERICAL
     assert run.pruned_box_ids == ["empty"] and ledger.n_cuts == ledger.n_shadow_cuts == 1
     assert run.cuts[0].timestamp_cpu_sec == 5 / 64 < run.first_feasible_cpu_sec
-    assert ledger.n_cuts_before_first_feasible == ledger.n_support_cuts == 1
-    cut, = run.support_cuts
-    assert cut.support == SIDE and cut.timestamp_cpu_sec == 3 / 16
+    assert ledger.n_cuts_before_first_feasible == 1
+    assert ledger.n_support_cuts == len(run.support_cuts) == 3
+    assert {cut.support: cut.timestamp_cpu_sec for cut in run.support_cuts} == {
+        WEAK: 7 / 32, BLIND: 7 / 32, SIDE: 3 / 16,
+    }
+
+
+def _replay_scoped_event(event):
+    class Static(Grid):
+        upper = {"repair": 80, "empty": 100}
+
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="grid-1") for box in super().get_boxes()]
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            yield event
+
+    return run_arm(Static(), "D_static", **OPTIONS)
+
+
+@pytest.mark.parametrize("scope", ["", "foreign"])
+def test_delegate_rejects_unscoped_and_foreign_evidence(scope):
+    row = ResourceCutRow("floor", "repair", 0, {}, 1, VERIFIED, "cover", 0,
+                         scope_fingerprint=scope, excluded_supports=(CENTER,))
+    run = _replay_scoped_event(DelegateEvent(
+        resource_rows=(row,), excluded_supports={"repair": (CENTER,)},
+        box_scopes={"repair": scope} if scope else {},
+        witness_candidate=FROZEN.candidate, witness_verified_value=12,
+        witness_scope_fingerprint=scope,
+        box_cuts=(replace(_delegate_cut("empty", 0), scope_fingerprint=scope),),
+        support_cuts=(replace(_delegate_cut("repair", 0, support=SIDE), scope_fingerprint=scope),),
+    ))
+    assert run.ledger.n_rejected_foreign_rows == 5
+    assert run.extra["frontier"] == {key: tuple(Grid.scores[key]) for key in ("repair", "empty")}
+    assert not run.feasible and run.best_verified_value is run.first_feasible_cpu_sec is None
+    assert not run.resource_rows and not run.cuts and not run.support_cuts and not run.pruned_box_ids
+    assert run.ledger.n_resource_rows == run.ledger.n_cuts == run.ledger.n_support_cuts == 0
+
+
+def test_delegate_row_authorizes_only_its_own_verified_exclusions():
+    row = ResourceCutRow("floor", "repair", 0, {}, 1, VERIFIED, "cover", 0,
+                         scope_fingerprint="grid-1", excluded_supports=(WEAK,))
+    unsafe = replace(row, row_id="hint", status=NUMERICAL, excluded_supports=(CENTER,))
+    run = _replay_scoped_event(DelegateEvent(
+        resource_rows=(row, unsafe), excluded_supports={"repair": (WEAK, CENTER), "empty": (WEAK,)},
+        box_scopes={"empty": "grid-1"},
+        support_cuts=(_delegate_cut("repair", 0, support=WEAK),),
+    ))
+    assert run.ledger.n_rejected_foreign_rows == 2  # Numerical row and uncovered CENTER.
+    assert run.resource_rows == [row]
+    assert run.extra["frontier"] == {"repair": ((), BLIND, SIDE, CENTER), "empty": ((),)}
+    assert run.ledger.n_support_cuts == len(run.support_cuts) == 2
+    assert {(cut.box_id, cut.support) for cut in run.support_cuts} == {
+        ("repair", WEAK), ("empty", WEAK),
+    }
+    assert all(cut.scope_fingerprint == "grid-1" and cut.upper_bound == -math.inf
+               for cut in run.support_cuts)
+    assert run.support_cuts[0].proof_refs == ("floor",)
+    assert len(run.extra["support_cuts"]) == 2
+
+
+@pytest.mark.parametrize("candidate", [
+    None, replace(FROZEN.candidate, box_id="missing"), replace(FROZEN.candidate, support=("other",)),
+])
+def test_delegate_witness_needs_a_legal_candidate_even_with_matching_scope(candidate):
+    run = _replay_scoped_event(DelegateEvent(
+        witness_candidate=candidate, witness_verified_value=12, witness_scope_fingerprint="grid-1",
+    ))
+    assert run.ledger.n_rejected_foreign_rows == 1
+    assert not run.feasible and run.best_verified_value is run.first_feasible_cpu_sec is None
+
+
+def test_delegate_rejects_rows_exclusions_and_cuts_for_missing_boxes():
+    row = ResourceCutRow("floor", "missing", 0, {}, 1, VERIFIED, "cover", 0,
+                         scope_fingerprint="grid-1", excluded_supports=(CENTER,))
+    run = _replay_scoped_event(DelegateEvent(
+        resource_rows=(row,), excluded_supports={"missing": (CENTER,)},
+        box_scopes={"missing": "grid-1"}, box_cuts=(_delegate_cut("missing", 0),),
+        support_cuts=(_delegate_cut("missing", 0, support=SIDE),),
+    ))
+    assert run.ledger.n_rejected_foreign_rows == 4
+    assert not run.resource_rows and not run.cuts and not run.support_cuts and not run.pruned_box_ids
 
 
 def test_streamed_witness_alone_promotes_and_charges_only_remaining_budget(clock):
@@ -1390,6 +1568,27 @@ def test_interrupted_refinement_retries_and_keeps_support_at_deadline(clock):
     assert run.extra["frontier"] == {"tie": ((),)}
 
 
+def test_interrupted_refinement_yields_to_next_class(clock):
+    class Interrupted(Grid):
+        upper = {"slow": 100, "fast": 20}
+        scores = {"slow": {(): None}, "fast": {(): 12.0}}
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            self.draws.append(box.class_id)
+            clock.now += deadline_sec
+            if box.class_id == "slow":
+                return None
+            candidate = Candidate(box.box_id, support, (0.,), {})
+            return RefinementResult(candidate, self.evaluate(candidate, False), exhausted=True)
+
+    arena = Interrupted()
+    run = run_arm(arena, "A1_bound_only", **{**OPTIONS, "cpu_deadline_sec": 12.0})
+    assert arena.draws[:2] == ["slow", "fast"] and arena.draws.count("slow") == 11
+    assert run.ledger.n_evals == 1 and run.first_feasible_cpu_sec == 2.0
+    assert run.best_verified_value == run.returned_value == 12.0
+    assert run.extra["timed_out"] and run.extra["frontier"] == {"slow": ((),)}
+
+
 def test_refinement_rebases_observation_offsets_within_the_call(clock):
     class Timed(Grid):
         upper = {"tie": 12}
@@ -1495,6 +1694,8 @@ def test_fallback_certificate_split_and_complete_proof_cache(clock):
     assert run.ledger.proof_sec == 1 / 64
     assert run.extra["proof_gate_stats"]["useful_proofs"] == 1
     assert run.trace[0]["excluded_supports"] == (WEAK,) and not run.cuts
+    cut, = run.support_cuts
+    assert cut.support == WEAK and cut.timestamp_cpu_sec == 5 / 64
 
 
 @pytest.mark.parametrize("cost,calls,skipped", [(1 / 128, 2, 2), (1 / 256, 3, 0)])
@@ -1706,7 +1907,9 @@ def test_box_cut_uses_complete_cover_of_verified_supports(exclude_null, ceiling)
 
     arena = Cover()
     run = run_arm(arena, "M_no_res_fb", **OPTIONS)
-    assert run.ledger.n_support_cuts == 3 - int(exclude_null)
+    assert run.ledger.n_support_cuts == 3
+    assert all(cut.incumbent_value == 12 and cut.incumbent_witness_id == run.best_verified_witness_id
+               for cut in run.support_cuts)
     assert run.pruned_box_ids == ["covered"] and len(run.cuts) == 1
     assert run.cuts[0].upper_bound == ceiling and run.cuts[0].support == ()
     oracle = {b.box_id: arena.oracle_best_for_box(b) for b in arena.get_boxes()}

@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from numbers import Real
-from typing import Any, Callable, Iterable, Iterator, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Literal, TypeVar
 
 import numpy as np
 
@@ -196,22 +196,30 @@ class _Box:
             return self.numerical
         return self.verified
 
-    def route(self, cert: ViolationCert) -> bool:
+    def route(self, cert: ViolationCert) -> tuple[Support, ...] | None:
+        """Return new exclusions, or None for a foreign certificate."""
         if not self.accepts(cert):
-            return False
+            return None
         self.scores.update(cert.ranking_scores)
-        if cert.status == CertStatus.VERIFIED:
-            allowed = cert.compatible_supports
-            if allowed is not None:
-                self.excluded.update(s for s in self.spec.supports if s and s not in allowed)
-            self.exclude(cert.excluded_supports)
-        return True
+        if cert.status != CertStatus.VERIFIED:
+            return ()
+        excluded = set(cert.excluded_supports)
+        if cert.compatible_supports is not None:
+            allowed = set(cert.compatible_supports)
+            excluded.update(s for s in self.spec.supports if s and s not in allowed)
+        return self.exclude(excluded)
 
-    def exclude(self, supports: tuple[Support, ...]) -> None:
-        self.excluded.update(supports)
+    def exclude(self, supports: Iterable[Support]) -> tuple[Support, ...]:
+        # An exhausted endpoint can still yield a proof for its original support.
+        pending = set(supports) - self.excluded
+        if not pending:
+            return ()
+        newly_excluded = tuple(s for s in self.spec.supports if s in pending)
+        self.excluded.update(newly_excluded)
         self.supports = [s for s in self.supports if s not in self.excluded]
+        return newly_excluded
 
-    def accepts(self, evidence: ResourceCutRow | ViolationCert) -> bool:
+    def accepts(self, evidence: ResourceCutRow | ViolationCert | CutLogEntry) -> bool:
         scope = self.spec.scope_fingerprint
         return (evidence.box_id == self.spec.box_id
                 and (not scope or evidence.scope_fingerprint == scope))
@@ -370,6 +378,7 @@ class _Search:
         self.k_ban = k_ban
         self.boxes: list[_Box] = []
         self.box_by_id: dict[str, _Box] = {}
+        self.logged_support_cuts: set[tuple[str, Support]] = set()
         self.shadows: set[tuple[str, float, float]] = set()
         self.numerical_id: str | None = None
         # Bound solves and scheduling draws must not advance the sampler.
@@ -404,33 +413,60 @@ class _Search:
         box.update(bound)
 
     def log_cut(self, box: _Box, bound: BoxBound, threshold: float,
-                witness: str | None, shadow: bool, *, support: Support | None = None,
-                proof_refs: tuple[str, ...] = ()) -> None:
+                witness: str | None, shadow: bool) -> None:
         result = self.result
         spec = box.spec
         stamp = self.budget.check()
         notes = bound.notes
         if bound.status == CertStatus.VERIFIED and bound.upper_bound == -math.inf:
             notes = f"Certified infeasible. {notes}".rstrip()
-        cut = CutLogEntry(
-            cut_id=(f"{self.arm}:{len(result.cuts) + 1}" if support is None
-                    else f"{self.arm}:support:{len(result.support_cuts) + 1}"),
+        self.add_box_cut(CutLogEntry(
+            cut_id=f"{self.arm}:{len(result.cuts) + 1}",
             model_version=self.arena.model_version, box_id=spec.box_id,
-            support=support or (), units=self.arena.units, upper_bound=bound.upper_bound,
+            support=(), units=self.arena.units, upper_bound=bound.upper_bound,
             incumbent_value=_threshold(threshold, allow_missing=witness is None),
             incumbent_witness_id=witness,
             rounding_enclosure=bound.rounding_enclosure,
             relaxation_residual=bound.relaxation_residual,
             status=CertStatus.NUMERICAL if shadow else CertStatus.VERIFIED,
             proof_method=bound.proof_method, shadow_only=shadow,
-            children=tuple(spec.metadata.get("children", ())) if support is None else (),
+            children=tuple(spec.metadata.get("children", ())),
             timestamp_cpu_sec=stamp, notes=notes,
-            scope_fingerprint=spec.scope_fingerprint, proof_refs=proof_refs,
-        )
-        if support is not None:
-            self.add_support_cut(cut)
-        else:
-            self.add_box_cut(cut)
+            scope_fingerprint=spec.scope_fingerprint,
+        ))
+
+    def log_support_exclusion(
+        self, box: _Box, supports: Iterable[Support], proof_method: str,
+        stamp: float | None = None, *, notes: str = "", witness_id: str | None = None,
+        threshold: float | None = None, scope_fingerprint: str | None = None,
+        upper_bound: float = -math.inf, proof_refs: tuple[str, ...] = (),
+        rounding_enclosure: tuple[float, float] | None = None,
+        relaxation_residual: float | None = None,
+    ) -> None:
+        """Record a batch against the incumbent at the time the proof completed."""
+        if stamp is None:
+            stamp = self.budget.check()
+        if threshold is None:
+            threshold, witness_id = self.pruning_incumbent()
+        incumbent = (-math.inf if threshold is None
+                     else _threshold(threshold, allow_missing=witness_id is None))
+        if upper_bound == -math.inf:
+            notes = f"Certified infeasible. {notes}".rstrip()
+        # Delegates can supply their own independently numbered :support: cuts.
+        kind = "exclusion" if self.arm in ("D_static", "D_domain_rival") else "support"
+        for support in supports:
+            self.add_support_cut(CutLogEntry(
+                cut_id=f"{self.arm}:{kind}:{len(self.result.support_cuts) + 1}",
+                model_version=self.arena.model_version, box_id=box.spec.box_id,
+                support=support, units=self.arena.units, upper_bound=upper_bound,
+                incumbent_value=incumbent,
+                incumbent_witness_id=witness_id, rounding_enclosure=rounding_enclosure,
+                relaxation_residual=relaxation_residual, status=CertStatus.VERIFIED,
+                proof_method=proof_method, shadow_only=False, children=(),
+                timestamp_cpu_sec=stamp, notes=notes,
+                scope_fingerprint=scope_fingerprint or box.spec.scope_fingerprint,
+                proof_refs=proof_refs,
+            ))
 
     def add_box_cut(self, cut: CutLogEntry) -> None:
         result = self.result
@@ -445,6 +481,12 @@ class _Search:
             result.pruned_box_ids.append(cut.box_id)
 
     def add_support_cut(self, cut: CutLogEntry) -> None:
+        # Imported support cuts may repeat a decision already proved by a row.
+        if not cut.shadow_only:
+            key = (cut.box_id, cut.support)
+            if key in self.logged_support_cuts:
+                return
+            self.logged_support_cuts.add(key)
         self.result.support_cuts.append(cut)
         self.result.ledger.n_support_cuts += int(not cut.shadow_only)
         # Keep the original dictionary format for callers inspecting extra.
@@ -498,8 +540,12 @@ class _Search:
         upper = bound.upper_bound
         if upper != -math.inf and (threshold is None or not upper < threshold):
             return False
-        self.log_cut(box, bound, -math.inf if threshold is None else threshold, witness, False,
-                     support=support, proof_refs=key[2])
+        self.log_support_exclusion(
+            box, (support,), bound.proof_method, notes=bound.notes, witness_id=witness,
+            threshold=threshold, upper_bound=upper, proof_refs=key[2],
+            rounding_enclosure=bound.rounding_enclosure,
+            relaxation_residual=bound.relaxation_residual,
+        )
         box.pruned_supports[support] = upper
         box.supports.remove(support)
         self.close_covered(box)
@@ -635,29 +681,48 @@ class _Search:
             return False
         return True
 
-    def apply_rows(self, box: _Box, rows: tuple[ResourceCutRow, ...]) -> bool:
+    def route_certificate(self, box: _Box, cert: ViolationCert, stamp: float) -> bool:
+        excluded = box.route(cert)
+        if excluded is None:
+            self.result.ledger.n_rejected_foreign_rows += 1
+            return False
+        if excluded:
+            self.log_support_exclusion(
+                box, excluded, f"violation certificate ({cert.mode})", stamp,
+                notes=cert.notes, scope_fingerprint=cert.scope_fingerprint,
+            )
+        return True
+
+    def apply_rows(self, box: _Box, rows: Iterable[ResourceCutRow], stamp: float) -> bool:
         changed = False
         for row in rows:
             if not box.accepts(row):
                 self.result.ledger.n_rejected_foreign_rows += 1
                 continue
-            if row.status != CertStatus.VERIFIED or row.row_id in box.rows:
-                continue
-            box.rows[row.row_id] = row
-            self.result.resource_rows.append(row)
-            self.result.ledger.n_resource_rows += 1
-            if row.excluded_supports:
-                box.exclude(row.excluded_supports)
-            changed = True
+            if row.status == CertStatus.VERIFIED:
+                changed |= self.apply_verified_row(box, row, stamp)
         return changed
 
+    def apply_verified_row(self, box: _Box, row: ResourceCutRow, stamp: float) -> bool:
+        if row.row_id in box.rows:
+            return False
+        box.rows[row.row_id] = row
+        self.result.resource_rows.append(row)
+        self.result.ledger.n_resource_rows += 1
+        if excluded := box.exclude(row.excluded_supports):
+            self.log_support_exclusion(
+                box, excluded, row.proof_method, stamp,
+                notes=row.notes, scope_fingerprint=row.scope_fingerprint, proof_refs=(row.row_id,),
+            )
+        return True
+
     def feedback(self, box: _Box, candidate: Candidate, cert: ViolationCert,
-                 sig: tuple[Any, ...]) -> None:
+                 sig: tuple[Any, ...], stamp: float) -> None:
         # Applied proofs live in the box's rows and exclusions for the whole run.
         # Empty outcomes also suppress retries from different failure signatures.
         box_scope = (box.spec.scope_fingerprint or box.spec.box_id, cert.scope_fingerprint or "")
         scope = (*box_scope, sig)
-        changed = self.apply_rows(box, cert.resource_rows)
+        changed = self.apply_rows(box, cert.resource_rows, stamp)
         prove = getattr(self.arena, "prove_resource_rows", None)
         before = len(box.supports)
         attempted = (callable(prove) and scope not in self.proof_scopes
@@ -665,7 +730,7 @@ class _Search:
         if attempted:
             ledger = self.result.ledger
             start = ledger.proof_sec
-            rows, _ = self.budget.call("proof_sec", prove, candidate, cert)
+            rows, stamp = self.budget.call("proof_sec", prove, candidate, cert)
             self.proof_cpu_total += ledger.proof_sec - start
             self.proof_calls += 1
             self.proof_scopes.add(scope)
@@ -674,9 +739,8 @@ class _Search:
             # Some adapters promote a diagnostic to verified inside the proof.
             if cert.support != candidate.support or cert.box_id != candidate.box_id:
                 raise ValueError("certificate does not describe the evaluated candidate")
-            if not box.route(cert):
-                ledger.n_rejected_foreign_rows += 1
-            new_rows = self.apply_rows(box, rows)
+            self.route_certificate(box, cert, stamp)
+            new_rows = self.apply_rows(box, rows, stamp)
             changed |= new_rows
         if changed:
             self.solve_bound(box)
@@ -688,7 +752,7 @@ class _Search:
                 self.avoided_supports_total += avoided
 
     def route_endpoint(self, box: _Box, res: RefinementResult, trace: dict[str, Any],
-                       *, eager: bool) -> None:
+                       stamp: float, *, eager: bool) -> None:
         candidate, ev = res.candidate, res.eval_result
         if not self.policy.routing or box.closed or ev.feasible or ev.status == CertStatus.UNKNOWN:
             return
@@ -699,22 +763,23 @@ class _Search:
         if cert is None and sig not in self.seen_cert_sigs:
             extract = getattr(self.arena, "extract_violation_cert", None)
             if callable(extract):
-                cert, _ = self.budget.call("cert_sec", extract, candidate, ev, res.derivative_cache)
+                cert, stamp = self.budget.call(
+                    "cert_sec", extract, candidate, ev, res.derivative_cache,
+                )
             elif not eager:
                 category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
-                diagnostic, _ = self.budget.call(category, self.arena.evaluate, candidate,
-                                                  extract_cert=True)
+                diagnostic, stamp = self.budget.call(category, self.arena.evaluate, candidate,
+                                                      extract_cert=True)
                 cert = diagnostic.violation_cert
         self.seen_cert_sigs.add(sig)
         if cert is None:
             return
         if cert.box_id != candidate.box_id or cert.support != candidate.support:
             raise ValueError("certificate does not describe the evaluated candidate")
-        if not box.route(cert):
-            self.result.ledger.n_rejected_foreign_rows += 1
+        if not self.route_certificate(box, cert, stamp):
             return
         if self.policy.feedback:
-            self.feedback(box, candidate, cert, sig)
+            self.feedback(box, candidate, cert, sig, stamp)
         trace["excluded_supports"] = tuple(sorted(box.excluded))
         self.close_covered(box, cert.notes)
 
@@ -784,11 +849,11 @@ class _Search:
             else:
                 group = max(classes, key=lambda g: g.score(t, reference, self.policy.bounds))
 
-            # Screening a support does not consume the class's opportunity.
+            # An interrupted solver still consumes the class's opportunity.
             first = len(result.trace)
             while group.live:
                 self.budget.check()
-                if self.visit(*group.next_pair(self.order_rng)):
+                if self.visit(*group.next_pair(self.order_rng)) != "screened":
                     break
             elapsed = max(self.budget.elapsed() - start, 1e-6)
             group.cpu += elapsed
@@ -851,12 +916,12 @@ class _Search:
         if (self.arm == "B3_blacklist" and not support
                 and not endpoint.g_ok and endpoint.status != CertStatus.UNKNOWN):
             self.blacklist(box, res.candidate.x)
-        self.route_endpoint(box, res, endpoint_trace, eager=eager)
+        self.route_endpoint(box, res, endpoint_trace, stamp, eager=eager)
 
-    def visit(self, box: _Box, support: Support) -> bool:
-        """Return false if screening or exhaustion left this opportunity unused."""
+    def visit(self, box: _Box, support: Support) -> Literal["screened", "interrupted", "used"]:
+        """Only screening or sampler exhaustion permits an immediate retry."""
         if self.prune_support(box, support):
-            return False
+            return "screened"
         refining = callable(self.refine)
         legacy = self.scheduler_mode == "sweep" and not refining
         # Preserve the legacy blacklist's consecutive null retries. Refiners
@@ -881,13 +946,13 @@ class _Search:
                 self.budget.check()
                 if start is None:
                     box.supports.remove(support)
-                    return False
+                    return "screened"
                 if start.box_id != box.spec.box_id or start.support != support:
                     raise ValueError("sampler changed the requested box or support")
                 if self.radius is not None and any(
                     math.dist(start.x, x) <= self.radius for x in box.banned_centers
                 ):
-                    return True
+                    return "used"
             before = getattr(ledger, category)
             if refining:
                 call_start = self.budget.check()
@@ -900,8 +965,7 @@ class _Search:
                     rng=rng, ranking_hint=hint, extract_cert=False,
                 )
                 if res is None:
-                    self.budget.check()
-                    return False
+                    return "interrupted"
                 box.active_constraints[support] = res.active_constraints
                 if isinstance(res, RefinementResult) and res.exhausted:
                     box.supports.remove(support)
@@ -917,7 +981,7 @@ class _Search:
                                     eager=not refining)
             if (box.closed or res.eval_result.g_ok or res.eval_result.status == CertStatus.UNKNOWN):
                 break
-        return True
+        return "used"
 
     def merge_delegate_cuts(self, start: float, cuts: Iterable[CutLogEntry],
                             support_cuts: Iterable[CutLogEntry]) -> None:
@@ -1045,22 +1109,59 @@ class _Search:
         self.budget.charge_event(event, start)
         if end > ledger.cpu_deadline_sec:
             raise _Deadline
+
+        # A row only vouches for the supports it proves in this event.
+        accepted_row_scopes: dict[str, set[Support]] = {}
         for row in event.resource_rows:
             box = self.box_by_id.get(row.box_id)
+            if box is None or not box.accepts(row) or row.status != CertStatus.VERIFIED:
+                ledger.n_rejected_foreign_rows += 1
+                continue
+            accepted_row_scopes.setdefault(row.box_id, set()).update(row.excluded_supports)
+            self.apply_verified_row(box, row, end)
+
+        for box_id, supports in event.excluded_supports.items():
+            box = self.box_by_id.get(box_id)
             if box is None:
                 ledger.n_rejected_foreign_rows += 1
-            else:
-                self.apply_rows(box, (row,))
-        for box_id, supports in event.excluded_supports.items():
-            if box_id in self.box_by_id:
-                self.box_by_id[box_id].exclude(supports)
+                continue
+            scope = box.spec.scope_fingerprint
+            if scope and event.box_scopes.get(box_id) != scope:
+                covered = accepted_row_scopes.get(box_id, ())
+                accepted = tuple(s for s in supports if s in covered)
+                ledger.n_rejected_foreign_rows += len(supports) - len(accepted)
+                supports = accepted
+            if excluded := box.exclude(supports):
+                self.log_support_exclusion(
+                    box, excluded, "delegate support exclusion", end,
+                    scope_fingerprint=scope or event.box_scopes.get(box_id),
+                )
+
         value = event.witness_verified_value
-        if value is not None and math.isfinite(value):
-            if self.result.first_feasible_cpu_sec is None:
-                self.result.first_feasible_cpu_sec = end
-            self.merge_feasible(CertStatus.VERIFIED, value, event.witness_id or "",
-                                event.witness_candidate)
-        self.merge_delegate_cuts(origin, event.box_cuts, event.support_cuts)
+        if value is not None:
+            candidate = event.witness_candidate
+            box = self.box_by_id.get(candidate.box_id) if candidate is not None else None
+            if (candidate is None or box is None or candidate.support not in box.spec.supports
+                    or not math.isfinite(value)
+                    or (box.spec.scope_fingerprint
+                        and event.witness_scope_fingerprint != box.spec.scope_fingerprint)):
+                ledger.n_rejected_foreign_rows += 1
+            else:
+                if self.result.first_feasible_cpu_sec is None:
+                    self.result.first_feasible_cpu_sec = end
+                self.merge_feasible(CertStatus.VERIFIED, value, event.witness_id, candidate)
+
+        def scoped_cuts(cuts: Iterable[CutLogEntry]) -> Iterator[CutLogEntry]:
+            for cut in cuts:
+                box = self.box_by_id.get(cut.box_id)
+                if box is None or not box.accepts(cut):
+                    ledger.n_rejected_foreign_rows += 1
+                    continue
+                yield cut
+
+        self.merge_delegate_cuts(
+            origin, scoped_cuts(event.box_cuts), scoped_cuts(event.support_cuts),
+        )
 
     def delegate(self) -> None:
         budget = self.budget
@@ -1166,8 +1267,9 @@ class _Search:
                     spec = box.spec
                     box.update(BoxBound(spec.initial_upper_bound, spec.upper_bound_status, "initial envelope"))
                     self.solve_bound(box)
-                    if (self.arm not in ("D_domain_rival", "D_static")
-                            or self.result.extra.get("warm_start_evaluated")):
+                    # Static delegates may silently skip boxes the initial solve
+                    # already proved infeasible, even without a warm start.
+                    if self.arm != "D_domain_rival" or self.result.extra.get("warm_start_evaluated"):
                         self.compare(box)
             if self.arm in ("P_feasible_first", "D_domain_rival", "D_static"):
                 self.delegate()
