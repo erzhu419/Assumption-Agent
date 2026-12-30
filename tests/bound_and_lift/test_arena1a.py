@@ -4,10 +4,11 @@ import time
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
-from itertools import combinations
+from itertools import combinations, pairwise, product
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from bound_and_lift.arenas import arena1a_rijke as rijke
 from bound_and_lift.arenas.arena1a_rijke import (
@@ -40,7 +41,15 @@ def test_phase0_linearization_and_passive_energy():
 
 def test_witness_and_inconclusive_verification():
     arena = RijkeArena(REFERENCE, [FIXED])
-    assert certify_rijke_feasible(REFERENCE, KIT) == CertStatus.VERIFIED
+    with patch.object(interval, "verify_lyapunov_interval",
+                      wraps=interval.verify_lyapunov_interval) as verify:
+        ev = arena.evaluate(KIT)
+        assert ev.feasible and ev.status == CertStatus.NUMERICAL
+        verify.assert_not_called()
+        status, lower, seconds = arena.certify_witness(KIT, ev)
+        verify.assert_called_once()
+        assert status == CertStatus.VERIFIED and lower <= ev.objective and seconds > 0
+    assert arena.certify_witness(BARE, ev)[:2] == (CertStatus.UNKNOWN, None)
     assert certify_rijke_feasible(REFERENCE, BARE) == CertStatus.UNKNOWN
     for invalid in (replace(KIT, x=(.71, .25)), replace(KIT, support=("5", "5")),
                     replace(KIT, z={**KIT.z, "b_5": .51}), replace(KIT, z={})):
@@ -49,8 +58,9 @@ def test_witness_and_inconclusive_verification():
     with patch.object(interval, "verify_lyapunov_interval", return_value=(False, -1.)):
         assert certify_rijke_feasible(REFERENCE, KIT) == CertStatus.NUMERICAL
     with patch.object(interval, "verify_lyapunov_interval", side_effect=TimeoutError):
-        result = arena.evaluate(KIT)
-        assert result.feasible and result.status == CertStatus.NUMERICAL
+        with patch.object(rijke.time, "process_time", side_effect=[1., 1.125]):
+            assert arena.certify_witness(KIT, replace(ev, cpu_sec=10.)) == (
+                CertStatus.NUMERICAL, None, .125)
 
     # Only the heat-release column varies with beta. The hull of the endpoints
     # therefore encloses the full reference interval, including the shift.
@@ -60,6 +70,49 @@ def test_witness_and_inconclusive_verification():
             for a, b in zip(low, high)]
     certified, margin = interval.verify_lyapunov_interval(hull)
     assert certified and margin > .74
+
+
+def test_float32_cannot_escape_the_certified_ceiling():
+    instance = RijkeInstance(tau_phys=.00045, Gamma=.5)
+    box = RijkeBox(1.2, .06, q_frac=(.2, .33399999))
+    arena = RijkeArena(instance, [box])
+    spec, = arena.get_boxes()
+    bound = arena.compute_box_bound(spec, [], np.random.default_rng(0))
+    q = np.float32(.334)
+    assert float(q) > box.q_frac[1]
+    endpoint = box.candidate(box.q_frac[1], .25)
+    for c in (box.candidate(q, .25), replace(endpoint, x=(q, .25))):
+        assert not box.contains(c)
+        ev = arena.evaluate(c)
+        assert not ev.h_ok and ev.status == CertStatus.UNKNOWN
+        assert certify_rijke_feasible(instance, c) == CertStatus.UNKNOWN
+        assert arena.certify_witness(c, ev)[:2] == (CertStatus.UNKNOWN, None)
+
+    # At the legal endpoint the exact cap/mass ratio is 670 W/kg.
+    ev = arena.evaluate(endpoint)
+    status, lower, _ = arena.certify_witness(endpoint, ev)
+    assert status == bound.status == CertStatus.VERIFIED
+    assert lower <= ev.objective <= 670*Fraction(".33399999") <= bound.upper_bound
+    assert bound.upper_bound == spec.initial_upper_bound
+
+
+def test_normalize_raw_candidate_and_port_coordinates_before_arithmetic():
+    box = RijkeBox(1.2, .06)
+    arena = RijkeArena(RijkeInstance(.00045, .5), [box])
+    q, xi, w, zeta, b = map(np.float32, (.334, .27, 1.05, .12, .45))
+    c = box.candidate(q, xi, {"5": (w, zeta, b)})
+    assert all(type(v) is float for v in (*c.x, *c.z.values()))
+    raw = replace(c, x=(q, xi), z={"omega_pi_5": w, "zeta_5": zeta, "b_5": b})
+    expected, observed = arena.evaluate(c), arena.evaluate(raw)
+    assert observed.feasible and observed.candidate_id == expected.candidate_id
+    assert observed.extra == expected.extra and observed.objective == expected.objective
+    assert arena.certify_witness(raw, observed)[:2] == (CertStatus.VERIFIED, expected.objective)
+    for bad in (replace(raw, x=(q, np.float32(.4))),
+                replace(raw, z={**raw.z, "omega_pi_5": np.float32(.7)}),
+                replace(raw, z={**raw.z, "zeta_5": np.float32(.2)}),
+                replace(raw, z={**raw.z, "b_5": np.float32(.6)})):
+        assert not box.contains(bad) and not arena.evaluate(bad).h_ok
+        assert certify_rijke_feasible(arena.instance, bad) == CertStatus.UNKNOWN
 
 
 def test_phase0_directional_cut_scope_and_cache():
@@ -86,7 +139,7 @@ def test_phase0_directional_cut_scope_and_cache():
     assert row.box_id == spec.box_id and row.rhs == 1 and row.a0 == 0
     assert "512 edge boxes" in row.notes and "squared ratio <= 0.457" in row.notes
     assert "modulus alone excludes ports ('1', '9')" in row.notes
-    assert cert.excluded_supports == ((), ("1",), ("2",), ("8",), ("9",))
+    assert row.excluded_supports == cert.excluded_supports == ((), ("1",), ("2",), ("8",), ("9",))
     assert [round(1000/row.coeffs[str(j)]) for j in range(1, 10)] == [
         1077, 254, 132, 94, 81, 90, 127, 267, 982,
     ]
@@ -95,11 +148,27 @@ def test_phase0_directional_cut_scope_and_cache():
     assert bound.status == CertStatus.VERIFIED
     assert math.ceil(1000*bound.upper_bound) == 553984
     witness = arena.evaluate(KIT)
-    assert witness.feasible and witness.status == CertStatus.VERIFIED
-    assert math.floor(1000*witness.objective) == 536448
-    assert witness.objective <= bound.upper_bound < spec.initial_upper_bound
-    for invalid in (replace(row, status=CertStatus.NUMERICAL), replace(row, coeffs={"5": .01})):
+    assert witness.feasible and witness.status == CertStatus.NUMERICAL
+    status, lower, _ = arena.certify_witness(KIT, witness)
+    assert status == CertStatus.VERIFIED and math.floor(1000*lower) == 536448
+    assert lower <= witness.objective <= bound.upper_bound < spec.initial_upper_bound
+
+    # A different gain inside the reference comparison interval produces the
+    # same coefficients and box ID. Only the scope distinguishes these rows.
+    foreign = RijkeArena(replace(REFERENCE, Gamma=1.00001), [FIXED])
+    other_spec, = foreign.get_boxes()
+    other_row, = foreign.prove_resource_rows(BARE, foreign.evaluate(BARE).violation_cert)
+    assert other_row.box_id == row.box_id and other_row.coeffs == row.coeffs
+    assert row.scope_fingerprint == spec.scope_fingerprint != other_row.scope_fingerprint
+    assert len(bytes.fromhex(spec.scope_fingerprint)) == 32
+    for record in (row, spec):
+        with pytest.raises(AttributeError):
+            record.scope_fingerprint = other_row.scope_fingerprint
+    for invalid in (other_row, replace(row, scope_fingerprint=""),
+                    replace(row, status=CertStatus.NUMERICAL), replace(row, coeffs={"5": .01})):
         assert arena.compute_box_bound(spec, [invalid], rng).upper_bound == spec.initial_upper_bound
+    replay = arena.compute_box_bound(other_spec, [other_row], rng)
+    assert replay.upper_bound == spec.initial_upper_bound
 
     # Even identical x, L and D cannot transfer a proof to a different family.
     for other in (wide, two):
@@ -115,7 +184,8 @@ def test_phase0_directional_cut_scope_and_cache():
     joint_bound = arena.compute_box_bound(two, [joint], rng).upper_bound
     repaired = pair.candidate(.7, .25, {"4": (1., .12, .3), "5": (1., .12, .5)})
     ev = arena.evaluate(repaired)
-    assert ev.feasible and ev.status == CertStatus.VERIFIED
+    assert ev.feasible and ev.status == CertStatus.NUMERICAL
+    assert arena.certify_witness(repaired, ev)[0] == CertStatus.VERIFIED
     assert ev.objective < joint_bound < two.initial_upper_bound
     assert bound.upper_bound < joint_bound
 
@@ -146,13 +216,60 @@ def test_nonpoint_box_and_inconclusive_proposal():
     assert cert.status == CertStatus.UNKNOWN and cert.excluded_supports == ()
 
 
+def test_proof_scope_distinguishes_adjacent_endpoints_and_device_limits():
+    boxes = [FIXED, replace(FIXED, q_frac=(.7, math.nextafter(.7, 1.))),
+             replace(FIXED, xi_f=(.25, math.nextafter(.25, 1.))),
+             replace(FIXED, L=.8), replace(FIXED, D=.04), replace(FIXED, max_ports=2),
+             replace(FIXED, omega_pi=(1., 1.1)), replace(FIXED, zeta=(.12, .13)),
+             replace(FIXED, b=(.1, .6))]
+    scopes = [s.scope_fingerprint for s in RijkeArena(REFERENCE, boxes).get_boxes()]
+    assert len(set(scopes)) == len(boxes)
+    same, = RijkeArena(REFERENCE, [FIXED]).get_boxes()
+    other, = RijkeArena(replace(REFERENCE, tau_phys=.0006), [FIXED]).get_boxes()
+    assert same.scope_fingerprint == scopes[0] != other.scope_fingerprint
+
+
+def test_infeasibility_cannot_follow_a_change_of_instance():
+    box = RijkeBox(1.2, .06, (.28, .28), (.25, .25), max_ports=0)
+    c = box.candidate(.28, .25)
+    rng = np.random.default_rng(0)
+    source = RijkeArena(RijkeInstance(.00075, 2.), [box])
+    spec, = source.get_boxes()
+    row, = source.prove_resource_rows(c, source.evaluate(c).violation_cert)
+    assert source.compute_box_bound(spec, [row], rng).upper_bound == -math.inf
+
+    target = RijkeArena(RijkeInstance(.00045, .5), [box])
+    with pytest.raises(AttributeError):
+        source.instance = target.instance
+    local, = target.get_boxes()
+    ev = target.evaluate(c)
+    assert ev.feasible and local.scope_fingerprint != row.scope_fingerprint
+    assert target.compute_box_bound(local, [row], rng).upper_bound == local.initial_upper_bound
+    assert ev.objective <= local.initial_upper_bound
+
+
+def test_diameter_dominance_at_both_mass_endpoints():
+    specs = RijkeArena(REFERENCE, subdivide_q_xi=False).get_boxes()
+    assert [(s.metadata["L"], s.metadata["D"]) for s in specs] == [
+        (.8, .06), (1., .06), (1.2, .06)]
+    # Q_max(.06)*(m0(D)+m) - Q_max(D)*(m0(.06)+m) is affine in m.
+    # q_frac is positive and the same dynamics apply at every diameter.
+    for length in (.8, 1., 1.2):
+        heat, mass = rijke._physical(RijkeBox(length, .06))
+        for diameter in (.04, .08):
+            other_heat, other_mass = rijke._physical(RijkeBox(length, diameter))
+            for added in (interval.Z(0), interval.Z(".072")):
+                advantage = heat*(other_mass + added) - other_heat*(mass + added)
+                assert advantage.x[0] > 0
+
+
 def test_draws_classes_and_physical_bounds():
     draws = generate_instances("dev", 5, 42)
     assert draws == generate_instances("dev", 5, 42)
     assert [(d.tau_phys, d.Gamma) for d in draws] != [
         (d.tau_phys, d.Gamma) for d in generate_instances("eval", 5, 42)]
     assert all(.45e-3 <= d.tau_phys <= .75e-3 and .5 <= d.Gamma <= 2. for d in draws)
-    arena = RijkeArena(draws[0])
+    arena = RijkeArena(draws[0], screen_dominated=False, subdivide_q_xi=False)
     specs = arena.get_boxes()
     assert len(specs) == len({s.class_id for s in specs}) == 9
     rng = np.random.default_rng(199)
@@ -206,18 +323,18 @@ def test_adjoint_sqp_derivatives_and_deadlines():
     assert not list(arena.run_domain_rival(0, rng, {box.box_id: 1000.}))
 
 
-def _finite_optimum(box):
+def _finite_feasible(box, instance=REFERENCE):
     """Independent point-box enumeration with a block assembly of the linear ODE."""
     assert all(lo == hi for lo, hi in box.ranges)
     q, xi, w, zeta, b = [lo for lo, _ in box.ranges]
     omega = w*math.pi
     j = np.arange(1, 9)
     k = math.pi*j
-    rate = 60*box.L
+    rate = 12*box.L/(343*float(instance.tau_phys))
     A = np.zeros((28, 28))
     A[:8, 8:16], A[8:16, :8] = -np.diag(k), np.diag(k)
     A[8:16, 8:16] = np.diag(-.1*j*j - .06*np.sqrt(j))
-    A[8:16, 27] = q*math.sqrt(1.5)*np.sin(k*xi)
+    A[8:16, 27] = instance.Gamma*q*math.sqrt(1.5)*np.sin(k*xi)
     A[16, :8] = rate*math.sqrt(2)*np.cos(k*xi)
     A[16:, 16:] = -rate*np.diff(np.eye(13), axis=0)[:, 1:]
     # High precision avoids mistaking float summation error for an invalid bound.
@@ -225,7 +342,6 @@ def _finite_optimum(box):
     L, D, q, b_dec = (Decimal(str(v)) for v in (box.L, box.D, q, b))
     heat = q*min(Decimal(500), Decimal("1.2")*2*pi*D**2*1005*60/4)
     mass = Decimal("2.7")*pi*D*L
-    optimum = -math.inf
     for count in range(box.max_ports+1):
         for sites in combinations(range(1, 10), count):
             B = np.pad(A, ((0, 2*count), (0, 2*count)))
@@ -237,15 +353,69 @@ def _finite_optimum(box):
             alpha = np.linalg.eigvals(B).real.max()
             assert abs(alpha+.01) > 1e-7
             if alpha <= -.01:
-                optimum = max(optimum, float(heat/(mass+count*b_dec**2/10)))
-    return optimum
+                yield tuple(map(str, sites)), heat/(mass+count*b_dec**2/10)
+
+
+def test_default_dev_cover_and_verified_rows():
+    instance, = generate_instances("dev", 1, 0)
+    arena = RijkeArena(instance)
+    specs = arena.get_boxes()
+    assert len(specs) <= 36
+    assert {s.metadata["D"] for s in specs} == {.06}
+    assert {s.metadata["L"] for s in specs} == {.8, 1., 1.2}
+    assert len({s.scope_fingerprint for s in specs}) == len(specs)
+    # Every elementary rectangle between consecutive endpoints has one
+    # owner. Closed tiles cover their common edges as well.
+    for length in (.8, 1., 1.2):
+        tiles = [s.metadata for s in specs if s.metadata["L"] == length]
+        qs = sorted({q for t in tiles for q in t["q_frac"]})
+        xis = sorted({xi for t in tiles for xi in t["xi_f"]})
+        assert (qs[0], qs[-1], xis[0], xis[-1]) == (.2, 1., .15, .4)
+        for (q0, q1), (x0, x1) in product(pairwise(qs), pairwise(xis)):
+            assert sum(t["q_frac"][0] <= q0 < q1 <= t["q_frac"][1] and
+                       t["xi_f"][0] <= x0 < x1 <= t["xi_f"][1] for t in tiles) == 1
+
+    rng = np.random.default_rng(0)
+    verified = 0
+    for spec in specs:
+        box = rijke._region(spec.box_id)
+        assert box.ranges[2:] == ((.7, 3.3), (.04, .2), (.1, .6))
+        assert spec.supports == rijke.SUPPORTS
+        c = box.candidate(sum(box.q_frac)/2, sum(box.xi_f)/2)
+        cert = arena.evaluate(c).violation_cert
+        if cert is None:
+            continue
+        rows = arena.prove_resource_rows(c, cert)
+        if not rows:
+            assert cert.status == CertStatus.UNKNOWN and not cert.excluded_supports
+        for row in rows:
+            assert row.status == cert.status == CertStatus.VERIFIED
+            assert row.scope_fingerprint == spec.scope_fingerprint
+            assert row.excluded_supports == cert.excluded_supports and () in row.excluded_supports
+            bound = arena.compute_box_bound(spec, [row], rng)
+            assert bound.status == CertStatus.VERIFIED
+            assert bound.upper_bound < spec.initial_upper_bound
+            # Independently enumerate all 46 supports at each corner with
+            # tuned devices. Every corner must have a surviving feasible lift.
+            for q, xi in product(box.q_frac, box.xi_f):
+                point = replace(box, q_frac=(q, q), xi_f=(xi, xi), omega_pi=(1.05, 1.05),
+                                zeta=(.16, .16), b=(.6, .6))
+                feasible = list(_finite_feasible(point, instance))
+                assert feasible
+                for support, objective in feasible:
+                    assert support not in row.excluded_supports
+                    lhs = sum(Fraction(row.coeffs[j])*Fraction(".6")**2 for j in support)
+                    assert lhs >= row.rhs and objective <= Decimal.from_float(bound.upper_bound)
+            verified += 1
+    assert verified >= 1
 
 
 def test_ten_arm_finite_oracle_smoke():
     top = replace(FIXED, max_ports=2, b=(.5, .5))
     regions = [top, replace(top, L=.8, q_frac=(.2, .2), xi_f=(.4, .4)),
                replace(top, L=1.2, D=.04, q_frac=(.25, .25), xi_f=(.4, .4))]
-    oracle = {b.box_id: _finite_optimum(b) for b in regions}
+    oracle = {b.box_id: max((float(v) for _, v in _finite_feasible(b)), default=-math.inf)
+              for b in regions}
     assert all(math.isfinite(v) for v in oracle.values())
     runs = run_all_arms(RijkeArena(REFERENCE, regions), instance_id="finite",
                         seed=42, cpu_deadline_sec=.5)
@@ -257,6 +427,8 @@ def test_ten_arm_finite_oracle_smoke():
         assert 0 < ledger.total_cpu_sec <= ledger.cpu_deadline_sec == .5
         assert ledger.n_evals == ledger.n_base_evals + ledger.n_lift_evals == len(result.trace)
         assert ledger.n_evals > 0 and ledger.n_resource_rows == len(result.resource_rows)
+        assert ledger.n_rejected_foreign_rows == 0
+        assert all(t["status"] == CertStatus.NUMERICAL for t in result.trace)
         assert all(math.isfinite(t["objective"]) and 0 <= t["cpu_sec"] <= .5 for t in result.trace)
         assert all(math.isfinite(c.upper_bound) and math.isfinite(c.incumbent_value)
                    for c in result.cuts)
@@ -264,8 +436,13 @@ def test_ten_arm_finite_oracle_smoke():
         assert audit["n_checked"] == ledger.n_cuts
         assert audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
         assert ledger.n_false_cut_flags == 0
+        if name in ("A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc"):
+            assert ledger.proof_sec > 0 and result.best_verified_value is not None
+            assert result.best_verified_value <= result.returned_value
+        else:
+            assert ledger.proof_sec == 0 and result.best_verified_value is None
         if name not in ("M_full", "M_frozen_inc"):
-            assert ledger.proof_sec == ledger.n_resource_rows == 0
+            assert ledger.n_resource_rows == 0
     full = runs["M_full"]
     assert full.ledger.n_cuts > 0 and full.ledger.n_resource_rows > 0
     assert full.ledger.proof_sec > 0 and full.best_verified_value is not None

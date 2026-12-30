@@ -1,5 +1,6 @@
 """Exercise the CLI, including real spawned workers and all four rival solvers."""
 
+import hashlib
 import json
 import math
 import os
@@ -9,11 +10,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, fields
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from bound_and_lift import runner
-from bound_and_lift.core import ARM_NAMES, BudgetLedger, CutLogEntry, ResourceCutRow
+from bound_and_lift.core import (
+    ARM_NAMES, BoxSpec, BudgetLedger, Candidate, CertStatus, CutLogEntry, EvalResult, ResourceCutRow,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +41,13 @@ def _read(path):
     return json.loads(path.read_text(encoding="utf-8"), parse_constant=pytest.fail)
 
 
+def _fingerprint(row):
+    keys = ("schema_version", "arena", "model_version", "split", "instance_id",
+            "seed", "arm", "cpu_deadline_sec", "options")
+    encoded = json.dumps({k: row[k] for k in keys}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def test_timing_all_arenas(tmp_path):
     cases = {
         "1a": (3, "W/kg", 180, []),
@@ -55,6 +67,7 @@ def test_timing_all_arenas(tmp_path):
         assert info["n_evals"] == n and "-dev-" in info["instance_id"]
         assert all(info["options"][flag[2:].replace("-", "_")] for flag in flags)
         assert math.isfinite(info["init_sec"]) and info["init_sec"] >= 0
+        assert math.isfinite(info["prewarm_sec"]) and info["prewarm_sec"] >= 0
         for name in ("eval_no_proof", "eval_with_proof"):
             times = info[name]
             assert set(times) == {"mean_sec", "p50_sec", "p95_sec", "max_sec"}
@@ -67,6 +80,7 @@ def test_timing_all_arenas(tmp_path):
         if arena == "3":
             assert info["n_verified_rows"] > 0 and info["options"]["backend"] == "native"
         rival = info["domain_rival_probe"]
+        assert 0 <= rival["prewarm_sec"] < math.inf
         assert rival["deadline"] == 5 and isinstance(rival["feasible"], bool)
         assert rival["n_evals"] > 0 and math.isfinite(rival["returned_value"])
 
@@ -80,6 +94,98 @@ def _summary(root, arena):
     assert runner.main(["summarize", "--arena", arena, "--in-dir", str(root),
                         "--out-json", str(out), "--out-md", str(md)]) == 0
     return _read(out), md.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("with_oracle", [False, True])
+def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
+    clock = 0.0
+    warmed = []
+
+    class GridFixture:
+        model_version, units, no_solution_floor = "fixture", "USD/h", -10.0
+
+        def __init__(self, instance, *, backend, stock_controls_fixed, zero_existing_charge):
+            nonlocal clock
+            clock += .5
+            self.backend = backend
+            self.seen = set()
+
+        def prewarm(self):
+            nonlocal clock
+            clock += 2.0  # Longer than the entire arm budget.
+            warmed.append(self.backend)
+
+        def get_boxes(self):
+            return [
+                BoxSpec("live", "a", 10., CertStatus.VERIFIED, ((), ("lift",))),
+                BoxSpec("shadow", "b", 6., CertStatus.VERIFIED, ((),)),
+                BoxSpec("empty", "c", -math.inf, CertStatus.VERIFIED, ((),)),
+            ]
+
+        def compute_box_bound(self, box, rows, rng):
+            return box.initial_upper_bound, box.upper_bound_status
+
+        def sample_candidate(self, box, support, rng, ranking_hint):
+            if box.box_id == "live" and support not in self.seen:
+                self.seen.add(support)
+                return Candidate("live", support, (1.,), {"size": 2.} if support else {})
+
+        def evaluate(self, candidate, extract_cert):
+            if candidate.is_null:
+                return EvalResult("proof", 5., 5., 0., True, True, CertStatus.VERIFIED)
+            return EvalResult("winner", 7., 7., 0., True, True, CertStatus.NUMERICAL)
+
+        if with_oracle:
+            def oracle_best_for_box(self, box):
+                assert box.box_id == "empty"
+                return -math.inf
+
+    def generate(split, n, seed):
+        return [SimpleNamespace(instance_id="grid-dev-0-0")]
+
+    monkeypatch.setattr(runner, "_adapter", lambda arena: (GridFixture, generate))
+    monkeypatch.setattr(runner.time, "process_time", lambda: clock)
+    args = ["run", "--arena", "3", "--split", "dev", "--n-instances", "1",
+            "--arms", "M_full,A1_bound_only", "--cpu-deadline", "1", "--out-dir", str(tmp_path)]
+    assert runner.main(args) == 0
+    assert warmed == ["native", "native"]
+    paths = list((tmp_path / "runs").glob("*.json"))
+    original = {p: _read(p)["config_fingerprint"] for p in paths}
+    assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
+    assert warmed == ["native", "native", "andes", "andes"]
+    for path in paths:
+        row = _read(path)
+        assert row["options"]["backend"] == "andes"
+        assert original[path] != row["config_fingerprint"] == _fingerprint(row)
+        assert row["init_sec"] == .5 and row["prewarm_sec"] == 2
+        assert row["ledger"]["total_cpu_sec"] == 0
+        assert {"init_sec", "prewarm_sec"}.isdisjoint(row["ledger"])
+        assert row["returned_status"] == "NUMERICAL" and row["returned_value"] == 7
+        assert row["returned_candidate"] == {
+            "box_id": "live", "support": ["lift"], "x": [1.], "z": {"size": 2.}}
+        assert row["best_verified_witness_id"] == "proof" and row["best_verified_value"] == 5
+        assert row["best_verified_candidate"] == {
+            "box_id": "live", "support": [], "x": [1.], "z": {}}
+        assert row["ledger"]["n_cuts"] == row["ledger"]["n_shadow_cuts"] == 1
+        assert row["cuts"][0]["upper_bound"] == row["cuts"][0]["incumbent_value"] == "-Infinity"
+        assert type(row["oracle_audited_cuts"]) is type(row["unaudited_cuts"]) is int
+        assert row["oracle_audited_cuts"] == int(with_oracle)
+        assert row["unaudited_cuts"] == int(not with_oracle)
+    assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
+    assert len(warmed) == 4
+    report, md = _summary(tmp_path, "3")
+    assert "Unaudited cuts" in md
+    for arm in report["arms"].values():
+        assert arm["oracle_audited_cuts"] == int(with_oracle)
+        assert arm["unaudited_cuts"] == int(not with_oracle)
+    first, second = paths
+    cut_missing_status, missing_score = _read(first), _read(second)
+    cut_missing_status["cuts"][0]["status"] = None
+    missing_score["best_numerical_value"] = None
+    first.write_text(json.dumps(cut_missing_status))
+    second.write_text(json.dumps(missing_score))
+    assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
+    assert len(warmed) == 6
 
 
 def test_spawn_resume_and_summarize(tmp_path):
@@ -103,12 +209,18 @@ def test_spawn_resume_and_summarize(tmp_path):
             "arm", "options", "returned_value", "best_verified_value", "best_verified_witness_id",
             "best_numerical_value", "feasible", "first_feasible_cpu_sec", "no_solution_floor",
             "ledger", "pruned_box_ids", "counterfactual_pruned_box_ids", "cuts", "resource_rows",
-            "oracle_audit", "initial_upper_bound",
+            "oracle_audit", "initial_upper_bound", "schema_version", "config_fingerprint",
+            "prewarm_sec", "returned_candidate", "returned_status", "best_verified_candidate",
+            "oracle_audited_cuts", "unaudited_cuts",
         }
+        assert data["config_fingerprint"] == _fingerprint(data)
+        assert data["prewarm_sec"] >= 0
         assert data["arena"] == "1a" and data["split"] == "dev" and data["units"] == "W/kg"
         assert data["instance_index"] == data["seed"] == 0 and data["arm"] in arms
         assert data["oracle_audit"] is None and math.isfinite(data["returned_value"])
         ledger = data["ledger"]
+        assert data["oracle_audited_cuts"] == 0 and data["unaudited_cuts"] == ledger["n_cuts"]
+        assert data["cpu_deadline_sec"] == ledger["cpu_deadline_sec"]
         assert set(ledger) == {f.name for f in fields(BudgetLedger)} | {"total_cpu_sec"}
         assert 0 < ledger["total_cpu_sec"] <= ledger["cpu_deadline_sec"] == 0.25
         for key, cls in (("cuts", CutLogEntry), ("resource_rows", ResourceCutRow)):
@@ -123,6 +235,10 @@ def test_spawn_resume_and_summarize(tmp_path):
     assert report["bootstrap"]["n_instances"] == 1
     assert report["bootstrap"]["n_boot"] == 10_000 and report["bootstrap"]["seed"] == 0
     assert set(report["contrasts"]) == {f"M_full vs {a}" for a in arms[:2]}
+    assert "n/a (degenerate/n<2)" in md
+    for stats in report["contrasts"].values():
+        assert stats["inferential_valid"] is False and stats["ci"] is stats["p_max_t"] is None
+        assert stats["inference_note"] == "n/a (degenerate/n<2)"
     assert "W/kg" in md and "| Arm |" in md and all(k in md for k in report["contrasts"])
     for arm in arms:
         row = report["arms"][arm]
@@ -141,12 +257,13 @@ def test_shards_cover_ordered_product(tmp_path):
     shards = []
     for index in (0, 1):
         root = tmp_path / str(index)
-        assert runner.main(["run", "--arena", "2", "--split", "eval", "--n-instances", "2",
+        assert runner.main(["run", "--arena", "2", "--split", "dev", "--n-instances", "2",
                             "--seeds", "7,3", "--arms", ",".join(arms), "--cpu-deadline", "0.02",
-                            "--workers", "1", "--out-dir", str(root), "--num-shards", "2",
-                            "--shard-index", str(index)]) == 0
+                            "--workers", "1", "--backend", "andes", "--out-dir", str(root),
+                            "--num-shards", "2", "--shard-index", str(index)]) == 0
         results = [_read(p) for p in (root / "runs").glob("*.json")]
-        assert all(row["instance_id"] == f"opamp-eval-0-{row['instance_index']}" for row in results)
+        assert all(row["options"] == {} for row in results)
+        assert all(row["instance_id"] == f"opamp-dev-0-{row['instance_index']}" for row in results)
         tasks = {(row["instance_index"], row["seed"], row["arm"]) for row in results}
         assert tasks == set(expected[index::2])
         shards.append(tasks)
@@ -154,6 +271,13 @@ def test_shards_cover_ordered_product(tmp_path):
         assert not report["matrix"]["complete"] and "Incomplete" in md
         assert len(report["matrix"]["missing"]) == len(expected) // 2
     assert shards[0].isdisjoint(shards[1]) and shards[0] | shards[1] == set(expected)
+
+
+def test_opamp_dev_seed_namespace():
+    from bound_and_lift.arenas.arena2_opamp import generate_instance
+
+    rng = np.random.default_rng([0, *b"arena2_opamp", *b"dev"])
+    assert runner._opamp_instances("dev", 2, 0) == [generate_instance(rng) for _ in range(2)]
 
 
 def test_unbalanced_seed_means_and_paired_inference(tmp_path):
@@ -166,10 +290,13 @@ def test_unbalanced_seed_means_and_paired_inference(tmp_path):
             continue
         ok = (i, seed, arm) != (1, 1, "B2_flat_joint")
         value = (4 + 4 * seed) if arm == "M_full" and i == 0 else values[arm]
+        if arm == "M_no_res_fb":
+            # Offset the B2 failure so both instances have the same routing interaction.
+            value = 4 + 2 * i
         ledger = BudgetLedger(1.0, n_failures=4 if arm == "M_full" else 2)
         row = {
             "arena": "1a", "units": "W/kg", "model_version": "fixture", "options": {},
-            "split": "eval", "instance_id": str(i), "instance_index": i, "arm": arm, "seed": seed,
+            "split": "dev", "instance_id": str(i), "instance_index": i, "arm": arm, "seed": seed,
             "returned_value": value if ok else -4, "best_verified_value": value if ok else None,
             "initial_upper_bound": 20, "feasible": ok, "first_feasible_cpu_sec": .1 if ok else None,
             "ledger": {**asdict(ledger), "total_cpu_sec": 0.0}, "oracle_audit": None,
@@ -180,13 +307,60 @@ def test_unbalanced_seed_means_and_paired_inference(tmp_path):
         {"instance_index": 1, "instance_id": "1", "arm": "M_full", "seed": 1}]
     m, b = report["arms"]["M_full"], report["arms"]["B2_flat_joint"]
     assert m["mean_returned"] == 8 and m["std_returned"] == 2
-    assert m["mean_norm_u"] == .4 and b["mean_norm_u"] == -.25
+    assert m["mean_norm_u"] == pytest.approx(8 / 1200) and b["mean_norm_u"] == -.25
     assert b["feas_rate"] == b["verified_rate"] == .75
     assert b["mean_first_feas_cpu"] == .1
     assert report["contrasts"]["M_full vs B2_flat_joint"]["mean_diff"] == 8
     assert report["bootstrap"]["n_matched_seeds"] == 3
     assert report["I"]["interaction"] == 5 and report["I_route"]["interaction"] == 1
+    assert report["I"]["inferential_valid"] and report["I"]["ci"] is not None
+    assert report["I_route"]["n_instances"] == 2
+    assert report["I_route"]["inferential_valid"] is False
+    assert report["I_route"]["inference_note"] == "n/a (degenerate/n<2)"
+    assert "95% CI n/a (degenerate/n<2)" in md
     assert report["c_fail_dagger"] == 2 and "c_fail†" in md
+
+
+@pytest.mark.parametrize("arena, floor, ceiling", [
+    ("1a", 0., 1200.), ("1b", -250., -100.), ("2", 0., 350.), ("3", -20000., -1000.),
+])
+def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, ceiling):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    middle = (floor + ceiling) / 2
+    row = {
+        "arena": arena, "units": "fixture", "model_version": "fixture", "options": {},
+        "split": "dev", "instance_id": "test", "instance_index": 0, "arm": "M_full", "seed": 0,
+        "returned_value": middle, "best_verified_value": None, "feasible": True,
+        "initial_upper_bound": ceiling, "first_feasible_cpu_sec": .1, "oracle_audit": None,
+        "ledger": {**asdict(BudgetLedger(1.)), "total_cpu_sec": 0.},
+    }
+    (runs / "m.json").write_text(json.dumps(row))
+    before, _ = _summary(tmp_path, arena)
+    assert before["normalization"] == {"floor": floor, "ceiling": ceiling, "infeasible": -1.}
+    assert before["arms"]["M_full"]["mean_norm_u"] == .5
+    assert before["arms"]["M_full"]["mean_returned"] == middle
+    row.update(arm="B1_null_only", returned_value=floor - 1, initial_upper_bound=ceiling + 1000)
+    (runs / "b.json").write_text(json.dumps(row))
+    after, md = _summary(tmp_path, arena)
+    assert after["arms"]["M_full"] == before["arms"]["M_full"]
+    assert after["arms"]["B1_null_only"]["mean_norm_u"] == 0
+    contrast = after["contrasts"]["M_full vs B1_null_only"]
+    assert contrast["mean_diff"] == middle - floor + 1 and contrast["p_sign_one_sided"] == .5
+    assert contrast["p_max_t"] is None and "n/a (degenerate/n<2)" in md
+
+
+def test_resume_rejects_changed_continuous_union(tmp_path):
+    args = ["run", "--arena", "1b", "--split", "dev", "--n-instances", "1",
+            "--arms", "M_full", "--cpu-deadline", "0", "--out-dir", str(tmp_path)]
+    assert runner.main(args) == 0
+    path, = (tmp_path / "runs").glob("*.json")
+    stock = _read(path)
+    assert stock["options"] == {"continuous_union": False}
+    assert runner.main([*args, "--resume", "--continuous-union"]) == 0
+    union = _read(path)
+    assert union["options"] == {"continuous_union": True}
+    assert stock["config_fingerprint"] != union["config_fingerprint"] == _fingerprint(union)
 
 
 def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypatch):
@@ -196,9 +370,17 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
     paths = {_read(p)["arm"]: p for p in (tmp_path / "runs").glob("*.json")}
     assert set(paths) == set(ARM_NAMES)
     paths["M_full"].write_text("{")
-    for arm, delta in (("B1_null_only", 1e-8), ("B2_flat_joint", 1e-10)):
-        row = _read(paths[arm])
-        row["ledger"]["cpu_deadline_sec"] += delta
+    rows = {arm: _read(path) for arm, path in paths.items() if arm != "M_full"}
+    rows["B1_null_only"]["config_fingerprint"] = "0" * 64
+    rows["B2_flat_joint"]["ledger"]["cpu_deadline_sec"] += 1e-10
+    del rows["B3_blacklist"]["returned_candidate"]
+    del rows["A1_bound_only"]["ledger"]["proof_sec"]
+    rows["A2_cert_routing"]["model_version"] = "obsolete"
+    rows["A2_cert_routing"]["config_fingerprint"] = _fingerprint(rows["A2_cert_routing"])
+    rows["M_no_res_fb"]["options"] = {"stale": True}  # Leave the requested fingerprint in place.
+    rows["M_frozen_inc"]["unaudited_cuts"] = False
+    rows["P_feasible_first"]["cuts"] = [{}]
+    for arm, row in rows.items():
         paths[arm].write_text(json.dumps(row))
     seen = []
     real_run = runner._run_one
@@ -211,7 +393,7 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
 
     monkeypatch.setattr(runner, "_run_one", run)
     assert runner.main([*args, "--resume"]) != 0
-    assert seen == ["B1_null_only", "M_full"]
+    assert seen == [arm for arm in ARM_NAMES if arm != "D_domain_rival"]
     assert _read(paths["M_full"])["arm"] == "M_full"
     error = _read(tmp_path / "errors.jsonl")
     assert error["arm"] == "B1_null_only" and "deliberate task failure" in error["traceback"]
@@ -219,10 +401,15 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
     assert runner.main([*args, "--resume"]) == 0
     report, md = _summary(tmp_path, "1a")
     assert "No run found a feasible design" in md
+    for name in ("I", "I_route"):
+        assert report[name]["inferential_valid"] is False
+        assert report[name]["inference_note"] == "n/a (degenerate/n<2)"
+        assert report[name]["ci"] is report[name]["p_max_t"] is None
+    assert "95% CI n/a (degenerate/n<2)" in md
     assert all(row["mean_norm_u"] == -1 for row in report["arms"].values())
 
 
-def test_spawn_write_failure_preserves_other_task_and_strict_cut_json(tmp_path):
+def test_spawn_write_failure_preserves_other_task(tmp_path):
     # Block just one atomic rename in a real worker.
     blocked = tmp_path / "runs" / "opamp-dev-0-0__s0__B1_null_only.json"
     blocked.mkdir(parents=True)
@@ -234,5 +421,4 @@ def test_spawn_write_failure_preserves_other_task_and_strict_cut_json(tmp_path):
     assert error["arm"] == "B1_null_only" and "os.replace" in error["traceback"]
     assert not list(tmp_path.rglob("*.tmp"))
     success = _read(blocked.with_name("opamp-dev-0-0__s0__M_full.json"))
-    assert any(c["upper_bound"] == "-Infinity" for c in success["cuts"])
     assert success["ledger"]["n_resource_rows"] == len(success["resource_rows"]) > 0

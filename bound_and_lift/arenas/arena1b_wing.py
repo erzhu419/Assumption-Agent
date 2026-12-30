@@ -2,15 +2,20 @@
 
 Candidate.x contains three zone gauges. Support strings are the original
 free-node numbers, with active entries m_j, omega_j and zeta_j in Candidate.z.
-The mass bound uses verified arithmetic. The speed screen is numerical.
+Gauges and TMD parameters are binary64 coordinates. The mass bound and
+successful box-wide contour proofs use verified arithmetic. Wing stability
+witnesses remain NUMERICAL. Multi-speed aeroelastic Lyapunov certification
+is future work.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from fractions import Fraction
 from functools import lru_cache
+from hashlib import sha256
 from itertools import combinations, product
+from json import dumps
 from math import inf, isqrt, nextafter, pi
 from time import perf_counter, process_time
 from typing import Iterator, Sequence
@@ -56,13 +61,15 @@ class WingInstance:
     instance_id: str = "wing-reference"
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "rho", float(self.rho))
         if not 0.95 <= self.rho <= 1.10 or self.V_req not in REQUIREMENTS:
             raise ValueError("invalid wing density or required speed")
+        object.__setattr__(self, "V_req", int(self.V_req))
 
 
 def generate_instances(split: str, n: int, seed: int) -> list[WingInstance]:
     """Reproducible, independent streams for differently named splits."""
-    rng = np.random.default_rng([seed, *split.encode()])
+    rng = np.random.default_rng([seed, *b"arena1b_wing", *split.encode()])
     return [WingInstance(float(rng.uniform(0.95, 1.10)), int(rng.choice(REQUIREMENTS)),
                          f"wing-{split}-{seed}-{i}") for i in range(n)]
 
@@ -77,6 +84,9 @@ class TMD:
     def __post_init__(self) -> None:
         if not isinstance(self.node, (int, np.integer)) or str(self.node) not in NODES:
             raise ValueError("expected a free node from 1 to 8")
+        object.__setattr__(self, "node", int(self.node))
+        for name in PARAMETERS:
+            object.__setattr__(self, name, float(getattr(self, name)))
         if not all(
             lo <= x <= hi for x, (lo, hi) in zip(self.parameters, TMD_BOUNDS)
         ):
@@ -87,16 +97,23 @@ class TMD:
         return self.m, self.omega, self.zeta
 
 
-def _check_design(gauges: Sequence[float], tmds: Sequence[TMD]) -> None:
+def _gauges(values: Sequence[float]) -> tuple[float, ...]:
+    # NumPy can round the comparison limit to the input scalar's precision.
+    gauges = tuple(map(float, values))
     if len(gauges) != 3 or not all(0.65 <= t <= 1.35 for t in gauges):
         raise ValueError("expected three legal zone gauges")
+    return gauges
+
+
+def _check_design(gauges: Sequence[float], tmds: Sequence[TMD]) -> tuple[float, ...]:
     if tuple(str(d.node) for d in tmds) not in SUPPORTS:
         raise ValueError("expected at most two distinct nodes in ascending order")
+    return _gauges(gauges)
 
 
 def _static(gauges: Sequence[float]) -> tuple[Fraction, Fraction]:
-    """Exact compliance and structural mass at the declared decimal gauges."""
-    t = tuple(Fraction(str(float(x))) for x in gauges)
+    """Exact compliance and structural mass at the binary64 gauges."""
+    t = tuple(map(Fraction, _gauges(gauges)))
     return sum(a / x for a, x in zip(_WEIGHTS, t)), sum(m * x for m, x in zip(_MASSES, t))
 
 
@@ -164,8 +181,8 @@ class WingModel:
 
     def __init__(self, gauges: Sequence[float] = (1., 1., 1.), tmds: Sequence[TMD] = (),
                  *, rho: float = 1.02, ne: int = 8):
-        _check_design(gauges, tmds)
-        self.gauges, self.tmds = tuple(gauges), tuple(tmds)
+        gauges = _check_design(gauges, tmds)
+        self.gauges, self.tmds = gauges, tuple(tmds)
         self.rho, self.ne = rho, ne
         self.Mz, self.Kz, mid = _mesh(ne)
         extra = len(tmds)
@@ -379,6 +396,26 @@ def _modulus(z: Z) -> Fraction:
     return Fraction(isqrt(z.mag2()[1] * S) + 1, S)
 
 
+def _project(left: np.ndarray, basis: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """Compute left @ (basis @ right), skipping only exact interval zeros."""
+    rows, products = [], []
+    for i, row in enumerate(basis):
+        cols = [j for j, z in enumerate(row) if z.x != (0, 0) or z.y != (0, 0)]
+        if cols:
+            rows.append(i)
+            products.append(row[cols] @ right[cols])
+    if not rows:
+        return np.full((len(left), right.shape[1]), Z(), dtype=object)
+    return left[:, rows] @ np.stack(products)
+
+
+def _endpoints(box: BoxSpec) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    lo, hi = _gauges(box.metadata["lo"]), _gauges(box.metadata["hi"])
+    if any(a > b for a, b in zip(lo, hi)):
+        raise ValueError("reversed gauge interval")
+    return lo, hi
+
+
 def _contour_cover(instance: WingInstance, box: BoxSpec):
     """Enclose a disk about a forbidden pole using a diagonal comparison pencil.
 
@@ -387,8 +424,7 @@ def _contour_cover(instance: WingInstance, box: BoxSpec):
     inside. A strict row norm below one for D^-1 times the difference
     also implies P and X are invertible, so no inverse is trusted.
     """
-    endpoints = [(Fraction(str(l)), Fraction(str(h)))
-                 for l, h in zip(box.metadata["lo"], box.metadata["hi"])]
+    endpoints = [(Fraction(l), Fraction(h)) for l, h in zip(*_endpoints(box))]
     mid = [(l+h)/2 for l, h in endpoints]
     widths = [(h-l)/2 for l, h in endpoints]
     model = WingModel(tuple(map(float, mid)), rho=instance.rho)
@@ -416,8 +452,8 @@ def _contour_cover(instance: WingInstance, box: BoxSpec):
     if min(distances) <= 0:
         return None
     A0, E0, changes = _interval_pencil(instance, mid)
-    constant = P @ (E0 * center - A0) @ X
-    slope = P @ E0 @ X
+    constant = _project(P, E0 * center - A0, X)
+    slope = _project(P, E0, X)
     for i, z in enumerate(diagonal):
         constant[i, i] -= z
         slope[i, i] -= Z(1)
@@ -428,8 +464,8 @@ def _contour_cover(instance: WingInstance, box: BoxSpec):
     residual = norms(constant) + radius * norms(slope)
     for h, (dE, dA) in zip(widths, changes):
         if h:
-            u = P[:, 24:48] @ dE @ X[24:48]
-            v = P[:, 24:48] @ dA @ X[:48]
+            u = _project(P[:, 24:48], dE, X[24:48])
+            v = _project(P[:, 24:48], dA, X[:48])
             residual += h * (norms(u * center - v) + radius * norms(u))
     a0 = nextafter(float(max(residual / distances)), inf)
     if a0 >= 1:
@@ -437,10 +473,12 @@ def _contour_cover(instance: WingInstance, box: BoxSpec):
 
     # Add multiples of the kinematic rows s*q-v=0 to replace the dashpot
     # velocities by s*q. Eliminating r then stamps only the h column.
-    # The disk has Re(s)>0 and both TMD poles have real part <= -0.9,
-    # so elimination is analytic and the denominator modulus is >= 0.9^2.
+    # The disk has Re(s)>0. Each TMD pole is at least min(zeta*omega)
+    # away. Use the binary64 limits themselves for both inequalities.
     limit = _modulus(center) + radius
-    kappa = limit**2 * (130**2 + 52*limit) / Fraction("0.81")
+    w_min, w_max = map(Fraction, TMD_BOUNDS[1])
+    z_min, z_max = map(Fraction, TMD_BOUNDS[2])
+    kappa = limit**2 * (w_max**2 + 2*z_max*w_max*limit) / (z_min*w_min)**2
     coeffs = {}
     for j in NODES:
         p = model.port(int(j))
@@ -450,11 +488,12 @@ def _contour_cover(instance: WingInstance, box: BoxSpec):
     return a0, coeffs, f"V={V}, center={complex(c)}, radius={radius}"
 
 
-def _mass_floor(box_id: str, rows: Sequence[ResourceCutRow]) -> Fraction:
+def _mass_floor(box: BoxSpec, rows: Sequence[ResourceCutRow]) -> Fraction:
     """Each certified inequality implies max(a_j) * total mass >= rhs."""
     floor = Fraction(0)
     for row in rows:
-        if (row.status != CertStatus.VERIFIED or row.box_id != box_id
+        if (row.status != CertStatus.VERIFIED or row.box_id != box.box_id
+                or row.scope_fingerprint != box.scope_fingerprint
                 or not row.coeffs.keys() <= set(NODES) or not 0 <= row.a0 < 1
                 or not 0 < row.rhs <= 1
                 or not all(0 <= a < inf for a in row.coeffs.values())):
@@ -469,7 +508,7 @@ def _mass_floor(box_id: str, rows: Sequence[ResourceCutRow]) -> Fraction:
 
 
 def _compliance_bound(box: BoxSpec, floor: Fraction) -> BoxBound:
-    lo, hi = box.metadata["lo"], box.metadata["hi"]
+    lo, hi = _endpoints(box)
     # Bisection only proposes a nonnegative multiplier. It need not be exact.
     lower, upper = 0., max(MASS * np.square(hi) / COMPLIANCE)
     if sum(COMPLIANCE / lo) > TIP_LIMIT:
@@ -487,7 +526,7 @@ def _compliance_bound(box: BoxSpec, floor: Fraction) -> BoxBound:
     multiplier = Fraction(float(lower))
     low = high = floor - multiplier * _LIMIT
     for m, weight, left, right in zip(_MASSES, _WEIGHTS, lo, hi):
-        a, b = Fraction(str(left)), Fraction(str(right))
+        a, b = Fraction(left), Fraction(right)
         c = multiplier * weight
         if m * a**2 < c < m * b**2:
             r0, r1 = root(frac(4 * m * c))
@@ -516,10 +555,32 @@ def _screen(model: WingModel, V_req: int, step: float) -> dict:
 def audit_16el_halfstep(instance: WingInstance, candidate: Candidate) -> dict:
     """Numerical refinement at unchanged stations and 2.5 m/s speed increments."""
     model = WingModel(candidate.x, _devices(candidate), rho=instance.rho, ne=16)
-    tip, _ = _static(candidate.x)
+    tip, _ = _static(model.gauges)
     audit = _screen(model, instance.V_req, 2.5)
     return dict(**audit, tip=float(tip), fe_tip=model.static_tip(),
                 feasible=tip <= _LIMIT and audit["margin"] >= 0, status=CertStatus.NUMERICAL)
+
+
+class _FixedScope:
+    """Keep the shared dataclasses' scope write-once for wing proofs."""
+
+    def __setattr__(self, name, value):
+        if name == "scope_fingerprint" and name in vars(self):
+            raise FrozenInstanceError("immutable wing proof scope")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name == "scope_fingerprint":
+            raise FrozenInstanceError("immutable wing proof scope")
+        super().__delattr__(name)
+
+
+class _WingBox(_FixedScope, BoxSpec):
+    pass
+
+
+class _WingRow(_FixedScope, ResourceCutRow):
+    pass
 
 
 class WingArena:
@@ -530,7 +591,28 @@ class WingArena:
 
     def __init__(self, instance: WingInstance, continuous_union: bool = False):
         self.instance = instance
-        self.continuous_union = continuous_union
+        self.continuous_union = bool(continuous_union)
+        self._failed_contours: set[str] = set()
+
+    def prewarm(self) -> None:
+        """Load read-only FEM and strip bases before starting an arm's clock."""
+        _mesh(8)
+        _mesh(16)
+        _mesh(8, exact=True)
+
+    def _scope_fingerprint(self, name: str, lo: Sequence[float], hi: Sequence[float],
+                           supports: tuple[Support, ...]) -> str:
+        intervals = tuple((a.hex(), b.hex()) for a, b in zip(lo, hi))
+        scope = (self.model_version, self.instance.rho.hex(), self.instance.V_req,
+                 self.continuous_union, name, intervals, supports)
+        return sha256(dumps(scope, separators=(",", ":")).encode()).hexdigest()
+
+    def _box(self, name: str, lo: Sequence[float], hi: Sequence[float],
+             supports: tuple[Support, ...] = SUPPORTS) -> BoxSpec:
+        lo, hi = _gauges(lo), _gauges(hi)
+        return _WingBox(name, name, 0., CertStatus.VERIFIED, supports,
+                        metadata={"lo": lo, "hi": hi},
+                        scope_fingerprint=self._scope_fingerprint(name, lo, hi, supports))
 
     def _box_id(self, gauges: Sequence[float]) -> str:
         # Both relaxations include the seam. Only light stock owns an exact tie.
@@ -544,27 +626,29 @@ class WingArena:
             stocks = "UUU" if self.continuous_union else name
             lo = tuple(1.0 if c == "H" else 0.65 for c in stocks)
             hi = tuple(1.0 if c == "L" else 1.35 for c in stocks)
-            boxes.append(BoxSpec(name, name, 0., CertStatus.VERIFIED, SUPPORTS,
-                                 metadata={"lo": lo, "hi": hi}))
+            boxes.append(self._box(name, lo, hi))
         return boxes
 
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
-        return _compliance_bound(box, _mass_floor(box.box_id, resource_rows))
+        # BoxSpec metadata can be copied or changed independently of its stamp.
+        scope = self._scope_fingerprint(box.box_id, *_endpoints(box), box.supports)
+        floor = _mass_floor(box, resource_rows) if box.scope_fingerprint == scope else Fraction(0)
+        return _compliance_bound(box, floor)
 
     def candidate(self, gauges: Sequence[float], tmds: Sequence[TMD] = ()) -> Candidate:
         devices = sorted(tmds, key=lambda d: d.node)
-        _check_design(gauges, devices)
+        gauges = _check_design(gauges, devices)
         support = tuple(str(d.node) for d in devices)
-        z = {f"{p}_{d.node}": float(x) for d in devices
+        z = {f"{p}_{d.node}": x for d in devices
              for p, x in zip(PARAMETERS, d.parameters)}
-        return Candidate(self._box_id(gauges), support, tuple(map(float, gauges)), z)
+        return Candidate(self._box_id(gauges), support, gauges, z)
 
     def sample_candidate(self, box: BoxSpec, support: Support, rng: Generator,
                          ranking_hint: dict[str, float] | None = None) -> Candidate:
         if support not in box.supports:
             raise ValueError("unsupported TMD placement")
-        lo, hi = box.metadata["lo"], box.metadata["hi"]
+        lo, hi = _endpoints(box)
         gauges = rng.uniform([nextafter(1., inf) if t == 1 else t for t in lo], hi)
         devices = [TMD(int(j), *(rng.uniform(a, b) for a, b in TMD_BOUNDS)) for j in support]
         return self.candidate(gauges, devices)
@@ -572,16 +656,16 @@ class WingArena:
     def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
         start, wall = process_time(), perf_counter()
         devices = _devices(candidate)
-        _check_design(candidate.x, devices)
-        if candidate.box_id != self._box_id(candidate.x):
+        gauges = _check_design(candidate.x, devices)
+        if candidate.box_id != self._box_id(gauges):
             raise ValueError("candidate does not belong to its canonical gauge box")
-        tip, mass = _static(candidate.x)
-        lift = sum((Fraction(str(d.m)) for d in devices), Fraction(0))
-        key = f"{self.instance.instance_id}/{candidate.box_id}/{candidate.x}/{devices}"
+        tip, mass = _static(gauges)
+        lift = sum((Fraction(d.m) for d in devices), Fraction(0))
+        key = f"{self.instance.instance_id}/{candidate.box_id}/{gauges}/{devices}"
         cert = None
         status = CertStatus.NUMERICAL
         try:
-            model = WingModel(candidate.x, devices, rho=self.instance.rho)
+            model = WingModel(gauges, devices, rho=self.instance.rho)
             info = _screen(model, self.instance.V_req, 5.)
             g_ok = info["margin"] >= 0
         except np.linalg.LinAlgError as exc:
@@ -605,24 +689,48 @@ class WingArena:
     def prove_resource_rows(self, candidate: Candidate,
                             cert: ViolationCert) -> tuple[ResourceCutRow, ...]:
         """Attempt one whole-box contour at the required terminal speed."""
-        start = process_time()
+        gauges = _check_design(candidate.x, _devices(candidate))
         if (candidate.box_id != cert.box_id or candidate.support != cert.support
-                or candidate.box_id != self._box_id(candidate.x)):
+                or candidate.box_id != self._box_id(gauges)):
             raise ValueError("violation certificate does not match the candidate")
         box = next(b for b in self.get_boxes() if b.box_id == candidate.box_id)
-        try:
-            cover = _contour_cover(self.instance, box)
-        except (ArithmeticError, np.linalg.LinAlgError):
-            cover = None
+        return (self._contour_row(box),)
+
+    def contour_subboxes(
+        self, parent: BoxSpec, intervals: Sequence[tuple[Sequence[float], Sequence[float]]],
+    ) -> Iterator[tuple[BoxSpec, ResourceCutRow]]:
+        """Check restricted gauge intervals without changing the search partition.
+
+        Each result applies only to its subbox, even when it shares the parent ID.
+        """
+        lower, upper = _endpoints(parent)
+        for lo, hi in intervals:
+            child = self._box(parent.box_id, lo, hi, parent.supports)
+            if not all(l <= a <= b <= h for l, a, b, h in zip(lower, *_endpoints(child), upper)):
+                raise ValueError("contour subbox outside its parent")
+            yield child, self._contour_row(child)
+
+    def _contour_row(self, box: BoxSpec) -> ResourceCutRow:
+        start = process_time()
+        scope = self._scope_fingerprint(box.box_id, *_endpoints(box), box.supports)
+        cover = None
+        cached = scope in self._failed_contours
+        if not cached:
+            try:
+                cover = _contour_cover(self.instance, box)
+            except (ArithmeticError, np.linalg.LinAlgError):
+                pass
+            if cover is None:
+                self._failed_contours.add(scope)
         if cover is None:
             status, a0, coeffs, rhs = CertStatus.UNKNOWN, 1., {}, 0.
             notes = "No verified contour enclosure for these gauge and TMD intervals."
         else:
             a0, coeffs, notes = cover
             status, rhs = CertStatus.VERIFIED, nextafter(1 - a0, 0.)
-        return (ResourceCutRow(f"{box.box_id}:V{self.instance.V_req}", box.box_id, a0,
-                               coeffs, rhs, status, "matrix Rouché with interval pencil",
-                               process_time() - start, notes),)
+        return _WingRow(f"{box.box_id}:V{self.instance.V_req}", box.box_id, a0,
+                        coeffs, rhs, status, "matrix Rouché with interval pencil",
+                        0. if cached else process_time() - start, notes, scope_fingerprint=scope)
 
     def run_feasible_first(self, deadline_sec: float, rng: Generator
                            ) -> Iterator[tuple[Candidate, EvalResult]]:

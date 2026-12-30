@@ -7,6 +7,7 @@ the worker initializer, and importing even core.types would initialize NumPy.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import multiprocessing
@@ -17,7 +18,7 @@ import traceback
 import warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
@@ -27,7 +28,13 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
+SCHEMA_VERSION = 2
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
+# Fixed reference scales in native units, shared by every arm and split.
+NORMALIZATION = {
+    "1a": (0.0, 1200.0), "1b": (-250.0, -100.0),
+    "2": (0.0, 350.0), "3": (-20000.0, -1000.0),
+}
 
 
 def _single_thread() -> None:
@@ -51,12 +58,41 @@ def _init_highs() -> None:
         raise RuntimeError(f"Cannot initialize single-threaded HiGHS: {result.message}")
 
 
+def _prepare_arena(arena_id: str, constructor, instance, options: dict):
+    """Measure construction and shared cache setup before the engine starts its clock."""
+    start = time.process_time()
+    arena = constructor(instance, **options)
+    constructed = time.process_time()
+    if callable(getattr(arena, "prewarm", None)):
+        arena.prewarm()
+    # Adapters without a hook still need the same immutable data for each arm.
+    elif arena_id == "3":
+        _init_highs()
+    elif arena_id == "1a":
+        from .arenas.arena1a_rijke import RijkeArena, _region
+
+        if isinstance(arena, RijkeArena):
+            for box in arena.get_boxes():  # Also populates the physical constants.
+                _region(box.box_id)
+    elif arena_id == "1b":
+        from .arenas.arena1b_wing import _mesh
+
+        _mesh(8)
+        _mesh(8, exact=True)
+    elif arena_id == "2":
+        arena.get_boxes()  # Cached support catalogues.
+    return arena, {"init_sec": constructed - start, "prewarm_sec": time.process_time() - constructed}
+
+
+def _split_salt(split: str) -> str:
+    return "eval_v2" if split == "eval" else split
+
+
 def _opamp_instances(split: str, n: int, seed: int):
     import numpy as np
     from .arenas.arena2_opamp import generate_instance
 
-    # The op-amp exposes only a single-draw API. Use the wing/grid split convention.
-    rng = np.random.default_rng([seed, *split.encode()])
+    rng = np.random.default_rng([seed, *b"arena2_opamp", *_split_salt(split).encode()])
     return [generate_instance(rng) for _ in range(n)]
 
 
@@ -72,7 +108,6 @@ def _adapter(arena: str):
         return Arena2Adapter, _opamp_instances
     if arena == "3":
         from .arenas.arena3_grid import GridArena, generate_instances
-        _init_highs()
         return GridArena, generate_instances
     raise ValueError(f"Unknown arena {arena!r}")
 
@@ -81,7 +116,7 @@ def _options(args) -> dict:
     if args.arena == "1b":
         return {"continuous_union": args.continuous_union}
     if args.arena == "3":
-        return {"backend": "native", "stock_controls_fixed": args.stock_controls_fixed,
+        return {"backend": args.backend, "stock_controls_fixed": args.stock_controls_fixed,
                 "zero_existing_charge": args.zero_existing_charge}
     return {}
 
@@ -126,10 +161,10 @@ def _timing(args) -> int:
     instance, = generate("dev", 1, args.seed)
     instance_id = getattr(instance, "instance_id", f"opamp-dev-{args.seed}-0")
     options = _options(args)
+    arena, setup = _prepare_arena(args.arena, constructor, instance, options)
     start = time.process_time()
-    arena = constructor(instance, **options)
     boxes = list(arena.get_boxes())
-    init_sec = time.process_time() - start
+    setup["init_sec"] += time.process_time() - start
     rng = np.random.default_rng(args.seed)
     plain, proofs = [], []
     failures = unknowns = witnesses = verified_rows = 0
@@ -167,18 +202,21 @@ def _timing(args) -> int:
 
     deadline = DEADLINES[args.arena]
     probe_sec = min(5.0, deadline / 30)
-    rival = run_arm(arena, "D_domain_rival", instance_id=instance_id, seed=args.seed,
+    # Do not give the rival any instance-local proof cache populated by the probes.
+    rival_arena, rival_setup = _prepare_arena(args.arena, constructor, instance, options)
+    rival = run_arm(rival_arena, "D_domain_rival", instance_id=instance_id, seed=args.seed,
                     cpu_deadline_sec=probe_sec)
     _write_json(args.out, {
         "arena": args.arena, "model_version": arena.model_version, "units": arena.units,
         "instance_id": instance_id, "seed": args.seed, "options": options,
-        "n_evals": args.n_evals, "init_sec": init_sec, "eval_no_proof": _durations(plain),
+        "n_evals": args.n_evals, **setup,
+        "eval_no_proof": _durations(plain),
         "eval_with_proof": _durations(proofs), "n_failures": failures,
         "n_unknowns": unknowns, "n_verified_witnesses": witnesses,
         "n_verified_rows": verified_rows, "cpu_deadline_sec": deadline,
         "projected_evals_at_deadline": int(deadline / fmean(proofs)),
         "domain_rival_probe": {"deadline": probe_sec, "feasible": rival.feasible,
-                               "n_evals": rival.ledger.n_evals,
+                               **rival_setup, "n_evals": rival.ledger.n_evals,
                                "returned_value": rival.returned_value},
     })
     return 0
@@ -208,7 +246,8 @@ def _tasks(args):
     for index, ((i, instance), seed, arm) in enumerate(combinations):
         if index % args.num_shards != args.shard_index:
             continue
-        key = getattr(instance, "instance_id", f"opamp-{args.split}-{INSTANCE_SEED}-{i}")
+        key = getattr(instance, "instance_id",
+                      f"opamp-{_split_salt(args.split)}-{INSTANCE_SEED}-{i}")
         path = args.out_dir / "runs" / f"{key}__s{seed}__{arm}.json"
         yield _Task(args.arena, args.split, instance, key, i, seed, arm,
                     args.cpu_deadline, options, design, path)
@@ -218,13 +257,175 @@ def _same_deadline(a: float, b: float) -> bool:
     return math.isclose(a, b, abs_tol=1e-9, rel_tol=0)
 
 
+def _config(task: _Task, model_version: str) -> dict:
+    # The sweep can grow or be resharded without changing an individual run.
+    return {
+        "schema_version": SCHEMA_VERSION, "arena": task.arena, "model_version": model_version,
+        "split": task.split, "instance_id": task.instance_id, "seed": task.seed,
+        "arm": task.arm, "cpu_deadline_sec": float(task.deadline), "options": task.options,
+    }
+
+
+def _config_fingerprint(config: dict) -> str:
+    encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _number(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _count(value) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _identifier(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _strings(value) -> bool:
+    return isinstance(value, list) and all(map(_identifier, value))
+
+
+def _valid_candidate(value, required: bool) -> bool:
+    if not required:
+        return value is None
+    return (isinstance(value, dict) and _identifier(value["box_id"])
+            and _strings(value["support"]) and isinstance(value["x"], list)
+            and all(map(_number, value["x"])) and isinstance(value["z"], dict)
+            and all(map(_number, value["z"].values())))
+
+
+def _complete_ledger(data: dict) -> bool:
+    from .core import BudgetLedger
+
+    ledger = data["ledger"]
+    if not isinstance(ledger, dict):
+        return False
+    charges = {f.name: ledger[f.name] for f in fields(BudgetLedger)}
+    for key, value in charges.items():
+        if key.startswith("n_"):
+            if not _count(value):
+                return False
+        elif not _number(value) or value < 0:
+            return False
+    total = ledger["total_cpu_sec"]
+    return (ledger["cpu_deadline_sec"] == data["cpu_deadline_sec"]
+            and _number(total) and total == BudgetLedger(**charges).total_cpu_sec
+            and total <= data["cpu_deadline_sec"]
+            and ledger["n_evals"] == ledger["n_base_evals"] + ledger["n_lift_evals"]
+            and ledger["n_failures"] + ledger["n_unknowns"] <= ledger["n_evals"])
+
+
+def _valid_cut(cut: dict, data: dict) -> bool:
+    from .core import CertStatus
+
+    shadow = cut["shadow_only"]
+    enclosure = cut["rounding_enclosure"]
+    residual = cut["relaxation_residual"]
+    witness = cut["incumbent_witness_id"]
+    return (type(shadow) is bool
+            and cut["status"] == (CertStatus.NUMERICAL if shadow else CertStatus.VERIFIED)
+            and cut["model_version"] == data["model_version"] and cut["units"] == data["units"]
+            and _identifier(cut["cut_id"]) and _identifier(cut["box_id"])
+            and _strings(cut["support"]) and _strings(cut["children"])
+            and (witness is None or _identifier(witness))
+            and all(_number(cut[k]) or cut[k] == "-Infinity"
+                    for k in ("upper_bound", "incumbent_value"))
+            and (enclosure is None or (isinstance(enclosure, list) and len(enclosure) == 2
+                                       and all(map(_number, enclosure))))
+            and (residual is None or _number(residual))
+            and _number(cut["timestamp_cpu_sec"])
+            and 0 <= cut["timestamp_cpu_sec"] <= data["cpu_deadline_sec"]
+            and isinstance(cut["proof_method"], str) and isinstance(cut["notes"], str))
+
+
+def _valid_row(row: dict) -> bool:
+    from .core import CertStatus
+
+    return (_identifier(row["row_id"]) and _identifier(row["box_id"])
+            and row["status"] == CertStatus.VERIFIED
+            and _number(row["a0"]) and _number(row["rhs"])
+            and isinstance(row["coeffs"], dict) and all(map(_number, row["coeffs"].values()))
+            and _number(row["proof_sec"]) and row["proof_sec"] >= 0
+            and isinstance(row["proof_method"], str) and isinstance(row["notes"], str)
+            and isinstance(row["scope_fingerprint"], str) and isinstance(row["scope_meta"], dict)
+            and isinstance(row["excluded_supports"], list)
+            and all(map(_strings, row["excluded_supports"])))
+
+
+def _complete_evidence(data: dict) -> bool:
+    ledger, cuts, rows = data["ledger"], data["cuts"], data["resource_rows"]
+    if not isinstance(cuts, list) or not all(_valid_cut(c, data) for c in cuts):
+        return False
+    if not isinstance(rows, list) or not all(map(_valid_row, rows)):
+        return False
+    audited, unaudited = data["oracle_audited_cuts"], data["unaudited_cuts"]
+    if not (_count(audited) and _count(unaudited)
+            and ledger["n_resource_rows"] == len(rows)
+            and ledger["n_shadow_cuts"] == sum(c["shadow_only"] for c in cuts)
+            and ledger["n_cuts"] == len(cuts) - ledger["n_shadow_cuts"] == audited + unaudited
+            and _strings(data["pruned_box_ids"])
+            and _strings(data["counterfactual_pruned_box_ids"])):
+        return False
+    audit = data["oracle_audit"]
+    if audit is None:
+        return audited == ledger["n_false_cut_flags"] == 0
+    return (all(_count(audit[k]) for k in ("n_checked", "n_invalid_bounds", "n_false_cuts"))
+            and audit["n_checked"] == audited and unaudited == 0
+            and _strings(audit["invalid_bounds"]) and _strings(audit["false_cuts"])
+            and audit["n_invalid_bounds"] == len(audit["invalid_bounds"]) <= audited
+            and audit["n_false_cuts"] == len(audit["false_cuts"]) == ledger["n_false_cut_flags"]
+            and audit["n_false_cuts"] <= audited)
+
+
+def _complete_result(data: dict, task: _Task, arena) -> bool:
+    """Require even nullable fields. A matching config alone cannot certify a complete write."""
+    from .core import ARM_NAMES, CertStatus
+
+    design = data["design"]
+    if not (_count(data["instance_index"]) and data["instance_index"] == task.instance_index
+            and _count(design["n_instances"]) and task.instance_index < design["n_instances"]
+            and _strings(design["arms"]) and task.arm in design["arms"]
+            and set(design["arms"]) <= set(ARM_NAMES) and isinstance(design["seeds"], list)
+            and all(map(_count, design["seeds"])) and task.seed in design["seeds"]
+            and data["units"] == arena.units and _number(data["no_solution_floor"])
+            and data["no_solution_floor"] == arena.no_solution_floor
+            and all(_number(data[k]) and data[k] >= 0 for k in ("init_sec", "prewarm_sec"))):
+        return False
+    feasible, status = data["feasible"], data["returned_status"]
+    first, witness = data["first_feasible_cpu_sec"], data["best_verified_witness_id"]
+    verified = data["best_verified_value"] is not None
+    if not (isinstance(feasible, bool) and _number(data["returned_value"])
+            and all(data[k] is None or _number(data[k]) for k in
+                    ("initial_upper_bound", "best_verified_value", "best_numerical_value"))
+            and _valid_candidate(data["returned_candidate"], feasible)
+            and _valid_candidate(data["best_verified_candidate"], verified)
+            and (_identifier(witness) if verified else witness is None)):
+        return False
+    if feasible:
+        if not (_number(first) and 0 <= first <= task.deadline):
+            return False
+        if not ((status == CertStatus.VERIFIED and verified)
+                or (status == CertStatus.NUMERICAL and data["best_numerical_value"] is not None)):
+            return False
+    elif (status != CertStatus.UNKNOWN or first is not None or verified
+          or data["best_numerical_value"] is not None
+          or data["returned_value"] != arena.no_solution_floor):
+        return False
+    return _complete_ledger(data) and _complete_evidence(data)
+
+
 def _resumable(task: _Task) -> bool:
     try:
         data = _read_json(task.path)
-        return (data["arm"] == task.arm and data["seed"] == task.seed
-                and data["instance_id"] == task.instance_id
-                and _same_deadline(data["ledger"]["cpu_deadline_sec"], task.deadline))
-    except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError):
+        constructor, _ = _adapter(task.arena)
+        arena = constructor(task.instance, **task.options)
+        expected = _config(task, arena.model_version)
+        stored = {key: data[key] for key in expected}
+        return (_config_fingerprint(expected) == data["config_fingerprint"]
+                == _config_fingerprint(stored) and _complete_result(data, task, arena))
+    except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError, OverflowError):
         return False
 
 
@@ -241,7 +442,7 @@ def _run_one(task: _Task) -> None:
     from .core import run_arm, verify_cuts_against_oracle
 
     constructor, _ = _adapter(task.arena)
-    arena = constructor(task.instance, **task.options)
+    arena, setup = _prepare_arena(task.arena, constructor, task.instance, task.options)
     result = run_arm(arena, task.arm, instance_id=task.instance_id, seed=task.seed,
                      cpu_deadline_sec=task.deadline)
     # No metadata collection, oracle calls or disk I/O inside the arm budget.
@@ -249,17 +450,24 @@ def _run_one(task: _Task) -> None:
     upper = max((b.initial_upper_bound for b in boxes if math.isfinite(b.initial_upper_bound)),
                 default=None)
     audit = None
+    real_cuts = [cut for cut in result.cuts if not cut.shadow_only]
     oracle = getattr(arena, "oracle_best_for_box", None)
-    if oracle is not None:
-        needed = {cut.box_id for cut in result.cuts if not cut.shadow_only}
+    if callable(oracle):
+        needed = {cut.box_id for cut in real_cuts}
         values = {b.box_id: oracle(b) for b in boxes if b.box_id in needed}
         audit = verify_cuts_against_oracle(result, values)
+    audited = audit["n_checked"] if audit is not None else 0
+    config = _config(task, arena.model_version)
     _write_json(task.path, {
-        "arena": task.arena, "model_version": arena.model_version, "units": arena.units,
-        "split": task.split, "instance_id": task.instance_id, "instance_index": task.instance_index,
-        "seed": task.seed, "arm": task.arm, "options": task.options, "design": task.design,
+        **config, "config_fingerprint": _config_fingerprint(config), **setup,
+        "units": arena.units, "instance_index": task.instance_index, "design": task.design,
         "initial_upper_bound": upper, "no_solution_floor": arena.no_solution_floor,
-        "returned_value": result.returned_value, "best_verified_value": result.best_verified_value,
+        "returned_value": result.returned_value, "returned_status": result.extra["returned_status"],
+        "returned_candidate": (asdict(result.returned_candidate)
+                               if result.returned_candidate else None),
+        "best_verified_value": result.best_verified_value,
+        "best_verified_candidate": (asdict(result.best_verified_candidate)
+                                    if result.best_verified_candidate else None),
         "best_verified_witness_id": result.best_verified_witness_id,
         "best_numerical_value": result.best_numerical_value, "feasible": result.feasible,
         "first_feasible_cpu_sec": result.first_feasible_cpu_sec,
@@ -268,6 +476,7 @@ def _run_one(task: _Task) -> None:
         "counterfactual_pruned_box_ids": result.counterfactual_pruned_box_ids,
         "cuts": [_cut_record(c) for c in result.cuts],
         "resource_rows": [asdict(row) for row in result.resource_rows], "oracle_audit": audit,
+        "oracle_audited_cuts": audited, "unaudited_cuts": len(real_cuts) - audited,
     })
 
 
@@ -346,7 +555,6 @@ def _read_runs(directory: Path, arena: str):
     ids, seeds, arms = {}, set(), set()
     expected_n = 0
     metadata = None
-    feasible, bounds = [], []
     for path in sorted((directory / "runs").glob("*.json")):
         try:
             row = _read_json(path)
@@ -369,16 +577,17 @@ def _read_runs(directory: Path, arena: str):
             seeds.update(design.get("seeds", []))
             arms.add(arm)
             seeds.add(seed)
-            if row["feasible"]:
-                feasible.append(row["returned_value"])
-            bound = row.get("initial_upper_bound")
-            if bound is not None and math.isfinite(bound):
-                bounds.append(bound)
             # The cut evidence can be much larger than the scalar metrics.
-            groups[key, arm][seed] = {k: row[k] for k in (
+            run = {k: row[k] for k in (
                 "returned_value", "feasible", "best_verified_value", "first_feasible_cpu_sec",
                 "ledger", "oracle_audit",
             )}
+            # Earlier records only stored audit coverage inside the oracle report.
+            audited = row.get("oracle_audited_cuts", (row["oracle_audit"] or {}).get("n_checked", 0))
+            run["oracle_audited_cuts"] = audited
+            run["unaudited_cuts"] = row.get("unaudited_cuts", row["ledger"]["n_cuts"] - audited)
+            run["prewarm_sec"] = row.get("prewarm_sec")
+            groups[key, arm][seed] = run
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Invalid run {path}: {exc}") from exc
 
@@ -398,10 +607,8 @@ def _read_runs(directory: Path, arena: str):
         "n_expected": expected_n * len(arms) * len(seeds),
         "n_runs": sum(map(len, groups.values())),
     }
-    metadata["normalization"] = {
-        "floor": min(feasible, default=None), "ceiling": max(bounds or feasible, default=None),
-        "infeasible": -1.0,
-    }
+    floor, ceiling = NORMALIZATION[arena]
+    metadata["normalization"] = {"floor": floor, "ceiling": ceiling, "infeasible": -1.0}
     return metadata, groups
 
 
@@ -412,8 +619,6 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
     def utility(run):
         if not run["feasible"]:
             return normalization["infeasible"]
-        if ceiling == floor:
-            return 1.0
         return max(0.0, min(1.0, (run["returned_value"] - floor) / (ceiling - floor)))
 
     def instance_means(metric):
@@ -433,11 +638,14 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
         "mean_norm_u": mean(utility), "feas_rate": mean(lambda r: r["feasible"]),
         "verified_rate": mean(lambda r: r["best_verified_value"] is not None),
         "mean_first_feas_cpu": mean(lambda r: r["first_feasible_cpu_sec"]),
+        "prewarm_sec": mean(lambda r: r["prewarm_sec"]),
         "false_cut_flags": sum(r["ledger"]["n_false_cut_flags"]
                                for runs in instances for r in runs.values()),
         "n_oracle_audits": sum(r["oracle_audit"] is not None
                                for runs in instances for r in runs.values()),
     }
+    for key in ("oracle_audited_cuts", "unaudited_cuts"):
+        metrics[key] = sum(r[key] for runs in instances for r in runs.values())
     for key, field in _COUNTS.items():
         metrics[key] = mean(lambda r: r["ledger"][field])
     for field in _CPU_FIELDS:
@@ -461,6 +669,13 @@ def _paired(groups, arms):
             values[arm].append(fmean(runs[s]["returned_value"] for s in common))
             failures[arm].append(fmean(runs[s]["ledger"]["n_failures"] for s in common))
     return values, failures, counts
+
+
+def _inference(stats: dict) -> dict:
+    # Keep the numerical fields nullable for consumers and retain the exact sign tests.
+    if not stats["inferential_valid"]:
+        return {**stats, "ci": None, "p_max_t": None, "inference_note": "n/a (degenerate/n<2)"}
+    return stats
 
 
 def _summarize(args) -> int:
@@ -489,7 +704,7 @@ def _summarize(args) -> int:
             contrasts = [(full, a) for a in scores if a != full]
             result = paired_max_t_bootstrap(scores, contrasts, **params)
             report["bootstrap"]["critical_value"] = result["critical_value"]
-            report["contrasts"] = {f"{a} vs {b}": stats
+            report["contrasts"] = {f"{a} vs {b}": _inference(stats)
                                    for (a, b), stats in result["contrasts"].items()}
 
     for name, treatment in (("I", full), ("I_route", "M_no_res_fb")):
@@ -497,7 +712,8 @@ def _summarize(args) -> int:
         scores, _, counts = _paired(groups, arms)
         report[name] = None
         if counts["n_instances"]:
-            report[name] = {**counts, **factorial_interaction(*scores.values(), **params)}
+            stats = factorial_interaction(*scores.values(), **params)
+            report[name] = {**counts, **_inference(stats)}
 
     values, failures, counts = _paired(groups, (full, rival))
     report["crossover"] = counts
@@ -512,6 +728,13 @@ def _summarize(args) -> int:
 
 def _fmt(value) -> str:
     return "—" if value is None else f"{value:.6g}"
+
+
+def _interval(stats: dict) -> str:
+    if not stats["inferential_valid"]:
+        return stats["inference_note"]
+    lo, hi = stats["ci"]
+    return f"[{lo:.6g}, {hi:.6g}]"
 
 
 def _markdown(report: dict) -> str:
@@ -546,37 +769,35 @@ def _markdown(report: dict) -> str:
         "Verified rates count runs with a verified witness. "
         "First-feasible times include successes only.",
     ])
-    if norm["floor"] is None:
+    lines.append(f"Feasible utility is clipped to 0 at {_fmt(norm['floor'])} and 1 at "
+                 f"{_fmt(norm['ceiling'])} {units}. Infeasible runs score −1.")
+    if not any(row["feas_rate"] for row in report["arms"].values()):
         lines.append("No run found a feasible design. All runs score −1.")
-    elif norm["floor"] == norm["ceiling"]:
-        lines.append("The floor and ceiling coincide. Feasible runs score 1 and others score −1.")
-    else:
-        lines.append(f"Feasible utility ranges from 0 at {_fmt(norm['floor'])} to 1 at "
-                     f"{_fmt(norm['ceiling'])} {units}. Infeasible runs score −1.")
     arm_table("Search diagnostics",
               "Cuts | Before feasible | Shadow cuts | Resource rows | Failures | Unknowns "
-              "| False flags | Audits",
-              (*_COUNTS, "false_cut_flags", "n_oracle_audits"))
-    lines.extend(["", "False-cut flags and oracle audits are totals. "
-                  "Other diagnostic counts are means."])
+              "| False flags | Audits | Oracle-audited cuts | Unaudited cuts",
+              (*_COUNTS, "false_cut_flags", "n_oracle_audits",
+               "oracle_audited_cuts", "unaudited_cuts"))
+    lines.extend(["", "The last four columns are totals. Other diagnostic counts are means. "
+                  "Oracle coverage excludes shadow cuts."])
     arm_table("Mean CPU time in seconds",
-              "Relaxation | Base | Lift | Certificate | Proof | Overhead | Total | Overrun",
-              _CPU_FIELDS)
+              "Relaxation | Base | Lift | Certificate | Proof | Overhead | Total | Overrun "
+              "| Prewarm (outside budget)", (*_CPU_FIELDS, "prewarm_sec"))
     lines.extend(["", f"## Paired contrasts ({units})", "",
                   "Each comparison uses shared seeds within each matched instance."])
     if report["contrasts"]:
         boot = report["bootstrap"]
         lines.extend([
-            f"Simultaneous max-t intervals use {boot['n_boot']:,} resamples "
+            f"Where available, simultaneous max-t intervals use {boot['n_boot']:,} resamples "
             f"with seed {boot['seed']} (matched instances = {boot['n_instances']}, "
             f"matched instance-seed pairs = {boot['n_matched_seeds']}).", "",
             "| Contrast | Difference | SE | 95% CI | Adjusted p |",
             "|:---|---:|---:|:---|---:|",
         ])
         for pair, row in report["contrasts"].items():
-            lo, hi = row["ci"]
+            p = _fmt(row["p_max_t"]) if row["inferential_valid"] else row["inference_note"]
             lines.append(f"| `{pair}` | {row['mean_diff']:.6g} | {row['se']:.6g} | "
-                         f"[{lo:.6g}, {hi:.6g}] | {row['p_max_t']:.6g} |")
+                         f"{_interval(row)} | {p} |")
     else:
         lines.append("No matched comparison with `M_full` is available.")
     lines.extend(["", "## Interactions and Proposition C", ""])
@@ -585,9 +806,8 @@ def _markdown(report: dict) -> str:
         if item is None:
             lines.append(f"- `{name}` is unavailable without all four paired arms.")
         else:
-            lo, hi = item["ci"]
             lines.append(f"- `{name}` = {item['interaction']:.6g} {units} "
-                         f"(95% CI [{lo:.6g}, {hi:.6g}], {item['n_instances']} instances).")
+                         f"(95% CI {_interval(item)}, {item['n_instances']} instances).")
     n = report["crossover"]["n_instances"]
     crossing = report["c_fail_dagger"]
     if crossing is not None:
@@ -635,6 +855,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--arena", required=True, choices=DEADLINES)
     for command in (timing, run):
         command.add_argument("--continuous-union", action="store_true", help="1b only")
+        command.add_argument("--backend", choices=("native", "andes"), default="native",
+                             help="3 only (default: native)")
         command.add_argument("--stock-controls-fixed", action="store_true", help="3 only")
         command.add_argument("--zero-existing-charge", action="store_true", help="3 only")
     timing.set_defaults(action=_timing)
@@ -651,8 +873,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--workers", type=_positive, default=1)
     run.add_argument("--out-dir", type=Path, required=True)
     run.add_argument("--resume", action="store_true",
-                     help="reuse matching arm, seed, instance and deadline in a directory "
-                          "dedicated to these arena options")
+                     help="reuse complete results with an identical run configuration")
     run.add_argument("--shard-index", type=int, default=0)
     run.add_argument("--num-shards", type=_positive, default=1)
 
@@ -665,7 +886,7 @@ def main(argv: list[str] | None = None) -> int:
         if not 0 <= args.shard_index < args.num_shards:
             parser.error("require 0 <= shard-index < num-shards")
         if args.cpu_deadline is None:
-            args.cpu_deadline = DEADLINES[args.arena]
+            args.cpu_deadline = float(DEADLINES[args.arena])
         if not 0 <= args.cpu_deadline < math.inf:
             parser.error("cpu-deadline must be finite and nonnegative")
     if args.action == _timing and args.seed < 0:

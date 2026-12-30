@@ -16,10 +16,13 @@ are proofs. All equilibrium, continuation and modal tests are numerical.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import warnings
+from dataclasses import FrozenInstanceError, dataclass, replace
 from fractions import Fraction
+from functools import cache
 from hashlib import sha256
 from itertools import product
+from json import dumps
 from math import isfinite, lcm, nextafter, pi, sin
 from pathlib import Path
 from time import perf_counter, process_time
@@ -27,7 +30,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 from numpy.random import Generator
-from scipy.optimize import linprog, minimize
+from scipy.optimize import OptimizeWarning, linprog, minimize
 
 from bound_and_lift.core.interval import verified_conic_lower_bound
 from bound_and_lift.core.types import (
@@ -132,7 +135,13 @@ class _Network:
         return BASE * terminals * currents.conj()
 
 
-def _network(table, parallel, shunt, outage):
+def _immutable(array):
+    """Back shared arrays with immutable bytes, including views of their data."""
+    return np.frombuffer(array.tobytes(), dtype=array.dtype).reshape(array.shape)
+
+
+@cache
+def _network_template(table, parallel, outage):
     # Keep the two circuits distinct for both-end constraints and outages.
     edges = [(*line, 1.) for line in LINES]
     edges.extend((i, j, 0., x, 0., t) for i, j, x, t in table.transformers)
@@ -151,7 +160,7 @@ def _network(table, parallel, shunt, outage):
         stamps[outage if outage < 16 else -1] = 0
     ybus = np.zeros((14, 14), complex)
     np.add.at(ybus, (ends[:, :, None], ends[:, None, :]), stamps)
-    for bus, size in table.shunts + ((shunt,) if shunt else ()):
+    for bus, size in table.shunts:
         ybus[bus-1, bus-1] += 1j * size / BASE
     reached = np.arange(14) == 0
     for _ in range(13):
@@ -160,7 +169,28 @@ def _network(table, parallel, shunt, outage):
             break
     else:
         raise ArithmeticError("islanded network")
-    return _Network(ybus, ends, stamps, np.array(ratings), outage, parallel, shunt)
+    return _Network(_immutable(ybus), _immutable(ends), _immutable(stamps),
+                    _immutable(np.array(ratings)), outage, parallel, None)
+
+
+def _network(table, parallel, shunt, outage):
+    net = _network_template(table, parallel, outage)
+    if shunt is None:
+        return net
+    # A candidate capacitor changes just one diagonal, never the topology.
+    bus, size = shunt
+    ybus = net.ybus.copy()
+    ybus[bus-1, bus-1] += 1j * size / BASE
+    return replace(net, ybus=_immutable(ybus), shunt=shunt)
+
+
+@cache
+def _cut_matrices(table):
+    """Topology only. Load and dispatch dependent separation stays in the arm."""
+    sets = ((np.arange(1, 2**14 - 1)[:, None] >> np.arange(14)) & 1).astype(bool)
+    i, j = np.array([(i-1, j-1) for i, j, *_ in (*LINES, *table.transformers)]).T
+    crossing = sets[:, i] != sets[:, j]
+    return _immutable(sets), _immutable(crossing), _immutable(crossing @ RATINGS)
 
 
 @dataclass
@@ -514,7 +544,7 @@ class GridInstance:
 
 
 def generate_instances(split: str, n: int, seed: int) -> list[GridInstance]:
-    rng = np.random.default_rng([seed, *split.encode()])
+    rng = np.random.default_rng([seed, *b"arena3_grid", *split.encode()])
     return [GridInstance(float(v), f"grid-{split}-{seed}-{i}")
             for i, v in enumerate(rng.uniform(.9, 1.1, n))]
 
@@ -522,6 +552,17 @@ def generate_instances(split: str, n: int, seed: int) -> list[GridInstance]:
 def _down(exact):
     value = float(exact)
     return nextafter(value, -np.inf) if value > exact else value
+
+
+@cache
+def _init_highs():
+    # Use the same thread limit as the runner for standalone arena clients.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Unrecognized options detected: .*threads.*",
+                                OptimizeWarning)
+        result = linprog([1.], bounds=[(0, 1)], method="highs", options={"threads": 1})
+    if not result.success:
+        raise RuntimeError(f"Cannot initialize HiGHS: {result.message}")
 
 
 def _copper_plate(lo, hi, demand, kit):
@@ -536,6 +577,7 @@ def _copper_plate(lo, hi, demand, kit):
     c = [b + a/50 for b, a in zip(B, t)] + [kit - sum(a*a for a in t)/100]
     g = [1]*5 + [0]
     ell, upper = [*lo, 1], [*hi, 1]
+    _init_highs()
     result = linprog(np.array(c, float), A_ub=[np.negative(g)], b_ub=[-float(demand)],
                      bounds=np.array([ell, upper], float).T, method="highs")
     dual = -float(result.ineqlin.marginals[0]) if result.success else 0.
@@ -558,12 +600,36 @@ _START = (50., 44., 1.04, 1.04, 1.03, 1.04, 1.04)
 Observation = tuple[Candidate, EvalResult]
 
 
+class _Scoped:
+    """Make the grid proof identity write-once on the mutable core records."""
+
+    def __setattr__(self, name, value):
+        if name == "scope_fingerprint" and name in vars(self):
+            raise FrozenInstanceError("cannot change a proof scope")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name == "scope_fingerprint":
+            raise FrozenInstanceError("cannot delete a proof scope")
+        super().__delattr__(name)
+
+
+class _GridBox(_Scoped, BoxSpec):
+    pass
+
+
+class _GridRow(_Scoped, ResourceCutRow):
+    pass
+
+
 class GridArena:
+    """Call prewarm() before a timed arm when using the engine directly."""
+
     arena_id = "3"
     units = "USD/h"
     no_solution_floor = -50_000.
 
-    def __init__(self, instance: GridInstance = GridInstance(), *, backend: str = "auto",
+    def __init__(self, instance: GridInstance = GridInstance(), *, backend: str = "native",
                  zero_existing_charge: bool = False, stock_controls_fixed: bool = False,
                  constant_pq_dynamics: bool = False):
         if backend not in ("auto", "native", "andes"):
@@ -571,6 +637,7 @@ class GridArena:
         self.paths = None if backend == "native" else _matched_case()
         if backend == "andes" and not self.paths:
             raise ValueError("verified ANDES IEEE14 RAW/DYR pair unavailable")
+        self.backend = "andes" if self.paths else "native"
         self.model_version = "andes_ieee14_raw_dyr" if self.paths else "native_ieee14_5gen_dae"
         self.table = _RAW if self.paths else _NATIVE
         self.instance = instance
@@ -589,10 +656,27 @@ class GridArena:
                               for cap in [(), *((k,) for k in CAP.values())]
                               for line in [(), *((k,) for k in COPY)])
         self._legal = frozenset(self.supports)
+        self._scopes = {}
+        for box_id, (p2, p3) in _CLASSES.items():
+            scope = (self.model_version, self.backend, str(Fraction(instance.load_scale)),
+                     p2, p3, zero_existing_charge, stock_controls_fixed, box_id, self.supports)
+            self._scopes[box_id] = sha256(dumps(scope, separators=(",", ":")).encode()).hexdigest()
+        self._separation_cache: dict[str, tuple[ResourceCutRow, ...]] = {}
+
+    def prewarm(self) -> None:
+        """Initialize HiGHS and all fixed grid data before timed search."""
+        _init_highs()
+        for parallel in (None, *OUTAGES):
+            for outage in (None, *OUTAGES):
+                _network_template(self.table, parallel, outage)
+            if parallel is not None:
+                _network_template(self.table, parallel, 16)
+        _cut_matrices(self.table)
 
     def get_boxes(self) -> list[BoxSpec]:
-        return [BoxSpec(k, k, 0., CertStatus.VERIFIED, self.supports,
-                        metadata={"p2": p2, "p3": p3, "model_version": self.model_version})
+        return [_GridBox(k, k, 0., CertStatus.VERIFIED, self.supports,
+                         metadata={"p2": p2, "p3": p3, "model_version": self.model_version},
+                         scope_fingerprint=self._scopes[k])
                 for k, (p2, p3) in _CLASSES.items()]
 
     def candidate(self, p2=45, p3=45, p6=50., p8=44., vset=_START[2:],
@@ -687,14 +771,18 @@ class GridArena:
         return ([Fraction(str(a)) for a in (self.table.pmin[0], p2, p3, 10, 10)],
                 [Fraction(str(a)) for a in (self.table.pmax[0], p2, p3, 50, 50)])
 
-    def _row_prefix(self, box_id):
-        return f"{self.model_version}:{Fraction(self.instance.load_scale)}:{box_id}:"
-
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
-        prefix = self._row_prefix(box.box_id)
-        rows = [r for r in resource_rows if r.box_id == box.box_id and
-                r.status == CertStatus.VERIFIED and r.rhs > 0 and r.row_id.startswith(prefix)]
+        # A matching box/row pair may itself have come from another arena.
+        scope = self._scopes[box.box_id]
+        rows = []
+        schedule = box.metadata.get("p2"), box.metadata.get("p3")
+        if (box.scope_fingerprint == scope and box.supports == self.supports
+                and schedule == _CLASSES[box.box_id]
+                and box.metadata.get("model_version") == self.model_version):
+            rows = [r for r in resource_rows
+                    if r.box_id == box.box_id and r.scope_fingerprint == scope
+                    and r.status == CertStatus.VERIFIED and r.rhs > 0]
         # All sizes on an enabled PSS have the same price and the minimum
         # legal capacitor costs 5. Only crossing copies appear in these rows.
         kit = min((self._charge(s) for s in box.supports
@@ -706,6 +794,21 @@ class GridArena:
 
     def prove_resource_rows(self, candidate: Candidate, cert: ViolationCert
                             ) -> tuple[ResourceCutRow, ...]:
+        if cert.box_id != candidate.box_id or cert.support != candidate.support:
+            return ()
+        scope = self._scopes[candidate.box_id]
+        cached = self._separation_cache.get(scope)
+        if cached is None:
+            rows = self._separate(candidate.box_id)
+            self._separation_cache[scope] = rows
+        else:
+            rows = cached
+        # Keep mutable core records private. A hit incurs no new separation CPU.
+        return tuple(replace(row, coeffs=row.coeffs.copy(), scope_meta=row.scope_meta.copy(),
+                             proof_sec=row.proof_sec if cached is None else 0.)
+                     for row in rows)
+
+    def _separate(self, box_id: str) -> tuple[ResourceCutRow, ...]:
         """Separate over all nonempty proper bus sets in exact integer units.
 
         This is the unstressed N-1 problem. Nonslack schedules hold through
@@ -713,22 +816,18 @@ class GridArena:
         reach nameplate. The extra circuit can survive its original's trip.
         Tripping the extra circuit leaves precisely the existing network.
         """
-        if cert.box_id != candidate.box_id or cert.support != candidate.support:
-            return ()
         start = process_time()
-        sets = (np.arange(1, 2**14 - 1)[:, None] >> np.arange(14)) & 1
-        caps = self._bounds(candidate.box_id)[1]
+        scope = self._scopes[box_id]
+        sets, crossing, capacity = _cut_matrices(self.table)
+        caps = self._bounds(box_id)[1]
         net = list(self._mw)
         for i, p in zip(GEN, caps):
             net[i] -= p
-        edges = [(i-1, j-1) for i, j, *_ in (*LINES, *self.table.transformers)]
-        i, j = np.array(edges).T
-        crossing = sets[:, i] != sets[:, j]
         # The binary load scale can give a denominator above 2**53. Keep
         # even intermediate products as Python integers, never int64 MW.
         den = lcm(*(x.denominator for x in net))
         injections = np.array([int(x * den) for x in net], dtype=object)
-        gap = sets @ injections - (crossing @ RATINGS).astype(object) * den
+        gap = sets @ injections - capacity.astype(object) * den
         rows = []
         for e in (*OUTAGES, 16):
             deficit = gap.copy()
@@ -736,13 +835,19 @@ class GridArena:
                 deficit[crossing[:, e]] += RATINGS[e] * den
             r = int(deficit.argmax())
             buses = tuple(int(k)+1 for k in np.flatnonzero(sets[r]))
-            rhs = Fraction(deficit[r], den)
+            rhs = Fraction(int(deficit[r]), den)
             coeffs = {COPY[k]: RATINGS[k] for k in OUTAGES if crossing[r, k] and e < 16}
-            rows.append(ResourceCutRow(
-                f"{self._row_prefix(candidate.box_id)}out={e}:R={buses}", candidate.box_id,
+            # Compare exact MW before rounding the reported RHS. A copy of
+            # the tripped original still crosses, but outage 16 removes it.
+            excluded = tuple(s for s in self.supports
+                             if sum(coeffs.get(k, 0) for k in s) < rhs) if rhs > 0 else ()
+            rows.append(_GridRow(
+                f"{scope}:out={e}:R={buses}", box_id,
                 _down(1 - rhs), coeffs, _down(rhs), CertStatus.VERIFIED,
                 "passive N-1 cut, exact MW balance", process_time() - start,
                 f"outage={e}, buses={buses}, exact residual MW={rhs}",
+                scope_fingerprint=scope, scope_meta={"outage": e, "buses": buses},
+                excluded_supports=excluded,
             ))
             start = process_time()
         return tuple(rows)

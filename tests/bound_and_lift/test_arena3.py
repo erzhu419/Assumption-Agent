@@ -1,6 +1,7 @@
 """Fast IEEE14 regressions. The ten-arm run uses the native simulator."""
 
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from math import inf, isfinite, nextafter
 from types import SimpleNamespace
@@ -35,6 +36,12 @@ def test_case_and_library(monkeypatch):
     assert grid.GridArena().model_version == a.model_version
     with pytest.raises(ValueError):
         grid.GridArena(backend="andes")
+    # A matched pair on the host must not silently change the default.
+    monkeypatch.setattr(grid, "_matched_case", lambda: ("ieee14.raw", "ieee14.dyr"))
+    assert grid.GridArena().backend == "native"
+    matched = grid.GridArena(backend="andes")
+    assert matched.backend == "andes" and matched.table is grid._RAW
+    assert matched.model_version == "andes_ieee14_raw_dyr"
     assert a.demand.real.sum() == pytest.approx(2.59)
     assert grid.GEN_BUSES == (1, 2, 3, 6, 8)
     assert grid.H == (4, 6.5, 5, 5, 5)
@@ -56,10 +63,44 @@ def test_case_and_library(monkeypatch):
     instances = grid.generate_instances("dev", 24, 32)
     assert instances == grid.generate_instances("dev", 24, 32)
     assert len({i.load_scale for i in instances if .9 <= i.load_scale <= 1.1}) == 24
+    salted = np.random.default_rng([32, *b"arena3_grid", *b"dev"])
+    np.testing.assert_array_equal([i.load_scale for i in instances], salted.uniform(.9, 1.1, 24))
+    assert instances[0].load_scale != np.random.default_rng([32, *b"dev"]).uniform(.9, 1.1)
     for kwargs in (dict(shunt=(7, 5)), dict(parallel=16), dict(pss=(.25, 1., 1.)),
                    dict(p6=51), dict(p2=35), dict(vset=(1.06,)*5)):
         with pytest.raises(ValueError):
             a.candidate(**kwargs)
+
+
+def test_prewarm_initializes_solver_and_immutable_contingencies(monkeypatch):
+    calls = []
+    solve = grid.linprog
+
+    def record(*args, **kwargs):
+        calls.append(kwargs["method"])
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(grid, "linprog", record)
+    grid._init_highs.cache_clear()
+    a = native()
+    a.prewarm()
+    misses = grid._network_template.cache_info().misses
+    a.prewarm()
+    assert calls == ["highs"]
+    for line in (None, *grid.OUTAGES):
+        for outage in (None, *grid.OUTAGES, *((16,) if line is not None else ())):
+            net = grid._network(a.table, line, None, outage)
+            assert all(not m.flags.writeable for m in
+                       (net.ybus, net.ends, net.stamps, net.ratings))
+    assert grid._network_template.cache_info().misses == misses
+    assert all(not m.flags.writeable for m in grid._cut_matrices(a.table))
+    assert not a._separation_cache
+    base = grid._network(a.table, 10, None, 16)
+    shunted = grid._network(a.table, 10, (14, 10), 16)
+    assert shunted.ybus[13, 13] == pytest.approx(base.ybus[13, 13] + .1j)
+    assert shunted.stamps is base.stamps
+    with pytest.raises(ValueError):
+        base.ybus.setflags(write=True)
 
 
 def test_ac_balance_switching_and_pencil():
@@ -194,6 +235,7 @@ def test_all_layouts_and_exact_passive_rows():
         rows = a.prove_resource_rows(c, ev.violation_cert)
         assert len(rows) == 17
         assert all(r.status == CertStatus.VERIFIED and r.box_id == b.box_id for r in rows)
+        assert all(r.scope_fingerprint == b.scope_fingerprint for r in rows)
         plain = a.compute_box_bound(b, [], None)
         bound = a.compute_box_bound(b, rows, None)
         assert plain.status is bound.status is CertStatus.VERIFIED
@@ -219,6 +261,79 @@ def test_all_layouts_and_exact_passive_rows():
         c = a.candidate(p8=p8, parallel=10, shunt=shunt)
         ev = a.evaluate(c)
         assert ev.feasible and ev.objective <= bound.upper_bound
+
+
+def test_proof_scope_rejects_replay_and_protects_cached_rows(monkeypatch):
+    a = native()
+    box = a.get_boxes()[0]
+    scope = box.scope_fingerprint
+    assert len(bytes.fromhex(scope)) == 32
+    assert len({b.scope_fingerprint for b in a.get_boxes()}) == 4
+    assert native().get_boxes()[0].scope_fingerprint == scope
+    c = a.candidate(25, 25, pss=(0.,)*3)
+    cert = a.evaluate(c).violation_cert
+    rows = a.prove_resource_rows(c, cert)
+    row = rows[0]
+    assert row.scope_fingerprint == scope and row.rhs > 0
+    for record in (box, row):
+        with pytest.raises(AttributeError):
+            record.scope_fingerprint = "foreign"
+
+    plain = a.compute_box_bound(box, [], None)
+    assert a.compute_box_bound(box, [row], None).upper_bound < plain.upper_bound
+    for foreign in (replace(row, scope_fingerprint=""), replace(row, scope_fingerprint="bad"),
+                    replace(row, box_id=a.get_boxes()[1].box_id)):
+        assert a.compute_box_bound(box, [foreign], None) == plain
+    for stale in (replace(box, supports=box.supports[:17]),
+                  replace(box, metadata={**box.metadata, "p2": 45})):
+        assert a.compute_box_bound(stale, rows, None) == a.compute_box_bound(stale, [], None)
+    for other in (native(zero_existing_charge=True), native(stock_controls_fixed=True),
+                  native(instance=grid.GridInstance(nextafter(1., inf)))):
+        target = other.get_boxes()[0]
+        assert target.scope_fingerprint != scope
+        assert other.compute_box_bound(target, rows, None) == other.compute_box_bound(target, [], None)
+        # Even replaying the matching source box with its rows cannot bypass the arena.
+        assert other.compute_box_bound(box, rows, None) == other.compute_box_bound(box, [], None)
+
+    def unexpected_scan(box_id):
+        pytest.fail(f"repeated the subset scan for {box_id}")
+
+    monkeypatch.setattr(a, "_separate", unexpected_scan)
+    row.coeffs.clear()
+    row.excluded_supports = ()
+    other_failure = a.candidate(25, 25, shunt=(14, 10))
+    replay = a.prove_resource_rows(other_failure, a.evaluate(other_failure).violation_cert)
+    assert len(replay) == 17 and all(r.proof_sec == 0 for r in replay)
+    assert replay[0].coeffs == {"line1-2": 100, "line1-5": 100}
+    assert replay[0].excluded_supports == rows[1].excluded_supports != ()
+
+
+def test_tightened_dev_cut_sets_reduce_live_frontier():
+    instance, = grid.generate_instances("dev", 1, 0)
+    a = native(instance=instance)
+    a.prewarm()
+    box = a.get_boxes()[0]
+    run = engine.run_arm(a, "M_full", instance_id=instance.instance_id, seed=14,
+                         cpu_deadline_sec=.35)
+    rows = [r for r in run.resource_rows if r.box_id == box.box_id]
+    assert len(rows) == 17 and run.ledger.n_rejected_foreign_rows == 0
+
+    # Independent cut around buses 2..14. All load is on this side, with at
+    # most 150 MW local generation. Tripping either bus 1 line leaves a
+    # 100 MVA import path plus any installed copy across this same cut.
+    demand = 259 * Fraction(instance.load_scale)
+    local = 25 + 25 + 50 + 50
+    infeasible = {s for s in box.supports
+                  if local + 100 + 100 * len({"line1-2", "line1-5"}.intersection(s)) < demand}
+    assert len(infeasible) == 1080 and () in infeasible
+    for row in rows:
+        expected = infeasible if row.scope_meta["outage"] in (0, 1) else set()
+        assert set(row.excluded_supports) == expected
+    live = run.extra["frontier"][box.box_id]
+    assert 0 < len(live) < len(box.supports)
+    assert set(live) == set(box.supports) - infeasible
+    assert run.trace[0]["box_id"] == box.box_id and run.trace[0]["support"] == ()
+    assert all(t["support"] in live for t in run.trace[1:] if t["box_id"] == box.box_id)
 
 
 def test_lp_proposal_cannot_certify_its_own_objective(monkeypatch):
@@ -257,6 +372,7 @@ def test_noninteger_load_outward_rounding_and_feasible_unreinforced_layout():
 
 def test_all_ten_arms():
     a = native()
+    a.prewarm()
     runs = engine.run_all_arms(a, instance_id=a.instance.instance_id, seed=14, cpu_deadline_sec=1.0)
     assert tuple(runs) == ARM_NAMES
     for arm, run in runs.items():

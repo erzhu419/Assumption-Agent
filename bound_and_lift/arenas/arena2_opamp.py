@@ -10,22 +10,23 @@ The sampled step audit is outside the proof.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from fractions import Fraction as F
 from functools import lru_cache
-from itertools import combinations
+from itertools import combinations, islice, permutations
 from typing import Iterator, Sequence
 
 import numpy as np
 from numpy.random import Generator
-from scipy import optimize, signal
+from scipy import signal
 
-from bound_and_lift.core.interval import S, frac, pi_box, root
+from bound_and_lift.core.interval import S, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
-    ArmRunResult, BoxBound, BoxSpec, BudgetLedger, Candidate, CertStatus, EvalResult, ResourceCutRow,
-    Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow, Support, ViolationCert,
 )
 
 CATALOG = ((10.0, 0.15, 0.07), (15.0, 0.20, 0.10), (20.0, 0.32, 0.18))
@@ -66,7 +67,34 @@ def generate_instance(seed: int | Generator) -> Arena2Instance:
     return Arena2Instance(float(rng.uniform(.8, 1.2)), float(rng.choice(_GAIN_FLOORS)))
 
 
+def generate_instances(split: str, n: int, seed: int) -> list[Arena2Instance]:
+    rng = np.random.default_rng([seed, *b"arena2_opamp", *split.encode()])
+    return [generate_instance(rng) for _ in range(n)]
+
+
 _CLASSES = {f"n{n}-c{k}": (n, k) for n in (1, 2, 3) for k in range(len(CATALOG))}
+
+
+class _FixedScope:
+    """The shared records are mutable. Bind their proof scope exactly once."""
+
+    def __setattr__(self, name, value):
+        if name == "scope_fingerprint" and name in vars(self):
+            raise FrozenInstanceError("immutable proof scope")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name == "scope_fingerprint":
+            raise FrozenInstanceError("immutable proof scope")
+        super().__delattr__(name)
+
+
+class _ScopedBox(_FixedScope, BoxSpec):
+    pass
+
+
+class _ScopedRow(_FixedScope, ResourceCutRow):
+    pass
 
 
 def _ports(n: int) -> dict[str, tuple[int, ...]]:
@@ -413,21 +441,21 @@ def analyze_corner(candidate: Candidate, load_pf: float) -> CornerResult:
     return _corner(candidate, load_pf)
 
 
-def _majorant(currents, cell, ff, load):
-    """Entrywise rational upper enclosure in rad/ns. Only C's diagonal
-    lower bound enters, since every legal series RC has Im(y(jw)) >= 0.
-    """
+def _rayleigh_terms(currents, cell, ff, load):
+    """Unscaled symmetric numerator A and bare diagonal capacitances."""
     g, caps, b = _stamps(currents, cell, ff, load)
     last = len(b) - 1
-    matrix = []
-    for i, ci in enumerate(caps):
-        row = []
-        for j, cj in enumerate(caps):
-            num = (abs(g[i][j] - g[j][i]) + abs(b[i]) * (j == last)
-                   + abs(b[j]) * (i == last))
-            row.append(num * S / (2 * root(frac(ci * cj))[0]))
-        matrix.append(row)
-    return matrix
+    nodes = range(len(b))
+    a = [[(abs(g[i][j] - g[j][i]) + abs(b[i]) * (j == last)
+           + abs(b[j]) * (i == last)) / 2 for j in nodes] for i in nodes]
+    return a, caps
+
+
+def _majorant(currents, cell, ff, load):
+    """Enclose C^(-1/2) A C^(-1/2) in rad/ns, dropping passive RC terms."""
+    a, caps = _rayleigh_terms(currents, cell, ff, load)
+    return [[x * S / root(frac(ci * cj))[0] for x, cj in zip(row, caps)]
+            for row, ci in zip(a, caps)]
 
 
 def _upper(x: F) -> float:
@@ -443,6 +471,51 @@ def _ceiling(matrix) -> float:
     rho = max(sum(x * y for x, y in zip(row, v)) / w for row, w in zip(matrix, v))
     rho = min(rho, max(map(sum, matrix)))
     return _upper(rho * (500 * S) / _PI_LO)
+
+
+def _compensated_ceiling(n, cell, ff, load, rows, upper):
+    """Prove a common Rayleigh ceiling for active-only and RC repairs.
+
+    At unity, x = |v| satisfies w x' C x <= x' A x. For fixed x >= 0 the
+    RHS is affine and nondecreasing in the currents. Fill the 250 uA budget
+    and check its vertices. All but one current are at a limit. No sum of
+    n stage endpoints (5 or 150) lies in [200, 250], so If is at an endpoint
+    too. The other stage endpoints must be 150 (and 5 for n=3).
+    """
+    def biases(active):
+        return permutations((150, 100 - active) if n == 2 else (150, 95 - active, 5))
+
+    # An If-only repair has no extra capacitance. It must instead cover
+    # every row with If alone. This also bounds any RC design with If >= floor.
+    floor = max((F(r.rhs) / F(r.coeffs["If"]) for r in rows if r.coeffs.get("If", 0) > 0),
+                default=0)
+    if not 0 < floor <= ff:
+        return upper
+    trial = max(
+        _ceiling(_majorant(currents, cell, active, load))
+        for active in (floor, ff) for currents in biases(active)
+    )
+    if trial >= upper:
+        return upper
+
+    # Below the floor an RC is mandatory. For any one installed branch u,
+    # Im(y)/w = C_a/(1+(w R_a C_a)^2) >= delta. By the reverse triangle
+    # inequality |u'v| >= |u'x|, so retain delta u u' in C. This gives no
+    # spurious diagonal increase when the two node voltages coincide.
+    w_max = F(upper) * _PI_HI / (500 * S)
+    delta = F(1, 10) / (1 + (15 * w_max)**2)
+    w = F(trial) * _PI_LO / (500 * S)
+    # The floor endpoint was checked above. At If=0 prove positive
+    # definiteness for every possible branch, dropping any second branch.
+    for currents in biases(0):
+        a, caps = _rayleigh_terms(currents, cell, 0, load)
+        for u in _ports(n).values():
+            gap = [[w * (caps[i] * (i == j) + delta * ui * uj) - a[i][j]
+                    for j, uj in enumerate(u)] for i, ui in enumerate(u)]
+            scale = math.lcm(*(v.denominator for row in gap for v in row))
+            if not _positive_definite([[int(v * scale) for v in row] for row in gap]):
+                return upper
+    return trial
 
 
 def rayleigh_majorant(candidate: Candidate, load_pf: float) -> np.ndarray:
@@ -635,16 +708,34 @@ class Arena2Adapter:
     def __init__(self, instance: Arena2Instance = Arena2Instance()):
         self.instance = instance
 
+    def prewarm(self) -> None:
+        """Populate the shared immutable support families before a timed run."""
+        for n in (1, 2, 3):
+            _supports(n)
+
+    def _scope(self, box_id: str, supports: tuple[Support, ...]) -> str:
+        n, cell = _CLASSES.get(box_id, (0, 0))
+        inst = self.instance
+        # Use the same exact decimal interpretation as the MNA proof.
+        scope = (self.model_version, str(_q(inst.load_scale)), str(_q(inst.gain_floor_db)),
+                 tuple(str(_q(c)) for c in inst.load_corners_pf), n, cell, box_id, supports)
+        return hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+
     def get_boxes(self) -> list[BoxSpec]:
         # Coarse initial row sum: at most three 3 mS terms per entry, pi>3.
-        return [BoxSpec(key, key, _upper(9 * n * 500 / (6 * _q(CATALOG[cell][2]))),
-                        _VERIFIED, _supports(n), metadata={"n": n, "cell": cell})
+        return [_ScopedBox(key, key, _upper(9 * n * 500 / (6 * _q(CATALOG[cell][2]))),
+                           _VERIFIED, _supports(n), metadata={"n": n, "cell": cell},
+                           scope_fingerprint=self._scope(key, _supports(n)))
                 for key, (n, cell) in _CLASSES.items()]
 
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
         n, cell = _CLASSES[box.box_id]
-        rows = [r for r in resource_rows if r.status == _VERIFIED and r.box_id == box.box_id]
+        # Reconstruct the local scope even if a caller replays a foreign
+        # box and its matching row together, or changes the support family.
+        scope = self._scope(box.box_id, box.supports)
+        rows = [r for r in resource_rows if r.status == _VERIFIED and r.box_id == box.box_id
+                and r.scope_fingerprint == box.scope_fingerprint == scope]
         live = [s for s in box.supports if _can_cover(s, rows)]
         if not live:
             return BoxBound(-math.inf, _VERIFIED, "Proposition A resource cover")
@@ -654,11 +745,17 @@ class Arena2Adapter:
         if not _meets_gain(gain, self.instance.gain_floor_db):
             return BoxBound(-math.inf, _VERIFIED, "exact DC gain ceiling",
                             notes=f"maximum DC gain {gain}")
-        # Bare G and b are monotone in magnitude, and G is triangular.
-        # Independent maxima relax the shared current budget.
-        upper = min(_ceiling(_majorant([150] * n, cell, ff, load))
-                    for load in self.instance.exact_loads)
-        return BoxBound(upper, _VERIFIED, "active Rayleigh majorant",
+        # The largest load minimizes the entrywise majorant. Spend the
+        # additional vertex solves on feedback after a verified null cut.
+        load = max(self.instance.exact_loads)
+        upper = _ceiling(_majorant([150] * n, cell, ff, load))
+        method = "active Rayleigh majorant"
+        if n > 1 and any(() in r.excluded_supports for r in rows):
+            refined = _compensated_ceiling(n, cell, ff, load, rows, upper)
+            if refined < upper:
+                upper = refined
+                method += " with shared current budget and RC branch enclosure"
+        return BoxBound(upper, _VERIFIED, method,
                         (math.nextafter(upper, 0.), upper), 0.,
                         f"{len(live)} supports after cover, If <= {ff} uA")
 
@@ -712,10 +809,13 @@ class Arena2Adapter:
         else:
             kappa, coeffs = result
             status = _VERIFIED
-        return (ResourceCutRow(f"{box_id}/contour/{load}", box_id, 0., coeffs, 1., status,
-                               "Proposition A, normalized cycle on RHP half-disk",
-                               time.process_time() - started,
-                               f"kappa={kappa}, load={load} pF, sizes in pF and uA"),)
+        scope = self._scope(box_id, _supports(n))
+        return (_ScopedRow(f"{box_id}/contour/{load}", box_id, 0., coeffs, 1., status,
+                           "Proposition A, normalized cycle on RHP half-disk",
+                           time.process_time() - started,
+                           f"kappa={kappa}, load={load} pF, sizes in pF and uA",
+                           scope_fingerprint=scope,
+                           excluded_supports=((),) if status == _VERIFIED else ()),)
 
     def run_feasible_first(self, deadline_sec: float,
                            rng: Generator) -> Iterator[tuple[Candidate, EvalResult]]:
@@ -753,59 +853,22 @@ class Arena2Adapter:
             yield c, ev
 
     def run_domain_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> ArmRunResult:
-        """Rank all node/ground insertions, then size each graph from multiple starts.
-
-        Own the ledger so even intermediate SciPy function calls can update
-        the incumbent and count against the same CPU budget.
-        """
-        start, wall = time.process_time(), time.perf_counter()
-        ledger = BudgetLedger(deadline_sec)
-        result = ArmRunResult("D_domain_rival", "", 0, None, None, None, None,
-                              self.no_solution_floor, False, ledger)
-        # Reserve time for one final evaluation and returning the atomic result.
-        stop = start + max(0., deadline_sec - min(.015, .1 * deadline_sec))
+                         initial_bounds: dict[str, float]) -> Iterator[tuple[Candidate, EvalResult]]:
+        """Rank all insertions and stream every trial, including simplex steps."""
+        stop = time.process_time() + deadline_sec
+        best = self.no_solution_floor
 
         def observe(c):
+            nonlocal best
             if time.process_time() >= stop:
                 raise TimeoutError
             ev = self.evaluate(c, extract_cert=False)
-            elapsed = time.process_time() - start
-            if elapsed > deadline_sec:
-                raise TimeoutError
-            ledger.n_evals += 1
-            if c.is_null:
-                ledger.n_base_evals += 1
-                ledger.eval_base_sec += ev.cpu_sec
-            else:
-                ledger.n_lift_evals += 1
-                ledger.eval_lift_sec += ev.cpu_sec
-            result.trace.append(dict(cpu_sec=elapsed, box_id=c.box_id, support=c.support,
-                                     candidate_id=ev.candidate_id, objective=ev.objective,
-                                     h_ok=ev.h_ok, g_ok=ev.g_ok, status=ev.status))
-            if ev.status == _UNKNOWN:
-                ledger.n_unknowns += 1
-            elif not ev.feasible:
-                ledger.n_failures += 1
-            elif ev.objective > result.returned_value:
-                if not result.feasible:
-                    result.first_feasible_cpu_sec = elapsed
-                result.feasible = True
-                result.returned_value = result.best_verified_value = ev.objective
-                result.best_verified_witness_id = ev.candidate_id
+            if ev.feasible and ev.status == _VERIFIED:
+                best = max(best, ev.objective)
+            # The engine bills even a late evaluation and decides whether
+            # its completion time qualifies it for the incumbent.
+            yield c, ev
             return ev
-
-        def merit(x, key, support):
-            trial = observe(_sizes(key, support, x))
-            if trial.feasible:
-                return -trial.objective
-            if trial.status == _UNKNOWN:
-                return 1e6
-            return 1 + sum(
-                100 * (int(not r.open_stable) + int(not r.closed_stable))
-                + max(0., 60 - r.pm_deg) + 4 * max(0., 10 - r.gm_db)
-                for r in trial.extra["corners"]
-            )
 
         boxes = [b for b in self.get_boxes() if initial_bounds[b.box_id] > self.no_solution_floor]
         ranked = {}
@@ -813,7 +876,7 @@ class Arena2Adapter:
             for box in boxes:
                 n = box.metadata["n"]
                 bare = _sizes(box.box_id, (), _start(box, ()))
-                ev = observe(bare)
+                ev = yield from observe(bare)
                 if n == 1:
                     # Bare maximum bias dominates scalar passive shunts.
                     continue
@@ -822,36 +885,76 @@ class Arena2Adapter:
                 ranked[box.box_id] = sorted(box.supports, reverse=True,
                                             key=lambda s: sum(scores[k] for k in s))
                 seed = ("C12",) if n == 2 else ("C13", "C23")
-                observe(_sizes(box.box_id, seed, _start(box, seed)))
+                yield from observe(_sizes(box.box_id, seed, _start(box, seed)))
 
             # Interleave classes. No sign or sensitivity threshold drops a pair.
             first = True
-            while ranked:
+            while any(initial_bounds[key] >= best for key in ranked):
                 for j in range(max(map(len, ranked.values()))):
                     for box in boxes:
                         key = box.box_id
-                        if (j >= len(ranked.get(key, ())) or
-                                initial_bounds[key] < result.returned_value):
+                        if j >= len(ranked.get(key, ())) or initial_bounds[key] < best:
                             continue
                         support = ranked[key][j]
-                        bounds = _bounds(box.metadata["n"], support)
                         starts = [_start(box, support)] if first else []
                         starts.append(_values(self.sample_candidate(box, support, rng)))
                         for sizes in starts:
-                            optimize.minimize(merit, sizes, args=(key, support),
-                                              method="Nelder-Mead", bounds=bounds,
-                                              options={"maxfev": 32, "xatol": 1e-4})
+                            yield from islice(_size_graph(key, support, sizes, observe), 32)
                 first = False
-                if time.process_time() >= stop:
-                    break
         except TimeoutError:
-            result.extra["timed_out"] = True
-        result.extra["frontier"] = {b.box_id: b.supports for b in boxes
-                                    if initial_bounds[b.box_id] >= result.returned_value}
-        ledger.total_wall_sec = time.perf_counter() - wall
-        elapsed = min(deadline_sec, time.process_time() - start)
-        ledger.opt_overhead_sec = max(0., elapsed - ledger.total_cpu_sec)
-        return result
+            return
+
+
+def _size_graph(key, support, start, observe):
+    """Bounded Nelder-Mead with one yield per merit call, including shrinks."""
+    def merit(x):
+        trial = yield from observe(_sizes(key, support, x))
+        if trial.feasible:
+            return -trial.objective
+        if trial.status == _UNKNOWN:
+            return 1e6
+        return 1 + sum(
+            100 * (int(not r.open_stable) + int(not r.closed_stable))
+            + max(0., 60 - r.pm_deg) + 4 * max(0., 10 - r.gm_db)
+            for r in trial.extra["corners"]
+        )
+
+    lo, hi = np.array(_bounds(_CLASSES[key][0], support)).T
+    x = np.asarray(start, dtype=float)
+    simplex = np.tile(x, (len(x) + 1, 1))
+    steps = np.where(x == 0, .00025, 1.05 * x)
+    np.fill_diagonal(simplex[1:], np.where(steps > hi, 2 * hi - steps, steps))
+    scores = np.empty(len(simplex))
+    for i, point in enumerate(simplex):
+        scores[i] = yield from merit(point)
+
+    while True:
+        order = scores.argsort()
+        simplex, scores = simplex[order], scores[order]
+        if (np.max(np.abs(simplex[1:] - simplex[0])) <= 1e-4
+                and scores[-1] - scores[0] <= 1e-4):
+            return
+        center = simplex[:-1].mean(axis=0)
+        direction = center - simplex[-1]
+        reflected = np.clip(center + direction, lo, hi)
+        score = yield from merit(reflected)
+        if score < scores[0]:
+            expanded = np.clip(center + 2 * direction, lo, hi)
+            expansion = yield from merit(expanded)
+            if expansion < score:
+                reflected, score = expanded, expansion
+        elif score >= scores[-2]:
+            outside = score < scores[-1]
+            contracted = np.clip(center + (.5 if outside else -.5) * direction, lo, hi)
+            contraction = yield from merit(contracted)
+            if (contraction <= score if outside else contraction < scores[-1]):
+                reflected, score = contracted, contraction
+            else:
+                simplex[1:] = (simplex[1:] + simplex[0]) / 2
+                for i in range(1, len(simplex)):
+                    scores[i] = yield from merit(simplex[i])
+                continue
+        simplex[-1], scores[-1] = reflected, score
 
 
 def _values(c):

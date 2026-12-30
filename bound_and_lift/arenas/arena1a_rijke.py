@@ -1,15 +1,18 @@
 """Open–open Rijke heater, in time units L/c0.
 
 Port names "1" through "9" denote stations j/10. Candidate.z uses omega_pi_j,
-zeta_j and b_j. Use RijkeBox.candidate to construct a design directly. Physical
-inputs denote their decimal representations (Fractions are also exact).
+zeta_j and b_j. Use RijkeBox.candidate to construct a design directly. Coordinates
+and box endpoints are binary64, interpreted throughout the physical model as
+their exact round-trip decimals. An explicit fractional delay stays exact.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
 from itertools import combinations, product
@@ -48,11 +51,16 @@ class RijkeInstance:
             raise ValueError("delay or gain outside the Rijke instance domain")
 
 
-def _inside(value: float, bounds: Range) -> bool:
-    lo, hi = bounds
+def _rational(value: float | Fraction) -> Fraction:
+    """Use the Python float's decimal spelling, never a NumPy scalar's."""
     if isinstance(value, Fraction):
-        return Fraction(str(lo)) <= value <= Fraction(str(hi))
-    return lo <= value <= hi
+        return Fraction(int(value.numerator), int(value.denominator))
+    return Fraction(str(float(value)))
+
+
+def _inside(value: float | Fraction, bounds: Range) -> bool:
+    lo, hi = bounds
+    return math.isfinite(value) and _rational(lo) <= _rational(value) <= _rational(hi)
 
 
 def generate_instances(split: str, n: int, seed: int) -> list[RijkeInstance]:
@@ -79,6 +87,8 @@ class RijkeBox:
     b: Range = (0.1, 0.6)
 
     def __post_init__(self):
+        object.__setattr__(self, "L", float(self.L))
+        object.__setattr__(self, "D", float(self.D))
         if ((self.L, self.D) not in GEOMETRIES or not isinstance(self.max_ports, int)
                 or self.max_ports not in (0, 1, 2)):
             raise ValueError("invalid geometry or port count")
@@ -118,21 +128,81 @@ class RijkeBox:
                   ports: dict[str, tuple[float, float, float]] | None = None) -> Candidate:
         """Each port value is (omega/pi, zeta, b)."""
         ports = ports or {}
-        z = {f"{key}_{j}": v for j, vals in ports.items()
+        z = {f"{key}_{j}": float(v) for j, vals in ports.items()
              for key, v in zip(PARAMS, vals, strict=True)}
-        return Candidate(self.box_id, tuple(sorted(ports)), (q_frac, xi_f), z)
+        return Candidate(self.box_id, tuple(sorted(ports)), (float(q_frac), float(xi_f)), z)
 
     def contains(self, c: Candidate) -> bool:
+        return self._checked(c) is not None
+
+    def _checked(self, c: Candidate) -> Candidate | None:
+        """Validate and return the same binary64 snapshot used for computation."""
         if (c.box_id != self.box_id or c.support not in SUPPORTS
                 or len(c.support) > self.max_ports or len(c.x) != 2
                 or len(c.z) != 3 * len(c.support)):
-            return False
-        return (all(_inside(v, bounds) for v, bounds in zip(c.x, self.ranges))
-                and all(_inside(c.z.get(f"{key}_{j}", math.nan), bounds)
-                        for j in c.support for key, bounds in zip(PARAMS, self.ranges[2:])))
+            return None
+        try:
+            x = tuple(map(float, c.x))
+            z = {key: float(v) for key, v in c.z.items()}
+            if (all(_inside(v, bounds) for v, bounds in zip(x, self.ranges))
+                    and all(_inside(z[f"{key}_{j}"], bounds)
+                            for j in c.support for key, bounds in zip(PARAMS, self.ranges[2:]))):
+                return Candidate(c.box_id, c.support, x, z)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        return None
 
 
 _CLASSES = {b.class_id: b for b in (RijkeBox(*g) for g in GEOMETRIES)}
+
+
+def _search_boxes(screen_dominated: bool, subdivide_q_xi: bool) -> Iterator[RijkeBox]:
+    for box in _CLASSES.values():
+        # Dynamics are independent of D. At fixed L the cross-multiplied
+        # advantage of .06 is affine and positive at both legal mass endpoints.
+        if screen_dominated and box.D != .06:
+            continue
+        if not subdivide_q_xi:
+            yield box
+            continue
+        # Refine high heat input near the first mode's peak sin(2*pi*xi).
+        # Keep the two flanks and the entire lower-Q part of the central strip.
+        left, right = .2499, .2501
+        split = .998
+        yield replace(box, xi_f=(right, box.xi_f[1]))
+        yield replace(box, xi_f=(box.xi_f[0], left))
+        yield replace(box, xi_f=(left, right), q_frac=(box.q_frac[0], split))
+        yield replace(box, xi_f=(left, right), q_frac=(split, box.q_frac[1]))
+
+
+def _fingerprint(version: str, instance: RijkeInstance, box: RijkeBox) -> str:
+    # Include tuning limits too. A fixed-frequency proof cannot cover retuning.
+    physical = (instance.tau_phys, instance.Gamma, box.L, box.D)
+    scope = (version, [str(_rational(v)) for v in physical],
+             [[str(_rational(v)) for v in pair] for pair in box.ranges], box.supports)
+    return hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+
+
+class _FixedScope:
+    """Keep proof identity immutable while allowing the core's other fields to change."""
+
+    def __setattr__(self, name, value):
+        if name == "scope_fingerprint" and name in vars(self):
+            raise FrozenInstanceError("cannot replace a proof scope")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name == "scope_fingerprint":
+            raise FrozenInstanceError("cannot remove a proof scope")
+        super().__delattr__(name)
+
+
+class _ScopedBox(_FixedScope, BoxSpec):
+    pass
+
+
+class _ScopedRow(_FixedScope, ResourceCutRow):
+    pass
 
 
 @lru_cache(maxsize=256)
@@ -171,9 +241,9 @@ def spectral_abscissa(A: np.ndarray) -> float:
 
 def _matrix(instance: RijkeInstance, c: Candidate, n: int = N) -> np.ndarray:
     L = _region(c.box_id).L
-    ports = [(int(j)/10, c.z[f"omega_pi_{j}"]*math.pi, float(c.z[f"zeta_{j}"]), float(c.z[f"b_{j}"]))
-             for j in c.support]
-    return rijke_matrix(n, R, float(instance.Gamma*c.x[0]), C0*float(instance.tau_phys)/L,
+    ports = [(int(j)/10, float(c.z[f"omega_pi_{j}"])*math.pi,
+              float(c.z[f"zeta_{j}"]), float(c.z[f"b_{j}"])) for j in c.support]
+    return rijke_matrix(n, R, float(instance.Gamma)*float(c.x[0]), C0*float(instance.tau_phys)/L,
                         float(c.x[1]), ports)
 
 
@@ -187,7 +257,7 @@ _DAMP = [Z(".1")*Z(j*j) + Z(".06")*Z(root(frac(j))) for j in range(1, N+1)]
 
 
 def _span(bounds: Range) -> Z:
-    return Z((frac(str(bounds[0]))[0], frac(str(bounds[1]))[1]))
+    return Z((frac(_rational(bounds[0]))[0], frac(_rational(bounds[1]))[1]))
 
 
 def _outward(x: Fraction, upper: bool) -> float:
@@ -201,21 +271,25 @@ def _outward(x: Fraction, upper: bool) -> float:
 
 @lru_cache(maxsize=64)
 def _physical(box: RijkeBox) -> tuple[Z, Z]:
-    diameter = Z(str(box.D))
+    diameter = Z(_rational(box.D))
     cap = Z("1.2")*Z(2)*_PI*diameter*diameter*Z(1005)*Z(60)*Z(".25")
-    mass = Z(2700)*_PI*diameter*Z(str(box.L))*Z(".001")
+    mass = Z(2700)*_PI*diameter*Z(_rational(box.L))*Z(".001")
     return Z(tuple(min(v, 500*S) for v in cap.x)), mass
+
+
+def _added_mass(c: Candidate) -> Fraction:
+    return sum((_rational(c.z[f"b_{j}"])**2 for j in c.support), Fraction(0))/10
 
 
 def _objective_interval(box: RijkeBox, q: float, extra_mass: Z) -> tuple[float, float]:
     cap, mass = _physical(box)
-    lo, hi = (Z(str(q))*cap*(mass + extra_mass).inv()).x
+    lo, hi = (Z(_rational(q))*cap*(mass + extra_mass).inv()).x
     return _outward(Fraction(lo, S), False), _outward(Fraction(hi, S), True)
 
 
 def _shapes(xi: Range) -> tuple[list[Z], list[Z]]:
     """Taylor at the midpoint, then Lipschitz inflation for each harmonic."""
-    lo, hi = map(lambda t: Fraction(str(t)), xi)
+    lo, hi = map(_rational, xi)
     x = _PI * Z((lo+hi)/2)
     # |x| < 3. Degree 39 Taylor remainder <= 3**40/40! for sin and cos.
     sin, cos, term = Z(), Z(1), Z(1)
@@ -243,13 +317,13 @@ _PORT_SHAPES = [_shapes((i/10, i/10))[0] for i in range(1, 10)]
 
 
 def _tau(instance: RijkeInstance, box: RijkeBox) -> Z:
-    return Z(C0 * Fraction(str(instance.tau_phys)) / Fraction(str(box.L)))
+    return Z(C0 * _rational(instance.tau_phys) / _rational(box.L))
 
 
 def _shifted_matrix(instance: RijkeInstance, c: Candidate) -> list[list[iv.Interval]]:
     sf, cf = _shapes((c.x[1], c.x[1]))
     rate = Z(R) * _tau(instance, _region(c.box_id)).inv()
-    gain = Z(str(instance.Gamma))*Z(str(c.x[0]))*_SLOPE
+    gain = Z(_rational(instance.Gamma))*Z(_rational(c.x[0]))*_SLOPE
     end = 2*N + R
     n = end + 2*len(c.support)
     A = [[(0, 0)] * n for _ in range(n)]
@@ -264,7 +338,7 @@ def _shifted_matrix(instance: RijkeInstance, c: Candidate) -> list[list[iv.Inter
             A[i][i-1] = rate.x
     for k, j in enumerate(c.support):
         y = end + 2*k + 1
-        w, zeta, b = (Z(str(c.z[f"{name}_{j}"])) for name in PARAMS)
+        w, zeta, b = (Z(_rational(c.z[f"{name}_{j}"])) for name in PARAMS)
         w = _PI*w
         A[y-1][y], A[y][y-1], A[y][y] = frac(1), (-w*w).x, (Z(-2)*zeta*w).x
         for i, a in enumerate(_PORT_SHAPES[int(j)-1]):
@@ -289,7 +363,8 @@ def _verify(instance: RijkeInstance, c: Candidate, alpha: float) -> CertStatus:
 def certify_rijke_feasible(instance: RijkeInstance, candidate: Candidate) -> CertStatus:
     """Certify a legal linear witness. UNKNOWN means no feasible witness was found."""
     try:
-        if not _region(candidate.box_id).contains(candidate):
+        candidate = _region(candidate.box_id)._checked(candidate)
+        if candidate is None:
             return CertStatus.UNKNOWN
         alpha = spectral_abscissa(_matrix(instance, candidate))
     except (KeyError, ValueError, np.linalg.LinAlgError):
@@ -306,7 +381,7 @@ class _Contour:
     modulus_excluded: tuple[str, ...]
 
     def exclusions(self, box: RijkeBox) -> tuple[Support, ...]:
-        cap = Fraction(str(box.b[1]))**2
+        cap = _rational(box.b[1])**2
         return tuple(s for s in box.supports
                      if cap*sum(Fraction(self.coeffs[int(j)-1]) for j in s) < 1)
 
@@ -315,7 +390,7 @@ def _proposal(instance: RijkeInstance, box: RijkeBox, beta: Z):
     """Numerics choose a square and a linear comparator. Only integer tests decide."""
     tau = C0*float(instance.tau_phys)/box.L
     xi = sum(box.xi_f)/2
-    gain = instance.Gamma*sum(box.q_frac)/2
+    gain = float(instance.Gamma)*sum(box.q_frac)/2
     roots = np.linalg.eigvals(rijke_matrix(beta=gain, tau=tau, xi_f=xi))
     s = complex(roots[roots.real.argmax()])
     if s.real <= 0:
@@ -351,7 +426,7 @@ def _magnitude(z: Z) -> Z:
 
 def _prove_contour(instance: RijkeInstance, box: RijkeBox) -> _Contour:
     """Matrix determinant lemma on the pressure pencil, with no unstable eliminations."""
-    beta = Z(str(instance.Gamma))*_span(box.q_frac)
+    beta = Z(_rational(instance.Gamma))*_span(box.q_frac)
     center, slope, width, beta, n = _proposal(instance, box, beta)
     if width.x[0] <= 0 or center.x[0] <= width.x[1] or slope.mag2()[0] <= 0:
         raise ArithmeticError("invalid comparison square")
@@ -422,7 +497,7 @@ def _prove_contour(instance: RijkeInstance, box: RijkeBox) -> _Contour:
         coeffs.append(_outward(coeff, True))
     modulus = ()
     if box.max_ports == 1:
-        b4 = Fraction(str(box.b[1]))**4
+        b4 = _rational(box.b[1])**4
         modulus = tuple(j for j, ratio in zip(PORTS, ratios) if b4*ratio < 1)
     return _Contour(tuple(coeffs), 4*n, _outward(worst, True), modulus)
 
@@ -469,49 +544,59 @@ def _rank_ports(A: np.ndarray, box: RijkeBox) -> dict[str, float]:
 
 
 class RijkeArena:
-    """Default to the nine full classes. Explicit sub_boxes define a restricted run."""
+    """Screen and subdivide the default domain. Explicit sub_boxes are used as given."""
     arena_id = "1A"
     model_version = "rijke-open-open-N8-r12-v1"
     units = "W/kg"
     no_solution_floor = 0.0
 
-    def __init__(self, instance: RijkeInstance, sub_boxes: Sequence[RijkeBox] | None = None):
-        self.instance = instance
-        boxes = tuple(_CLASSES.values()) if sub_boxes is None else tuple(sub_boxes)
+    def __init__(self, instance: RijkeInstance, sub_boxes: Sequence[RijkeBox] | None = None,
+                 *, screen_dominated: bool = True, subdivide_q_xi: bool = True):
+        self._instance = instance
+        boxes = tuple(_search_boxes(screen_dominated, subdivide_q_xi)
+                      if sub_boxes is None else sub_boxes)
         self._boxes = {box.box_id: box for box in boxes}
         if not boxes or len(self._boxes) != len(boxes):
             raise ValueError("expected nonempty, distinct Rijke boxes")
-        self._proofs: dict[tuple, _Contour | None] = {}
+        self._scopes = {key: _fingerprint(self.model_version, instance, box)
+                        for key, box in self._boxes.items()}
+        self._proofs: dict[str, _Contour | None] = {}
+
+    @property
+    def instance(self) -> RijkeInstance:
+        """Keep the physics fixed for the lifetime of the proof scopes."""
+        return self._instance
 
     def get_boxes(self) -> list[BoxSpec]:
         """Open a fresh search, clearing the previous arm's proof cache."""
         self._proofs.clear()
-        return [BoxSpec(box.box_id, box.class_id, _objective_interval(box, box.q_frac[1], Z())[1],
-                        CertStatus.VERIFIED, box.supports,
-                        metadata={"L": box.L, "D": box.D, "Q_max": box.Q_max, "m0": box.m0,
-                                  "q_frac": box.q_frac, "xi_f": box.xi_f})
-                for box in self._boxes.values()]
-
-    def _key(self, box: RijkeBox) -> tuple:
-        # Pair the rounded base midpoint with the full endpoints and tuning
-        # limits in the ID to prevent aliasing across nearby regions.
-        midpoint = tuple(round(sum(pair)/2, 12) for pair in (box.q_frac, box.xi_f))
-        return self.instance, box.box_id, midpoint
+        return [
+            _ScopedBox(
+                box.box_id, box.class_id, _objective_interval(box, box.q_frac[1], Z())[1],
+                CertStatus.VERIFIED, box.supports,
+                metadata={"L": box.L, "D": box.D, "Q_max": box.Q_max, "m0": box.m0,
+                          "q_frac": box.q_frac, "xi_f": box.xi_f},
+                scope_fingerprint=self._scopes[box.box_id],
+            )
+            for box in self._boxes.values()
+        ]
 
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
         region = self._boxes[box.box_id]
-        proof = self._proofs.get(self._key(region))
+        scope = self._scopes[box.box_id]
+        proof = self._proofs.get(scope) if box.scope_fingerprint == scope else None
         floor = Fraction(0)
         method = "heater cap and shell mass"
         if proof and any(row.status == CertStatus.VERIFIED and row.box_id == region.box_id
+                         and row.scope_fingerprint == scope
                          and row.a0 == 0 and row.rhs == 1
                          and row.coeffs == dict(zip(PORTS, proof.coeffs))
                          for row in resource_rows):
             if len(proof.exclusions(region)) == len(region.supports):
                 return BoxBound(-math.inf, CertStatus.VERIFIED, "Rouché excludes every support")
             # 1 <= sum K_j b_j² <= max K_j sum b_j². Pay the mass only once.
-            floor = max(1/Fraction(max(proof.coeffs)), Fraction(str(region.b[0]))**2)/10
+            floor = max(1/Fraction(max(proof.coeffs)), _rational(region.b[0])**2)/10
             method += " with Rouché repair mass floor"
         enclosure = _objective_interval(region, region.q_frac[1], Z(floor))
         return BoxBound(enclosure[1], CertStatus.VERIFIED, method, enclosure, 0.0,
@@ -532,14 +617,19 @@ class RijkeArena:
         return region.candidate(q, xi, ports)
 
     def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
-        return self._evaluate(candidate, extract_cert, verify=True)
+        """Score every arm numerically. The engine requests proof separately."""
+        return self._evaluate(candidate, extract_cert, verify=False)
+
+    def _label(self, c: Candidate) -> str:
+        return f"{self.instance.instance_id}/{c.box_id}/{c.x}/{sorted(c.z.items())}"
 
     def _evaluate(self, c: Candidate, extract_cert: bool, verify: bool) -> EvalResult:
         start, wall = time.process_time(), time.perf_counter()
         box = self._boxes.get(c.box_id)
-        label = f"{self.instance.instance_id}/{c.box_id}/{c.x}/{sorted(c.z.items())}"
-        if box is None or not box.contains(c):
-            return EvalResult(label, 0., 0., 0., False, False, CertStatus.UNKNOWN)
+        if box is None or (checked := box._checked(c)) is None:
+            return EvalResult(self._label(c), 0., 0., 0., False, False, CertStatus.UNKNOWN)
+        c = checked
+        label = self._label(c)
         A = _matrix(self.instance, c)
         try:
             values = np.linalg.eigvals(A)
@@ -549,14 +639,11 @@ class RijkeArena:
         valid = alpha <= LIMIT
         status = _verify(self.instance, c, alpha) if valid and verify else CertStatus.NUMERICAL
         Q = c.x[0]*box.Q_max
-        mass = sum(.1*c.z[f"b_{j}"]**2 for j in c.support)
-        gross = Q/box.m0
-        objective = Q/(box.m0 + mass)
-        if status == CertStatus.VERIFIED:
-            exact_mass = sum((Fraction(str(c.z[f"b_{j}"]))**2 for j in c.support), Fraction(0))/10
-            objective = _objective_interval(box, c.x[0], Z(exact_mass))[0]
-        if c.is_null:
-            gross = objective
+        mass = _added_mass(c)
+        # Use the same downward objective rounding for every observation. Even
+        # at the upper endpoint, a rounded Q/m0 must never escape its envelope.
+        objective = _objective_interval(box, c.x[0], Z(mass))[0]
+        gross = objective if c.is_null else _objective_interval(box, c.x[0], Z())[0]
         cert = None
         if extract_cert and not valid:
             then = time.process_time()
@@ -564,7 +651,7 @@ class RijkeArena:
                 ranking = _rank_ports(A, box)
             except np.linalg.LinAlgError:
                 ranking = {}
-            proof = self._proofs.get(self._key(box))
+            proof = self._proofs.get(self._scopes[c.box_id])
             excluded = proof.exclusions(box) if proof else ()
             cert = ViolationCert(
                 "spectral abscissa", c.box_id, c.support,
@@ -573,7 +660,21 @@ class RijkeArena:
             )
         return EvalResult(label, objective, gross, gross-objective, True, valid, status, cert,
                           time.perf_counter()-wall, time.process_time()-start,
-                          {"alpha": alpha, "Q": Q, "lift_mass": mass})
+                          {"alpha": alpha, "Q": Q, "lift_mass": float(mass)})
+
+    def certify_witness(self, candidate: Candidate, ev: EvalResult
+                        ) -> tuple[CertStatus, float | None, float]:
+        """Independently verify the observed design and bound its score from below."""
+        start = time.process_time()
+        status, lower = CertStatus.UNKNOWN, None
+        box = self._boxes.get(candidate.box_id)
+        c = box._checked(candidate) if box is not None else None
+        if (ev.feasible and ev.status == CertStatus.NUMERICAL
+                and c is not None and ev.candidate_id == self._label(c)):
+            status = certify_rijke_feasible(self.instance, c)
+            if status == CertStatus.VERIFIED:
+                lower = _objective_interval(box, c.x[0], Z(_added_mass(c)))[0]
+        return status, lower, time.process_time() - start
 
     def prove_resource_rows(self, candidate: Candidate, cert: ViolationCert
                             ) -> tuple[ResourceCutRow, ...]:
@@ -582,7 +683,7 @@ class RijkeArena:
         if (box is None or not box.contains(candidate) or cert.box_id != candidate.box_id
                 or cert.support != candidate.support or not cert.unstable_values):
             return ()
-        key = self._key(box)
+        key = self._scopes[box.box_id]
         if key not in self._proofs:
             try:
                 self._proofs[key] = _prove_contour(self.instance, box)
@@ -598,10 +699,11 @@ class RijkeArena:
         notes = f"sum K_j b_j^2 >= 1, {proof.edges} edge boxes, squared ratio <= {proof.ratio_sq}"
         if box.max_ports == 1:
             notes += f", modulus alone excludes ports {proof.modulus_excluded}"
-        row = ResourceCutRow(
+        row = _ScopedRow(
             f"RHP/{self.instance.tau_phys}/{self.instance.Gamma}/{box.box_id}", box.box_id,
             0., dict(zip(PORTS, proof.coeffs)), 1., CertStatus.VERIFIED,
             f"integer interval Rouché and {method}", 0., notes,
+            scope_fingerprint=key, excluded_supports=cert.excluded_supports,
         )
         row.proof_sec = time.process_time()-start
         return (row,)
@@ -627,7 +729,7 @@ class RijkeArena:
                         if time.process_time() >= stop:
                             return
                         c = box.candidate(q, xi, ports)
-                        ev = self._evaluate(c, False, verify=False)
+                        ev = self.evaluate(c, extract_cert=False)
                         if time.process_time() >= stop:
                             return
                         yield c, ev
@@ -688,7 +790,7 @@ class RijkeArena:
                         c = _unpack(box, support, start)
                     if time.process_time() >= stop:
                         return
-                    ev = self._evaluate(c, False, verify=False)
+                    ev = self.evaluate(c, extract_cert=False)
                     if time.process_time() >= stop:
                         return
                     yield c, ev
@@ -813,7 +915,8 @@ def audit_n16_and_kicks(instance: RijkeInstance, candidate: Candidate) -> dict:
     Integrate the eight N=8 disturbances as independent columns. Sample the
     acoustic energy every .01 on the final window, including both endpoints.
     """
-    if not _region(candidate.box_id).contains(candidate):
+    candidate = _region(candidate.box_id)._checked(candidate)
+    if candidate is None:
         raise ValueError("illegal Rijke audit candidate")
     result = {"status": CertStatus.UNKNOWN, "passed": False}
     try:
