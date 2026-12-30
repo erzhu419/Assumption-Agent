@@ -1,7 +1,7 @@
 # Phase-1 Blueprint: Violation-Guided Routing vs. Certified Pruning in Finite-Budget Physical Co-Design
 
 **Date**: 2026-12-31  
-**Status**: Pre-Build Mathematical, Causal-Identification & Multi-Topology Stress-Test (Phase-1)  
+- **Status**: `GO_BUILD` (Updated post-`6.3 Astra Pro` review `workflow/07_phase1_blueprint/06_gpt_phase1_blueprint_review.md` & triage `04_triage_decision.md`; verified by `phase1_cut_checks.py`)  
 **Target**: A rigorous, unconfounded mechanism paper resolving *why* and *when* certified resource-floor cuts (`Proposition A`) and top-down optimistic bound-sorting fail to beat pure violation-guided routing (`A2_cert_routing`) under finite-budget physical co-design—and testing whether conjunctive multi-pocket cut-sets recover positive marginal value when topology scale and support combinatorics grow.
 
 ---
@@ -41,10 +41,10 @@ Original conception stemmed from `https://share.google/aimode/hsPOkCwhDfI33tiul`
 
 1. **Shared `self.order_rng` Cross-Class Permutation Confound (`core/engine.py:260-280, 825-855`)**:
    - In Phase 0, `search_classes()` shuffled `classes` using `self.order_rng`, sorted `classes` by `group.upper` iff `self.policy.bounds`, and then `_ClassState.next_pair(self.order_rng)` drew every class's support permutation from that *same* shared `self.order_rng`. Changing class order (`bounds=0` vs `bounds=1`) silently altered every class's within-class support permutation, and support pruning altered remaining list lengths before shuffling.
-   - **Phase-1 Fix — Independent Per-Class Canonical CRN Permutations**:
-     - Add `_class_order_rng(instance_id, seed, class_id, pass_idx)` (SHA-256 keyed, independent of global `self.order_rng`).
-     - On each new pass of class `class_id`, shuffle the **canonical immutable full support list** `[(b, s) for b in self.boxes for s in b.spec.supports]` using `_class_order_rng(instance_id, seed, class_id, pass_idx)`, then filter to currently live `(not b.closed and s in b.supports)` pairs.
-     - Sort `groups` keys deterministically before `self.order_rng.shuffle(classes)` and stable-sort by `group.upper` iff `self.policy.bounds`.
+   - **Phase-1 Fix — Independent Per-Class & Class-Roster Canonical CRN Permutations**:
+     - Add `_class_order_rng(instance_id, seed, class_id, pass_idx)` and `_class_roster_rng(instance_id, seed)` (SHA-256 keyed, independent of global `self.order_rng`).
+     - In `search_classes()`, sort `groups` keys deterministically, shuffle the **complete class roster** using `_class_roster_rng(instance_id, seed)`, filter to live classes, and stable-sort by `group.upper` iff `self.policy.bounds`.
+     - On each new pass of class `class_id`, shuffle the **canonical immutable full support list** `[(b, s) for b in self.boxes for s in b.spec.supports]` using `_class_order_rng(instance_id, seed, class_id, pass_idx)`, then filter to currently live `(not b.closed and s in b.supports)` pairs. **Purge stale supports before advancing the ranked/random alternation (`self.ranked_turn`).**
      - **Result**: Neither `bounds` class reordering (`B=0` vs `B=1`) nor `feedback` support pruning (`C=0` vs `C=1`) ever perturbs the relative draw order of surviving supports within any class.
 
 2. **Missing Matched Controls & Incomplete `2×2×2` Causal Cube**:
@@ -68,27 +68,24 @@ Original conception stemmed from `https://share.google/aimode/hsPOkCwhDfI33tiul`
 
    - **Strict `(B, R, C)` Decoupling in `core/engine.py`**:
      - `route_endpoint()` runs whenever `self.policy.routing or self.policy.feedback`.
-     - When `routing=False, feedback=True` (`A0_cuts_only`, `A1_bound_cuts`): `box.scores` is **NEVER** written or read; minimal `cert` is extracted solely to trigger `prove_resource_rows()` (billed to `cert_sec` and `proof_sec`), scope checks are enforced, and verified exclusions are logged to `support_cuts`.
+     - When `routing=False, feedback=True` (`A0_cuts_only`, `A1_bound_cuts`): **BOTH** score-writing paths (`route_endpoint()` AND `feedback()`'s post-proof `route_certificate()` call) are guarded by `if self.policy.routing`. `box.scores` is **NEVER** written or read; minimal `cert` is extracted solely to trigger `prove_resource_rows()` (billed to `cert_sec` and `proof_sec`), scope checks are enforced, and verified exclusions are logged to `support_cuts`.
      - Inside `feedback()`: `solve_bound(box); compare(box)` executes **ONLY** when `self.policy.bounds` (`relaxation_sec == 0` guaranteed for `A0_cuts_only` and `A2_routing_cuts`).
    - **Exact Unconfounded Contrasts (`stats.py:factorial_2x2x2`)**:
-     - Routing main effect: $R_{\text{main}} = A2 - A0$.
-     - Bound/sorting main effect: $B_{\text{main}} = A1 - A0$.
-     - Cuts without routing: $C_{\text{no } R} = A0_{\text{cuts}} - A0$.
-     - Cuts with routing: $C_{\text{with } R} = A2_{\text{routing\_cuts}} - A2$.
-     - Optimism-trap direct test: $B_{\text{with } R} = M_{\text{no\_res\_fb}} - A2$.
-     - Scheduler isolation: $S_{\text{main}} = A0 - B2$.
+     - **Conditional effects**: $R_{\mid B=0,C=0} = A2 - A0$, $B_{\mid R=0,C=0} = A1 - A0$, $C_{\mid B=0,R=0} = A0_{\text{cuts}} - A0$, $C_{\mid B=0,R=1} = A2_{\text{routing\_cuts}} - A2$, bundled bound-policy effect $B_{\mid R=1,C=0} = M_{\text{no\_res\_fb}} - A2$ (initial class sort + post-feasibility bonus), scheduler isolation $S_{\text{main}} = A0 - B2$.
+     - **True factorial main effects** (averaged over the other two factors): $\bar{R}$, $\bar{B}$, $\bar{C}$.
      - Pairwise & 3-way interactions: $I_{BR} = M_{\text{no\_res\_fb}} - A1 - A2 + A0$, $I_{RC} = A2_{\text{routing\_cuts}} - A2 - A0_{\text{cuts}} + A0$, $I_{BC} = A1_{\text{bound\_cuts}} - A1 - A0_{\text{cuts}} + A0$, $I_{BRC} = (M_{\text{full}} - M_{\text{no\_res\_fb}} - A2_{\text{routing\_cuts}} + A2) - (A1_{\text{bound\_cuts}} - A1 - A0_{\text{cuts}} + A0)$.
-     - Fair static-vs-online routing: $A2 - D_{\text{static\_routed}}$ and $D_{\text{static\_routed}} - D_{\text{static}}$.
+     - Fair static-vs-online routing: $A2 - D_{\text{static\_routed}}$ and $D_{\text{static\_routed}} - D_{\text{static}}$ (`D_static_routed` matches `D_static` identically in eager proofs, restarts/exchanges, SQP, and CPU accounting, changing **only** ranking via `extract_violation_cert`).
 
 ---
 
 ## 3. Theoretical Thesis: The Rank-Overlap Substitution vs. Conjunctive-Synergy Law (Anchor 3)
 
-### 3.1 Observable Mechanism Diagnostic: $\rho_{\text{trap}}$
+### 3.1 Observable Mechanism Diagnostic: Pre-Dispatch Avoidable Visits & CPU (Plus $\rho_{\text{trap}}$)
 
-For every matched `(instance, seed)` pair, record the ordered unique set of supports visited (evaluated or refined) by `A2_cert_routing`, denoted $\mathcal{S}_{\text{vis}}(A2)$, and the set of verified support exclusions emitted by `A2_routing_cuts` (excluding already-visited supports only if comparing pre-visit vs. overall—we define both clearly), denoted $\mathcal{S}_{\text{cut}}(C)$:
-$$\rho_{\text{trap}} := \frac{|\mathcal{S}_{\text{vis}}(A2) \cap \mathcal{S}_{\text{cut}}(C)|}{\max(1, |\mathcal{S}_{\text{vis}}(A2)|)} \in [0, 1].$$
-*(Additionally report $\rho_{\text{trap}}^{\text{top-}k}$ restricted to the first $k = 10$ lift supports visited by `A2`, capturing early finite-budget wasted effort directly.)*
+Because a treatment-dependent cut set (`A2_routing_cuts`) confounds exposure with whether a proof fired early, our **primary mechanism diagnostic** evaluates **independently precomputed, box-scoped cut masks** $\mathcal{S}_{\text{cut}}^{\text{oracle}}(\text{box})$ offline in `summarize` (never visible to search!) on both `A0_scheduler_only` and `A2_cert_routing`:
+- **Avoidable CPU before first feasible solution**: CPU seconds spent evaluating/refining supports inside $\mathcal{S}_{\text{cut}}^{\text{oracle}}$ prior to `first_feasible_cpu_sec` (or deadline if infeasible).
+- **Avoidable visit fraction (overall & before first feasible)**: fraction of unique visited supports falling in $\mathcal{S}_{\text{cut}}^{\text{oracle}}$ (plus secondary observed $\rho_{\text{trap}}$ using `A2_routing_cuts` exclusions).
+- **Exact Feasibility Ceiling Note**: Because $I_{RC} \le 1 - p_{10} - p_{01} + p_{00}$ for feasibility probabilities, high overlap alone does *not* guarantee $I_{RC} > 0$ (especially if cuts alone nearly saturate feasibility). Therefore, we test the **cross-regime difference** $\Delta I_{RC} = I_{RC}(\text{two-pocket}) - I_{RC}(\text{single-pocket})$ on matched `case30` instances and explicitly allow an inconclusive statistical outcome.
 
 ### 3.2 Falsifiable Two-Regime Prediction
 
@@ -117,9 +114,11 @@ $$\rho_{\text{trap}} := \frac{|\mathcal{S}_{\text{vis}}(A2) \cap \mathcal{S}_{\t
 | Runner Key | Arena Module / Mode | Network / Domain | Support Space (per class) | Key Purpose |
 |:---|:---|:---|:---|:---|
 | `3_14s` | `arena3_multitopology.py` (`ieee14_spatial`) | MATPOWER `case14` (`14` buses, `16` lines, `4` xfmrs, `5` gens), heterogeneous regional pocket load shifts (`Pd=0` kept at `{1,7,8}`) | `max_lines=1` + cap + PSS (`1,224` supports) | Breaks Phase-0 1D scalar-load monotony (`line7-9`/`1-5` always binding) |
-| `3_30_1` | `arena3_multitopology.py` (`ieee30_1line`) | Official MATPOWER `case30` (`30` buses, `41` branches, `6` gens `{1,2,13,22,23,27}`, `33` non-bridge non-xfmr lines, `Gs=0`, exact `rateA` & `gencost`) | `max_lines=1` + cap + PSS (fixed or reduced shunt/PSS set to keep support/runtime tractable) | `2×` bus/line scale, larger combinatorial support space |
-| `3_30_2` | `arena3_multitopology.py` (`ieee30_2line`) | Official MATPOWER `case30` under **2-pocket spatial stress** across MATPOWER Areas 1/2/3 | **`max_lines=2`** (`1 + 33 + 528 = 562` line supports/class; stock PSS fixed) | **Conjunctive regime test**: two separate stressed pockets require coordinated 2-line upgrades |
+| `3_30_1` | `arena3_multitopology.py` (`ieee30_1p_2line`) | Official MATPOWER `case30` (`30` buses, `41` branches, `6` gens `{1,2,13,22,23,27}`, `33` eligible lines, `Gs=0`, exact `rateA` & `gencost`), **single-pocket** stress matched in total & area demand | **`max_lines=2`** (`562` line supports/class; identical fixed PSS & shunt availability as `3_30_2`) | **Matched single-pocket control** for `3_30_2` (`65/562` surviving in anchor fixture) |
+| `3_30_2` | `arena3_multitopology.py` (`ieee30_2p_2line`) | Official MATPOWER `case30` under **two-pocket** spatial stress across Areas 1 & 3, **identical total & area-level demand** as `3_30_1` | **`max_lines=2`** (`562` line supports/class; identical fixed PSS & shunt availability as `3_30_1`) | **Conjunctive regime test** (`4/562` surviving in anchor fixture; Δ $I_{RC}$ vs `3_30_1`) |
 | `2` | `arena2_opamp.py` (`phase0-mna-v1`) | Exact small-signal CMOS MNA (`1/2/3`-stage, `C_L ∈ {1,2,5}` pF, `30 s`) | Up to 2 RC edges + optional `If` | Independent non-grid physical domain |
+
+*(Note: Nominal `case30` bus 8 demands `30 + j30 = 42.43 MVA > 32 MVA` on a single incident line even though active-only `30 < 32`. `3_30_1` and `3_30_2` MUST use identical shunt/capacitor availability, identical `562`-support library, and identical `120 s` deadline; `phase1_dev` will verify real AC/CPF/DAE feasibility witnesses before locking `phase1_eval`. Memory guard: use immutable branch stamps + bounded lazy `@lru_cache(maxsize=256)` instead of prewarming `20,197` dense admittance templates!)*
 
 *(Note: Verified `case30.m` facts from official MATPOWER repository: `41` branches, `r >= 0` everywhere, `parallel_dup = []`, `zero_rateA = []`, `Gs_nonzero = 0`, `3` bridges `(9,11), (12,13), (25,26)` [0-based `12, 15, 33`], `7` zero-resistance/xfmr branches [0-based `10, 11, 12, 13, 14, 15, 35`], leaving **`33` non-bridge non-transformer lines**; base `Pd = 189.20 MW`, `Qd = 107.20 MVAr`, `sum Pmax = 335.0 MW`; Areas `1:[1..9,11,28]`, `2:[12..20,23]`, `3:[10,21,22,24..27,29,30]`; `18` PQ load buses; shunts `(5, 0.19)` and `(24, 0.04)` MVAr.)*
 
@@ -142,33 +141,25 @@ We compute the exact minimum cut via `networkx.minimum_cut(..., flow_func=nx.alg
 
 *(Subtle edge case — trivial empty/full set*: Since $s \in S_{\text{cut}}$ and $t \in T_{\text{cut}}$, $R = \varnothing$ gives $\Delta_e(\varnothing) = 0$ and $R = V$ gives $\Delta_e(V) = \sum_{i \in V} w_i$; any strictly positive $\Delta_e(R) > 0$ certifies that no feasible flow exists in $G_0 \setminus \{e\}$.)
 
-### 4.3 Connected-Component Decomposition (Strictly Tighter Conjunctive Cuts)
+### 4.3 Connected-Component Decomposition (Retain Union AND Component Rows)
 
 Suppose the optimal bus subset $R$ returned by min-cut decomposes into $m \ge 1$ connected components $R = C_1 \sqcup \dots \sqcup C_m$ in the surviving graph $G_0 \setminus \{e\}$.
-- Because no edge in $E_0 \setminus \{e\}$ links $C_j$ to $C_{j'}$ ($j \neq j'$), the cutsets are disjoint on $E_0 \setminus \{e\}$: $\delta_0(R) \setminus \{e\} = \bigsqcup_{j=1}^m (\delta_0(C_j) \setminus \{e\})$, and $\Delta_e(R) = \sum_{j=1}^m \Delta_e(C_j)$.
-- For every component $C_j$ individually, active-power balance on $C_j$ proves that **every feasible support $S$** must satisfy:
-  $$\sum_{\ell \in \delta_0(C_j) \setminus \{e\}} c_\ell + \sum_{k \in S} \bar{S}_k \mathbb{1}_{k \in \delta(C_j)} \ge \sum_{i \in C_j} w_i \iff \sum_{k \in S} \bar{S}_k \mathbb{1}_{k \in \delta(C_j)} \ge \Delta_e(C_j).$$
-- **Wait — double-check if $e$ itself joins $C_1$ and $C_2$!** Even if $e$ joins $C_1$ and $C_2$, a copy of $e$ crosses $\delta(C_1)$ AND $\delta(C_2)$, so each component equation holds *individually* and soundly (never double-subtracting!). Moreover, emitting a separate `ResourceCutRow` for each component $C_j$ with $\Delta_e(C_j) > 0$ yields strictly stronger conjunctive exclusions than the merged cut whenever multiple pockets fail simultaneously!
-- **Multi-Pocket Separation Guarantee**: Notice that a global min-cut returns *one* maximizing $R$ (which might omit a *second* smaller positive-deficit pocket $C_2$ if $C_2$'s net deficit is slightly smaller than $C_1$'s or if $C_2$ is triggered by a *different* outage $e_2$). Because we loop over **every** outage $e \in \text{OUTAGES} \cup \{\text{base}\}$, distinct regional outages naturally discover distinct regional pockets $C_1, C_2, \dots$! In addition, for any base-case or outage cut, we verify exact `lcm` integer arithmetic before storing `ResourceCutRow` (with outward-rounded `_down(rhs)` for reporting and exact `Fraction` comparison for `excluded_supports`).
+- Because no edge in $E_0 \setminus \{e\}$ links $C_j$ to $C_{j'}$ ($j \neq j'$), $\delta_0(R) \setminus \{e\} = \bigsqcup_{j=1}^m (\delta_0(C_j) \setminus \{e\})$ and $\Delta_e(R) = \sum_{j=1}^m \Delta_e(C_j)$.
+- **CRITICAL**: Always emit the **merged union row `R`** (when $\Delta_e(R) > 0$) **AND** each connected-component row `C_j` (when $m \ge 2$ and $\Delta_e(C_j) > 0$). Counterexample (verified in `phase1_cut_checks.py`): `w={1:1, 2:1, 3:-2}`, internal edge `(1,2)` cap `2`; a surviving copy of `(1,2)` satisfies both individual component cuts (`1<=2`) while importing nothing into `{1,2}`, where the union cut (`Delta=2`) properly rejects it!
+- **Exact Disjoint-Pocket Identity**: For disjoint $R, P$, $\Delta_e(R \cup P) = \Delta_e(R) + \Delta_e(P) + 2c_e(R, P)$, so a maximizing $R$ cannot omit a disjoint positive-deficit $P$ under the *same* outage (though nested/overlapping cuts and *other* outages naturally yield distinct regional pockets).
+- Scale denominators of **both** deficits and capacities with `lcm`, **add** parallel edge capacities explicitly in the flow graph (never overwrite), and subtract a conservative numerical tolerance envelope (`tol_mw`) so PF residuals (`2e-11`) / slack (`1e-9`) can never induce a false exclusion.
 
-### 4.4 Exact `|S| <= 2` Copied-Line Outage Soundness Rule
+### 4.4 Exact `|S| <= 2` Copied-Line Outage Linear Cardinality Rule
 
-**CRITICAL BUG GUARD**: In Phase 0 (`max_lines = 1`), tripping the copied circuit (`outage = copy`) left precisely the original network $E_0$, so any $\Delta_{\text{base}}(R) > 0$ gave `coeffs = {}` (excluding all single-line copies). **That rule is FALSE for `max_lines = 2`!**
+**CRITICAL BUG GUARD**: In Phase 0 (`max_lines = 1`), tripping the copied circuit left precisely $E_0$, so $\Delta_{\text{base}}(R) > 0$ gave `coeffs = {}`. **That rule is FALSE for `max_lines = 2`!**
 
-When $S$ installs up to `2` distinct line copies (`|S| <= 2`), consider the copied-circuit contingency where **one** installed copy $a \in S$ trips while all original edges $E_0$ and every remaining copy $b \in S \setminus \{a\}$ stay online:
-- For **original outage $e \in E_0$**: copy of $e$ (if $e \in S$) and any other copy $b \in S$ both survive, so the exact necessary condition is:
-  $$\sum_{k \in S} \bar{S}_k \mathbb{1}_{k \in \delta(R)} \ge \Delta_e(R).$$
-- For **copied-circuit outage** (when $\Delta_{\text{base}}(R) > 0$):
-  - If $|S| = 0$: surviving network is $E_0 \implies$ **excluded** ($\Delta_{\text{base}}(R) > 0$).
-  - If $|S| = 1$ ($S = \{a\}$): tripping copy $a$ leaves $E_0 \implies$ **excluded** ($\Delta_{\text{base}}(R) > 0$).
-  - If $|S| = 2$ ($S = \{a, b\}$): tripping copy $a$ leaves $E_0 \cup \{b\}$, and tripping copy $b$ leaves $E_0 \cup \{a\}$. **Both** must hold:
-    $$\bar{S}_b \mathbb{1}_{b \in \delta(R)} \ge \Delta_{\text{base}}(R) \quad\text{AND}\quad \bar{S}_a \mathbb{1}_{a \in \delta(R)} \ge \Delta_{\text{base}}(R).$$
-    Equivalently, $S = \{a, b\}$ is **excluded iff** $\min\!\big(\bar{S}_a \mathbb{1}_{a \in \delta(R)},\; \bar{S}_b \mathbb{1}_{b \in \delta(R)}\big) < \Delta_{\text{base}}(R)$!
-  - *(General note for `ResourceCutRow` representation)*: Because $\min(u_a, u_b) \ge \Delta$ is nonlinear/conjunctive in two indicator variables, we represent it soundly in `ResourceCutRow` by setting `coeffs = {COPY[k]: RATINGS[k] for k in OUTAGES if crossing(R, k)}`, `rhs = _down(delta_base)`, and storing the **exact** `excluded_supports` tuple computed from the `min(...)` criterion (verified by checking every $S$ in `self.supports`: notice $\sum_{k \in S} \bar{S}_k \mathbb{1}_{k \in \delta(R)} \ge \min$ is only a weaker necessary condition, while `excluded_supports` captures the exact per-copy outage proof!). Wait — let's make sure `_survivors` and any linear row consumer stay 100% consistent: **in `arena3_multitopology.py`, `_survivors` checks `excluded_supports` directly AND checks the linear row `sum(coeffs[k] for k in S) >= rhs` — and for any `|S|=2` feasible support passing `min(u_a, u_b) >= delta_base`, we trivially have `u_a + u_b >= 2 * delta_base >= delta_base` so the linear row NEVER falsely excludes it!** (And `ResourceCutRow.proof_method` explicitly names `"passive base-case copied-circuit N-1 cut (min-copy rule)"` for audit clarity.)
+When $S$ installs up to `2` distinct line copies (`|S| <= 2`), let $u_k := \bar{S}_k \mathbb{1}_{k \in \delta(R)}$. For $\Delta_{\text{base}}(R) > 0$, tripping each installed copy individually requires $\sum_{k \in S} u_k \ge \Delta_{\text{base}}(R)$ AND $\sum_{k \in S \setminus \{a\}} u_k \ge \Delta_{\text{base}}(R)$ for all $a \in S$. By exact enumeration (verified in `phase1_cut_checks.py`), for `|S| <= 2` this is **identically equivalent to the exact binary linear cardinality inequality**:
+$$\sum_{k:\, u_k \ge \Delta_{\text{base}}(R)} y_k \ge 2.$$
+Use binary coefficients `coeffs = {COPY[k]: 1 for k in OUTAGES if u_k >= delta_base}` and `rhs = 2` (`excluded_supports` computed with the exact same `Fraction` comparison). This automatically excludes `|S|=0`, `|S|=1`, and any `|S|=2` failing `min(u_a, u_b) >= delta_base`, with **zero disagreement** between linear consumers and `excluded_supports`.
 
-### 4.5 Fair Multi-Outage Violation Routing (Anti-Strawman for `A2` on `3_30_2`)
+### 4.5 Fair Multi-Outage Violation Routing & Complete Loading Vectors (Anti-Strawman for `A2`)
 
-On `grid30_2line`, if `extract_violation_cert` scored lines only from the single `worst_outage`, `A2` would be artificially blinded to a second simultaneous pocket failure. Therefore, `arena3_multitopology.py` aggregates normalized thermal/margin stresses **across ALL violated contingencies** in `ev.extra["cases"]` (summing $\max(0, \text{loading}_\ell - 0.9)$ per line across violated outages plus `+1.0` for each violated outaged line itself). Thus `A2` sees every violated pocket fairly, giving a clean, honest test of additive multi-outage routing vs. conjunctive certified cut-sets.
+Store complete **per-outage line-loading vectors** in `ev.extra` (not just `worst_outage`). `extract_violation_cert` aggregates normalized thermal/margin stresses **across ALL violated contingencies** in `ev.extra["cases"]` (summing $\max(0, \text{loading}_\ell - 0.9)$ per line across violated outages plus `+1.0` for each violated outaged line itself). In addition, support an optional `--coverage-ranking` sensitivity flag ($\sum_e \max_{k \in S} q_{ek}$) on `3_30_1`/`3_30_2` to fairly test coverage-aware ranking against pure additive ranking.
 
 ---
 
