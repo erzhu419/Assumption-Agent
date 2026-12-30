@@ -1138,6 +1138,23 @@ def _same_ego_box(ego, baseline):
                for k in _RIGID_BOX_FIELDS if k in baseline)
 
 
+def _lane_edges(ego):
+    """Episode.observe measures both edges from the nearest waypoint's centreline."""
+    half = .5 * ego["lane_width_m"]
+    return -half, half
+
+
+def _lane_edges_valid(ego):
+    if "left_boundary_m" not in ego and "right_boundary_m" not in ego:
+        return True
+    left, right = ego.get("left_boundary_m"), ego.get("right_boundary_m")
+    if (not _finite_geometry(left, right, ego.get("lane_width_m"))
+            or ego["lane_width_m"] <= 0. or not left < 0. < right):
+        return False
+    low, high = _lane_edges(ego)
+    return abs(left - low) <= 1.e-6 and abs(right - high) <= 1.e-6
+
+
 def _lane_geometry_valid(ego, *, baseline=None):
     """Honor width-only tapes, but do not fill gaps in previously supplied geometry."""
     if not ego or ego.get("geometry_valid") is not True or not _clearance_geometry_valid(ego):
@@ -1149,11 +1166,7 @@ def _lane_geometry_valid(ego, *, baseline=None):
     if baseline and (not _same_ego_box(ego, baseline) or any(k in baseline and k not in ego for k in (
             "left_boundary_m", "right_boundary_m", "yaw_rad", "curvature_inv_m"))):
         return False
-    if "left_boundary_m" not in ego and "right_boundary_m" not in ego:
-        return True
-    left, right = ego.get("left_boundary_m"), ego.get("right_boundary_m")
-    return (_finite_geometry(left, right) and left < 0. < right
-            and math.isclose(right - left, ego["lane_width_m"], rel_tol=0., abs_tol=1.e-3))
+    return _lane_edges_valid(ego)
 
 
 def _lane_baseline(prefix, obs):
@@ -1162,7 +1175,7 @@ def _lane_baseline(prefix, obs):
     previous = {}
     for step in prefix:
         previous = (step.get("observation") or {}).get("ego") or {}
-        if not _same_ego_box(previous, required):
+        if not _same_ego_box(previous, required) or not _lane_edges_valid(previous):
             return None
         for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m", *_RIGID_BOX_FIELDS):
             if key in previous:
@@ -1179,11 +1192,6 @@ def _lane_splice_ego(prefix, obs):
 
 def _lane_ego(steps, t):
     return _lane_splice_ego(steps[:t], steps[t].get("observation"))
-
-
-def _lane_edges(ego):
-    return (ego.get("left_boundary_m", -.5 * ego["lane_width_m"]),
-            ego.get("right_boundary_m", .5 * ego["lane_width_m"]))
 
 
 def _sweep(ego, stations, steers):

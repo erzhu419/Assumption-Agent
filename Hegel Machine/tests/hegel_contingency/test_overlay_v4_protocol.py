@@ -846,7 +846,7 @@ def _alternate_v43_tree_files(folder):
             historical.loop._write(folder / "empty_v3_T1_support.json", support))
 
 
-def _v43_worker(name, paths=None, *, brake_tick=0, ticks=None, ego_at=None):
+def _v43_worker(name, paths=None, *, brake_tick=0, ticks=None, ego_at=None, empty_route_tick=None):
     """Issue real worker receipts for the frozen policies and long emergency timeout."""
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -885,9 +885,10 @@ def _v43_worker(name, paths=None, *, brake_tick=0, ticks=None, ego_at=None):
     with patch.object(TrackSPlanner, "propose", synthetic_offer):
         for i in range(ticks or (310 if name == M else 157)):
             state = dict(ego, **ego_at(i)) if ego_at else ego
-            step = historical.make_step(i * 50_000_000, state, [], [], [], [[10., 0.]], [])
+            route = [] if i == empty_route_tick else [[10., 0.]]
+            step = historical.make_step(i * 50_000_000, state, [], [], [], route, [])
             offer = worker.handle(step)
-            receipt = worker.handle(dict(cmd="feedback", applied=historical.v4.control(brake if i == brake_tick else 0.)))
+            receipt = worker.handle(dict(cmd="feedback", applied=dict(offer["u_selected"], gear=1)))
             decisions.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
                                   frame=start+i, applied_frame=start+i+1))
     run = dict(ack, config=config, decisions=decisions, actors=dict(ego=1, cross=2, rear=3), include_lane_geometry=True,
@@ -907,7 +908,7 @@ def _snapshots_v43(start, ticks, rear_speed):
         rows = [dict(frame=frame, actor_id=actor, x=13.*elapsed + offset, y=0., z=.5,
                      extent=[2., 1., .8], box_offset=[0., 0., .3],
                      vx=rear_speed if actor == 3 else 13., vy=0., vz=0., yaw=0., pitch=0., roll=0.)
-                for actor, offset in enumerate((0., 20., -15., 30.), 1) if actor != 3 or rear_speed]
+                for actor, offset in enumerate((0., 20., -25.5, 30.), 1) if actor != 3 or rear_speed]
         return dict(frame=frame, timestamp=frame*matrix.fixtures.DT, actors=rows)
 
     return [snapshot(i) for i in range(ticks+1)]
@@ -936,17 +937,19 @@ def _place_terminal_v43(run, root, regime, snapshots, completed):
         # Share the non-ego templates in the 12,000-arm certification fixture.
         if base not in snapshots:
             snapshots[base] = _snapshots_v43(*base)
+        samples, path, _ = matrix._route_geometry_v43(dict(root=root, run=run))
         snapshots[key] = []
         for i, frame in enumerate(snapshots[base]):
             station = origin + (position - origin) * i / ticks
             _, (px, py, pz) = matrix._ego_station(points, station)
             ego, *others = frame["actors"]
-            ego = dict(ego, x=px, y=py, z=pz+.5, yaw=yaw)
+            # Worker packets report zero relative heading, including on curved sections.
+            heading = path[matrix._nearest_waypoint_v43(samples, (px, py, pz+.5))].rotation.yaw
+            ego = dict(ego, x=px, y=py, z=pz+.5, yaw=heading, vx=physics["ego_speed_mps"])
             if rear:
-                # Keep cruise feasible for the shared 13 m/s worker packet across all strata.
-                distance = 4. + max(21.5, 2. + speed + 2. * (speed - 13.) + .5)
-                others[1] = dict(others[1], x=px-distance*math.cos(math.radians(yaw)),
-                                 y=py-distance*math.sin(math.radians(yaw)), z=pz+.5, yaw=yaw)
+                distance = 4. + 21.5
+                others[1] = dict(others[1], x=px-distance*math.cos(math.radians(heading)),
+                                 y=py-distance*math.sin(math.radians(heading)), z=pz+.5, yaw=heading)
             snapshots[key].append(dict(frame, actors=[ego, *others]))
     frames = snapshots[key].copy()
     frames[-1] = deepcopy(frames[-1])
@@ -961,7 +964,8 @@ def _worker_episodes(workers, manifest, partition, *, registration=None):
     v43 = "V5_full" in workers
     if v43:
         pins = v4._attempt_pins(registration or dict(protocol_version=V43), partition)
-        emergency = workers[M][0]["decisions"][:157]
+        # Share one genuine worker transcript per arm and registered cruise speed.
+        transcripts = {(name, 13.): run["decisions"][:157] for name, (run, _, _) in workers.items()}
         snapshots = {name: {} for name in workers}
     for root in matrix._partition_roots(manifest, source):
         uid = root["root_id"]
@@ -986,12 +990,15 @@ def _worker_episodes(workers, manifest, partition, *, registration=None):
                            **{k: root[k] for k in ("criticality_profile", "criticality_stratum") if k in root})
                 metrics = _row()["metrics"]
                 if v43:
-                    if name == M:
-                        if partition == "certification" and key == "0/E/exogenous":
-                            assert hit and len(run["decisions"]) == 310
-                            metrics.update(geometric_completed=False, completed=False, timeout=True)
-                        else:
-                            run["decisions"] = emergency
+                    speed = matrix._root_physics(root)["ego_speed_mps"]
+                    if (name, speed) not in transcripts:
+                        state = dict(speed_mps=speed, speed_limit_mps=speed)
+                        transcripts[name, speed] = _v43_worker(name, ticks=157, ego_at=lambda i: state)[0]["decisions"]
+                    if name == M and partition == "certification" and key == "0/E/exogenous":
+                        assert hit and len(run["decisions"]) == 310
+                        metrics.update(geometric_completed=False, completed=False, timeout=True)
+                    else:
+                        run["decisions"] = transcripts[name, speed]
                     ticks = len(run["decisions"])
                     metrics.update(ticks=ticks, horizon_seconds=ticks * matrix.fixtures.DT)
                     _place_terminal_v43(run, root, regime, snapshots[name], metrics["completed"])
@@ -1297,6 +1304,7 @@ def one_root_v43(worker_backend):
                     lane_widths=[3.5]*26)
     manifest = dict(sha256="c"*64, corridors=[corridor],
                     scenarios=[dict(corridor_uid="1", partition="discover", root_id=0, mechanism="occ_ped_dart")])
+    reg["selection_manifest"] = dict(exclusion_sources=dict(dev_manifest_v2=manifest))
     return reg, _worker_episodes(workers, manifest, "discover")
 
 
@@ -1643,13 +1651,14 @@ def _signed_dev_replay_v43(reg, episodes, monkeypatch):
     return ledger, replay, history
 
 
-@pytest.fixture
-def one_selection_root_v43(worker_backend, monkeypatch, request):
-    """Use one real corridor to check registered collection without evaluating the ladder."""
+def _selection_episodes_v43(monkeypatch, root_ids, cohort):
+    """Use selected registered corridors without evaluating the whole ladder."""
     path = screen.PROJECT / "docs/hegel_contingency/turn16_receipts/t16_stage1b_manifest_v4_2.json"
-    design = json.loads(path.read_text())
-    uid = getattr(request, "param", 0)
-    design["scenarios"] = [s for s in design["scenarios"] if s["root_id"] == uid]
+    manifest = json.loads(path.read_text())
+    scenarios = [s for s in manifest["scenarios"] if s["root_id"] in root_ids]
+    corridors = {s["corridor_uid"] for s in scenarios}
+    design = dict(sha256=manifest["sha256"], scenarios=scenarios,
+                  corridors=[c for c in manifest["corridors"] if c["corridor_uid"] in corridors])
     stage = "selection_v4"
     roots = v4._roots(design, stage)
     workers = _v43_workers()
@@ -1659,15 +1668,22 @@ def one_selection_root_v43(worker_backend, monkeypatch, request):
     reg = dict(schema=spec["registration"], protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
                tree_artifacts=spec["frozen_workers"]["tree_artifacts"], roster=list(workers), active_seals=seals,
                native_backend_seal=workers[B][1]["native_backend"], executable_commit=workers[B][1]["code_commit"],
-               follower_cohort=COHORT, selection_public_key=PUBLIC_KEY, candidate=V5, parent=P,
-               stage="1B", stage_manifest_digest="1"*64,
+               follower_cohort=cohort, selection_public_key=PUBLIC_KEY, candidate=V5, parent=P,
+               stage="1B", stage_manifest_digest="1"*64, selection_manifest=design,
                geometry_manifest_digest=design["sha256"], adjudicator_version=spec["adjudicator_version"])
     _cache_worker_traces(monkeypatch)
     episodes = _worker_episodes(workers, design, stage, registration=reg)
-    # Mutations in these one-root probes must affect exactly one regime and arm.
+    # Mutations must affect exactly one regime and arm.
     for panel in episodes.values():
         for row in panel.values():
             row["run"]["snapshots"] = deepcopy(row["run"]["snapshots"])
+    return reg, roots, episodes
+
+
+@pytest.fixture
+def one_selection_root_v43(worker_backend, monkeypatch, request):
+    stage = "selection_v4"
+    reg, roots, episodes = _selection_episodes_v43(monkeypatch, [getattr(request, "param", 0)], COHORT)
 
     def collect():
         ledger, _, history = v4._collect(reg, stage, roots, episodes, attempt_manifest=_panel_manifests(episodes))
@@ -1677,7 +1693,9 @@ def one_selection_root_v43(worker_backend, monkeypatch, request):
             report = dict(v4._metadata(reg, stage, {}), **score, **history, episodes=v4._serialize(deepcopy(ledger)))
             v4._sign_receipt(reg, report, KEY)
             v4._verify_signature(reg, report)
-            return v4._replay_ledger(report, stage, v4._families(roots), reg["roster"])
+            families = v4._families(roots)
+            return v4._replay_ledger(report, stage, families, reg["roster"],
+                                     v4._compact_limits_v43(reg, stage, families))
 
         assert replay().keys() == episodes.keys()
         return ledger, history, replay
@@ -1937,12 +1955,15 @@ def test_r2_missing_walker_on_last_physics_tick(one_root_v43, monkeypatch, final
     run["collisions"] = [dict(frame=2157, actor_id=run["actors"]["ego"], other_actor_id=walker)]
     run["timeline"]["first_collision_frame"] = 2157
     terminal["actors"] = [s for s in terminal["actors"] if s["actor_id"] != walker]
+    # The missing-actor break precedes the lane check on this last pose.
+    terminal["actors"][0]["y"] = 2.
     terminal["missing_actor_ids"] = run["missing_actor_ids"] = [walker]
     row["metrics"].update(geometric_completed=False, completed=False)
     episodes = {**episodes, key: {**episodes[key], M: row}}
     ledger, replay, _ = _signed_dev_replay_v43(reg, episodes, monkeypatch)
     arm = ledger[key]["arms"][M]
     assert arm["terminal_reason"] == "missing_actor" and arm["missing_actor_ids"] == [walker]
+    assert arm["legal"] and arm["route_lateral_m"] == 2.
     assert arm["censoring"] == dict(observed_post_contact_frames=0, right_censored=True, terminal_frame_contact=True)
     assert arm["rescue_eligible"] is False
     diagnostic = v4.diagnose_final_panel_compatibility_v4_3(ledger)
@@ -2096,12 +2117,7 @@ def test_r3_route_exit_cannot_follow_corridor_termination(raw_collision_v43):
         evidence()
 
 
-@pytest.mark.parametrize("one_selection_root_v43", [4], indirect=True)
-@pytest.mark.parametrize("empty_window", [False, pytest.param(True, id="r5_forward_window")])
-def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43, empty_window):
-    episodes, collect = one_selection_root_v43
-    key = "4/E/exogenous"
-    row = episodes[key][M]
+def _corridor_exit_v43(row, empty_window):
     run, root = row["run"], row["root"]
     assert M == "B0_emg" and run["actors"]["pedestrian"] == 2
     run["collisions"] = [dict(frame=2117, other_actor_id=2)]
@@ -2124,11 +2140,51 @@ def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43, 
         assert projected[1:] == pytest.approx((station, lateral), abs=.001)
     if empty_window:
         assert [matrix._terminal_route_v43(row, s["actors"][0])[0] for s in snapshots[-3:]] == [1, 0, 0]
+
+        def observed(i):
+            angle = math.radians(85. * max(0, i - 117) / 39.)
+            return dict(speed_mps=15., speed_limit_mps=15., relative_heading_rad=angle, yaw_rad=yaw+angle)
+
+        run["decisions"] = _v43_worker(M, ticks=157, ego_at=observed)[0]["decisions"]
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [4], indirect=True)
+def test_r6_applied_worker_route_and_heading_bind_frame_2156(one_selection_root_v43):
+    episodes, collect = one_selection_root_v43
+    row = episodes["4/E/exogenous"][M]
+    _corridor_exit_v43(row, True)
+    run = row["run"]
+    snapshot = run["snapshots"][-2]
+    assert snapshot["frame"] == run["decisions"][-1]["frame"] == 2156
+    snapshot["actors"][0]["yaw"] -= 2.5
+    assert matrix._terminal_route_v43(row, snapshot["actors"][0])[0] == 1
+    with pytest.raises(ValueError, match="heading .*frame 2156"):
+        collect()
+
+    # The worker can authenticate an empty route, although observe() would have raised.
+    steps = run["decisions"]
+    run["decisions"] = _v43_worker(M, ticks=157, ego_at=lambda i: steps[i]["observation"]["ego"],
+                                   empty_route_tick=156)[0]["decisions"]
+    packet = run["decisions"][-1]["observation"]
+    assert packet["route_waypoints_local"] == []
+    assert math.degrees(packet["ego"]["relative_heading_rad"]) == pytest.approx(85.)
+    with pytest.raises(ValueError, match="empty forward window at frame 2156"):
+        collect()
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [4], indirect=True)
+@pytest.mark.parametrize("empty_window", [False, pytest.param(True, id="r5_forward_window")])
+def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43, empty_window):
+    episodes, collect = one_selection_root_v43
+    key = "4/E/exogenous"
+    row = episodes[key][M]
+    _corridor_exit_v43(row, empty_window)
+    run = row["run"]
     with pytest.raises(ValueError, match="empty forward window at frame 2156" if empty_window
                        else "after corridor termination"):
         collect()
 
-    snapshots.pop()
+    run["snapshots"].pop()
     run["decisions"] = run["decisions"][:-1]
     row["metrics"].update(ticks=156, horizon_seconds=156*matrix.fixtures.DT)
     if empty_window:
@@ -2176,22 +2232,95 @@ def test_r5_legacy_completion_waits_for_rear_rest_through_impact(one_selection_r
     assert run["timeline"]["rear_stop_frame"] is None
 
 
-@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
-def test_r5_signed_follower_cannot_substitute_bumper_geometry(one_selection_root_v43):
-    episodes, collect = one_selection_root_v43
-    key = "12/E_R/exogenous"
-    row = episodes[key][M]
+def _closing_rear_v43(row):
     run = row["run"]
     row["safe"] = False
     run["collisions"] = [dict(frame=2075, other_actor_id=2)]
     run["timeline"].update(first_collision_frame=2075, tracking_cutoff_frame=2075)
     original = run["snapshots"]
-    for i, snapshot in enumerate(original[:75]):
+    for i, snapshot in enumerate(original):
         ego, _, rear, _ = snapshot["actors"]
         along = 21.5 - .05*i + 4.
         yaw = math.radians(ego["yaw"])
         rear.update(x=ego["x"]-along*math.cos(yaw), y=ego["y"]-along*math.sin(yaw))
     assert matrix._rear_gap_v43(original[0], 1, 3) == pytest.approx(21.5)
+
+
+def test_r6_launch_gap_checked_at_last_spinup_frame(one_root_v43):
+    _, episodes = one_root_v43
+    row = deepcopy(episodes["0/E_R/exogenous"][M])
+    run = row["run"]
+    launch, first = run["snapshots"][:2]
+    assert launch["frame"] == run["timeline"]["observation_start_frame"]
+    assert first["frame"] == run["decisions"][0]["applied_frame"]
+    rear = launch["actors"][2]
+    x = rear["x"]
+    rear["x"] += .499
+    first["actors"][2]["x"] += .549
+    assert matrix._rear_gap_v43(launch, 1, 3) == pytest.approx(21.001)
+    assert matrix._rear_gap_v43(first, 1, 3) == pytest.approx(20.951)
+    matrix._check_follower_v4(row, COHORT)
+    for shift in (-.5, .5):
+        rear["x"] = x + shift
+        with pytest.raises(ValueError, match="unverified_follower_tracking"):
+            matrix._check_follower_v4(row, COHORT)
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r6_constant_rear_box_must_preserve_launch_gap(one_selection_root_v43):
+    episodes, collect = one_selection_root_v43
+    row = episodes["12/E_R/exogenous"][M]
+    _closing_rear_v43(row)
+    run = row["run"]
+    snapshots = run["snapshots"]
+    # Replay a zero-error trace for the substituted 17.5 m gap.
+    follower = matrix._GapFollower(1.3, 14.)
+    for i, sample in enumerate(snapshots[1:75]):
+        sample["actors"][2]["vx"] = follower.step(13., 17.5 - .05*i)
+    run["timeline"]["rear_brake_frame"] = 2026
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        matrix._check_follower_v4(row, COHORT)
+    for sample in snapshots:
+        sample["actors"][2]["box_offset"][0] = 4.
+    assert matrix._rigid_boxes_ok_v43(run)
+    assert matrix._rear_gap_v43(snapshots[0], 1, 3) == pytest.approx(17.5)
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        collect()
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r6_gap_follower_uses_same_frame_ego_velocity(one_selection_root_v43):
+    episodes, collect = one_selection_root_v43
+    row = episodes["12/E_R/exogenous"][M]
+    _closing_rear_v43(row)
+    run = row["run"]
+    snapshots = run["snapshots"]
+    assert snapshots[1]["frame"] == 2001 and matrix._rear_gap_v43(snapshots[1], 1, 3) == pytest.approx(21.45)
+    run["timeline"]["rear_brake_frame"] = 2027
+    for i, speed in enumerate((14., 13.75, 13.85, 13.95, 14.), 27):
+        snapshots[i]["actors"][2]["vx"] = speed
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        matrix._check_follower_v4(row, COHORT)
+    worker, _, _ = _v43_worker(M, ticks=157, ego_at=lambda i: dict(speed_mps=11.025 if i == 1 else 13.))
+    run["decisions"] = worker["decisions"]
+    assert matrix._actor_sample_speed(snapshots[1], 1) == 13.
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        collect()
+    with pytest.raises(ValueError, match="ego speed .*frame 2001"):
+        matrix._terminal_evidence_v43(row, extract_contact_profile(run))
+    # With a real dip in the pre-drive velocity the delayed response is consistent.
+    snapshots[1]["actors"][0]["vx"] = 11.025
+    assert collect()[0]["12/E_R/exogenous"]["arms"][M]["rescue_eligible"]
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r5_signed_follower_cannot_substitute_bumper_geometry(one_selection_root_v43):
+    episodes, collect = one_selection_root_v43
+    key = "12/E_R/exogenous"
+    row = episodes[key][M]
+    _closing_rear_v43(row)
+    run = row["run"]
+    original = run["snapshots"]
     assert collect()[0][key]["arms"][M]["rescue_eligible"]
     for shift in (0, 1):
         snapshots = run["snapshots"] = deepcopy(original)
@@ -2213,10 +2342,8 @@ def test_r5_signed_follower_cannot_substitute_bumper_geometry(one_selection_root
             matrix._terminal_evidence_v43(row, extract_contact_profile(run))
 
 
-@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
-def test_r5_lane_departure_overrides_forged_safety_labels(one_selection_root_v43):
-    episodes, _ = one_selection_root_v43
-    row = episodes["12/N/exogenous"][V5]
+def _measured_lane_departure_v43(row, name):
+    """Hold the same local box across the panel. Only V5 drifts after tick 117."""
     run, root = row["run"], row["root"]
     geometry = matrix._route_geometry_v43(row)
     yaw = root["upstream_extension"]["rotations"][9][1]
@@ -2224,20 +2351,30 @@ def test_r5_lane_departure_overrides_forged_safety_labels(one_selection_root_v43
     measured, departures = [], []
     for i, snapshot in enumerate(run["snapshots"]):
         state = snapshot["actors"][0]
-        drift = .05 * max(0, i - 117)
+        drift = .05 * max(0, i - 117) if name == V5 else 0.
         state["x"] -= drift * math.sin(heading)
         state["y"] += drift * math.cos(heading)
         state["box_offset"][1] = .07
         _, _, lateral, lane = matrix._snapshot_route_v43(geometry, state)
-        relative = math.radians(matrix.fixtures.angle_delta(yaw, lane.rotation.yaw))
+        relative = math.radians(matrix.fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
         measured.append(dict(lateral_offset_m=lateral, relative_heading_rad=relative,
-                             yaw_rad=heading, ego_box_offset_y_m=.07))
+                             yaw_rad=math.radians(state["yaw"]), ego_box_offset_y_m=.07))
         if not matrix._snapshot_lane_footprint_v43(state, lane, lateral, 0.):
             departures.append(snapshot["frame"])
-    assert departures[0] == 4133 and lateral + 1.07 == pytest.approx(3.07017, abs=1e-5)
-    run["decisions"] = _v43_worker(V5, ego_at=measured.__getitem__)[0]["decisions"]
-    row["safe"] = row["metrics"]["legal"] = False
-    profile = extract_contact_profile(run)
+    run["decisions"] = _v43_worker(name, ticks=157, ego_at=measured.__getitem__)[0]["decisions"]
+    if name == V5:
+        assert departures[0] == 4133 and lateral + 1.07 == pytest.approx(3.07017, abs=1e-5)
+        row["safe"] = row["metrics"]["legal"] = False
+    else:
+        assert not departures
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r5_lane_departure_overrides_forged_safety_labels(one_selection_root_v43):
+    episodes, _ = one_selection_root_v43
+    row = episodes["12/N/exogenous"][V5]
+    _measured_lane_departure_v43(row, V5)
+    profile = extract_contact_profile(row["run"])
     assert matrix._terminal_evidence_v43(row, profile)["terminal_reason"] == "completed"
     row["safe"] = row["metrics"]["legal"] = True
     with pytest.raises(ValueError, match="lane footprint"):
@@ -4066,15 +4203,18 @@ def test_v43_raw_terminal_snapshot_and_signed_sensitivity_are_required(signed_ma
     changed = dict(report, historical_all_arm_completion_sensitivity=[])
     changed.pop("signature")
     v4._sign_receipt(reg, changed, KEY)
+    families = reg["root_families"]["certification"]
     with pytest.raises(ValueError, match="sensitivity"):
         v4._verified_panel(PUBLIC_KEY, "certification", v4._roster(reg, "certification"),
-                           matrix.encode_msg(reg["root_families"]["certification"]), matrix.encode_msg(changed))
+                           matrix.encode_msg(families), matrix.encode_msg(changed),
+                           matrix.encode_msg(v4._compact_limits_v43(reg, "certification", families)))
 
 
 def test_v43_resigned_nested_verdict_must_match_ledger(signed_matrix_chain_v43):
     reg, _, report, _ = signed_matrix_chain_v43
     roster, families = v4._roster(reg, "certification"), matrix.encode_msg(reg["root_families"]["certification"])
-    v4._verified_panel(PUBLIC_KEY, "certification", roster, families, matrix.encode_msg(report))
+    limits = matrix.encode_msg(v4._compact_limits_v43(reg, "certification", reg["root_families"]["certification"]))
+    v4._verified_panel(PUBLIC_KEY, "certification", roster, families, matrix.encode_msg(report), limits)
     for field in ("failed_gates", "exposure_bound", "regime_reports"):
         verdict = deepcopy(report["incremental_certification"])
         if field == "failed_gates":
@@ -4087,7 +4227,7 @@ def test_v43_resigned_nested_verdict_must_match_ledger(signed_matrix_chain_v43):
         changed.pop("signature")
         v4._sign_receipt(reg, changed, KEY)
         with pytest.raises(ValueError, match="verdict"):
-            v4._verified_panel(PUBLIC_KEY, "certification", roster, families, matrix.encode_msg(changed))
+            v4._verified_panel(PUBLIC_KEY, "certification", roster, families, matrix.encode_msg(changed), limits)
 
 
 def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
@@ -4242,3 +4382,82 @@ def test_r4_dev_rejects_resigned_invalid_pending_fifo(length, prefix, mismatch, 
     cell = wire["0/E"]
     with pytest.raises(ValueError, match="outside matched"):
         v4._replay_edge(cell["edges"]["native_to_b5"], cell["arms"][B], cell["arms"][B5])
+
+
+@pytest.fixture(scope="module")
+def signed_legacy_selection_v43(worker_backend):
+    """Two rescue families give a passing score before compact-only substitutions."""
+    stage, cohort = "selection_v4", "irreversible_legacy"
+    with pytest.MonkeyPatch.context() as patch:
+        reg, roots, episodes = _selection_episodes_v43(patch, (4, 12), cohort)
+        for panel in episodes.values():
+            for row in panel.values():
+                run = row["run"]
+                timeline = run["timeline"]
+                run["follower_cohort"] = timeline["follower_cohort"] = cohort
+                brake = timeline["ego_brake_frame"]
+                if row["regime"] not in matrix.REAR_DELAYS or brake is None:
+                    continue
+                cruise = matrix._root_physics(row["root"])["rear_speed_mps"]
+                delay = timeline["rear_response_delay_s"]
+                timeline["rear_brake_frame"] = matrix._legacy_rear_onset(brake, delay, None)
+                for snapshot in run["snapshots"]:
+                    target = matrix._legacy_rear_target(snapshot["frame"], brake, cruise, delay)[0]
+                    snapshot["actors"][2]["vx"] = target
+                    if target < matrix._REAR_STOP_SPEED_MPS and timeline["rear_stop_frame"] is None:
+                        timeline["rear_stop_frame"] = snapshot["frame"]
+        metadata = dict(v4._metadata(reg, stage, {}), winner_name=V5)
+
+        def collect(*, drift=False):
+            panel = episodes
+            if drift:
+                key = "12/N/exogenous"
+                panel = dict(episodes)
+                panel[key] = deepcopy(episodes[key])
+                for name, row in panel[key].items():
+                    _measured_lane_departure_v43(row, name)
+            ledger, _, history = v4._collect(reg, stage, roots, panel, attempt_manifest=_panel_manifests(panel))
+
+            def replay():
+                score = v4._score(ledger, stage, expected_roots=roots, protocol_version=V43)
+                assert score["status"] == "PASSED_SELECTION_V4_3" and not score["invalid_evidence"]
+                report = dict(metadata, **score, **history, episodes=v4._serialize(deepcopy(ledger)))
+                v4._sign_receipt(reg, report, KEY)
+                v4._verify_panel(reg, stage, report, v4._families(roots), metadata)
+
+            return ledger, roots, replay
+
+        yield collect
+
+
+def test_r6_signed_compact_legacy_stop_uses_registered_cruise(signed_legacy_selection_v43):
+    ledger, roots, replay = signed_legacy_selection_v43()
+    replay()
+    stop = dict(ego_brake_frame=4075, rear_brake_frame=4101, rear_stop_frame=4157, rear_stop_speed_mps=0.)
+    # The exact same clock is feasible on S0 but still targets 2 m/s on S1.
+    assert matrix._root_physics(roots["12"])["rear_speed_mps"] == 14.
+    ledger["12/E_R/exogenous"]["arms"][V5].update(stop)
+    replay()
+    arm = ledger["4/E_R/exogenous"]["arms"][V5]
+    cruise = matrix._root_physics(roots["4"])["rear_speed_mps"]
+    assert cruise == 16. and matrix._legacy_rear_target(4157, 4075, cruise, 1.3)[0] == pytest.approx(2.)
+    arm.update(stop)
+    assert arm["terminal_frame"] == 4157
+    assert not matrix._follower_clock_ok_v43(arm, "E_R", arm["contact_profile"], "irreversible_legacy", cruise=cruise)
+    with pytest.raises(ValueError, match="terminal snapshot|follower evidence"):
+        replay()
+    arm.update(rear_stop_frame=4165, terminal_frame=4165, terminal_snapshot_frame=4165,
+               last_applied_frame=4165, follower_cutoff_frame=4165, ticks=165, horizon_seconds=165*matrix.fixtures.DT)
+    replay()
+
+
+def test_r6_signed_compact_legality_flip_outside_lane(signed_legacy_selection_v43):
+    ledger, roots, replay = signed_legacy_selection_v43(drift=True)
+    arm = ledger["12/N/exogenous"]["arms"][V5]
+    assert max(roots["12"]["lane_widths"]) == 3.5
+    assert arm["route_lateral_m"] == pytest.approx(2.000167, abs=1e-6)
+    assert not arm["legal"] and not arm["safe"]
+    assert v4._score(ledger, "selection_v4", protocol_version=V43)["status"] == "STOP_NO_WINNER"
+    arm.update(legal=True, safe=True)
+    with pytest.raises(ValueError, match="legal.*lateral"):
+        replay()

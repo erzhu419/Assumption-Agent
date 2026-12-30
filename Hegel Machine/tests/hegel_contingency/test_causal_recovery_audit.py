@@ -307,17 +307,20 @@ def test_zero_gap_is_censored_and_evaluator_delay_cannot_change_clearance():
     assert audit.scan_clearance(steps).clear is None
 
 
-def _positive(steps, t=103):
-    for d in steps:
-        d["observation"]["ego"]["ego_half_length_m"] = 5.
+def _positive(run, t=103):
+    steps = run["decisions"]
+    for d, snapshot in zip(steps, run["snapshots"]):
+        actor = next(a for a in snapshot["actors"] if a["actor_id"] == run["actors"]["ego"])
+        d["observation"]["ego"]["ego_half_length_m"] = actor["extent"][0] = 5.
     steps[t]["observation"]["visible_front_tracks"] = [
         dict(kind="vehicle", lateral_m=0., speed_mps=0., gap_m=200.)]
 
 
 @pytest.mark.parametrize("veto", ["side", "near", "stale", "blocked_ray", "unknown"])
 def test_informative_negative_requires_unblocked_complete_sector_and_positive_return(veto):
-    steps = _run()["decisions"]
-    _positive(steps)
+    run = _run()
+    steps = run["decisions"]
+    _positive(run)
     assert audit.scan_clearance(steps).rules[103] == {audit.NEGATIVE}
     obs = steps[103]["observation"]
     if veto == "side":
@@ -327,7 +330,7 @@ def test_informative_negative_requires_unblocked_complete_sector_and_positive_re
     elif veto == "stale":
         obs["packets"][1]["capture_ns"] -= 1
     elif veto == "blocked_ray":
-        _positive(steps, 102)
+        _positive(run, 102)
         assert not audit.scan_clearance(steps).rules[102]
         return
     else:
@@ -339,7 +342,7 @@ def test_informative_negative_requires_unblocked_complete_sector_and_positive_re
 def test_panel_excludes_actual_second_rule_after_emergency_on_first_rule(world):
     first = _twins(rear_gap=1.5, rear_speed=8.)
     for w in ("N", "R"):
-        _positive(first[w]["decisions"])
+        _positive(first[w])
         first[w]["decisions"][103]["receipt"]["emergency_active"] = True
     second = _twins(**{"threat" if world == "E" else "rear_threat": 110})
     evidence = [audit._evidence(runs) for runs in (first, second)]
@@ -366,7 +369,7 @@ def test_panel_excludes_actual_second_rule_after_emergency_on_first_rule(world):
 
 def test_cross_world_exclusion_preserves_independent_safe_r_action():
     runs = _twins(rear_gap=1.5, rear_speed=8.)
-    _positive(runs["R"]["decisions"])
+    _positive(runs["R"])
     row = audit.audit_root(_run(speed=13.), runs, banned={audit.SIGHTLINE})
     assert row["recovery_tick"] is None
     assert row["r_intervention_rules"] == [audit.NEGATIVE]
@@ -464,8 +467,9 @@ def test_sightline_accumulates_heading_drift_without_new_returns():
 
 
 def test_stationary_pedestrian_dropout_cannot_be_retired_by_distant_vehicle():
-    steps = _run()["decisions"]
-    _positive(steps)
+    run = _run()
+    steps = run["decisions"]
+    _positive(run)
     _refresh_ipc(steps)
     assert audit.scan_clearance(steps).rules[103] == {audit.NEGATIVE}
     steps[102]["observation"]["visible_front_tracks"].append(
@@ -478,7 +482,7 @@ def test_stationary_pedestrian_dropout_cannot_be_retired_by_distant_vehicle():
 def test_clipped_brake_keeps_a_dropped_vehicle_within_the_stopping_obligation():
     runs = _twins()
     steps = runs["N"]["decisions"]
-    _positive(steps)
+    _positive(runs["N"])
     _refresh_ipc(steps)
     assert audit._evidence(runs).scans["N"].rules[103] == {audit.NEGATIVE}
     steps[0]["actuation_limits"] = {"brake": .05}
@@ -752,7 +756,8 @@ def test_t17_p1_11_missing_lane_geometry_at_tick_201_is_insufficient_support(fie
 def test_t17_p1_11_measured_boundary_crossing_at_tick_201_is_verified():
     runs = _twins(release=101, threat=103, rear_threat=103)
     steps = runs["N"]["decisions"]
-    steps[201]["observation"]["ego"].update(left_boundary_m=-2.6, right_boundary_m=.9)
+    steps[201]["observation"]["ego"]["lateral_offset_m"] = .85
+    runs["N"]["snapshots"][201]["actors"][0]["y"] = .85
     for run in runs.values():
         _refresh_ipc(run["decisions"])
     row = audit.audit_root(_run(speed=13.), runs)
@@ -851,12 +856,7 @@ def test_r4_box_offset_substitution_cannot_hide_measured_lane_exit(zero_from):
         audit.VERIFIED_LANE_EXIT: int(zero_from is None)}
 
 
-@pytest.mark.parametrize("measured,ipc,reason", [
-    (1., 1., audit.VERIFIED_LANE_EXIT),
-    (1., .90, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT),
-    (.90, .90, None),
-])
-def test_r5_constant_width_substitution_cannot_restore_recovery_credit(measured, ipc, reason):
+def _lane_sweep_twins(measured, ipc, *, shifted=False):
     runs = _twins(release=101, threat=103, rear_threat=103)
     for run in runs.values():
         steps = run["decisions"]
@@ -865,10 +865,21 @@ def test_r5_constant_width_substitution_cannot_restore_recovery_credit(measured,
             actor["extent"][1], actor["box_offset"][1] = measured, .07
             step["observation"]["ego"].update(
                 lateral_offset_m=.66, ego_half_width_m=ipc, ego_box_offset_y_m=.07)
+            if shifted:
+                step["observation"]["ego"].update(left_boundary_m=-1.65, right_boundary_m=1.85)
         for key in ("u_selected", "u_applied"):
             steps[120]["receipt"][key]["steer"] = .007
         _refresh_ipc(steps)
-    row = audit.audit_root(_run(speed=13.), runs)
+    return runs
+
+
+@pytest.mark.parametrize("measured,ipc,reason", [
+    (1., 1., audit.VERIFIED_LANE_EXIT),
+    (1., .90, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT),
+    (.90, .90, None),
+])
+def test_r5_constant_width_substitution_cannot_restore_recovery_credit(measured, ipc, reason):
+    row = audit.audit_root(_run(speed=13.), _lane_sweep_twins(measured, ipc))
     assert row["frozen_online_causal_policy_tick"] == row["oracle_distinction_tick"] == 103
     assert row["recovery_status"] == ("LANE_GEOMETRY_VETO" if reason else audit.ADMISSIBLE)
     credit = 0. if reason else pytest.approx(.060264576188)
@@ -876,6 +887,28 @@ def test_r5_constant_width_substitution_cannot_restore_recovery_credit(measured,
     assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
         audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: int(reason == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT),
         audit.VERIFIED_LANE_EXIT: int(reason == audit.VERIFIED_LANE_EXIT)}
+
+
+def test_r6_shifted_lane_boundaries_cannot_restore_recovery_credit():
+    row = audit.audit_root(_run(speed=13.), _lane_sweep_twins(1., 1., shifted=True))
+    assert row["first_recovery_eligible_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == 0.
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: 1, audit.VERIFIED_LANE_EXIT: 0}
+
+
+@pytest.mark.parametrize("tick", [102, 103, 104])
+@pytest.mark.parametrize("edge", ["left_boundary_m", "right_boundary_m"])
+def test_r6_lane_edges_follow_the_current_waypoint_width(tick, edge):
+    run = _run()
+    steps, boxes = run["decisions"], audit._boxes(run)
+    ego = steps[tick]["observation"]["ego"]
+    ego.update(lane_width_m=3.8, left_boundary_m=-1.9, right_boundary_m=1.9)
+    ego[edge] += 5.e-7
+    assert audit._lane_profile(steps, boxes, 103, 1.)[1] is None
+    ego[edge] += 1.e-6
+    assert audit._lane_profile(steps, boxes, 103, 1.) == (None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
 
 
 @pytest.mark.parametrize("axis,tick", [(0, 0), (1, 103), (0, 104)])
@@ -1208,7 +1241,7 @@ def test_conservative_fifo_delays_handback_even_when_archive_is_immediate():
 
 
 def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, lateral_offset=0.,
-                   ticks=12, box_y=0., zero_from=None, ipc_half_width=1.):
+                   ticks=12, box_y=0., zero_from=None, ipc_half_width=1., shifted=False):
     from hegel_contingency.overlay_screen import _scripts
 
     config = dict(arm="HEGEL_TREE", library_version="v3", lane_verifier_version="actual_v1",
@@ -1224,6 +1257,8 @@ def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, later
                ego_half_width_m=ipc_half_width,
                yaw_rad=0., curvature_inv_m=0.,
                red_light_stop_dist_m=None)
+    if shifted:
+        ego.update(left_boundary_m=-1.65, right_boundary_m=1.85)
     run.update(ack, config=config, decisions=[], source_manifest_digest=audit.MANIFEST, collisions=[],
                follower_cohort="continuous_gap_delayed", versions=dict(client="0.9.15", server="0.9.15"))
     run["criticality_profile"].update(ego_speed_mps=13., obs_delay_s=0.)
@@ -1301,6 +1336,23 @@ def test_r5_substituted_width_rejected_by_physical_episode_and_cached_compaction
     with pytest.raises(ValueError, match="ego box .*frame 5"):
         audit._compact_cell(row, "V5_full", "N")
     with pytest.raises(ValueError, match="ego box .*frame 5"):
+        audit._compact_cell(row, "V5_full", "N", verified=verified)
+
+
+def test_r6_shifted_lane_boundaries_rejected_by_physical_episode_and_both_compaction_paths():
+    from hegel_contingency.overlay_screen import _scripts
+
+    row = _v5_transcript(ticks=157, lateral_offset=.66, box_y=.07, shifted=True)
+    # The wire accepts these edges and the worker signs them. The map writer cannot emit them.
+    verified = audit._verified_v5_commands(row["run"], audit._actuation(row), row["seal"]["settings"])
+    assert len(verified.commands) == 157
+    with pytest.raises(ValueError, match="lane boundaries .*frame 5"):
+        _scripts().matrix._verify_physical_trajectory(row)
+    with pytest.raises(ValueError, match="lane boundaries .*frame 5"):
+        audit._validate_episode(row, "V5_full")
+    with pytest.raises(ValueError, match="lane boundaries .*frame 5"):
+        audit._compact_cell(row, "V5_full", "N")
+    with pytest.raises(ValueError, match="lane boundaries .*frame 5"):
         audit._compact_cell(row, "V5_full", "N", verified=verified)
 
 
@@ -1612,8 +1664,9 @@ def test_uncertain_pose_and_unassociated_blocker_veto_clearance():
     steps = _run()["decisions"]
     steps[103]["observation"]["visible_front_tracks"].append(dict(gap_m=2., lateral_m=3., speed_mps=0.))
     assert audit.scan_clearance(steps).clear is None
-    steps = _run()["decisions"]
-    _positive(steps)
+    run = _run()
+    steps = run["decisions"]
+    _positive(run)
     steps[101]["observation"]["ego"]["relative_heading_rad"] = .05
     assert audit.NEGATIVE not in audit.scan_clearance(steps).rules[103]
 
@@ -1630,7 +1683,7 @@ def test_swept_terminal_braking_path_must_also_fit_lane():
 def test_every_premature_rule_is_disqualified_even_after_a_different_first_clear():
     runs = _twins(threat=110)
     for w in ("N", "E"):
-        _positive(runs[w]["decisions"])
+        _positive(runs[w])
     evidence = audit._evidence(runs)
     assert evidence.scans["E"].rules[103] == {audit.NEGATIVE}
     assert evidence.scans["E"].rules[104] == {audit.SIGHTLINE}

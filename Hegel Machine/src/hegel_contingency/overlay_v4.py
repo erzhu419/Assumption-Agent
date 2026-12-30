@@ -279,7 +279,8 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
                  roles.get(hit["other_actor_id"], "external")] for hit in run["scene_contacts"]]
         if not evidence["follower_tracking_ok"] or evidence["censoring"]["right_censored"]:
             evidence["rescue_eligible"] = False
-        _verify_terminal_clock(evidence, regime, reg["follower_cohort"])
+        _verify_terminal_clock(evidence, regime, reg["follower_cohort"],
+                               cruise=matrix._root_physics(root)["rear_speed_mps"])
     elif regime in matrix.REAR_DELAYS and not matrix._follower_evidence_v43(row, profile)["follower_tracking_ok"]:
         raise ValueError("unverified_follower_tracking")
     return observed, evidence, seal
@@ -401,9 +402,11 @@ def diagnose_common_primary_cert_compatibility(dev_ledger, *, expected_episode_i
                 invalid_evidence=invalid, by_edge=by_edge, episodes=details)
 
 
-def _verify_terminal_clock(arm, regime=None, cohort=None):
+def _verify_terminal_clock(arm, regime=None, cohort=None, *, cruise=None):
     """Bind the decision count to independently observed terminal clocks."""
     matrix = screen._scripts().matrix
+    if cruise is None:  # Standalone diagnostics without a registered scenario.
+        cruise = matrix.fixtures.F08_REAR_SPEED
     clocks = ("observation_start_frame", "last_applied_frame", "terminal_snapshot_frame", "ticks", "max_ticks")
     if (any(type(arm.get(k)) is not int for k in clocks)
             or arm["observation_start_frame"] < 0
@@ -415,7 +418,7 @@ def _verify_terminal_clock(arm, regime=None, cohort=None):
             or arm["terminal_snapshot_frame"] != arm["last_applied_frame"]
             or arm["timeout"] and (arm["completed"] or arm["ticks"] != arm["max_ticks"])
             or arm.get("censoring") != contact_censoring_metadata(arm["contact_profile"], last_applied_frame=arm["ticks"])
-            or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"], regime, cohort)):
+            or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"], regime, cohort, cruise=cruise)):
         raise ValueError("missing terminal snapshot or inconsistent registered trajectory clock")
 
 
@@ -1229,7 +1232,37 @@ def _scene_clock_matches(arm, attempt):
     return arm.get("rear_first_scene_contact_frame") == first == attempt.get("rear_first_scene_contact_frame")
 
 
-def _replay_ledger(report, partition, families, roster):
+def _compact_limits_v43(reg, partition, families):
+    """Recover the writer's physics and lane envelope from the registered assignment."""
+    doc = reg["selection_manifest"]
+    if partition != _SELECT:
+        sources = doc["exclusion_sources"]
+        if partition == "dev_stress":
+            # Stress reorders the opened DEV families and reassigns their strata.
+            selected = set(families.values())
+            corridors = [c for c in sources["dev_criticality_v1"]["corridors"] if c["family_uid"] in selected]
+            doc = critical.build_manifest_criticality_v1(
+                corridors, excluded_manifest=sources["dev_manifest_v2"], n_dev=len(corridors), n_replication=0)
+            if doc["sha256"] != _STRESS_PIN["sha256"]:
+                raise ValueError("wrong DEV-Stress assignments")
+        else:
+            doc = sources[_SOURCES[_DEV_SOURCES.get(partition, partition)]]
+            if partition == _CERT:
+                doc = certification_projection_v3(doc)
+    roots = _roots(doc, partition)
+    if _families(roots) != families:
+        raise ValueError("mismatched v4/3 compact replay assignments")
+    matrix = screen._scripts().matrix
+    limits = {}
+    for uid, root in roots.items():
+        # The compact arm has no nearest waypoint index. A varying-width
+        # corridor can only rule out displacements beyond its widest sample.
+        widths = [*root["upstream_extension"]["lane_widths"], *root["lane_widths"]]
+        limits[uid] = (matrix._root_physics(root)["rear_speed_mps"], max(widths))
+    return limits
+
+
+def _replay_ledger(report, partition, families, roster, limits):
     """Recompute endpoint permissions and safety summaries from signed observations."""
     version = report.get("protocol_version", OVERLAY_PROTOCOL_V4_2_VERSION)
     spec, digest = _protocol(version)
@@ -1263,6 +1296,8 @@ def _replay_ledger(report, partition, families, roster):
         raise ValueError("changed v4/2 attempt inventory")
     ledger = {}
     for uid, family in families.items():
+        if amended:
+            cruise, width = limits[uid]
         for regime in _regimes(partition):
             key = f"{uid}/{regime}/exogenous"
             cell = report["episodes"][key]
@@ -1277,11 +1312,16 @@ def _replay_ledger(report, partition, families, roster):
                 if amended:
                     if name not in screen.COMPARATORS and _tree_artifacts(row) != artifacts:
                         raise ValueError("mismatched v4/3 tree artifacts")
-                    _verify_terminal_clock(arm, regime, report["follower_cohort"])
+                    _verify_terminal_clock(arm, regime, report["follower_cohort"], cruise=cruise)
+                    # The missing-actor break precedes the final footprint check.
+                    lateral = arm["route_lateral_m"]
+                    if (arm["legal"] and not arm["missing_actor_ids"]
+                            and (lateral is None or abs(lateral) > .5 * width + .10)):
+                        raise ValueError("legal v4/3 arm exceeds registered lateral bound")
                     if (row.get("follower_tracking_ok") is not True
                             or not _scene_clock_matches(arm, attempt)
                             or not screen._scripts().matrix._follower_clock_ok_v43(
-                                arm, regime, profile, report["follower_cohort"])):
+                                arm, regime, profile, report["follower_cohort"], cruise=cruise)):
                         raise ValueError("unverified v4/3 follower evidence")
                 if (row["attempt_uid"] != attempt["attempt_uid"] or row["trajectory_digest"] != attempt["row_digest"]
                         or profile.raw_events is None or profile.event_count != attempt["collisions"]
@@ -1323,12 +1363,12 @@ def _replay_ledger(report, partition, families, roster):
 
 
 @lru_cache(maxsize=8)
-def _verified_panel(public_key, partition, roster, families_json, receipt_json):
+def _verified_panel(public_key, partition, roster, families_json, receipt_json, limits_json):
     """Cache only exact immutable wire bytes. Any changed input requires new signature and score checks."""
     receipt = decode_msg(receipt_json)
     _verify_signature(dict(selection_public_key=public_key), receipt)
     families = decode_msg(families_json)
-    ledger = _replay_ledger(receipt, partition, families, roster)
+    ledger = _replay_ledger(receipt, partition, families, roster, decode_msg(limits_json))
     version = receipt.get("protocol_version", OVERLAY_PROTOCOL_V4_2_VERSION)
     score = _score(ledger, partition, expected_roots=families, protocol_version=version)
     if (score["status"] != _passed(partition, version)
@@ -1348,8 +1388,10 @@ def _verify_panel(reg, partition, receipt, families, metadata):
             or receipt.get("automatic_stage3") is not False):
         raise ValueError("wrong " + reg["protocol_version"] + " " + partition + " receipt binding")
     try:
+        limits = (_compact_limits_v43(reg, partition, families)
+                  if reg["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION else {})
         digest, score_fields = _verified_panel(reg["selection_public_key"], partition, tuple(_roster(reg, partition)),
-                                               encode_msg(families), encode_msg(receipt))
+                                               encode_msg(families), encode_msg(receipt), encode_msg(limits))
         if set(receipt) != set(metadata) | score_fields | {
                 "episodes", "attempt_inventory", "attempt_inventory_digest", "signature"}:
             raise ValueError("unexpected v4 receipt fields")
