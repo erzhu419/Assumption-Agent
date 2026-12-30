@@ -99,3 +99,27 @@ We request Tier-W verification of the certified 4-cell CPU release and ruling on
 1. **Option 1 (Recommended — Full 4-Cell `H + G + C + H_minus` With Explicit `+1.80 GPU-h` Reserve Amendment -> `15.00 GPU-h` C2 Cap / `41.80 GPU-h` Route B+C Envelope)**: Run all 4 matched cells sequentially (`H` -> `G` -> `C` -> `H_minus`, each gated by its live 4-card canary repricing before `train-c2`), preserving the full `+15%` safety buffer (`14.8438 <= 15.00 GPU-h`) and answering BOTH architectural (`H` vs `G` vs `C`) and mechanism (`H` vs `H_minus`) questions cleanly.
 2. **Option 2 (Sequential 3-Cell First `H + G + C` Within Existing `13.210324 GPU-h` -> Conditional `H_minus` From Measured Underspend)**: Authorize `H`, `G`, and `C` first (`9.9370` expected / `11.4275` with 15% reserve, strictly inside `13.210324 GPU-h` with zero amendment), then evaluate after `H+G+C` settle whether remaining live balance covers `H_minus` (`~2.97 GPU-h`) directly or needs a tiny top-up.
 3. **Option 3 (Strict 3-Cell Only `H + G + C`, Cap `11.50 GPU-h`, Defer `H_minus`)**: Keep strictly inside `13.210324 GPU-h` with `~1.7–3.3 GPU-h` reserve preserved for post-C2 diagnostics.
+
+---
+
+## 5. Addendum — Mathematically Equivalent `world_size in (2, 4)` Execution Release & User Option-1 Authorization
+
+Following Tier-W's formal `PASS_MATCHED_C2_CPU_CERTIFICATION` / `RECOMMEND_OPTION_1_FULL_FOUR_CELL` ruling on `657608fbb61f05d2e8336a58f9cca083a526fed7` (`15/15` independent checks PASS, `0` blocking defects), the user explicitly authorized **Option 1 (Full 4-Cell `H + G + C + H_minus`, `+1.8000 GPU-h` reserve amendment -> `15.0000 GPU-h` C2 hard cap / `41.8000 GPU-h` cumulative Route B+C ceiling)** and directed LLM GPU execution onto dual-card `RTX 3080 Ti 12 GB` hosts.
+
+- **Additive Execution Compatibility Patch (3 `C2` files only; `0` edits to `route_c_c2_data.py` or any frozen pre-C2 file)**:
+  - `route_c_c2_runner.py` (`52887c0c3551128caa3f0084acf7c5c1c6317c527762335ff7e41f7b94c3dbee`): Exact 2-rank vs 4-rank mathematical equivalence in `_update()` (mapping `rank in (0, 1)` to lanes `(rank, rank + 2)`, preserving all 8 certified 4-row `(Y, N)` microbatches, scaling loss by `world_size` for identical 32-row DDP full-batch gradients, and inverting lane permutation for exact 32-row metric reconstruction), plus `_c2_production_monitor` enforcing `world_size` distinct valid physical GPU UUIDs and `nvml_peak_bytes <= 9.50 GB` while setting `nt._MONITOR` for clean adapter restoration.
+  - `route_c_c2_protocol.py` (`b6feb38ca59faabb8bff48529fc3efbaf4384c5ce3efb106adbabb9ecce8cadf`): Locks `world_size in (2, 4)` inside `RouteCC2Ledger` across all 4 stages (`1800 s/GPU-h` on 2 GPUs, `900 s/GPU-h` on 4 GPUs), rejecting mixed 2/4-GPU stages while keeping frozen Route B source SFT verification at `PROD_WORLD_SIZE = 4`.
+  - `tests/hegel_o2o/test_xpsr96_route_c_c2.py`: Expanded to **`96 / 96`** remote `pytest -W error` PASS (`739.48s`), directly verifying 2-rank vs 4-rank update equivalence, 2-rank checked campaign, 4-rank checked & bare campaigns, `world_size`-bound ledger metering, and 2-rank NVML monitor enforcement.
+- **Re-Certified Published CPU Certificate (`docs/hegel_o2o/xpsr96_route_c_c2_cpu_certificate.json`)**:
+  - Updated on-disk file SHA-256: `ed245c4306f608bd14cf0afc2afbc98e92a3f34c919855d2cadd0011fb201b9c`
+  - Updated canonical `evidence_sha256`: `c6930420df7d0c3ad40dfcee89e5d5d01dc418c28230305af256b9794c1e94a6`
+  - All `44/44` dataset manifests, `30/30` zero custody overlaps, token counts, and bottom-up repricing remain byte-identical to `657608fbb`.
+  - Independent read-only Codex `gpt-6.3-astra @ ultra` audit (`17_codex_c2_2gpu_audit_report.md`): **`P0 = 0`** (stale cert `P1-2` closed by `ed245c43...`; card-name relaxation `P1-1` triaged as non-blocking P2 so `RTX 3080 Ti` runs with full UUID + NVML logging).
+- **Authorized Execution Plan (All 4 Live Canaries First)**:
+  - Exact Tier-W `--stage-caps-json` (identical across all 4 stages of each cell):
+    - `H`: `{"canary": 0.30, "train": 2.30, "diag_eval": 0.80, "exec_eval": 1.60, "total": 3.99}`
+    - `G`: `{"canary": 0.30, "train": 2.40, "diag_eval": 0.80, "exec_eval": 1.70, "total": 4.10}`
+    - `C`: `{"canary": 0.30, "train": 1.90, "diag_eval": 0.75, "exec_eval": 1.60, "total": 3.46}`
+    - `H_minus`: `{"canary": 0.30, "train": 2.25, "diag_eval": 0.50, "exec_eval": 1.60, "total": 3.45}`
+  - Policy: Run all 4 live canaries first (`G`, `H`, `C`, `H_minus`; max `<= 1.20 GPU-h`), verify `repricing_passed == true` in every **settled** ledger before ANY `train-c2`, run comparative `exec-eval-c2` WITHOUT `--require-g1-pass` (preserving any scientific `C2-G1` FAIL as evidence), and keep `DEV-128`, `SEALED_CONFIRM`, `LOCKED_PILOT`, `CONFIRMATION_PROTOCOL_SPEC`, `xpsr96_dev`, `D4`, and `RLOO` 100% sealed (`0` runs).
+

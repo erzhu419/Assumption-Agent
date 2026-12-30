@@ -1,10 +1,10 @@
-"""Four-rank matched C2 retention, diagnostics and closed-loop evaluation on TRAIN populations."""
+"""Matched C2 retention, diagnostics and closed-loop evaluation on TRAIN populations."""
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
@@ -34,7 +34,7 @@ from .route_c_c2_data import (
     eligible_rebind, load_c2_cell_datasets, render_reordered_episode_prompt,
 )
 from .route_c_c2_protocol import (
-    C2_CELL_CONFIG, C2_CELLS, ROUTE_C_C2_CPU_CERTIFICATE_NAME,
+    C2_CELL_CONFIG, C2_CELLS, C2_WORLD_SIZES, ROUTE_C_C2_CPU_CERTIFICATE_NAME,
     ROUTE_C_C2_GRAD_DIAG_STEPS as _GRAD_DIAG_STEPS, ROUTE_C_C2_MARGIN_SECONDS,
     ROUTE_C_C2_NVML_LIMIT_BYTES, ROUTE_C_C2_PROTOCOL, ROUTE_C_C2_SCHEDULE as SCHEDULE,
     SOURCE_PARENT_LEDGER_SHA256, RouteCC2Ledger, c2_filename, c2_loss as _combine_losses,
@@ -47,7 +47,7 @@ from .route_c_p2_protocol import (
     _read_record,
 )
 from .route_c_p2_runner import (
-    _budget, _component_grads, _execution_rows, _file_digest, _operand_metrics, _persist,
+    _budget as _p2_budget, _component_grads, _execution_rows, _file_digest, _operand_metrics, _persist,
     _prompt_hash, _sustained_decode, _weighted, _write_artifact,
 )
 from .route_c_p2c_runner import _rebind_metrics_p2c
@@ -140,11 +140,54 @@ def _verify_c2_source_adapter(bundle, source_adapter, parent_ledger, *, cell, sy
     return binding
 
 
+@contextmanager
+def _c2_production_monitor(device, evidence):
+    """Monitor each physical GPU through model loading, adapter restores and final synchronization."""
+    size = training.world_size()
+    if type(size) is not int or size not in C2_WORLD_SIZES or device.type != "cuda":
+        raise ValueError("C2 production requires two or four CUDA ranks")
+    memory = {}
+
+    def sample():
+        peaks = training.gather(memory.get("nvml_peak_bytes"))
+        if len(peaks) != size or not all(type(n) is int and n > 0 for n in peaks):
+            raise ValueError("Missing C2 NVML memory samples")
+        peak = max(peaks)
+        evidence.update(nvml_peak_bytes=peak, nvml_peak_gb=peak / 1e9)
+        if peak > ROUTE_C_C2_NVML_LIMIT_BYTES:
+            raise ValueError("C2 NVML byte ceiling exceeded")
+
+    failure = None
+    with training.monitor(device, memory):
+        cards = training.gather(memory.get("card", {}))
+        uuids = [card.get("uuid") if isinstance(card, dict) else None for card in cards]
+        physical = {match[1].lower() for uuid in uuids if isinstance(uuid, str)
+                    and (match := nt._VALID_GPU_UUID.fullmatch(uuid))}
+        if len(cards) != size or len(physical) != size:
+            raise ValueError("Expected distinct valid C2 GPU UUIDs")
+        evidence.update(gpu_count=size, gpu_uuids=uuids, world_size=size,
+                        four_gpu_profile=size == 4, two_gpu_profile=size == 2)
+        sample()
+        token = None
+        try:
+            token = nt._MONITOR.set(memory)
+            yield memory
+        except Exception as exc:
+            # Let training.monitor finish its synchronized CUDA sample before propagating the error.
+            failure = exc
+        finally:
+            if token is not None:
+                nt._MONITOR.reset(token)
+    sample()
+    if failure is not None:
+        raise failure
+
+
 def _phase_seconds(stage, phase, start):
     seconds = max(training.gather(time.perf_counter() - start))
     with training.sync_errors():
         if training.rank() == 0:
-            print(f"[C2 {stage}] {phase} seconds={seconds} gpu_hours={seconds * PROD_WORLD_SIZE / 3600}",
+            print(f"[C2 {stage}] {phase} seconds={seconds} gpu_hours={seconds * training.world_size() / 3600}",
                   flush=True)
     return seconds
 
@@ -210,11 +253,15 @@ def _bare_update_metrics(step, lr, attempt, batch, nll_rows, *, synthetic=False)
 def _update(bundle, optim, batch, step, *, cell, synthetic=False):
     optimizer, scaler, _ = optim
     size = training.world_size()
-    local = batch[training.rank()::size]
+    if type(size) is not int or size not in C2_WORLD_SIZES or len(batch) != 32:
+        raise ValueError("Expected one certified 32-row C2 update on two or four ranks")
+    # The pairing audit fixes four lanes. Assign whole lanes so each four-row twin stays intact.
+    lanes = [(rank,) if size == 4 else (rank, rank + 2) for rank in range(size)]
+    local = [row for lane in lanes[training.rank()] for row in batch[lane::4]]
     checks = sum(row["check_required"] for _, _, row in batch)
     wires = sum(len(row["wire_indices"]) for _, _, row in batch)
-    if len(batch) != 32 or len(local) != 8 or checks not in ((24, 32) if cell != "H_minus" else (0,)):
-        raise ValueError("Expected one certified 32-row C2 update on four ranks")
+    if len(local) != 32 // size or checks not in ((24, 32) if cell != "H_minus" else (0,)):
+        raise ValueError("Invalid C2 rank allocation or CHECK count")
     lr, measure = optimizer.param_groups[0]["lr"], step in _GRAD_DIAG_STEPS
     state = training.rng_state(bundle.device)
     for attempt in range(16):
@@ -230,10 +277,12 @@ def _update(bundle, optim, batch, step, *, cell, synthetic=False):
                 mb = local[start:start + _MICRO]
                 spans = [r for _, _, r in mb]
                 losses = [-x for x in nt._actor_scores(bundle, [(p, a) for p, a, _ in mb])]
-                terms = _loss_terms_c2(cell, losses, spans, checks, wires)
-                total = size * _objective(cell, terms)
                 if measure:
+                    terms = _loss_terms_c2(cell, losses, spans, checks, wires)
                     _component_grads(bundle, terms, buffers, scaler)
+                    total = size * _objective(cell, terms)
+                else:
+                    total = c2_loss(losses, spans, checks, wires, world_size=size, cell=cell)
                 stats.extend(x.detach() for x in losses)
                 scaler.scale(total).backward()
             stats = [x.tolist() for x in stats]
@@ -251,7 +300,17 @@ def _update(bundle, optim, batch, step, *, cell, synthetic=False):
     if not all(map(math.isfinite, metrics.values())):
         raise FloatingPointError("Nonfinite C2 component gradient")
     shards = training.gather(stats)
-    ordered = [row for stripe in zip(*shards, strict=True) for row in stripe]
+    ordered = [None] * 32
+    for rank_lanes, rank_stats in zip(lanes, shards, strict=True):
+        if len(rank_stats) != 32 // size:
+            raise ValueError("Unexpected C2 rank score count")
+        idx = 0
+        for lane in rank_lanes:
+            for pos in range(lane, 32, 4):
+                ordered[pos] = rank_stats[idx]
+                idx += 1
+    if not all(row is not None for row in ordered):
+        raise ValueError("Incomplete C2 update scores")
     summarize = _bare_update_metrics if cell == "H_minus" else _update_metrics_p2d
     metrics.update(summarize(step, lr, attempt, batch, ordered, synthetic=synthetic))
     return metrics
@@ -601,6 +660,10 @@ def _diagnostics_c2(bundle, banks, out_dir, report):
     report["diag_gate_receipt_sha256"] = _persist(_artifact(out_dir, cell, "diag_gate_receipt"), receipt)
 
 
+def _matches_binding(record, fields):
+    return type(record.get("world_size")) is int and all(record.get(k) == v for k, v in fields.items())
+
+
 def _read_diagnostics(directory, ticket, binding):
     """Reauthenticate the signed evidence and recompute the gate, even for a failed control."""
     cell = binding["cell"]
@@ -612,14 +675,14 @@ def _read_diagnostics(directory, ticket, binding):
     if (not verify_c2_diag_receipt(receipt, directory / c2_filename(cell, "receipt_key.hex"))
             or receipt.get("diag_completed") is not True or receipt.get("integrity_errors") != 0
             or set(receipt.get("file_sha256s", {})) != {p.name for p in paths.values()}
-            or any(receipt.get(k) != v for k, v in fields.items())):
+            or not _matches_binding(receipt, fields)):
         raise ValueError("Invalid C2 diagnostic receipt or campaign binding")
     scores = {}
     for name, path in paths.items():
         record = _read_record(path, receipt["file_sha256s"][path.name])
         expected = DATASET_SIZES_C2[_diag_bank(name)]
         if (record["bank"] != name or record["prompts"] != expected or len(record["predictions"]) != expected
-                or any(record.get(k) != v for k, v in fields.items())
+                or not _matches_binding(record, fields)
                 or any(record.get(k) != v for k, v in receipt[name].items())):
             raise ValueError("C2 diagnostic artifact mismatch")
         scores[name] = record
@@ -1061,6 +1124,7 @@ def _benchmark_fit_c2(bundle, banks, report, certificate=None):
 
 def _canary_c2(bundle, banks, report, certificate):
     """Price all four stages from slowest-rank timings, including both layouts."""
+    size = training.world_size()
     cell, cap = report["cell"], report["fast_max_new_tokens"]
     trial, fit_seconds = _benchmark_fit_c2(bundle, banks, report, certificate)
     with training.sync_errors():
@@ -1077,7 +1141,7 @@ def _canary_c2(bundle, banks, report, certificate):
     for tag, bank_name, _ in _LAYOUTS:
         bank = banks[bank_name]
         ordinary, pins = _execution_rows(bank)
-        # Every rank receives two ordinary clients and two independent forks.
+        # Split eight ordinary clients and eight independent forks evenly across ranks.
         sample = [dict(next(r for r in bank["rows"] if r["mode"] == "ordinary" and r["t"] == t
                             and r["world_id"] == ordinary[3 * t]["world_id"]), mode="ordinary_probe")
                   for t in range(H)]
@@ -1124,9 +1188,9 @@ def _canary_c2(bundle, banks, report, certificate):
                   benchmark_sustained_seconds=sustained, benchmark_exec_seconds=timings,
                   benchmark_stress_seconds=stress_seconds, projected_update_seconds=projected_update_seconds,
                   projected_diag_batches=batches, settlement_margin_seconds=ROUTE_C_C2_MARGIN_SECONDS,
-                  train_proj_gpu_h=train * PROD_WORLD_SIZE / 3600,
-                  diag_eval_proj_gpu_h=diag * PROD_WORLD_SIZE / 3600,
-                  exec_eval_proj_gpu_h=execution * PROD_WORLD_SIZE / 3600)
+                  train_proj_gpu_h=train * size / 3600,
+                  diag_eval_proj_gpu_h=diag * size / 3600,
+                  exec_eval_proj_gpu_h=execution * size / 3600)
 
 
 def _eval_markdown(report):
@@ -1261,7 +1325,7 @@ def _checkpoint_stamp(destination, ticket, binding, *, verify_file=False):
             or stamp["ledger_id"] != ticket["ledger_id"] or stamp["stage"] != "train"
             or stamp["completed_updates"] != SCHEDULE["updates"] or stamp["rows_seen"] != SCHEDULE["total_presentations"]
             or stamp["schedule"] != SCHEDULE or stamp["adapter_sha256"] != metadata["adapter_sha256"]
-            or any(stamp.get(k) != v for k, v in binding.items())):
+            or not _matches_binding(stamp, binding)):
         raise ValueError("C2 checkpoint does not match the settled training event")
     return stamp
 
@@ -1283,19 +1347,25 @@ def _restore_continuation(bundle, destination, ticket, binding):
     return stamp["adapter_sha256"]
 
 
+def _budget(ledger, stage, prior, sources, preflight, *, world_size):
+    """The shared budget context forwards its source mapping as keywords to ledger.stage."""
+    return _p2_budget(ledger, stage, prior, dict(sources, world_size=world_size), preflight)
+
+
 def run_c2_stage(stage, *, cell, out_dir, datasets_dir, parent_ledger, source_adapter, model=None,
                  prior_gpu_hours=0., bundle=None, synthetic=False, stage_caps=None, require_g1_pass=False):
-    """Run a single four-rank stage. Only CPU rehearsals can inject a model."""
+    """Run one stage at the campaign's fixed rank count. Only CPU rehearsals can inject a model."""
     validation_start = time.perf_counter()
     with training.sync_errors():
-        if cell not in C2_CELLS or stage not in _STAGES or training.world_size() != PROD_WORLD_SIZE:
-            raise ValueError("Expected a C2 stage on four ranks")
+        size = training.world_size()
+        if cell not in C2_CELLS or stage not in _STAGES or type(size) is not int or size not in C2_WORLD_SIZES:
+            raise ValueError("Expected a C2 stage on two or four ranks")
         if synthetic:
             if bundle is None or bundle.device.type != "cpu":
                 raise ValueError("Synthetic C2 rehearsal requires a CPU model")
         elif (bundle is not None or model is None or training.device().type != "cuda"
               or nt.G0_VRAM_LIMIT != ROUTE_C_C2_NVML_LIMIT_BYTES):
-            raise ValueError("C2 requires four CUDA ranks and the locked model and NVML limit")
+            raise ValueError("C2 requires CUDA ranks and the locked model and NVML limit")
         out_dir, datasets_dir = _path(out_dir), _path(datasets_dir)
         parent_ledger, source_adapter = _path(parent_ledger), _path(source_adapter)
         if source_adapter.is_dir():
@@ -1314,7 +1384,8 @@ def run_c2_stage(stage, *, cell, out_dir, datasets_dir, parent_ledger, source_ad
                                 stage_caps=stage_caps, require_g1_pass=require_g1_pass)
         evidence = cert["cells"][cell]
         config = C2_CELL_CONFIG[cell]
-        binding = dict(sources, synthetic=synthetic, cell=cell, arm=config["arm"], source_arm=config["source_arm"],
+        binding = dict(sources, world_size=size, synthetic=synthetic, cell=cell,
+                       arm=config["arm"], source_arm=config["source_arm"],
                        check_enabled=config["check_enabled"], historical_memory=config["historical_memory"],
                        loss_weights=config["loss_weights"], loss_weights_exact=config["loss_weights_exact"],
                        runtime_config=dict(micro_batch_size=_MICRO, effective_batch_size=SCHEDULE["batch_size"],
@@ -1334,18 +1405,20 @@ def run_c2_stage(stage, *, cell, out_dir, datasets_dir, parent_ledger, source_ad
         raise ValueError("Ranks disagree on the C2 campaign")
 
     def preflight(ticket):
+        if ticket["world_size"] != binding["world_size"]:
+            raise ValueError("C2 reservation differs from the campaign world size")
         _check_outputs(out_dir, destination, stage, cell)
         if stage in ("diag_eval", "exec_eval"):
             _checkpoint_stamp(destination, ticket, binding, verify_file=True)
         if stage == "exec_eval":
             _read_diagnostics(out_dir, ticket, binding)
 
-    with _budget(ledger, stage, prior_gpu_hours, sources, preflight) as ticket:
+    with _budget(ledger, stage, prior_gpu_hours, sources, preflight, world_size=size) as ticket:
         report = dict(binding, stage=stage, protocol=ROUTE_C_C2_PROTOCOL,
                       pre_reservation_validation_seconds=max(seconds for _, seconds in launches),
-                      ledger_id=ticket["ledger_id"], world_size=PROD_WORLD_SIZE)
+                      ledger_id=ticket["ledger_id"])
         hardware = dict(simulated=True, gpu_count=0) if synthetic else {}
-        monitor = nullcontext() if synthetic else nt.production_monitor(training.device(), hardware)
+        monitor = nullcontext() if synthetic else _c2_production_monitor(training.device(), hardware)
         with monitor:
             if not synthetic:
                 bundle = nt.load_xpsr_model(_path(model), precision=SCHEDULE["precision"])

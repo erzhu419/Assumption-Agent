@@ -1,6 +1,7 @@
 """TRAIN-only C2 matching, host replay, prospective gates and distributed rehearsal."""
 
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 import fcntl
@@ -112,6 +113,7 @@ def _rank(cmd):
 
 def test_frozen_matrix_and_schedule():
     assert protocol.C2_CELLS == CELLS
+    assert protocol.C2_WORLD_SIZES == (2, 4)
     assert protocol.ROUTE_C_C2_PROTOCOL == PREFIX + "v1" and protocol.ROUTE_C_C2_CPU_CERTIFICATE_NAME == CERT
     assert protocol.SOURCE_PARENT_LEDGER_SHA256 == PARENT
     for cell, arm in zip(CELLS, (*ARMS, "hegel"), strict=True):
@@ -1089,7 +1091,8 @@ def test_ledger_closed_paths_frozen_sources_and_decimal_caps(tmp_path):
     for name in closed:
         with pytest.raises(ValueError):
             protocol.RouteCC2Ledger(tmp_path / name, cell="H")
-    for value in (0., -1, True, "NaN", math.inf, None, "unpriced"):
+    # 1e305 GPU-hours overflows wall seconds only on the two-rank profile.
+    for value in (0., -1, True, "NaN", math.inf, 1e305, None, "unpriced"):
         with pytest.raises(ValueError):
             protocol.RouteCC2Ledger(tmp_path / "hours.json", cell="C", stage_caps=dict(CAPS, train=value))
     price = protocol.c2_repricing
@@ -1128,12 +1131,15 @@ def _advance(clocked, *, fault=None):
         gate = protocol.evaluate_c2_g1("G", *_cube_scores("G"), _recovery("G"), dict(_ids(), pairs=191))
         assert not gate["passed"]
         body = dict(BINDING, protocol=protocol.ROUTE_C_C2_PROTOCOL, cell="G", stage="diag_eval",
-                    ledger_id=ticket["ledger_id"], synthetic=False, adapter_sha256=TRAINED,
+                    ledger_id=ticket["ledger_id"], world_size=ticket["world_size"],
+                    synthetic=False, adapter_sha256=TRAINED,
                     implementation_files_sha256=protocol.current_c2_implementation_files_sha256(),
                     diag_completed=True, integrity_errors=0, c2_g1=gate, c2_g1_passed=False,
                     dev_openings=0, rloo_updates=0)
         if fault == "cell":
             body["cell"] = "H"
+        elif fault == "world_size":
+            body["world_size"] = 2
         elif fault == "incomplete":
             body["diag_completed"] = False
         elif fault == "integrity":
@@ -1150,7 +1156,7 @@ def _advance(clocked, *, fault=None):
         clock.now += 540
 
 
-@pytest.mark.parametrize("fault", ["signature", "cell", "incomplete", "integrity", "key_mode", "receipt"])
+@pytest.mark.parametrize("fault", ["signature", "cell", "world_size", "incomplete", "integrity", "key_mode", "receipt"])
 def test_gate_receipt_reverified_before_reservation(clocked, fault):
     ledger, _ = clocked
     _advance(clocked, fault=fault)
@@ -1370,12 +1376,14 @@ def test_canary_preparation_scales_to_all_updates_and_can_exceed_train_cap(certi
     monkeypatch.setattr(runner, "_execution_worlds", lambda bank: certified.val)
     monkeypatch.setattr(runner, "_timed", lambda stage, phase, fn: (samples[phase], 1.))
 
-    def project(prep):
+    def project(prep, size=4):
+        monkeypatch.setattr(runner, "training", SimpleNamespace(world_size=lambda: size,
+                                                              sync_errors=training.sync_errors))
         trial = dict(completed_updates=8, update_seconds=36., benchmark_grad_step_seconds=4.5,
                      benchmark_plain_step_seconds=4.5, benchmark_prep_seconds=prep,
                      benchmark_fixed_fit_setup_seconds=8.)
         monkeypatch.setattr(runner, "_benchmark_fit_c2", lambda *_: (trial, 44. + prep))
-        report = dict(cell="G", arm="generic", fast_max_new_tokens=24, setup_seconds=10.)
+        report = dict(cell="G", arm="generic", world_size=size, fast_max_new_tokens=24, setup_seconds=10.)
         runner._canary_c2(None, certified.banks["G"], report, certified.report)
         assert report["benchmark_prep_seconds"] == prep
         assert report["benchmark_fixed_fit_setup_seconds"] == 8.
@@ -1388,6 +1396,9 @@ def test_canary_preparation_scales_to_all_updates_and_can_exceed_train_cap(certi
     assert at_cap["train_proj_gpu_h"] == 2. and at_cap["repricing_passed"]
     assert over["train_proj_gpu_h"] - at_cap["train_proj_gpu_h"] == pytest.approx(6 * 4 / 3600)
     assert not over["repricing_passed"]
+    two = project(.5, size=2)
+    for field in ("train_proj_gpu_h", "diag_eval_proj_gpu_h", "exec_eval_proj_gpu_h"):
+        assert two[field] == at_cap[field] / 2
 
 
 def test_current_fast_decode_and_reordered_refresh(certified, vocabulary):
@@ -1475,15 +1486,74 @@ def test_fresh_parent_is_arm_specific(tmp_path, vocabulary):
             assert actual["source_adapter_sha256"] == digest and actual["source_parent_ledger_sha256"] == _sha(parent)
 
 
-REHEARSALS = ("G", "H_minus")
-
-
-def _worker(rank, root, directory, vocabulary, sources, renamed):
+def _gloo_group(rank, root, size):
     torch.set_num_threads(1)
-    os.environ.update(RANK=str(rank), WORLD_SIZE="4", LOCAL_RANK=str(rank), GLOO_SOCKET_IFNAME="lo",
+    os.environ.update(RANK=str(rank), WORLD_SIZE=str(size), LOCAL_RANK=str(rank), GLOO_SOCKET_IFNAME="lo",
                       CUDA_VISIBLE_DEVICES="")
-    group = neural_train.xpsr_distributed(rendezvous=(root / "rendezvous").as_uri())
-    with group, pytest.MonkeyPatch.context() as patch:
+    return neural_train.xpsr_distributed(rendezvous=(root / f"rendezvous-{size}").as_uri())
+
+
+def _update_worker(rank, root, size, vocabulary, rows):
+    with _gloo_group(rank, root, size), pytest.MonkeyPatch.context() as patch:
+        _guard_population(patch)
+        assert torch.distributed.get_backend() == "gloo" and training.world_size() == size
+        torch.manual_seed(123)
+        bundle = _bundle(vocabulary, "G")
+        nn.init.uniform_(bundle.model.adapters.default.weight, -.2, .2)
+        initial = training.weights_sha256(bundle.trainable)
+        batch = [(runner.encode_xpsr_prompt(bundle.tokenizer, row["prompt_text"])[1],
+                  runner.encode_xpsr_action(bundle.tokenizer, row["action_text"]), row) for row in rows]
+        # The codec assigns a distinct prefix to each presentation, including repeated prompts.
+        positions = {prefix: i for i, (prefix, _, _) in enumerate(batch)}
+        seen, gradients = [], {}
+        score, sync = neural_train._actor_scores, training.sync_gradients
+
+        def record_scores(model, pairs):
+            seen.append([positions[prefix] for prefix, _ in pairs])
+            return score(model, pairs)
+
+        def record_gradients(model):
+            sync(model)
+            gradients.update({k: p.grad.detach().clone() for k, p in model.trainable.items()})
+
+        patch.setattr(neural_train, "_actor_scores", record_scores)
+        patch.setattr(training, "sync_gradients", record_gradients)
+        optimizer = torch.optim.AdamW(bundle.trainable.values(), lr=runner.SCHEDULE["lr"], foreach=False)
+        scaler = torch.amp.GradScaler("cpu", enabled=False)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda i: protocol.c2_lr_multiplier(i + 1))
+        metrics = runner._update(bundle, (optimizer, scaler, scheduler), batch, 1, cell="G", synthetic=True)
+        assert len(set(training.gather(training.weights_sha256(bundle.trainable)))) == 1
+        micros = training.gather(seen)
+        if rank == 0:
+            weights = {k: p.detach() for k, p in bundle.trainable.items()}
+            torch.save((initial, micros, metrics, gradients, weights), root / f"update-{size}.pt")
+
+
+def test_two_and_four_rank_update_equivalence(tmp_path, certified, vocabulary):
+    block = certified.rows["G"][BLOCKS[0]]
+    rows = next(block[i:i + 32] for i in range(0, len(block), 32)
+                if sum(r["check_required"] for r in block[i:i + 32]) == 24)
+    results = {}
+    for size in (2, 4):
+        torch.multiprocessing.spawn(_update_worker, nprocs=size, args=(tmp_path, size, vocabulary, rows))
+        results[size] = torch.load(tmp_path / f"update-{size}.pt", map_location="cpu", weights_only=True)
+    start2, micros2, metrics2, grads2, weights2 = results[2]
+    start4, micros4, metrics4, grads4, weights4 = results[4]
+    assert start2 == start4
+    assert micros4 == [[list(range(lane + i, lane + i + 16, 4)) for i in (0, 16)] for lane in range(4)]
+    assert micros2 == [micros4[0] + micros4[2], micros4[1] + micros4[3]]
+    for key in ("total_loss", "check_loss", "verb_ce", "wire_ce",
+                "check_grad_norm", "verb_grad_norm", "wire_grad_norm"):
+        assert math.isclose(metrics2[key], metrics4[key], rel_tol=1e-5, abs_tol=1e-5)
+    assert grads2.keys() == grads4.keys() == weights2.keys() == weights4.keys()
+    assert training.weights_sha256(weights2) != start2 and training.weights_sha256(weights4) != start4
+    for name in weights2:
+        assert torch.allclose(grads2[name], grads4[name], rtol=1e-5, atol=1e-5)
+        assert torch.allclose(weights2[name], weights4[name], rtol=1e-5, atol=1e-5)
+
+
+def _worker(rank, root, size, directory, vocabulary, sources, renamed):
+    with _gloo_group(rank, root, size), pytest.MonkeyPatch.context() as patch:
         _guard_population(patch)
 
         def redundant(*args, **kwargs):
@@ -1494,9 +1564,8 @@ def _worker(rank, root, directory, vocabulary, sources, renamed):
         patch.setattr(data, "_cell_evidence", redundant)
         patch.setattr(data, "_validate_targets", redundant)
         patch.setattr(data, "audit_c2_blocks", redundant)
-        assert torch.distributed.get_backend() == "gloo" and training.world_size() == 4
-        for cell in REHEARSALS:
-            parent, source, digest = sources[cell]
+        assert torch.distributed.get_backend() == "gloo" and training.world_size() == size
+        for cell, (parent, source, digest) in sources.items():
             args = dict(cell=cell, out_dir=root / "run", datasets_dir=directory,
                         synthetic=True, parent_ledger=parent, source_adapter=source)
             trained = None
@@ -1507,7 +1576,7 @@ def _worker(rank, root, directory, vocabulary, sources, renamed):
                     # Miss only the matched ID probe. The signed completion must still unlock comparison.
                     bundle.model.override.update(dict.fromkeys(renamed, ["A"]))
                 report = runner.run_c2_stage(stage, bundle=bundle, **args)
-                assert report["world_size"] == 4 and report["simulated"] and report["gpu_count"] == 0
+                assert report["world_size"] == size and report["simulated"] and report["gpu_count"] == 0
                 assert report["pre_reservation_validation_seconds"] >= 0
                 assert report["dev_openings"] == report["rloo_updates"] == 0
                 assert report["adapter_sha256"] == training.weights_sha256(bundle.trainable)
@@ -1539,6 +1608,7 @@ def _check_saved_weights(out, cell, state, certified):
     stamp = json.loads(path.with_name("xpsr96_adapter.json").read_bytes())
     weights = torch.load(path, map_location="cpu", weights_only=True)
     assert weights["metadata"] == stamp
+    assert stamp["world_size"] == state["world_size"]
     trained = state["events"][1]["metadata"]
     assert trained["checkpoint_file_sha256"] == _sha(path)
     assert training.weights_sha256(weights["weights"]) == stamp["adapter_sha256"] == trained["adapter_sha256"]
@@ -1563,8 +1633,12 @@ def _check_saved_weights(out, cell, state, certified):
 
 def _check_artifacts(out, cell, ledger, state, certified):
     prefix = PREFIX + cell + "_"
+    canary_path = out / f"{prefix}canary_report.json"
+    assert _sha(canary_path) == state["events"][0]["metadata"]["report_sha256"]
+    assert json.loads(canary_path.read_bytes())["world_size"] == state["world_size"]
     receipt = json.loads(ledger.receipt_path.read_bytes())
     assert protocol.verify_c2_diag_receipt(receipt, ledger.key_path)
+    assert receipt["world_size"] == state["world_size"]
     assert _sha(ledger.receipt_path) == state["events"][2]["metadata"]["diag_gate_receipt_sha256"]
     assert receipt["cell"] == cell and receipt["diag_completed"] and receipt["integrity_errors"] == 0
     assert receipt["c2_g1"]["id_renaming_passed"] is (cell == "G")
@@ -1577,6 +1651,7 @@ def _check_artifacts(out, cell, ledger, state, certified):
         path = out / f"{prefix}{name}_eval.json"
         assert _sha(path) == receipt["file_sha256s"][path.name]
         score = json.loads(path.read_bytes())
+        assert score["world_size"] == state["world_size"]
         scores.append(score)
         assert score["prompts"] == len(score["predictions"]) == count
         if name == "id_renaming_pairs":
@@ -1592,6 +1667,7 @@ def _check_artifacts(out, cell, ledger, state, certified):
     assert protocol.evaluate_c2_g1(cell, *scores) == receipt["c2_g1"]
     path = out / (prefix + "eval_report.json")
     report = json.loads(path.read_bytes())
+    assert report["world_size"] == state["world_size"]
     markdown = path.with_suffix(".md").read_text()
     assert "preliminary_wall_seconds" in markdown and "preliminary_gpu_hours" in markdown
     assert "settled_ledger" in markdown and ledger.path.name in markdown
@@ -1620,12 +1696,15 @@ def _check_artifacts(out, cell, ledger, state, certified):
             path = out / f"{prefix}exec_{tag}_{mode}_shard.json"
             assert _sha(path) == report["file_sha256s"][path.name]
             shard = json.loads(path.read_bytes())
+            assert shard["world_size"] == state["world_size"]
             assert shard["counts"]["episodes"] == shard["counts"]["deliveries"] == count
             assert all((trace["layout_spec"] is not None) is (tag == "reord") for trace in shard["trajectories"])
     stress = report["paid_d2_stress"]
     path = out / f"{prefix}exec_paid_d2_stress_shard.json"
     assert _sha(path) == report["file_sha256s"][path.name]
-    attempts = json.loads(path.read_bytes())["attempts"]
+    shard = json.loads(path.read_bytes())
+    assert shard["world_size"] == state["world_size"]
+    attempts = shard["attempts"]
     assert len(attempts) == stress["prompts"] == stress["deliveries"] == 128
     assert stress["peer_mask_invariance_observable"] and stress["observable_peer_mask_groups"] == 16
     assert stress["distinct_public_prompts"] == len({r["prompt_sha256"] for r in attempts})
@@ -1637,22 +1716,36 @@ def _check_artifacts(out, cell, ledger, state, certified):
     assert set(stress["by_peer_mask"]) >= {"00", "01", "10", "11"}
 
 
+def test_two_rank_checked_campaign(tmp_path, certified, vocabulary):
+    _rehearse_campaigns(tmp_path, certified, vocabulary, 2, ("G",))
+
+
 def test_four_rank_checked_and_bare_campaigns(tmp_path, certified, vocabulary):
-    # A single four-rank group exercises two independent ledgers in one output directory.
-    sources = {cell: _source(tmp_path / cell, vocabulary, cell) for cell in REHEARSALS}
+    _rehearse_campaigns(tmp_path, certified, vocabulary, 4, ("G", "H_minus"))
+
+
+def _rehearse_campaigns(tmp_path, certified, vocabulary, size, cells):
+    sources = {cell: _source(tmp_path / cell, vocabulary, cell) for cell in cells}
     original = {p: _sha(p) for parent, path, _ in sources.values()
                 for p in (parent, path, path.with_name("xpsr96_adapter.json"))}
-    bare = certified.rows["H_minus"]
-    renamed = {r["prompt_text"] for r in bare["val_id_renaming_pairs"]}
-    for bank in ("train_ref_cubes", "standard_val_cubes", "reordered_val_cubes", "val_recovery_probes"):
-        renamed.difference_update(r["prompt_text"] for r in bare[bank])
-    assert len(renamed) >= 20
-    torch.multiprocessing.spawn(_worker, nprocs=4, args=(tmp_path, certified.directory, vocabulary, sources, renamed))
+    renamed = set()
+    if "H_minus" in cells:
+        bare = certified.rows["H_minus"]
+        renamed = {r["prompt_text"] for r in bare["val_id_renaming_pairs"]}
+        for bank in ("train_ref_cubes", "standard_val_cubes", "reordered_val_cubes", "val_recovery_probes"):
+            renamed.difference_update(r["prompt_text"] for r in bare[bank])
+        assert len(renamed) >= 20
+    torch.multiprocessing.spawn(_worker, nprocs=size,
+                                args=(tmp_path, size, certified.directory, vocabulary, sources, renamed))
     assert all(_sha(path) == digest for path, digest in original.items())
     out = tmp_path / "run"
     for cell, (parent, _, source) in sources.items():
         ledger = protocol.RouteCC2Ledger(out / f"{PREFIX}{cell}_gpu_hours.json", cell=cell, synthetic=True)
         state = ledger.verify_no_overruns()
+        assert state["world_size"] == size
+        for event in state["events"]:
+            assert event["world_size"] == size
+            assert event["gpu_hours"] == pytest.approx(event["wall_seconds"] * size / 3600)
         assert state["source_adapter_sha256"] == source and state["source_parent_ledger_sha256"] == _sha(parent)
         assert state["cpu_certificate_sha256"] == _sha(certified.directory / CERT)
         assert tuple(e["stage"] for e in state["events"]) == STAGES
@@ -1661,3 +1754,103 @@ def test_four_rank_checked_and_bare_campaigns(tmp_path, certified, vocabulary):
         assert all(p.is_file() for p in ledger.marker_paths.values())
         _check_saved_weights(out, cell, state, certified)
         _check_artifacts(out, cell, ledger, state, certified)
+
+
+@pytest.mark.parametrize("size,other,seconds", [(2, 4, 1800), (4, 2, 900)])
+def test_ledger_binds_world_size_and_charges_gpu_hours(clocked, size, other, seconds):
+    ledger, clock = clocked
+    with ledger.stage("canary", world_size=size, **BINDING) as ticket:
+        assert ticket["world_size"] == size and ticket["wall_allowance"] == seconds / 5
+        clock.now += seconds / 10
+        ticket["metadata"] = protocol.c2_repricing(.1, 1., .6, .9, stage_caps=CAPS)
+    before = ledger.path.read_bytes()
+    with pytest.raises(ValueError), ledger.stage("train", world_size=other, **BINDING):
+        pytest.fail("C2 changed world size between stages")
+    assert ledger.path.read_bytes() == before and not ledger.marker_paths["train"].exists()
+    with ledger.stage("train", world_size=size, **BINDING) as ticket:
+        assert ticket["wall_allowance"] == 2 * seconds
+        clock.now += seconds
+        ticket["metadata"] = dict(adapter_sha256=TRAINED)
+    state = ledger.verify_no_overruns()
+    canary, train = state["events"]
+    assert state["world_size"] == canary["world_size"] == train["world_size"] == size
+    assert train["wall_seconds"] == seconds and train["gpu_hours"] == 1.
+    assert state["total_spent"] == 1.1
+
+
+def test_ledger_rejects_invalid_world_sizes_before_reservation(clocked):
+    ledger, _ = clocked
+    for size in (1, 3, 8, 2., 4.):
+        with pytest.raises(ValueError), ledger.stage("canary", world_size=size, **BINDING):
+            pytest.fail("Invalid C2 world size reserved")
+        assert not ledger.path.exists() and not ledger.key_path.exists()
+
+
+def test_two_rank_remaining_budget_limits_training_and_charges_overrun(clocked):
+    original, clock = clocked
+    caps = dict(CAPS, total="1.1")
+    ledger = protocol.RouteCC2Ledger(original.path, cell="G", stage_caps=caps)
+    with ledger.stage("canary", world_size=2, **BINDING) as ticket:
+        clock.now += 180
+        ticket["metadata"] = protocol.c2_repricing(.1, .8, .1, .1, stage_caps=caps)
+    with pytest.raises(TimeoutError), ledger.stage("train", world_size=2, **BINDING) as ticket:
+        assert ticket["wall_allowance"] == 1800
+        assert ticket["deadline"] == clock.now + 1800 - protocol.ROUTE_C_C2_MARGIN_SECONDS
+        clock.now += 1801
+    event = ledger.read()["events"][-1]
+    assert event["status"] == "over_budget" and event["gpu_hours"] == 1801 / 1800
+
+
+@pytest.fixture
+def two_cards(monkeypatch):
+    cards = SimpleNamespace(uuids=[f"GPU-00000000-0000-0000-0000-{i:012d}" for i in (1, 2)],
+                            peak=8_000_000_000)
+
+    @contextmanager
+    def monitor(device, memory):
+        memory.update(card=dict(uuid=cards.uuids[0]), nvml_peak_bytes=7_000_000_000)
+        yield
+
+    def gather(value):
+        if isinstance(value, dict):
+            return [value, dict(uuid=cards.uuids[1])]
+        return [value, cards.peak if isinstance(value, int) else value]
+
+    monkeypatch.setattr(training, "world_size", lambda: 2)
+    monkeypatch.setattr(training, "monitor", monitor)
+    monkeypatch.setattr(training, "gather", gather)
+    return cards
+
+
+def test_two_rank_monitor_tracks_remote_peak_and_restores_context(two_cards):
+    previous = neural_train._MONITOR.get()
+    evidence = {}
+    device = torch.device("cuda")
+    with runner._c2_production_monitor(device, evidence) as active:
+        assert active is not None and neural_train._MONITOR.get() is active
+        assert evidence["world_size"] == evidence["gpu_count"] == 2
+        assert evidence["two_gpu_profile"] is True and evidence["four_gpu_profile"] is False
+        assert evidence["gpu_uuids"] == two_cards.uuids and evidence["nvml_peak_bytes"] == two_cards.peak
+        two_cards.peak = 9_500_000_000
+    assert neural_train._MONITOR.get() is previous
+    assert evidence["nvml_peak_bytes"] == two_cards.peak and evidence["nvml_peak_gb"] == 9.5
+
+    two_cards.peak = 8_000_000_000
+    with pytest.raises(RuntimeError, match="probe failed"), runner._c2_production_monitor(device, evidence):
+        two_cards.peak = 9_000_000_000
+        raise RuntimeError("probe failed")
+    assert neural_train._MONITOR.get() is previous
+    assert evidence["nvml_peak_bytes"] == two_cards.peak
+
+
+def test_two_rank_monitor_rejects_duplicate_cards_and_peak_overrun(two_cards):
+    previous = neural_train._MONITOR.get()
+    device = torch.device("cuda")
+    with pytest.raises(ValueError, match="NVML"), runner._c2_production_monitor(device, {}):
+        two_cards.peak = 9_500_000_001
+    assert neural_train._MONITOR.get() is previous
+    two_cards.peak = 8_000_000_000
+    two_cards.uuids[1] = two_cards.uuids[0]
+    with pytest.raises(ValueError, match="GPU UUID"), runner._c2_production_monitor(device, {}):
+        pytest.fail("Duplicate C2 cards accepted")
+    assert neural_train._MONITOR.get() is previous

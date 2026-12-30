@@ -1,4 +1,4 @@
-"""Frozen matched C2 cells, prospective gates, token pricing and four-rank accounting."""
+"""Frozen matched C2 cells, prospective gates, token pricing and GPU-hour accounting."""
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -34,6 +34,7 @@ from .types import DOMAINS
 ROUTE_C_C2_PROTOCOL = "xpsr96_route_c_c2_v1"
 ROUTE_C_C2_CPU_CERTIFICATE_NAME = "xpsr96_route_c_c2_cpu_certificate.json"
 C2_CELLS = ("H", "G", "C", "H_minus")
+C2_WORLD_SIZES = (2, 4)
 ROUTE_C_C2_SCHEDULE = {k: v for k, v in ROUTE_C_C3P2E_SCHEDULE.items() if not k.endswith("_weight")}
 ROUTE_C_C2_GRAD_DIAG_STEPS = ROUTE_C_C3P2E_GRAD_DIAG_STEPS
 ROUTE_C_C2_MARGIN_SECONDS = 30.0
@@ -41,8 +42,7 @@ ROUTE_C_C2_NVML_LIMIT_BYTES = 9_500_000_000
 ROUTE_B_C_REMAINING_GPU_H = 13.210324
 _STAGES = ("canary", "train", "diag_eval", "exec_eval")
 _BINDINGS = ("source_adapter_sha256", "source_parent_ledger_sha256",
-             "cpu_certificate_sha256", "implementation_files_sha256", "synthetic")
-_SECONDS_PER_GPU_H = 3600 // PROD_WORLD_SIZE
+             "cpu_certificate_sha256", "implementation_files_sha256", "synthetic", "world_size")
 _SOURCES = dict(
     hegel="4aed4aebcc2ffe9c7da2738c3affc2e1750a16a3f451e92858fe0be7a1226da8",
     generic="9a5f81ba69e09e27063007669d5439fb3849aa188d449a1c078159eb918d07cb",
@@ -295,7 +295,8 @@ def _inference_work(stats, name):
 
 
 def _price_cell(stats, anchor):
-    setup = Decimal(str(anchor["setup_seconds"])) / _SECONDS_PER_GPU_H
+    # The measured P2e setup always used four GPUs.
+    setup = Decimal(str(anchor["setup_seconds"])) / (3600 // PROD_WORLD_SIZE)
     train = Decimal(str(anchor["train"])) - setup
     diag = Decimal(str(anchor["diag_eval"])) - setup
     execution = Decimal(str(anchor["exec_eval_288ep"])) - setup
@@ -371,6 +372,12 @@ def _cost(value):
     return cost
 
 
+def _seconds_per_gpu_h(world_size):
+    if type(world_size) is not int or world_size not in C2_WORLD_SIZES:
+        raise ValueError("C2 world_size must be 2 or 4")
+    return 3600 // world_size
+
+
 def _stage_caps(stage_caps):
     values = ROUTE_C_C2_DEFAULT_CELL_CAPS if stage_caps is None else stage_caps
     if not isinstance(values, dict) or not set(_STAGES) <= values.keys() <= {*_STAGES, "total"}:
@@ -379,7 +386,8 @@ def _stage_caps(stage_caps):
         caps = {k: _cost(Decimal(v) if type(v) is str else v) for k, v in values.items()}
         if "total" not in caps:
             caps["total"] = _cost(sum(caps.values()))
-        if any(not v or float(v) <= 0 or not math.isfinite(float(v) * _SECONDS_PER_GPU_H)
+        max_spgh = _seconds_per_gpu_h(min(C2_WORLD_SIZES))
+        if any(not v or float(v) <= 0 or not math.isfinite(float(v) * max_spgh)
                for v in caps.values()):
             raise ValueError("C2 stage caps must be positive and finite")
     except InvalidOperation as exc:
@@ -485,19 +493,20 @@ class RouteCC2Ledger:
                        for p in paths)):
             raise ValueError("Expected independent regular C2 campaign files")
 
-    def _reservation(self, ledger_id, stage, events):
+    def _reservation(self, ledger_id, stage, events, world_size):
         if (len(events) >= len(_STAGES) or stage != _STAGES[len(events)]
                 or any(e["status"] != "completed" for e in events)):
             raise ValueError("Duplicate, failed or out-of-order C2 stage")
         if stage == "train" and events[0]["metadata"]["repricing_passed"] is not True:
             raise ValueError("C2 canary repricing failed")
+        spgh = _seconds_per_gpu_h(world_size)
         prior = math.fsum(e["gpu_hours"] for e in events)
-        remaining = self.stage_caps["total"] * _SECONDS_PER_GPU_H - sum(_cost(e["wall_seconds"]) for e in events)
-        wall = min(self.stage_caps[stage] * _SECONDS_PER_GPU_H, remaining)
+        remaining = self.stage_caps["total"] * spgh - sum(_cost(e["wall_seconds"]) for e in events)
+        wall = min(self.stage_caps[stage] * spgh, remaining)
         if wall <= ROUTE_C_C2_MARGIN_SECONDS:
             raise ValueError("Insufficient C2 time for settlement")
-        allowance = float(wall / _SECONDS_PER_GPU_H)
-        return dict(ledger_id=ledger_id, stage=stage, status="reserved", world_size=PROD_WORLD_SIZE,
+        allowance = float(wall / spgh)
+        return dict(ledger_id=ledger_id, stage=stage, status="reserved", world_size=world_size,
                     prior_gpu_hours=prior, pending_gpu_hours=allowance, gpu_hours=allowance,
                     wall_allowance=float(wall))
 
@@ -508,18 +517,20 @@ class RouteCC2Ledger:
     def _snapshot(self, ledger_id, binding, events):
         """Replay reservations and recompute every charge from measured seconds."""
         _check_binding(self.cell, binding)
+        world_size = binding["world_size"]
+        spgh = _seconds_per_gpu_h(world_size)
         if not isinstance(ledger_id, str) or not ledger_id or not isinstance(events, list):
             raise ValueError("Invalid C2 ledger identity")
         spent = dict.fromkeys(_STAGES, 0.)
         for i, event in enumerate(events):
             stage, status = event["stage"], event["status"]
-            expected = self._reservation(ledger_id, stage, events[:i])
+            expected = self._reservation(ledger_id, stage, events[:i], world_size)
             if status != "reserved":
                 seconds = event["wall_seconds"]
                 if (status not in ("completed", "failed", "over_budget") or not _hours(seconds)
                         or (status == "over_budget") != (seconds > expected["wall_allowance"])):
                     raise ValueError("Inconsistent C2 measured status")
-                charge = seconds / _SECONDS_PER_GPU_H
+                charge = seconds / spgh
                 expected.update(status=status, wall_seconds=seconds, gpu_hours=charge)
                 if status == "completed":
                     _check_metadata(stage, event["metadata"], charge, binding, events, self.stage_caps)
@@ -575,6 +586,7 @@ class RouteCC2Ledger:
                       ledger_id=state["ledger_id"], adapter_sha256=state["events"][1]["metadata"]["adapter_sha256"],
                       **{k: state[k] for k in _BINDINGS})
         if (not verify_c2_diag_receipt(receipt, self.key_path)
+                or not _eq_int(receipt.get("world_size"), state["world_size"])
                 or receipt.get("diag_completed") is not True or not _eq_int(receipt.get("integrity_errors"), 0)
                 or not isinstance(gate, dict) or gate.get("passed") is not diag["c2_g1_passed"]
                 or receipt.get("c2_g1_passed", gate["passed"]) is not gate["passed"]
@@ -589,11 +601,12 @@ class RouteCC2Ledger:
               cpu_certificate_sha256, implementation_files_sha256=None, world_size=PROD_WORLD_SIZE,
               prior_gpu_hours=0., preflight=None):
         """Check all inputs under the writer lock and charge through publication."""
-        if training.rank() != 0 or not _eq_int(world_size, PROD_WORLD_SIZE) or not _hours(prior_gpu_hours):
-            raise ValueError("Expected a rank-zero C2 writer, four ranks and finite prior")
+        spgh = _seconds_per_gpu_h(world_size)
+        if training.rank() != 0 or not _hours(prior_gpu_hours):
+            raise ValueError("Expected a rank-zero C2 writer and finite prior")
         if implementation_files_sha256 is None:
             implementation_files_sha256 = current_c2_implementation_files_sha256()
-        binding = dict(source_adapter_sha256=source_adapter_sha256, synthetic=self.synthetic,
+        binding = dict(source_adapter_sha256=source_adapter_sha256, synthetic=self.synthetic, world_size=world_size,
                        source_parent_ledger_sha256=source_parent_ledger_sha256,
                        cpu_certificate_sha256=cpu_certificate_sha256,
                        implementation_files_sha256=deepcopy(implementation_files_sha256))
@@ -608,8 +621,8 @@ class RouteCC2Ledger:
             if prior_gpu_hours not in (0., state["total_spent"]):
                 raise ValueError("C2 prior must match the settled ledger")
             if events and any(state[k] != v for k, v in binding.items()):
-                raise ValueError("C2 source, certificate or implementation binding changed")
-            event = self._reservation(ledger_id, stage, events)
+                raise ValueError("C2 source, certificate, implementation or world_size binding changed")
+            event = self._reservation(ledger_id, stage, events, world_size)
             reserved = self._snapshot(ledger_id, binding, [*events, event])
             ticket = dict(ledger_id=ledger_id, cell=self.cell, remaining=event["gpu_hours"], **deepcopy(binding),
                           wall_allowance=event["wall_allowance"], prior_gpu_hours=state["total_spent"])
@@ -631,7 +644,7 @@ class RouteCC2Ledger:
 
             def measure():
                 seconds = time.perf_counter() - start
-                charge = seconds / _SECONDS_PER_GPU_H
+                charge = seconds / spgh
                 cumulative = math.fsum([e["gpu_hours"] for e in events] + [charge])
                 ticket.update(wall_seconds=seconds, gpu_hours=charge, cumulative_total_spent=cumulative)
                 event.update(wall_seconds=seconds, gpu_hours=charge)
