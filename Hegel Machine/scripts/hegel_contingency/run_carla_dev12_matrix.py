@@ -1431,7 +1431,13 @@ def _callback_counts_v44(contacts):
 
 def _validate_checkpoint_chain_v44(finish, chain):
     """The ordered sidecar is independent evidence, never inferred from a FINISH."""
-    if not isinstance(chain, list) or not chain:
+    unobserved = finish.get("unobserved_final_rpc_effect") is True
+    if not isinstance(chain, list):
+        raise ValueError("missing v4/4 checkpoint chain")
+    if not chain:
+        if (unobserved and finish.get("checkpoint_digest") is None
+                and finish.get("checkpoint_chain_digest") == canonical_digest([])):
+            return
         raise ValueError("missing v4/4 checkpoint chain")
     last = -1
     frames, pending = set(), Counter()
@@ -1445,9 +1451,13 @@ def _validate_checkpoint_chain_v44(finish, chain):
         pending, last = seen, end
         frames.add(end)
     final = chain[-1]
+    if (finish.get("checkpoint_digest") != final["sha256"]
+            or finish.get("checkpoint_chain_digest") != canonical_digest([cp["sha256"] for cp in chain])):
+        raise ValueError("incomplete or inconsistent v4/4 checkpoint chain")
+    if unobserved:
+        return
     contacts = final["observed_contacts"]
-    if (final.get("pending_contacts") or finish.get("checkpoint_digest") != final["sha256"]
-            or finish.get("checkpoint_chain_digest") != canonical_digest([cp["sha256"] for cp in chain])
+    if (final.get("pending_contacts")
             or not set(_checkpoint_frames_v44(last, contacts)) <= frames
             or any(cp["observed_contacts"] != [hit for hit in contacts if hit[0] <= cp["last_confirmed_frame"]]
                    for cp in chain)):
@@ -1476,8 +1486,7 @@ class _CheckpointWriterV44:
                 log.on_contact = self.on_contact
             # The world is paused at the final spinup frame. CollisionLog records
             # each event before notifying us, so the drain can run under this lock.
-            for log in self.logs:
-                log.drain()
+            fixtures.drain_collision_logs(self.logs)
             self._seal(0, self._callbacks())
 
     def _callbacks(self):
@@ -1531,8 +1540,7 @@ class _CheckpointWriterV44:
             raise ValueError("skipped periodic acquisition checkpoint")
         self.confirmed = tick
         if tick % 20 == 0 or self.pending:
-            for log in self.logs:
-                log.drain()
+            fixtures.drain_collision_logs(self.logs)
             with self.lock:
                 contacts = self._callbacks()
                 if not self._watermark_ok(contacts):

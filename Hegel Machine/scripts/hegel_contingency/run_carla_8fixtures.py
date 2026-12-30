@@ -101,6 +101,7 @@ class CollisionLog:
         self.condition = Condition()
         self.on_contact = None
         self._frozen = self.late_after_freeze = False
+        self._last_event_mono = 0.
 
     def freeze(self):
         """Seal the callback list without clearing evidence of a late dispatch."""
@@ -112,6 +113,7 @@ class CollisionLog:
             if self._frozen:
                 self.late_after_freeze = True
                 return
+            self._last_event_mono = time.monotonic()
             self.events.append(dict(run_id=self.run_id, frame=int(event.frame),
                                     timestamp=float(event.timestamp),
                                     actor_id=getattr(event.actor, "id", None),
@@ -147,6 +149,33 @@ class CollisionLog:
     def snapshot(self):
         with self.condition:
             return list(self.events)
+
+
+def drain_collision_logs(logs, *, quiet_s=.25, timeout_s=3.):
+    """Wait one shared quiet interval across all live sensor logs instead of sleeping per log."""
+    logs = [log for log in logs if log is not None]
+    if not logs:
+        return
+    if len(logs) == 1 or any(
+            type(log) is not CollisionLog or "drain" in getattr(log, "__dict__", {})
+            for log in logs):
+        for log in logs:
+            log.drain()
+        return
+    deadline = time.monotonic() + timeout_s
+    start = time.monotonic()
+    while True:
+        last = start
+        for log in logs:
+            with log.condition:
+                if log._last_event_mono > last:
+                    last = log._last_event_mono
+        now = time.monotonic()
+        remaining = quiet_s - (now - last)
+        if remaining <= 0.:
+            return
+        check(now < deadline, "collision stream did not quiesce")
+        time.sleep(min(remaining, .05))
 
 
 def _live_ego_contact_checkpoint(e, start_frame):
@@ -855,15 +884,13 @@ class Episode:
         logs = (self.log, *self.scene_logs.values())
         for sensor in sensors:
             cleanup_rpc(sensor.stop)
-        for log in logs:
-            attempt(log.drain)
+        attempt(lambda: drain_collision_logs(logs))
         for sensor in sensors:
             cleanup_rpc(sensor.destroy)
         if self.instrument_all_scene_actors:
             # A callback dispatched before stop can finish during destruction.
             # Freeze every /4 sensor before copying either channel.
-            for log in logs:
-                attempt(log.drain)
+            attempt(lambda: drain_collision_logs(logs))
             for log in logs:
                 log.freeze()
 

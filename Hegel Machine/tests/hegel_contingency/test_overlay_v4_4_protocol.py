@@ -2157,3 +2157,35 @@ def test_r5_tier_l_r4_production_edge_cases():
     finish = matrix._attempt_event_v44(row_nan, "FINISH", 1, None, [])
     assert finish["status"] == "FAIL" and finish["unobserved_final_rpc_effect"] is True
     assert row_nan["nonfinite_sensor_measurement"] is True and isinstance(finish["row_digest"], str)
+
+
+def test_r6_unobserved_rpc_manifest_readable_and_parallel_log_drain(tmp_path):
+    # Live CARLA apply_batch_sync timeout with pending contacts produces a readable UNOBSERVED FINISH.
+    row = _row(B, [(114, 2)], ticks=113)
+    uid = row["attempt_uid"]
+    path = tmp_path / "v5.jsonl.gz"
+    ledger = matrix._AttemptLedgerV44()
+    start = ledger.start(row)
+    prefix = matrix.PhysicalPrefixV44(row["run"])
+    chain = [matrix._attempt_checkpoint_v44(row["run"], t, prefix=prefix, callbacks=[]) for t in (0, 20, 40, 60, 80, 100)]
+    pending = [[114, "ego", "ego", "lead", [125., 0., 0.]]]
+    chain.append(matrix._attempt_checkpoint_v44(row["run"], 100, prefix=prefix, callbacks=[], pending=pending))
+    row.update(status="FAIL", safe=False, attempt_class="UNOBSERVED_FINAL_RPC_EFFECT",
+               unobserved_final_rpc_effect=True, checkpoint=chain[-1],
+               error="RuntimeError: time-out of 180000ms")
+    finish = ledger.record(row, chain)
+    matrix._attempt_manifest_path_v4(path).write_text(matrix.encode_msg(start) + matrix.encode_msg(finish))
+    matrix._checkpoint_path_v44(path).write_text("".join(matrix.encode_msg(cp) for cp in chain))
+    loaded = matrix.read_attempt_manifest_v4(path)
+    assert len(loaded) == 2 and loaded[1]["attempt_uid"] == uid and loaded[1]["unobserved_final_rpc_effect"] is True
+    with pytest.raises(screen.InvalidAttemptHistoryV4):
+        screen.reconcile_attempt_history_v4(
+            [row], {(1, "E", B)}, attempt_manifest=[loaded],
+            protocol_version=VERSION, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_4_DIGEST)
+
+    # Parallel drain sleeps one shared quiet interval across all 7 sensor logs.
+    import time
+    logs = [matrix.fixtures.CollisionLog(f"s{i}") for i in range(7)]
+    t0 = time.monotonic()
+    matrix.fixtures.drain_collision_logs(logs, quiet_s=.05, timeout_s=1.)
+    assert time.monotonic() - t0 < .20
