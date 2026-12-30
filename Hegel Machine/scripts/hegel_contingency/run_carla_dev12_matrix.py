@@ -46,7 +46,8 @@ overlay_v4.canonical_geometry_receipt_v4 on the offline map CLI receipt
 before building the registration. Preflight checks the independently committed
 geometry_evidence_bundle at every stage. Only the complete certification matrix
 and its producer attempt manifests can yield a prospective v4 approval.
-Use --retain-dev-retries when collecting the DEV inputs for v4 qualification.
+Use --retain-dev-retries when collecting the DEV inputs for v4/3 qualification.
+This checks the frozen roles and records the protocol pins before registration.
 DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
 Use --manifest-criticality-v1 with --partition dev_criticality or its dev_stress
 alias. Both retain the stored dev_criticality partition on each stress row.
@@ -138,39 +139,38 @@ def _v52_opt_ins(arm, settings):
     return enabled
 
 
-def _verify_v43_tree_settings(name, config, *, receipt_or_seal=None):
-    """Check each tree's role against the actual sealed worker settings."""
-    if name in ("B0", "B0_emg", "B5"):
-        return
-    revision = ("enable_owned_revision", "enable_protective_handoff")
-    full = (*revision, "enable_track_memory", "enable_v5_hidden_physics",
-            "enable_v5_locus_latch", "enable_v5_unified_initiation")
-    enabled = {"empty_v3_T1": (), "V4.2": revision, "V5_full": full}
-    fixed = dict(arm="HEGEL_TREE", library_version="v3", lane_verifier_version="actual_v1",
-                 monitor_version="predictive_v1", rear_mode="candidate_conditioned", wait_mode="masked_wait")
-    cost = config.get("revision_cost", 0.)
-    # False switches are omitted on the wire. Lane geometry is an evaluator
-    # setting, never an argument to the isolated controller's TrackSConfig.
-    if (name not in enabled or any(config.get(k) != v for k, v in fixed.items())
-            or any(config.get(k) is not True for k in ("conditional_recovery", "clean_projection", "action_consistent"))
-            or config.get("include_lane_geometry", True) is not True
-            or type(cost) not in (int, float) or cost != 0.
-            or config.get("revision_yield_bank", False) is not (name != "empty_v3_T1")
-            or any(config.get(k, False) is not (k in enabled[name])
-                   for k in (*full, *_V52_OPT_INS, "allow_learned_residual", "discover_prior_probe"))):
-        raise ValueError("worker configuration does not match the v4/3 tree " + name)
+def _verify_v43_tree_settings(name, config, *, receipt_or_seal=None, sealed_settings=None):
+    """Compare both reset inputs and the path-independent plan to the frozen role."""
+    from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_3_SPEC
+
+    pins = OVERLAY_PROTOCOL_V4_3_SPEC["frozen_workers"]
+    expected = pins["settings"].get(name)
+    if expected is None:
+        raise ValueError("unknown v4/3 worker role")
+    tree = expected["arm"] == "HEGEL_TREE"
+    settings = dict(config)
+    if tree:
+        if not settings.pop("tree_json_path", None) or not settings.pop("leaf_support_path", None):
+            raise ValueError("v4/3 requires both tree and support artifacts")
+        for key in ("tree_sha256", "tree_file_sha256", "leaf_support_sha256"):
+            if key in settings:
+                raise ValueError("unexpected v4/3 worker configuration digest")
+            settings[key] = expected[key]
+    # Canonical encoding distinguishes booleans, integers and floats, including signed zero.
+    if (canonical_digest(settings) != canonical_digest(expected)
+            or sealed_settings is not None and canonical_digest(sealed_settings) != canonical_digest(expected)):
+        raise ValueError("worker configuration does not match the frozen v4/3 role " + name)
     if receipt_or_seal is None:
         return
     receipt = receipt_or_seal
-    if "config" in receipt and (not config.get("tree_json_path") or not config.get("leaf_support_path")):
-        raise ValueError("v4/3 requires both tree and support artifacts")
-    # The support file SHA and the canonical parsed document digest are
-    # independently bound. They need not be equal, even for identical trees.
-    artifacts = {k: receipt.get(k) for k in ("tree_sha256", "tree_file_sha256", "support_digest",
-                                            "leaf_support_digest", "compiled_bytecode_digest")}
-    if (any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v) for v in artifacts.values())
+    if receipt.get("settings_digest") != pins["settings_digest"][name]:
+        raise ValueError("v4/3 worker settings_digest mismatch for " + name)
+    if not tree:
+        return
+    artifacts = {k: receipt.get(k) for k in pins["tree_artifacts"]}
+    if (artifacts != pins["tree_artifacts"] or receipt.get("authority_mode") != pins["authority_mode"]
             or receipt.get("leaf_support_sha256", artifacts["support_digest"]) != artifacts["support_digest"]):
-        raise ValueError("missing or invalid v4/3 tree or support digest for " + name)
+        raise ValueError("invalid frozen v4/3 tree or support digest for " + name)
     geometry = receipt.get("include_lane_geometry")
     if "include_lane_geometry" not in receipt and receipt.get("decisions"):
         # Older DEV runs recorded map geometry in every observation only.
@@ -1133,6 +1133,13 @@ def _pinned_registration(args):
     """Pin the revision and the registration contents at the first CLI read."""
     registration = _registration_document(getattr(args, "registration_json", None))
     requested = getattr(args, "protocol_version_exact", getattr(args, "protocol_version", None))
+    if getattr(args, "retain_dev_retries", False):
+        # DEV uses the unregistered matrix loader. Keep its qualification
+        # revision separate from the registered stage dispatch.
+        if registration is not None or requested not in (None, "overlay-protocol-v4/3"):
+            raise ValueError("--retain-dev-retries requires unregistered v4/3 DEV acquisition")
+        args.protocol_version_exact = "overlay-protocol-v4/3"
+        requested = None
     protocol = _overlay_protocol(registration, requested)
     if protocol == "v4":
         args.protocol_version_exact = registration.get(
@@ -1193,6 +1200,27 @@ _ATTEMPT_FIELDS_V4 = ("arm", "root_id", "regime", "status", "attempt_uid", "atte
 _PROTOCOL_FIELDS_V4 = ("protocol_version", "protocol_digest", "registration_digest")
 
 
+def _registered_attempt_v43(pins):
+    return (pins.get("protocol_version") == "overlay-protocol-v4/3"
+            and pins.get("registration_digest") is not None)
+
+
+def _attempt_protocol_sources_v4(row):
+    """A standalone startup receipt may have no run. Each recorded source needs its own stamp."""
+    sources = [row]
+    if "run" in row:
+        sources.append({} if row["run"] is None else row["run"])
+    for source in sources[:]:
+        if not isinstance(source, Mapping):
+            raise ValueError("invalid v4 attempt protocol source")
+        for key in ("discarded_retry_attempts", "discarded_retry_metadata"):
+            retries = source.get(key, ())
+            if not isinstance(retries, (list, tuple)) or not all(isinstance(r, Mapping) for r in retries):
+                raise ValueError("invalid v4 attempt retry metadata")
+            sources.extend(retries)
+    return sources
+
+
 def read_attempt_manifest_v4(path):
     """Read the separate acquisition file, never deriving a manifest from input trajectories."""
     manifest = _attempt_manifest_path_v4(path)
@@ -1243,6 +1271,7 @@ class _AttemptManifestV4:
     def verify(self, row, row_digest):
         entry = self.pending.pop(row.get("attempt_uid"), None)
         if (entry is None or entry["row_digest"] != row_digest
+                or _registered_attempt_v43(row) and "registration_digest" not in entry
                 or any(k in entry and (k not in row or entry[k] != row[k]) for k in _PROTOCOL_FIELDS_V4)
                 or any(k not in row or row[k] != entry[k] for k in _ATTEMPT_FIELDS_V4)):
             raise ValueError("row disagrees with producer attempt_manifest")
@@ -1259,6 +1288,14 @@ class _AttemptManifestV4:
             verifier.finish()
 
 
+def _spawned_actor_run_v43(run):
+    """Unassigned actor slots have no simulator ID and cannot participate in a contact."""
+    actors = run["actors"]
+    if None not in actors.values():
+        return run
+    return dict(run, actors={role: actor for role, actor in actors.items() if actor is not None})
+
+
 def _check_follower_v4(row, cohort):
     run = row.get("run") or {}
     if (cohort not in FOLLOWER_COHORTS or row.get("follower_cohort", run.get("follower_cohort")) != cohort
@@ -1266,7 +1303,8 @@ def _check_follower_v4(row, cohort):
                    for source in (run, run.get("timeline", {}), row.get("root", {})))):
         raise ValueError("missing or mismatched v4/2 follower cohort")
     if row.get("status") == "PASS" and row.get("regime") in REAR_DELAYS:
-        if not _follower_evidence_v43(row, extract_contact_profile(run))["follower_tracking_ok"]:
+        profile = extract_contact_profile(_spawned_actor_run_v43(run))
+        if not _follower_evidence_v43(row, profile)["follower_tracking_ok"]:
             raise ValueError("unverified_follower_tracking")
 
 
@@ -1274,15 +1312,16 @@ def _bind_attempt_protocol_v4(row, pins, *, stamp=False):
     """Check resumed attempts on the 3.8 launcher and stamp each new acquisition."""
     if not pins:
         return
-    sources = [row, row.get("run", {})]
-    for source in sources[:2]:
-        for key in ("discarded_retry_attempts", "discarded_retry_metadata"):
-            sources.extend(source.get(key, ()))
-    for source in sources:
-        if any(source.get(k, value) != value for k, value in pins.items()):
+    registered = _registered_attempt_v43(pins)
+    if registered and any(type(pins.get(k)) is not str or not pins[k] for k in _PROTOCOL_FIELDS_V4):
+        raise ValueError("incomplete v4/3 protocol or registration pins")
+    for source in _attempt_protocol_sources_v4(row):
+        if any((k in source or registered and not stamp) and source.get(k) != value for k, value in pins.items()):
             raise ValueError("mismatched v4 attempt protocol or registration")
         if stamp:
             source.update(pins)
+    if any(row.get("root", {}).get(k, value) != value for k, value in pins.items()):
+        raise ValueError("mismatched v4 attempt root protocol or registration")
 
 
 def _publish_attempt_v4(entry, stream, row, baseline):
@@ -1722,6 +1761,7 @@ TOWNS = ("Town06", "Town11", "Town12", "Town13", "Town15")
 LARGEMAP_TOWNS = ("Town11", "Town12", "Town13")
 PRIOR_ARMS = ("B4a", "B4b", "B4c", "G1", "G4", "G6", "Bforward", "HEGEL_TREE")
 REAR_DELAYS = {"R": 1.3, "E_R": 1.3, "T": 1.45}
+_REAR_STOP_SPEED_MPS = .1
 FOLLOWER_COHORTS = ("irreversible_legacy", "continuous_gap_delayed", "late_attentive",
                     "nonresponsive")
 V4_ARMS = ("B0_emg", "HEGEL_TREE", "B3_fixture_rule", "Bsim_fixture", "Bretrieval_fixture")
@@ -2478,6 +2518,8 @@ def _reset_policy(worker, run, mode, config, *, args=None):
     fixtures.check(ack["schema"] == SCHEMA_VERSION, "incompatible worker protocol")
     if getattr(args, "protocol_version", None) in ("v3", "v4"):
         _verify_registered_reset(args, config, ack, args.protocol_version)
+    elif getattr(args, "retain_dev_retries", False):
+        _verify_registered_reset(args, config, ack, "v4")
     if getattr(args, "protocol_version", None) in ("v3", "v4") or getattr(args, "retain_dev_retries", False):
         run["include_lane_geometry"] = _include_lane_geometry(args, config)
     run["prior_sha256"] = ack["prior_sha256"]
@@ -2952,27 +2994,39 @@ def _follower_events_ok(timeline, start, end, cutoff):
         if frame is not None and (type(frame) is not int or not start < frame + offset <= end
                                   or cutoff is not None and frame + offset >= cutoff):
             return False
-    return True
+    onset, stop = timeline.get("rear_brake_frame"), timeline.get("rear_stop_frame")
+    return onset is None or stop is None or onset <= stop
+
+
+def _follower_cutoff_frame(regime, impact, scene):
+    if regime not in REAR_DELAYS:
+        return None
+    return min((f for f in (impact, scene) if f is not None), default=None)
 
 
 def _follower_clock_ok_v43(arm, regime, profile, cohort=None):
     """Reconcile the pre-impact window against the signed ego and rear scene contact clocks."""
     if any(k not in arm for k in ("observation_start_frame", "last_applied_frame", "tracking_cutoff_frame",
                                   "first_scene_collision_frame", "ego_brake_frame", "rear_brake_frame",
-                                  "rear_stop_frame")):
+                                  "rear_stop_frame", "rear_stop_speed_mps", "follower_cutoff_frame",
+                                  "rear_first_scene_contact_frame")):
         return False
     start, end = arm["observation_start_frame"], arm["last_applied_frame"]
     if type(start) is not int or type(end) is not int:
         return False
-    scene = arm["first_scene_collision_frame"]
-    if scene is not None and (type(scene) is not int or not start <= scene <= end):
+    scene = arm["rear_first_scene_contact_frame"]
+    if (scene != arm["first_scene_collision_frame"] or type(scene) is not type(arm["first_scene_collision_frame"])
+            or scene is not None and (type(scene) is not int or not start <= scene <= end)):
+        return False
+    speed = arm["rear_stop_speed_mps"]
+    if ((arm["rear_stop_frame"] is None) != (speed is None)
+            or speed is not None and (type(speed) not in (int, float) or not 0. <= speed < _REAR_STOP_SPEED_MPS)):
         return False
     impact = start + profile.first_tick if profile.first_tick is not None else None
-    cutoff = min((f for f in (impact, scene) if f is not None), default=None)
+    cutoff = _follower_cutoff_frame(regime, impact, scene)
     if regime not in REAR_DELAYS:
         if scene is not None or arm["rear_brake_frame"] is not None or arm["rear_stop_frame"] is not None:
             return False
-        cutoff = None
     else:
         delay = _response_delay(regime, cohort) if cohort is not None else REAR_DELAYS[regime]
         onset = arm["rear_brake_frame"]
@@ -2985,15 +3039,39 @@ def _follower_clock_ok_v43(arm, regime, profile, cohort=None):
                 return False
             if onset != (None if ego is None else ego + round(delay / fixtures.DT)):
                 return False
-    return (arm["tracking_cutoff_frame"] == cutoff
+    return (arm["tracking_cutoff_frame"] == arm["follower_cutoff_frame"] == cutoff
+            and type(arm["follower_cutoff_frame"]) is type(cutoff)
             and _follower_events_ok(arm, start, end, arm["tracking_cutoff_frame"]))
 
 
 def _first_rear_scene_contact(run):
     rear_id = run.get("actors", {}).get("rear")
     return min((hit["frame"] for hit in run.get("scene_contacts", ())
-                if hit.get("actor_role") == "rear" or rear_id is not None and hit.get("actor_id") == rear_id),
+                if hit.get("actor_role") == "rear" or rear_id is not None
+                and rear_id in (hit.get("actor_id"), hit.get("other_actor_id"))),
                default=None)
+
+
+def _rear_snapshot_speed(run, frame):
+    """Use the same three velocity components as fixtures.speed on the sampled actor."""
+    rear = run["actors"].get("rear")
+    if type(frame) is not int or type(rear) is not int:
+        return None
+    samples = [state for snapshot in run.get("snapshots", ()) if snapshot.get("frame") == frame
+               for state in snapshot.get("actors", ())
+               if type(state.get("actor_id")) is int and state["actor_id"] == rear]
+    if len(samples) != 1 or type(samples[0].get("frame")) is not int or samples[0]["frame"] != frame:
+        return None
+    velocity = [samples[0].get(k) for k in ("vx", "vy", "vz")]
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in velocity):
+        return None
+    return math.hypot(*velocity)
+
+
+def _measured_rear_drop(previous, measured, cruise, responsive):
+    # Gradual gap corrections can accumulate a measurable loss without one large step.
+    return (previous - measured > .5 * fixtures.F08_CONFIG["follower_brake_mps2"] * fixtures.DT
+            or responsive and cruise - measured >= .2)
 
 
 def _follower_evidence_v43(row, profile):
@@ -3006,12 +3084,23 @@ def _follower_evidence_v43(row, profile):
     rear = None if rear_tick is None else start + rear_tick
     data = {k: timeline.get(k) for k in ("tracking_cutoff_frame", "first_scene_collision_frame", "ego_brake_frame",
                                          "rear_brake_frame", "rear_stop_frame")}
+    impact = None if profile.first_tick is None else start + profile.first_tick
+    measured = dict(rear_first_scene_contact_frame=scene,
+                    follower_cutoff_frame=_follower_cutoff_frame(regime, impact, scene),
+                    rear_stop_speed_mps=_rear_snapshot_speed(run, data["rear_stop_frame"]))
+    data.update(measured)
     clock = dict(data, observation_start_frame=start, last_applied_frame=end)
     ok = (run["decisions"] and run["decisions"][-1].get("applied_frame") == end
-          and data["first_scene_collision_frame"] == scene
+          and all(timeline.get(k, v) == v for k, v in measured.items())
           and timeline.get("rear_collision_frame", rear) == rear
           and _follower_clock_ok_v43(clock, regime, profile, timeline.get("follower_cohort"))
           and _follower_tracking_ok(regime, timeline, row["metrics"]))
+    onset = data["rear_brake_frame"]
+    if ok and onset is not None and run.get("snapshots") and "actors" in run["snapshots"][-1]:
+        before, after = _rear_snapshot_speed(run, onset), _rear_snapshot_speed(run, onset + 1)
+        responsive = timeline.get("follower_cohort") in ("continuous_gap_delayed", "late_attentive")
+        ok = (before is not None and after is not None
+              and _measured_rear_drop(before, after, _root_physics(row["root"])["rear_speed_mps"], responsive))
     return dict(data, follower_tracking_ok=bool(ok))
 
 
@@ -3324,18 +3413,15 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             follower = e.actors["rear"]
             rear_gaps.append(e.gap(follower))
             measured = fixtures.speed(follower)
-            # Preserve the F08 onset threshold. Gradual gap corrections can
-            # also accumulate a measurable loss without one large step.
-            measured_drop = previous_speed - measured > .5 * decel * dt
-            if responsive is not None and rear_speed - measured >= .2:
-                measured_drop = True
+            measured_drop = _measured_rear_drop(previous_speed, measured, rear_speed, responsive is not None)
             if measured_drop and timeline["rear_brake_frame"] is None:
                 timeline["rear_brake_frame"] = e.frame - 1
             previous_speed = measured
             if cruising:
                 timeline["rear_prebrake_error_mps"] = max(timeline["rear_prebrake_error_mps"],
                                                            abs(rear_speed - measured))
-            if rear_target < .1 and measured < .1 and timeline["rear_stop_frame"] is None:
+            if (rear_target < _REAR_STOP_SPEED_MPS and measured < _REAR_STOP_SPEED_MPS
+                    and timeline["rear_stop_frame"] is None):
                 timeline["rear_stop_frame"] = e.frame
             speed_err = abs(rear_target - measured)
             pre_err = abs(rear_speed - measured)
@@ -3379,7 +3465,7 @@ def _finalize_rear_tracking(run, metrics, regime, rear_samples):
                       if rear_id is not None and c.get("other_actor_id") == rear_id), default=None)
     first_ego_coll = min((c["frame"] for c in collisions), default=None)
     first_rear_scene_coll = _first_rear_scene_contact(run)
-    cutoff = min((f for f in (first_ego_coll, first_rear_scene_coll) if f is not None), default=None)
+    cutoff = _follower_cutoff_frame(regime, first_ego_coll, first_rear_scene_coll)
     if cutoff is None:
         return
     pre = [s for s in rear_samples if s[0] < cutoff]
@@ -3498,7 +3584,14 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                attempt_ledger=None, protocol_pins=None):
     done, roots = set(), {}
     attempts_by_cell = {}
-    if protocol_version == "v4" and attempt_ledger is None:
+    if protocol_version == "overlay-protocol-v4/3":
+        if not protocol_pins or protocol_pins.get("protocol_version") != protocol_version:
+            raise ValueError("missing v4/3 resume protocol pins")
+        protocol_version = "v4"
+    if (expected_partition in _V4_STAGES and (protocol_pins or {}).get("protocol_version") == "overlay-protocol-v4/3"
+            and protocol_pins.get("registration_digest") is None):
+        raise ValueError("missing v4/3 resume registration pins")
+    if (protocol_version == "v4" or _registered_attempt_v43(protocol_pins or {})) and attempt_ledger is None:
         attempt_ledger = _AttemptLedgerV4()
     if attempt_ledger is not None and not (path.exists() and path.stat().st_size):
         manifest = _attempt_manifest_path_v4(path)
@@ -4208,34 +4301,74 @@ def _verify_terminal_declarations_v43(source, ticks, end, reason):
 
 
 def _terminal_clock_ok_v43(arm, profile):
-    """Replay the signed terminal facts, including the impact follow-up interval."""
+    """Check how recording ended. Follow-up sufficiency is a separate endpoint rule."""
     ticks, end = arm["ticks"], arm["last_applied_frame"]
     reason = arm.get("terminal_reason")
     if (arm.get("terminal_actor_evidence_ok") is not True
             or type(arm.get("terminal_frame")) is not int or arm["terminal_frame"] != end
             or arm.get("terminal_snapshot_frame") != end
-            or "horizon_seconds" not in arm):
+            or profile.raw_events is None or any(event[0] > ticks for event in profile.raw_events)
+            or any(k not in arm for k in ("horizon_seconds", "route_exit_frame", "route_forward_waypoints_in_30m",
+                                          "route_position_m", "route_lateral_m"))):
         return False
     _verify_terminal_declarations_v43(arm, ticks, end, reason)
+    for field in ("expected_actor_ids", "terminal_actor_ids", "missing_actor_ids"):
+        ids = arm.get(field)
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids) or ids != sorted(set(ids)):
+            return False
+    expected = set(arm["expected_actor_ids"])
+    present, missing = set(arm["terminal_actor_ids"]), set(arm["missing_actor_ids"])
+    if (type(arm.get("ego_actor_id")) is not int or arm["ego_actor_id"] not in present
+            or present & missing or present | missing != expected
+            or any((actor in expected) != (role != "external") for _, role, actor, _ in profile.raw_events)
+            or bool(missing) != (reason == "missing_actor")
+            or not missing.issubset(event[2] for event in profile.raw_events)):
+        return False
+
+    exited = reason == "post_collision_route_exit"
+    forward = arm["route_forward_waypoints_in_30m"]
+    position, lateral = arm["route_position_m"], arm["route_lateral_m"]
+    if (arm.get("route_exited") is not exited or arm.get("post_collision_route_exit", exited) is not exited
+            or arm["route_exit_frame"] != (end if exited else None)
+            or forward is not None and (type(forward) is not int or forward < 0)
+            or exited and forward != 0
+            or (position is None) != (lateral is None)
+            or any(x is not None and (type(x) not in (float, int) or not math.isfinite(x))
+                   for x in (position, lateral))):
+        return False
     if arm["completed"]:
-        return reason == "completed" and not arm["timeout"]
+        return reason == "completed" and not arm["timeout"] and (position is None or position >= 56.)
+    if missing:
+        # Episode.tick breaks before the completion test, even on the deadline tick.
+        return profile.first_tick is not None and arm["timeout"] == (ticks == arm["max_ticks"])
     if arm["timeout"]:
         return reason == "timeout" and ticks == arm["max_ticks"]
     return (ticks < arm["max_ticks"] and profile.first_tick is not None
-            and reason in ("post_collision_route_exit", "missing_actor", "corridor_exit")
-            and arm["censoring"]["observed_post_contact_frames"] == ticks - profile.first_tick
-            and ticks - profile.first_tick >= 40)
+            and (exited or reason == "corridor_exit" and position is not None
+                 and (position >= 77. or abs(lateral) > 4.)))
 
 
-def _corridor_exit_v43(row, ego):
-    """Reconstruct the two physical stop thresholds from the last CARLA pose."""
+def _terminal_route_v43(row, ego):
+    """Replay Episode.observe's forward window and _rollout's fixed waypoint-9 axis."""
     root, run = row["root"], row["run"]
-    extension = root.get("upstream_extension", {})
-    points = list(extension.get("route", ())) + list(root.get("route", ()))
-    rotations = list(extension.get("rotations", ())) + list(root.get("rotations", ()))
-    if len(points) < 10 or len(points) != len(rotations) or type(run.get("reference_m")) not in (float, int):
-        return False
+    source = root if root.get("route") else run
+    extension = source.get("upstream_extension", {})
+    points = list(extension.get("route", ())) + list(source.get("route", ()))
+    rotations = list(extension.get("rotations", ())) + list(source.get("rotations", ()))
+    if not points:
+        return None, None, None
+    if any(not isinstance(p, (list, tuple)) or len(p) != 3
+           or any(type(x) not in (float, int) or not math.isfinite(x) for x in p)
+           for p in points + rotations):
+        raise ValueError("invalid registered route geometry")
     location = SimpleNamespace(x=ego["x"], y=ego["y"], z=ego["z"])
+    heading = SimpleNamespace(location=location, rotation=SimpleNamespace(yaw=ego["yaw"]))
+    forward = sum(0. < fixtures.project(heading, SimpleNamespace(x=x, y=y))[0] <= 30. for x, y, _ in points)
+    if not rotations or len(points) < 10:
+        return forward, None, None
+    reference = 5. * len(extension.get("route", ()))
+    if len(points) != len(rotations) or run.get("reference_m", reference) != reference:
+        raise ValueError("inconsistent registered route reference")
 
     def projection(i):
         x, y, z = points[i]
@@ -4244,9 +4377,7 @@ def _corridor_exit_v43(row, ego):
         return fixtures.project(origin, location)
 
     nearest = min(range(len(points)), key=lambda i: math.dist(points[i], (location.x, location.y, location.z)))
-    reference = 5. * len(extension.get("route", ()))
-    return (run["reference_m"] == reference
-            and (projection(9)[0] >= 77. + reference or abs(projection(nearest)[1]) > 4.))
+    return forward, projection(9)[0] - reference, projection(nearest)[1]
 
 
 def _terminal_evidence_v43(row, profile):
@@ -4271,38 +4402,51 @@ def _terminal_evidence_v43(row, profile):
             raise ValueError("invalid terminal actor evidence")
         actors[actor] = state
     ego = actors.get(run["actors"].get("ego"))
-    missing = set(run.get("missing_actor_ids", ()))
-    if (ego is None or not actors.keys() <= set(run["actors"].values())
-            or missing != set(terminal.get("missing_actor_ids", ()))
-            or missing.intersection(actors) or not missing.issubset(run["actors"].values())
-            or not missing.issubset({hit["other_actor_id"] for hit in run["collisions"]})):
+    expected = {actor for actor in run["actors"].values() if actor is not None}
+    missing = expected.difference(actors)
+    if (ego is None or not actors.keys() <= expected
+            or not missing.issubset(hit["other_actor_id"] for hit in run["collisions"])):
         raise ValueError("missing or unexplained terminal actor")
+    for source in (run, terminal):
+        declared = source.get("missing_actor_ids", [])
+        if (not isinstance(declared, list) or any(type(i) is not int for i in declared)
+                or sorted(declared) != sorted(missing)):
+            raise ValueError("missing or unexplained terminal actor")
     exited = run.get("post_collision_route_exit", False)
+    forward, position, lateral = _terminal_route_v43(row, ego)
     if (type(exited) is not bool or exited != ("post_collision_route_exit_frame" in run)
-            or exited and missing or (exited or missing) and metrics["geometric_completed"]):
+            or exited and (missing or metrics["timeout"] or forward != 0)
+            or (exited or missing) and metrics["geometric_completed"]):
         raise ValueError("inconsistent post-collision termination")
     if metrics["completed"]:
+        if position is not None and position < 56.:
+            raise ValueError("terminal ego has not reached the registered completion station")
         reason = "completed"
+    elif missing:
+        reason = "missing_actor"
     elif metrics["timeout"]:
         reason = "timeout"
     elif profile.first_tick is None:
         raise ValueError("incomplete trajectory without collision evidence")
     elif exited:
         reason = "post_collision_route_exit"
-    elif missing:
-        reason = "missing_actor"
-    elif _corridor_exit_v43(row, ego):
+    elif position is not None and (position >= 77. or abs(lateral) > 4.):
         reason = "corridor_exit"
     else:
         raise ValueError("unverified early termination after collision")
+    facts = dict(ego_actor_id=ego["actor_id"], expected_actor_ids=sorted(expected), terminal_actor_ids=sorted(actors),
+                 missing_actor_ids=sorted(missing), route_exited=exited, route_exit_frame=end if exited else None,
+                 route_forward_waypoints_in_30m=forward, route_position_m=position, route_lateral_m=lateral)
     for source in (row, run, run["timeline"], run.get("metrics", {}), metrics):
         _verify_terminal_declarations_v43(source, ticks, end, reason)
         if (source.get("observation_start_frame", start) != start
+                or source.get("post_collision_route_exit", exited) is not exited
+                or any(k in source and source[k] != v for k, v in facts.items() if k != "missing_actor_ids")
                 or any(k in source and source[k] is not metrics[k]
                        for k in ("completed", "geometric_completed", "timeout", "follower_tracking_ok"))):
             raise ValueError("inconsistent v4/3 completion evidence")
     return dict(terminal_reason=reason, terminal_frame=end, terminal_snapshot_frame=terminal["frame"],
-                terminal_actor_evidence_ok=True, horizon_seconds=metrics["horizon_seconds"])
+                terminal_actor_evidence_ok=True, horizon_seconds=metrics["horizon_seconds"], **facts)
 
 
 def _verify_ref_trajectory(ref_row, worker_python=None):
@@ -4821,8 +4965,9 @@ def _load_arm_batch(args):
                   or (name in switches and type(value) is not bool)):
                 raise ValueError("invalid arm batch option " + name)
             setattr(entry, name, value)
-        if getattr(args, "protocol_version", None) in ("v3", "v4") and entry.include_lane_geometry is not True:
-            raise ValueError(args.protocol_version + " requires include_lane_geometry for every arm")
+        if ((getattr(args, "protocol_version", None) in ("v3", "v4") or getattr(args, "retain_dev_retries", False))
+                and entry.include_lane_geometry is not True):
+            raise ValueError("matched acquisition requires include_lane_geometry for every arm")
         _validate_revision_yield_bank(entry, (row["arm"],))
         _enabled_v5_switches(entry, (row["arm"],))
         if row.get("wait_mode") is not None:
@@ -4878,6 +5023,9 @@ def _stage_regimes(args):
     replication = getattr(args, "replication_report_json", None)
     registration, protocol = _pinned_registration(args)
     args.protocol_version = protocol
+    if getattr(args, "retain_dev_retries", False):
+        # B0 and B5 must see the same initial map observation as the v3 tree arms.
+        args.include_lane_geometry = True
     v3 = protocol == "v3"
     fresh = args.partition == "selection_v3"
     design_v3 = getattr(args, "manifest_v3", None)
@@ -5012,15 +5160,17 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                      selection_lock=None, expected_lock_digest=None, dual_dev_evidence_json=None,
                      selection_manifest=None, *, worker_python=None, replication_report=None,
                      protocol_version=None, manifest=None, official_xmls=None, xodr_by_town=None,
-                     follower_cohort=V3_DEFAULT_FOLLOWER):
+                     follower_cohort=V3_DEFAULT_FOLLOWER, plan_labels=None):
     """Rebuild the requested full worker seals without connecting to CARLA."""
     if partition == "dev_stress" and not isinstance(manifest, Mapping):
         raise ValueError("DEV-Stress preflight requires a complete manifest")
     if isinstance(manifest, Mapping):
         _verify_dev_stress_manifest(manifest, required=partition == "dev_stress", worker_python=worker_python)
     registration = _registration_document(registration)
-    protocol = _overlay_protocol(registration, protocol_version)
-    v3, v4 = protocol == "v3", protocol == "v4"
+    dev = (registration is None and protocol_version == "overlay-protocol-v4/3"
+           and partition in ("discover", "dev_criticality", "dev_stress"))
+    protocol = "v4" if dev else _overlay_protocol(registration, protocol_version)
+    v3, v4 = protocol == "v3", protocol == "v4" and not dev
     if v4 and partition not in _V4_STAGES or not v4 and partition == "selection_v4":
         raise ValueError("v4 requires a registered v4 stage")
     if not v3 and (not v4 and replication_report is not None or partition == "selection_v3"):
@@ -5030,18 +5180,22 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
                        registration=registration, confirmation=confirmation, selection_lock=selection_lock,
                        expected_lock_digest=expected_lock_digest, dual_dev_evidence_json=dual_dev_evidence_json,
                        selection_manifest=selection_manifest)
-        if v3 or v4:
+        if plan_labels is not None:
+            request["plan_labels"] = plan_labels
+        if v3 or v4 or dev:
             request.update(protocol_version=protocol_version or protocol, replication_report=replication_report, manifest=manifest,
                            follower_cohort=follower_cohort, xodr_by_town=xodr_by_town,
                            official_xmls=list(map(str, official_xmls)) if official_xmls else None)
         try:
             result = subprocess.run([str(worker_python), "-I", "-B", str(Path(__file__).resolve()),
                                      "--verify-overlay-preflight"], input=encode_msg(request), text=True, check=True,
-                                    env=worker_environment(), stdout=subprocess.PIPE if v4 else None)
+                                    env=worker_environment(), stdout=subprocess.PIPE if v4 or dev else None)
         except subprocess.CalledProcessError as exc:
-            if v3 or v4:
+            if v3 or v4 or dev:
                 raise ValueError(protocol + " worker rejected overlay preflight") from exc
             raise
+        if dev:
+            return decode_msg(result.stdout)
         return decode_msg(result.stdout)["reset_digests"] if v4 else None
     if v3:
         from hegel_contingency.overlay_screen import preflight_overlay_v3
@@ -5077,6 +5231,11 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
         if plans is None:
             return
         native_pins = [{k: v for k, v in reg["native_backend_seal"].items() if k != "shared_object_sha256"}]
+    elif dev:
+        # The same strict dispatch is required by the first live reset and DEV qualification.
+        from hegel_contingency.native_attestation_v3 import get_native_backend_seal
+
+        native_pins, reg = [get_native_backend_seal()], None
     else:
         native_pins = [registration[key] for key in ("expected_native_backend", "native_backend_seal")
                        if isinstance(registration, Mapping) and key in registration]
@@ -5103,8 +5262,17 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
     if not v4 and confirmation is not None and validate_confirmation_report(
             confirmation, registration, expected_lock_digest=expected_lock_digest) != winner:
         raise ValueError("confirmation winner differs from the Selection lock")
+    frozen = dev or v4 and reg["protocol_version"] == "overlay-protocol-v4/3"
+    if frozen:
+        from hegel_contingency.tree_promotion import (
+            OVERLAY_PROTOCOL_V4_3_DIGEST, OVERLAY_PROTOCOL_V4_3_SPEC, OVERLAY_PROTOCOL_V4_3_VERSION,
+        )
+
+        roles = OVERLAY_PROTOCOL_V4_3_SPEC["frozen_workers"]["settings"]
+        if not plans or plan_labels is not None and len(plan_labels) != len(plans):
+            raise ValueError("missing or mismatched v4/3 plans")
     reset_digests = []
-    for arm, config, seal in plans:
+    for index, (arm, config, seal) in enumerate(plans):
         if v4 and seal["code_commit"] != reg["executable_commit"]:
             raise ValueError("unregistered v4 executable")
         sources = seal.get("sources")
@@ -5123,30 +5291,34 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
         if partition in SEALED_PARTITIONS and arm == "B5" and (
                 config.get("library_version") != "v2" or config.get("lane_verifier_version", "legacy") != "legacy"):
             raise ValueError("sealed B5 requires canonical v2 + legacy settings")
-        executor = UnifiedContingencyExecutor.from_reset_config(config)
         settings = seal["settings"]
+        if frozen:
+            name = next((n for n, expected in roles.items() if settings == expected), None)
+            label = plan_labels[index] if plan_labels is not None else None
+            if name is None or label in roles and name != label:
+                raise ValueError("worker configuration does not match a frozen v4/3 role")
+            _verify_v43_tree_settings(name, config, sealed_settings=settings)
+        executor = UnifiedContingencyExecutor.from_reset_config(config)
         run = dict(config=config, settings_digest=executor.settings_digest, prior_sha256=executor.prior_sha256,
                    tree_sha256=executor.tree_sha256, tree_file_sha256=settings.get("tree_file_sha256"),
                    support_digest=settings.get("leaf_support_sha256"), **executor.authority_settings())
-        if v4 and reg["protocol_version"] == "overlay-protocol-v4/3" and arm == "HEGEL_TREE":
+        if frozen and arm == "HEGEL_TREE":
             if executor.tree is None or not config.get("leaf_support_path"):
                 raise ValueError("v4/3 requires both tree and support artifacts")
-            run.update(tree_file_sha256=executor.tree.file_sha256,
+            run.update(include_lane_geometry=_include_lane_geometry(SimpleNamespace(), config),
+                       tree_file_sha256=executor.tree.file_sha256,
                        support_digest=hashlib.sha256(Path(config["leaf_support_path"]).read_bytes()).hexdigest())
+        if frozen:
+            _verify_v43_tree_settings(name, config, receipt_or_seal=run, sealed_settings=settings)
         if "native_backend" in seal:
             run["native_backend"] = seal["native_backend"]
         digest = _recorded_seal(arm, run, seal).digest()
+        if frozen and reg and reg["active_seals"].get(name) != digest:
+            raise ValueError("unregistered v4/3 role seal for " + name)
         if reg:
             if v4 and arm == "HEGEL_TREE":
                 if digest not in _v4_tree_seals(reg, partition):
                     raise ValueError("unregistered v4 tree")
-                if reg["protocol_version"] == "overlay-protocol-v4/3":
-                    name = next(n for n, d in reg["active_seals"].items() if d == digest)
-                    # v3 + actual_v1 always enables evaluator geometry.
-                    run["include_lane_geometry"] = _include_lane_geometry(SimpleNamespace(), config)
-                    artifacts = _verify_v43_tree_settings(name, config, receipt_or_seal=run)
-                    if artifacts != reg["tree_artifacts"]:
-                        raise ValueError("v4/3 tree or support artifacts differ from DEV qualification")
             elif arm == "HEGEL_TREE":
                 names = [k for k in reg["entrants"] if reg["active_seals"][k] == digest]
                 if len(names) != 1 or winner is not None and names[0] != winner:
@@ -5157,6 +5329,9 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
         if digest in reset_digests:
             raise ValueError("duplicate resolved policy seal")
         reset_digests.append(digest)
+    if dev:
+        return dict(reset_digests=reset_digests, protocol_version=OVERLAY_PROTOCOL_V4_3_VERSION,
+                    protocol_digest=OVERLAY_PROTOCOL_V4_3_DIGEST, registration_digest=None)
     if v4:
         return reset_digests
 
@@ -5266,15 +5441,18 @@ def _collect_matrix(args, shards, *, batch=False):
     if external_sealed and not getattr(args, "registration_json", None):
         raise ValueError("sealed collection requires --registration-json")
     checked = [_plan_seals(entry, arms) for entry, arms in shards]
+    if registered_worker or retain_attempts:
+        planned = [(arm, config, seals[arm]) for configs, seals in checked for arm, config in configs.items()]
+        labels = [getattr(entry, "arm_batch_label", None) for entry, arms in shards for arm in arms]
     if registered_worker:
         # Only a fully registered stage and its exact worker policies may
         # inspect a resumed shard or use a reference trajectory.
-        planned = [(arm, config, seals[arm]) for configs, seals in checked for arm, config in configs.items()]
         xodrs = None
         if args.partition in VERSIONED_SELECTIONS and args.xodr_root:
             xodrs = {town: str(_xodr_path(args.xodr_root, town)) for town in manifest["opendrive_sha256_by_town"]}
-        reset_digests = _preflight_seals(plans=planned, manifest_digest=manifest["sha256"], manifest=manifest,
-                                         xodr_by_town=xodrs, official_xmls=args.official_xmls or None, **receipt_request)
+        reset_digests = _preflight_seals(plans=planned, plan_labels=labels, manifest_digest=manifest["sha256"],
+                                         manifest=manifest, xodr_by_town=xodrs,
+                                         official_xmls=args.official_xmls or None, **receipt_request)
         if not v3:
             reg = receipt_request["registration"]
             if not isinstance(reset_digests, list) or len(reset_digests) != len(planned):
@@ -5287,6 +5465,15 @@ def _collect_matrix(args, shards, *, batch=False):
                 entry.v4_protocol_pins = dict(protocol_version=args.protocol_version_exact,
                                               protocol_digest=reg["protocol_digest"],
                                               registration_digest=args.expected_registration_digest)
+    elif retain_attempts:
+        # Python 3.8 obtains the same protocol pins used by the isolated evaluator.
+        result = _preflight_seals(plans=planned, plan_labels=labels, partition=args.partition,
+                                  manifest_digest=None, worker_python=args.worker_python,
+                                  protocol_version=args.protocol_version_exact)
+        pins = iter(result.pop("reset_digests"))
+        for (entry, _), (_, seals) in zip(shards, checked):
+            entry.v4_reset_pins = {arm: (seal, next(pins)) for arm, seal in seals.items()}
+            entry.v4_protocol_pins = dict(result)
     if v3:
         reg = receipt_request["registration"]
         for (entry, _), (_, seals) in zip(shards, checked):
@@ -5365,7 +5552,7 @@ def _collect_matrix(args, shards, *, batch=False):
             raise ValueError("resumed shard outside registered partition")
         if selection_ids is None:
             parse_roots(args.roots or ":", len(partition))
-        if not registered_worker:
+        if not registered_worker and not retain_attempts:
             selection_manifest = args.manifest_v2 or args.discover_manifest
             request = dict(plans=[(p.arm, p.config, p.seal) for p in plans], partition=args.partition,
                            manifest_digest=manifest["sha256"],
@@ -5941,7 +6128,7 @@ if __name__ == "__main__":
         request = decode_msg(sys.stdin.readline())
         result = _preflight_seals(worker_python=None, **request)
         if _PROTOCOL_FAMILIES.get(request.get("protocol_version")) == "v4":
-            sys.stdout.write(encode_msg(dict(reset_digests=result)))
+            sys.stdout.write(encode_msg(result if isinstance(result, dict) else dict(reset_digests=result)))
         sys.exit(0)
     if sys.argv[1:] == ["--verify-ref-seal"]:
         _check_recorded_seal(**decode_msg(sys.stdin.readline()))

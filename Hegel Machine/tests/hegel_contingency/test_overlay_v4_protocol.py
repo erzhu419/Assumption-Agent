@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import asdict, replace
 import json
+import math
 
 import pytest
 
@@ -149,6 +150,86 @@ def test_t17_attempt_declarations_must_match_registration(source):
     else:
         targets[source]["registration_digest"] = "7"*64
     with pytest.raises(screen.InvalidAttemptHistoryV4, match="protocol|registration"):
+        screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=_producer_records(rows), **pins)
+
+
+def test_r2_registered_attempts_require_positive_stamps(tmp_path):
+    rows, cells = _retry_history_v42()
+    dev = dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
+               registration_digest=None)
+    raw = _producer_records(rows)
+    screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=raw, **dev)
+    for stage in matrix._V4_STAGES:
+        with pytest.raises(ValueError, match="registration"):
+            screen._validate_protocol_declarations_v4(dict(rows[0], root=dict(partition=stage)), **dev)
+    path = tmp_path / "resume.jsonl"
+
+    def resume(record, pins):
+        path.write_text(matrix.encode_msg(rows[0]))
+        matrix._attempt_manifest_path_v4(path).write_text(matrix.encode_msg(record))
+        return matrix._completed(path, True, {}, protocol_version="v4", protocol_pins=pins, cohort=COHORT)
+
+    for digest in ("a"*64, "b"*64):
+        pins = dict(dev, registration_digest=digest)
+        with pytest.raises(screen.InvalidAttemptHistoryV4, match="protocol|registration"):
+            screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=raw, **pins)
+        with pytest.raises(ValueError, match="protocol|registration"):
+            resume(raw[0], pins)
+
+    for row in rows:
+        matrix._bind_attempt_protocol_v4(row, pins, stamp=True)
+    run = rows[2]["run"]
+    run["discarded_retry_metadata"] = deepcopy(run["discarded_retry_attempts"])
+    records = _producer_records(rows)
+    assert resume(records[0], pins) == (set(), {})
+    _, inventory, _ = screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=records, **pins)
+    assert all(pins.items() <= item.items() for item in inventory)
+    inventory[0].pop("registration_digest")
+    with pytest.raises(ValueError, match="attempt"):
+        screen.validate_attempt_inventory_v4(inventory, cells, protocol_pins=pins)
+
+    for row, source in ((rows[0], rows[0]), (rows[1], rows[1]), (rows[2], rows[2]),
+                        (rows[2], run), (rows[2], run["discarded_retry_attempts"][0]),
+                        (rows[2], run["discarded_retry_metadata"][0])):
+        for key, value in pins.items():
+            del source[key]
+            with pytest.raises(screen.InvalidAttemptHistoryV4, match="protocol|registration"):
+                screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=_producer_records(rows), **pins)
+            with pytest.raises(ValueError, match="protocol|registration"):
+                matrix._bind_attempt_protocol_v4(row, pins)
+            source[key] = None
+            with pytest.raises(screen.InvalidAttemptHistoryV4, match="protocol|registration"):
+                screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=_producer_records(rows), **pins)
+            source[key] = value
+    record = records[0]
+    for key in (*pins, "sha256"):
+        del record[key]
+    record["sha256"] = canonical_digest(record)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="attempt_manifest"):
+        screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=records, **pins)
+    with pytest.raises(ValueError, match="attempt_manifest"):
+        resume(record, pins)
+
+
+def test_r2_dev_attempts_allow_null_registration_and_validate_protocol(tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    rows, cells = _retry_history_v42()
+    pins = dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
+                registration_digest=None)
+    stream = BytesIO()
+    entry = SimpleNamespace(v4_protocol_pins=pins, telemetry_dir=None, out_jsonl=tmp_path / "dev.jsonl",
+                            attempt_ledger=matrix._AttemptLedgerV4(), attempt_stream=BytesIO())
+    for row in rows:
+        matrix._publish_attempt_v4(entry, stream, row, None)
+    rows = [json.loads(line) for line in stream.getvalue().splitlines()]
+    records = [json.loads(line) for line in entry.attempt_stream.getvalue().splitlines()]
+    assert all(pins.items() <= record.items() for record in [*rows, *records, rows[2]["run"],
+                                                           rows[2]["run"]["discarded_retry_attempts"][0]])
+    screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=records, **pins)
+    rows[2]["run"]["discarded_retry_attempts"][0]["protocol_digest"] = promotion.OVERLAY_PROTOCOL_V4_2_DIGEST
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="protocol"):
         screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=_producer_records(rows), **pins)
 
 
@@ -752,8 +833,8 @@ def _v42_worker(tmp_path, name):
         return historical._synthetic_policy(tmp_path, "video_v3_cand0" if name == V else name, added_brake=extra)
 
 
-def _v43_tree_files(folder):
-    """Compile one supported synthetic T1 leaf shared by all three tree roles."""
+def _alternate_v43_tree_files(folder):
+    """An executable alternate tree with its own valid support, for substitution tests."""
     leaf = dict(mode="PREP", dv="LIGHT", lat="ZERO", duration="EARLY", gate="STANDARD")
     tree = dict(historical.EMPTY_TREE, library_version="v3", root=dict(leaf=leaf))
     towns = {str(i): f"Town{i%2}" for i in range(4)}
@@ -764,16 +845,20 @@ def _v43_tree_files(folder):
             historical.loop._write(folder / "empty_v3_T1_support.json", support))
 
 
-def _v43_worker(name, paths=(None, None)):
-    """Issue worker receipts for V5, its matched comparator or the long emergency timeout."""
+def _v43_worker(name, paths=None):
+    """Issue real worker receipts for the frozen policies and long emergency timeout."""
     from types import SimpleNamespace
     from unittest.mock import patch
     from hegel_contingency.track_s import TrackSPlanner
 
-    tree, revision, full = name != M, name in ("V4.2", V5), name == V5
-    arm = "HEGEL_TREE" if tree else M
+    tree, revision, full = name not in (B, M, B5), name in ("V4.2", V5), name == V5
+    arm = "HEGEL_TREE" if tree else name
+    if paths is None:
+        folder = screen.PROJECT / "docs/hegel_contingency/frozen_v4_3_artifacts"
+        paths = (folder / "empty_v3_T1_tree.json", folder / "empty_v3_T1_support.json") if tree else (None, None)
     args = SimpleNamespace(tree_json=paths[0], leaf_support_json=paths[1], prior_model_json=None,
-                           library_version="v3", rear_mode="hard_stop_legacy", clean_projection=False,
+                           library_version={B: "v1", B5: "v2"}.get(name, "v3"),
+                           rear_mode="hard_stop_legacy", clean_projection=False,
                            wait_mode="masked_wait", include_lane_geometry=True, revision_yield_bank=revision,
                            enable_owned_revision=revision, enable_protective_handoff=revision,
                            enable_track_memory=full, enable_v5_hidden_physics=full,
@@ -784,16 +869,16 @@ def _v43_worker(name, paths=(None, None)):
     ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="synthetic"))
     ego = historical.v4.logged_tick("B0")["observation"]["ego"]
     propose = TrackSPlanner.propose
-    brake = {V5: .7, P: .6, "V4.2": .5, M: .2}[name]
+    brake = {V5: .7, P: .6, "V4.2": .5, B: 0., M: .2, B5: .4}[name]
 
     def synthetic_offer(planner, observation):
         base = propose(planner, observation)
         return replace(base, brake=brake) if observation.decision_ns == 0 else base
 
     decisions = []
-    start = 4000 if tree else 2000
+    start = {B: 1000, M: 2000, B5: 3000}.get(name, 4000)
     with patch.object(TrackSPlanner, "propose", synthetic_offer):
-        for i in range(157 if tree else 310):
+        for i in range(310 if name == M else 157):
             step = historical.make_step(i * 50_000_000, ego, [], [], [], [[10., 0.]], [])
             offer = worker.handle(step)
             receipt = worker.handle(dict(cmd="feedback", applied=historical.v4.control(brake if i == 0 else 0.)))
@@ -805,31 +890,50 @@ def _v43_worker(name, paths=(None, None)):
     return run, seal, paths
 
 
-def _v43_workers(folder):
-    paths = _v43_tree_files(folder)
-    return {B: _v42_worker(folder, B), M: _v43_worker(M), B5: _v42_worker(folder, B5),
-            P: _v43_worker(P, paths), V5: _v43_worker(V5, paths)}
+def _v43_workers():
+    return {name: _v43_worker(name) for name in v4.ROSTER_V4_3}
 
 
-def _snapshots_v43(start, ticks, actors):
+def _snapshots_v43(start, ticks, rear):
     """Mirror Episode.tick's timestamp and actor IDs, poses and velocities."""
     def snapshot(i):
         frame, elapsed = start+i, i*matrix.fixtures.DT
         rows = [dict(frame=frame, actor_id=actor, x=13.*elapsed + offset, y=0., z=.5,
                      vx=13., vy=0., vz=0., yaw=0., pitch=0., roll=0.)
-                for actor, offset in zip(actors.values(), (0., 20., -15., 30.))]
+                for actor, offset in enumerate((0., 20., -15., 30.), 1) if actor != 3 or rear]
         return dict(frame=frame, timestamp=frame*matrix.fixtures.DT, actors=rows)
 
     return [snapshot(i) for i in range(ticks+1)]
 
 
-def _worker_episodes(workers, manifest, partition):
+def _place_terminal_v43(run, root, regime, snapshots, completed):
+    """Put the terminal pose on the registered extended route's completion axis."""
+    role = dict(occ_ped_dart="pedestrian", lead_hard_brake="lead", adj_cut_in="cut_in", occ_cross_emerg="cross")
+    actors = {"ego": 1, role[root["mechanism"]]: 2, "van": 4}
+    rear = regime in matrix.REAR_DELAYS
+    if rear:
+        actors["rear"] = 3
+    extension = root["upstream_extension"]
+    x, y, z = (list(extension["route"]) + list(root["route"]))[9]
+    yaw = (list(extension["rotations"]) + list(root["rotations"]))[9][1]
+    reference = 5. * len(extension["route"])
+    position = reference + (57. if completed else 40.)
+    frames = snapshots[rear][:len(run["decisions"])+1]
+    frames[-1] = deepcopy(frames[-1])
+    frames[-1]["actors"][0].update(x=x+position*math.cos(math.radians(yaw)), y=y+position*math.sin(math.radians(yaw)),
+                                    z=z+.5, yaw=yaw)
+    run.update(actors=actors, reference_m=reference, snapshots=frames, include_lane_geometry=True)
+
+
+def _worker_episodes(workers, manifest, partition, *, registration=None):
     episodes = {}
     source = "dev_criticality" if partition == "dev_stress" else partition
     v43 = "V5_full" in workers
     if v43:
+        pins = v4._attempt_pins(registration or dict(protocol_version=V43), partition)
         emergency = workers[M][0]["decisions"][:157]
-        snapshots = {name: _snapshots_v43(run["decisions"][0]["frame"], len(run["decisions"]), run["actors"])
+        snapshots = {name: {rear: _snapshots_v43(run["decisions"][0]["frame"], len(run["decisions"]), rear)
+                            for rear in (False, True)}
                      for name, (run, _, _) in workers.items()}
     for root in matrix._partition_roots(manifest, source):
         uid = root["root_id"]
@@ -862,13 +966,15 @@ def _worker_episodes(workers, manifest, partition):
                             run["decisions"] = emergency
                     ticks = len(run["decisions"])
                     metrics.update(ticks=ticks, horizon_seconds=ticks * matrix.fixtures.DT)
-                    run.update(include_lane_geometry=True, snapshots=snapshots[name][:ticks+1])
+                    _place_terminal_v43(run, root, regime, snapshots[name], metrics["completed"])
                     timeline["rear_stop_frame"] = None
                     timeline["ego_brake_frame"] = next((d["frame"] for d in run["decisions"]
                                                         if d["receipt"]["u_applied"]["brake"] > .01), None)
                 panel[name] = dict(root_id=uid, root=root, mechanism=root["mechanism"], status="PASS",
                                    attempt_uid=f"{partition}/{key}/{name}", regime=regime, timing="exogenous",
                                    safe=not hit, run=run, arm=template["arm"], seal=seal, metrics=metrics)
+                if v43:
+                    matrix._bind_attempt_protocol_v4(panel[name], pins, stamp=True)
     return episodes
 
 
@@ -1117,11 +1223,17 @@ def _cell_v43(regime, *, hits=(), timeout=None, selection=False, family="a", bur
     for index, arm in enumerate(cell["arms"].values()):
         start = 100 * index
         impact = arm["contact_profile"].first_tick
+        cutoff = start + impact if regime in matrix.REAR_DELAYS and impact is not None else None
         arm.update(observation_start_frame=start, last_applied_frame=start+ticks, terminal_snapshot_frame=start+ticks,
                    terminal_frame=start+ticks, terminal_actor_evidence_ok=True, horizon_seconds=ticks*matrix.fixtures.DT,
                    terminal_reason="timeout" if arm["timeout"] else "completed",
+                   expected_actor_ids=[1, 2, 3, 4], terminal_actor_ids=[1, 2, 3, 4], ego_actor_id=1,
+                   missing_actor_ids=[], route_exited=False, route_exit_frame=None,
+                   route_position_m=40. if arm["timeout"] else 57., route_lateral_m=0., route_forward_waypoints_in_30m=5,
+                   rescue_eligible=impact is not None and not arm["censoring"]["right_censored"],
                    first_scene_collision_frame=None, ego_brake_frame=None, rear_brake_frame=None, rear_stop_frame=None,
-                   tracking_cutoff_frame=(start+impact if regime in matrix.REAR_DELAYS and impact is not None else None),
+                   tracking_cutoff_frame=cutoff, follower_cutoff_frame=cutoff, rear_first_scene_contact_frame=None,
+                   rear_stop_speed_mps=None,
                    max_ticks=matrix._max_ticks(3.5))
     cell["burden"].update(legacy_speed_deficit=burden, legacy_effort=0., full_horizon_scalar=burden + .02)
     if not selection:
@@ -1139,9 +1251,9 @@ def _final_score(ledger):
 
 
 @pytest.fixture(scope="module")
-def one_root_v43(tmp_path_factory, worker_backend):
+def one_root_v43(worker_backend):
     """One open DEV root exercises real resets, feedback, clocks and the compact ledger."""
-    workers = _v43_workers(tmp_path_factory.mktemp("v43_unit_workers"))
+    workers = _v43_workers()
     workers["V4.2"] = _v43_worker("V4.2", workers[P][2])
     seals = {name: matrix._recorded_seal(run["arm"], run, plan).digest()
              for name, (run, plan, _) in workers.items()}
@@ -1149,8 +1261,11 @@ def one_root_v43(tmp_path_factory, worker_backend):
     reg = dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
                active_seals=seals, executable_commit=plan["code_commit"], native_backend_seal=plan["native_backend"],
                follower_cohort=COHORT, selection_public_key=PUBLIC_KEY, runtime_dependency_digest="d"*64)
-    manifest = dict(sha256="c"*64, corridors=[dict(corridor_uid="1", family_uid="a")],
-                    scenarios=[dict(corridor_uid="1", partition="discover", root_id=0, mechanism="lead_hard_brake")])
+    extension = dict(route=[[x, 0., 0.] for x in range(-45, 5, 5)], rotations=[[0., 0., 0.]]*10)
+    corridor = dict(corridor_uid="1", family_uid="a", upstream_extension=extension,
+                    route=[[x, 0., 0.] for x in range(5, 131, 5)], rotations=[[0., 0., 0.]]*26)
+    manifest = dict(sha256="c"*64, corridors=[corridor],
+                    scenarios=[dict(corridor_uid="1", partition="discover", root_id=0, mechanism="occ_ped_dart")])
     return reg, _worker_episodes(workers, manifest, "discover")
 
 
@@ -1162,6 +1277,7 @@ def raw_collision_v43(one_root_v43):
     run = row["run"]
     run.update(collisions=[dict(frame=2075, other_actor_id=2)], post_collision_route_exit=True,
                post_collision_route_exit_frame=2157)
+    run["snapshots"][-1]["actors"][0].update(x=102.05, y=1., yaw=90.)
     run["timeline"].update(first_collision_frame=2075, tracking_cutoff_frame=2075, rear_brake_frame=2050)
     row["metrics"].update(completed=False, geometric_completed=False)
 
@@ -1224,12 +1340,162 @@ def test_t17_impossible_preimpact_tracking_rejects_rescue(raw_collision_v43, fin
     assert [key, M, "unverified_follower_tracking"] in result["invalid_evidence"]
 
 
+def test_r2_rear_stop_requires_order_and_measured_rest(raw_collision_v43):
+    row, compact, evidence = raw_collision_v43
+    run = row["run"]
+    timeline = run["timeline"]
+    assert timeline["rear_brake_frame"] == 2050
+    timeline["rear_stop_frame"] = 2001
+    assert matrix._rear_snapshot_speed(run, 2001) == matrix._rear_snapshot_speed(run, 2050) == 13.
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        matrix._check_follower_v4(row, COHORT)
+    invalid = evidence()
+    assert not invalid["follower_tracking_ok"] and not invalid["rescue_eligible"]
+    # A plausible signed stop speed cannot undo an inverted chronology.
+    compact.update(rear_stop_frame=2001, rear_stop_speed_mps=0.)
+    assert "unverified_follower_tracking" in v4._final_arm_issues(M, compact, "E_R", V5)
+    timeline["rear_stop_frame"] = 2060
+    assert not evidence()["follower_tracking_ok"]  # Ordered, still moving.
+    timeline["rear_brake_frame"] = None
+    assert not evidence()["follower_tracking_ok"]
+    state = next(actor for actor in run["snapshots"][60]["actors"] if actor["actor_id"] == run["actors"]["rear"])
+    state.update(vx=0., vz=.1)
+    assert not evidence()["follower_tracking_ok"]
+    state["vz"] = .099
+    valid = evidence()
+    assert valid["follower_tracking_ok"] and valid["rear_stop_speed_mps"] == .099
+    timeline.update(rear_brake_frame=2050, rear_stop_frame=None)
+    for snapshot in run["snapshots"][50:52]:
+        rear = next(actor for actor in snapshot["actors"] if actor["actor_id"] == run["actors"]["rear"])
+        rear["vx"] = matrix._root_physics(row["root"])["rear_speed_mps"]
+    assert not evidence()["follower_tracking_ok"]  # No drop or cumulative loss at the claimed onset.
+
+
+def test_r2_rear_as_other_actor_sets_preimpact_cutoff(raw_collision_v43):
+    row, compact, evidence = raw_collision_v43
+    run = row["run"]
+    other_role = next(role for role, actor in run["actors"].items() if actor == 2)
+    run["scene_contacts"] = [dict(frame=2040, actor_id=2, actor_role=other_role,
+                                  other_actor_id=run["actors"]["rear"], other_role="rear", raw_event_count=1)]
+    assert matrix._first_rear_scene_contact(run) == 2040
+    with pytest.raises(ValueError, match="unverified_follower_tracking"):
+        matrix._check_follower_v4(row, COHORT)
+    invalid = evidence()
+    assert invalid["rear_first_scene_contact_frame"] == invalid["follower_cutoff_frame"] == 2040
+    assert not invalid["follower_tracking_ok"] and not invalid["rescue_eligible"]
+    compact.update(rear_first_scene_contact_frame=2040, first_scene_collision_frame=2040)
+    assert "unverified_follower_tracking" in v4._final_arm_issues(M, compact, "E_R", V5)
+    run["timeline"].update(first_scene_collision_frame=2040, tracking_cutoff_frame=2040)
+    assert not evidence()["follower_tracking_ok"]  # The 2050 onset still belongs to impact dynamics.
+    run["timeline"]["rear_brake_frame"] = None
+    valid = evidence()
+    assert valid["follower_tracking_ok"] and valid["follower_cutoff_frame"] == 2040
+
+
+def test_r2_signed_rear_chronology(signed_dev_replay_v43):
+    ledger, replay, _ = signed_dev_replay_v43
+    arm = ledger["0/E_R/exogenous"]["arms"][M]
+    for change in (dict(rear_stop_frame=2001, rear_stop_speed_mps=0., rear_brake_frame=2050),
+                   dict(rear_stop_frame=2060, rear_stop_speed_mps=13.),
+                   dict(follower_cutoff_frame=2075), dict(rear_first_scene_contact_frame=2040)):
+        changed = deepcopy(ledger)
+        changed["0/E_R/exogenous"]["arms"][M] = dict(arm, **change)
+        with pytest.raises(ValueError, match="unverified v4/3 follower evidence"):
+            replay(changed)
+
+
 def test_t17_raw_protocol_conflict(raw_collision_v43):
     row, _, evidence = raw_collision_v43
     row["protocol_version"] = "overlay-protocol-v4/99"
     row["run"]["protocol_version"] = promotion.OVERLAY_PROTOCOL_V4_2_VERSION
     with pytest.raises(ValueError, match="protocol"):
         evidence()
+
+
+def test_r2_frozen_worker_identity_v43(one_root_v43):
+    reg, episodes = one_root_v43
+    panel = episodes["0/N/exogenous"]
+    pins = promotion.OVERLAY_PROTOCOL_V4_3_SPEC["frozen_workers"]
+    assert {name: row["seal"]["settings"] for name, row in panel.items()} == pins["settings"]
+    assert {name: row["run"]["settings_digest"] for name, row in panel.items()} == pins["settings_digest"]
+    plans = [(r["arm"], r["run"]["config"], r["seal"]) for r in panel.values()]
+    result = matrix._preflight_seals(plans, "discover", None, protocol_version=V43, plan_labels=list(panel))
+    assert result.pop("reset_digests") == [reg["active_seals"][name] for name in panel]
+    assert result == dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
+                          registration_digest=None)
+    parent = dict(plan=panel[P]["seal"], reset=panel[P]["run"])
+    for name in (B, M, B5, "V4.2"):
+        assert v4._frozen_role_seal(name, parent) == reg["active_seals"][name]
+    for name, row in panel.items():
+        config = row["run"]["config"]
+        for key, value in (("ego_delay_s", .9), ("follower_tail", False), ("follower_brake_mps2", 6.),
+                           ("follower_delay_s", 2.), ("thresholds", {}), ("unknown_switch", False)):
+            with pytest.raises(ValueError, match="worker configuration"):
+                matrix._verify_v43_tree_settings(name, dict(config, **{key: value}), receipt_or_seal=row["run"])
+
+
+def test_r2_v43_dev_batch_preflight_pins_before_resume(tmp_path, monkeypatch, worker_backend):
+    design = tmp_path / "dev.json"
+    design.write_text("{}")
+    manifest = dict(sha256="c"*64, corridors=[dict(corridor_uid="1", family_uid="a")],
+                    scenarios=[dict(corridor_uid="1", partition="discover", root_id=0, mechanism="lead_hard_brake")])
+    monkeypatch.setattr(matrix, "_v2_manifest", lambda *_: manifest)
+    seen = []
+
+    def completed(*args, protocol_pins, **kwargs):
+        seen.append(protocol_pins)
+        return set(), {}
+
+    monkeypatch.setattr(matrix, "_completed", completed)
+    folder = screen.PROJECT / "docs/hegel_contingency/frozen_v4_3_artifacts"
+    row = dict(label=P, arm="HEGEL_TREE", out_jsonl=str(tmp_path / "parent.jsonl"),
+               wait_mode="masked_wait", tree_json=str(folder / "empty_v3_T1_tree.json"),
+               leaf_support_json=str(folder / "empty_v3_T1_support.json"))
+    batch = tmp_path / "batch.json"
+    args = ["--preflight-only", "--retain-dev-retries", "--partition", "discover",
+            "--manifest-v2", str(design), "--arm-batch-json", str(batch)]
+    batch.write_text(json.dumps(dict(schema="arm-batch/1", entries=[row])))
+    assert matrix.main(args) == 0
+    assert seen == [dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
+                         registration_digest=None)]
+    batch.write_text(json.dumps(dict(schema="arm-batch/1", entries=[dict(row, include_lane_geometry=False)])))
+    with pytest.raises(ValueError, match="include_lane_geometry"):
+        matrix.main(args)
+    tree, support = _alternate_v43_tree_files(tmp_path)
+    row.update(tree_json=str(tree), leaf_support_json=str(support))
+    batch.write_text(json.dumps(dict(schema="arm-batch/1", entries=[row])))
+    with pytest.raises(ValueError, match="worker rejected overlay preflight"):
+        matrix.main([*args, "--protocol-version", V43])
+    assert len(seen) == 1
+
+
+def test_r2_v43_rejects_refreshed_seals_for_joint_substitution_and_changed_braking(one_root_v43, tmp_path):
+    reg, episodes = one_root_v43
+    panel = episodes["0/N/exogenous"]
+    tree, support = _alternate_v43_tree_files(tmp_path)
+    for changes, roles in ((dict(tree_json_path=str(tree), leaf_support_path=str(support)), (P, V5)),
+                           (dict(ego_brake_mps2=99.), tuple(panel))):
+        seals, rows, plans = dict(reg["active_seals"]), {}, []
+        for name in roles:
+            row = panel[name]
+            arm = row["arm"]
+            config = dict(row["run"]["config"], **changes)
+            plan = matrix.policy_seal(arm, config)
+            worker = matrix._tree_worker() if arm == "HEGEL_TREE" else historical.UnifiedPolicyWorkerServer()
+            ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="substitute"))
+            run = dict(row["run"], config=config, **ack)
+            seals[name] = matrix._recorded_seal(arm, run, plan).digest()
+            assert seals[name] != reg["active_seals"][name]
+            rows[name] = dict(row, run=run, seal=plan)
+            plans.append((arm, config, plan))
+        if "tree_json_path" in changes:
+            assert rows[P]["run"]["tree_sha256"] == rows[V5]["run"]["tree_sha256"]
+            assert rows[P]["run"]["tree_sha256"].startswith("ed79a3c2")
+        with pytest.raises(ValueError, match="worker configuration"):
+            matrix._preflight_seals(plans, "discover", None, protocol_version=V43, plan_labels=roles)
+        for name, row in rows.items():
+            with pytest.raises(ValueError, match="worker configuration|settings_digest"):
+                v4._arm_evidence(matrix, dict(reg, active_seals=seals), name, row, row["root"], "N")
 
 
 @pytest.mark.parametrize("name", [P, "V4.2", V5])
@@ -1287,8 +1553,12 @@ def test_t17_compact_burden_cannot_erase_progress_cost():
             v4._replay_burden(dict(burden, **change), arm, arm, True)
 
 
-def test_t17_signed_dev_replay_binds_burden_artifacts_and_diagnostics(one_root_v43, monkeypatch):
-    reg, episodes = one_root_v43
+@pytest.fixture
+def signed_dev_replay_v43(one_root_v43, monkeypatch):
+    return _signed_dev_replay_v43(*one_root_v43, monkeypatch)
+
+
+def _signed_dev_replay_v43(reg, episodes, monkeypatch):
     episodes = {key: {n: dict(row) for n, row in panel.items()} for key, panel in episodes.items()}
     monkeypatch.setattr(v4, "_DEV", dict(v4._DEV, discover=(1, 1)))
     _cache_worker_traces(monkeypatch)
@@ -1306,6 +1576,133 @@ def test_t17_signed_dev_replay_binds_burden_artifacts_and_diagnostics(one_root_v
         v4._verify_panel(reg, "discover", receipt, families, metadata)
 
     replay(ledger)
+    return ledger, replay, history
+
+
+def test_r2_one_registered_selection_root_replays_with_pinned_inventory(worker_backend, monkeypatch):
+    """Use one real corridor to check registered collection without evaluating the ladder."""
+    path = screen.PROJECT / "docs/hegel_contingency/turn16_receipts/t16_stage1b_manifest_v4_2.json"
+    design = json.loads(path.read_text())
+    design["scenarios"] = design["scenarios"][:1]
+    stage = "selection_v4"
+    roots = v4._roots(design, stage)
+    workers = _v43_workers()
+    seals = {name: matrix._recorded_seal(run["arm"], run, plan).digest()
+             for name, (run, plan, _) in workers.items()}
+    spec = promotion.OVERLAY_PROTOCOL_V4_3_SPEC
+    reg = dict(schema=spec["registration"], protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
+               tree_artifacts=spec["frozen_workers"]["tree_artifacts"], roster=list(workers), active_seals=seals,
+               native_backend_seal=workers[B][1]["native_backend"], executable_commit=workers[B][1]["code_commit"],
+               follower_cohort=COHORT, candidate=V5, parent=P, stage="1B", stage_manifest_digest="1"*64,
+               geometry_manifest_digest=design["sha256"], adjudicator_version=spec["adjudicator_version"])
+    _cache_worker_traces(monkeypatch)
+    episodes = _worker_episodes(workers, design, stage, registration=reg)
+    ledger, _, history = v4._collect(reg, stage, roots, episodes, attempt_manifest=_panel_manifests(episodes))
+    score = v4._score(ledger, stage, expected_roots=roots, protocol_version=V43)
+    report = dict(v4._metadata(reg, stage, {}), **score, **history, episodes=v4._serialize(ledger))
+    families = v4._families(roots)
+    assert v4._replay_ledger(report, stage, families, reg["roster"]).keys() == episodes.keys()
+    report["attempt_inventory"][0]["registration_digest"] = "a"*64
+    report["attempt_inventory_digest"] = canonical_digest(report["attempt_inventory"])
+    with pytest.raises(ValueError, match="registration"):
+        v4._replay_ledger(report, stage, families, reg["roster"])
+
+
+def test_r2_missing_walker_on_last_physics_tick(one_root_v43, monkeypatch, final_v43):
+    reg, episodes = one_root_v43
+    key = "0/E/exogenous"
+    row = deepcopy(episodes[key][M])
+    run = row["run"]
+    assert run["timeline"]["observation_start_frame"] == 2000 and len(run["decisions"]) == 157
+    terminal = run["snapshots"][-1]
+    assert terminal["frame"] == run["decisions"][-1]["applied_frame"] == 2157
+    walker = run["actors"]["pedestrian"]
+    run["collisions"] = [dict(frame=2157, actor_id=run["actors"]["ego"], other_actor_id=walker)]
+    run["timeline"]["first_collision_frame"] = 2157
+    terminal["actors"] = [s for s in terminal["actors"] if s["actor_id"] != walker]
+    terminal["missing_actor_ids"] = run["missing_actor_ids"] = [walker]
+    row["metrics"].update(geometric_completed=False, completed=False)
+    episodes = {**episodes, key: {**episodes[key], M: row}}
+    ledger, replay, _ = _signed_dev_replay_v43(reg, episodes, monkeypatch)
+    arm = ledger[key]["arms"][M]
+    assert arm["terminal_reason"] == "missing_actor" and arm["missing_actor_ids"] == [walker]
+    assert arm["censoring"] == dict(observed_post_contact_frames=0, right_censored=True, terminal_frame_contact=True)
+    assert arm["rescue_eligible"] is False
+    diagnostic = v4.diagnose_final_panel_compatibility_v4_3(ledger)
+    assert diagnostic["right_censored_harm_ambiguity"] == [[key, M]]
+    assert not diagnostic["trajectory_evidence_incomplete"]
+    final_v43[key] = dict(ledger[key], arms={n: ledger[key]["arms"][n] for n in final_v43[key]["arms"]},
+                          edges={n: ledger[key]["edges"][n] for n in final_v43[key]["edges"]})
+    result = _final_score(final_v43)
+    assert result["status"] == "STOP_INVALID_PANEL"
+    assert [key, M, "right_censored_harm_ambiguity"] in result["invalid_evidence"]
+    for mutation in (dict(rescue_eligible=True), dict(missing_actor_ids=[]),
+                     dict(missing_actor_ids=[4], terminal_actor_ids=[1, walker])):
+        changed = deepcopy(ledger)
+        changed[key]["arms"][M].update(mutation)
+        with pytest.raises(ValueError, match="arm evidence|terminal snapshot"):
+            replay(changed)
+
+
+def test_r2_reconcile_terminal_actors_and_project_route(raw_collision_v43):
+    row, compact, evidence = raw_collision_v43
+    run = row["run"]
+    terminal = run["snapshots"][-1]
+    run["actors"]["unspawned"] = None
+    assert evidence() == compact
+    assert compact["expected_actor_ids"] == compact["terminal_actor_ids"] == [1, 2, 3, 4]
+    assert compact["route_forward_waypoints_in_30m"] == 0
+    van = terminal["actors"].pop()
+    assert van["actor_id"] == run["actors"]["van"]
+    with pytest.raises(ValueError, match="terminal actor"):
+        evidence()
+    terminal["actors"].append(van)
+    ego = terminal["actors"][0]
+    ego.update(x=102.05, y=0., yaw=0.)
+    assert matrix._terminal_route_v43(row, ego)[0] == 6
+    with pytest.raises(ValueError, match="post-collision"):
+        evidence()
+    del run["post_collision_route_exit"], run["post_collision_route_exit_frame"]
+    row["metrics"].update(completed=True, geometric_completed=True)
+    with pytest.raises(ValueError, match="completion station"):
+        evidence()
+    ego.update(x=106.)
+    assert evidence()["terminal_reason"] == "completed"
+
+
+def test_r2_signed_terminal_reason_and_actor_roster(signed_dev_replay_v43):
+    ledger, replay, _ = signed_dev_replay_v43
+    arm = ledger["0/E/exogenous"]["arms"][M]
+    arm.update(terminal_reason="post_collision_route_exit", completed=False, route_exited=True,
+               route_exit_frame=2157, route_forward_waypoints_in_30m=0, route_position_m=52.05)
+    replay(ledger)
+    for change in (dict(route_exited=False, route_exit_frame=None), dict(route_exit_frame=2156),
+                   dict(route_forward_waypoints_in_30m=6), dict(terminal_actor_ids=[1, 2]),
+                   dict(missing_actor_ids=[2]), dict(expected_actor_ids=[1, 4])):
+        changed = deepcopy(ledger)
+        changed["0/E/exogenous"]["arms"][M].update(change)
+        with pytest.raises(ValueError, match="terminal"):
+            replay(changed)
+
+
+def test_r2_signed_legacy_effort_must_cover_approach(signed_dev_replay_v43):
+    ledger, replay, _ = signed_dev_replay_v43
+    burden = ledger["0/N/exogenous"]["burden"]
+    assert burden["paired_ticks"] == 157
+    for brake, steer in ((.75, 0.), (0., 1.5)):
+        burden.update(C_progress=0., C_brake=brake, C_steer=steer, legacy_speed_deficit=0., legacy_effort=0.,
+                      legacy_profile_burden=0., full_horizon_scalar=brake+steer,
+                      paired_observed_horizon_burden=brake+steer, legacy_brake_sum=0., legacy_steer_sum=0.,
+                      post_prehistory_brake_sum=157*brake, post_prehistory_steer_sum=157*steer)
+        with pytest.raises(ValueError, match="legacy effort"):
+            replay(ledger)
+        burden.update(post_prehistory_brake_sum=0., post_prehistory_steer_sum=0.)
+        with pytest.raises(ValueError, match="legacy effort"):
+            replay(ledger)
+
+
+def test_t17_signed_dev_replay_binds_burden_artifacts_and_diagnostics(signed_dev_replay_v43):
+    ledger, replay, history = signed_dev_replay_v43
     for field in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_3"):
         with pytest.raises(ValueError, match="contradictory"):
             replay(ledger, **{field: {}})
@@ -1374,6 +1771,9 @@ def test_v43_observed_collision_failure_retains_credit_and_discloses_old_rule(fi
     cell = final_v43[key] = _cell_v43(regime, hits=(B, M), timeout=M if timeout else None)
     cell["arms"][M].update(completed=False, legal=False,
                             terminal_reason="timeout" if timeout else "post_collision_route_exit")
+    if not timeout:
+        arm = cell["arms"][M]
+        arm.update(route_exited=True, route_exit_frame=arm["terminal_frame"], route_forward_waypoints_in_30m=0)
     result = _final_score(final_v43)
     assert result["status"] == "PASSED_OVERLAY_CERTIFICATION_V4" and result["net_verified_E"] == 1
     assert result["historical_all_arm_completion_sensitivity"] == [[key, M]]
@@ -1421,7 +1821,8 @@ def test_v43_missing_termination_or_integrity_fails_closed(final_v43, change, re
 def test_v43_incomplete_followup_cannot_erase_secondary_harm(final_v43):
     key = "0/E/exogenous"
     cell = final_v43[key] = _cell_v43("E", hits=(B, M), contacts={V5: [(153, 2), (157, 3)]})
-    cell["arms"][V5].update(completed=False, terminal_reason="post_collision_route_exit")
+    cell["arms"][V5].update(completed=False, terminal_reason="post_collision_route_exit", route_exited=True,
+                            route_exit_frame=cell["arms"][V5]["terminal_frame"], route_forward_waypoints_in_30m=0)
     result = _final_score(final_v43)
     assert result["status"] == "STOP_INVALID_PANEL" and result["inherited_harm_containment"] == "UNRESOLVED"
     assert [key, V5, "right_censored_harm_ambiguity"] in result["invalid_evidence"]
@@ -2559,7 +2960,7 @@ def signed_matrix_chain_v43(tmp_path_factory, worker_backend):
     docs = selection["exclusion_sources"]
     stress = _production_stress(docs)
     assert matrix.dev_stress_manifest_pin(stress) == promotion.OVERLAY_PROTOCOL_V4_3_SPEC["dev_stress_manifest_pin"]
-    workers = _v43_workers(tmp_path_factory.mktemp("v43_workers"))
+    workers = _v43_workers()
     with pytest.MonkeyPatch.context() as patch:
         _cache_worker_traces(patch)
         panels = _qualify_workers(workers, docs, stress, receipt, promotion.OVERLAY_PROTOCOL_V4_3_VERSION)
@@ -2615,7 +3016,7 @@ def _signed_matrix_chain(tmp_path, monkeypatch, selection, qualified):
     prerequisites, ancestry, counts = [], {}, []
     monkeypatch.setattr(matrix, "_same_worker_runtime", lambda _: True)
     for partition, doc, count, flags in stages:
-        episodes = _worker_episodes(workers, doc, partition)
+        episodes = _worker_episodes(workers, doc, partition, registration=reg)
         names = list(next(iter(episodes.values())))
         retry = partition == "selection_v4" and not amended
         if retry:
@@ -2869,7 +3270,7 @@ def test_v43_matched_v42_is_descriptive_only(signed_matrix_chain_v43, monkeypatc
         seals[P], seals[V5], seals["V4.2"]]
     assert matrix._v4_tree_seals(matched, "replication_sealed") == (seals[V5],)
     one = dict(design, scenarios=design["scenarios"][:1])
-    episodes = _worker_episodes(dict(workers, **{"V4.2": comparator}), one, "selection_v4")
+    episodes = _worker_episodes(dict(workers, **{"V4.2": comparator}), one, "selection_v4", registration=matched)
     ledger, _, _ = v4._collect(matched, "selection_v4", v4._roots(one, "selection_v4"), episodes,
                                attempt_manifest=_panel_manifests(episodes))
     result = v4._score(ledger, protocol_version=V43)
@@ -2915,7 +3316,7 @@ def test_v43_raw_terminal_snapshot_and_signed_sensitivity_are_required(signed_ma
     # The trajectory itself must fail before the missing remainder of the panel.
     one = dict(doc, scenarios=doc["scenarios"][:1])
     key = "0/E/exogenous"
-    row = _worker_episodes(workers, one, "certification")[key][M]
+    row = _worker_episodes(workers, one, "certification", registration=reg)[key][M]
     _, arm, _ = v4._arm_evidence(matrix, reg, M, row, row["root"], "E")
     assert arm["timeout"] and arm["rescue_eligible"]
     row["run"]["snapshots"].pop()

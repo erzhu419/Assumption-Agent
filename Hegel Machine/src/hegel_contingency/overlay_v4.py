@@ -153,43 +153,64 @@ def project_selection_manifest_v4(manifest, *, stage, official_xmls=None, xodr_b
     return dict(projection, stage_manifest_digest=canonical_digest(projection), roots=roots)
 
 
-def _attempt_pins(reg):
+def _attempt_pins(reg, partition=None):
     version = reg.get("protocol_version", OVERLAY_PROTOCOL_V4_2_VERSION)
     spec, digest = _protocol(version)
     if reg.get("protocol_digest", digest) != digest:
         raise ValueError("mismatched v4 protocol_digest")
+    if spec is _SPEC_3 and partition in _STAGES and reg.get("schema") != spec["registration"]:
+        raise ValueError("missing v4/3 registration for prospective stage")
     return dict(protocol_version=version, protocol_digest=digest,
                 registration_digest=canonical_digest(reg) if reg.get("schema") == spec["registration"] else None)
 
 
 def _tree_artifacts(source):
     artifacts = source.get("tree_artifacts")
-    if not isinstance(artifacts, dict) or artifacts.keys() != {
-            "tree_sha256", "tree_file_sha256", "support_digest", "leaf_support_digest", "compiled_bytecode_digest"}:
-        raise ValueError("missing v4/3 tree artifacts")
-    for digest in artifacts.values():
-        _digest(digest)
+    if artifacts != _SPEC_3["frozen_workers"]["tree_artifacts"]:
+        raise ValueError("missing or substituted v4/3 tree artifacts")
     return artifacts
 
 
+def _frozen_role_seal(name, parent_worker):
+    """Resolve comparators against the same executable and backend as the signed parent."""
+    pins = _SPEC_3["frozen_workers"]
+    settings = pins["settings"][name]
+    plan = dict(parent_worker["plan"], settings=settings)
+    reset = dict(config=dict(settings), settings_digest=pins["settings_digest"][name],
+                 native_backend=plan["native_backend"], prior_sha256=None)
+    if settings["arm"] == "HEGEL_TREE":
+        # A matched V4.2 may be added at Selection after five-arm qualification.
+        # Replay the corresponding frozen reset without opening producer-local paths.
+        for k in ("tree_sha256", "tree_file_sha256", "leaf_support_sha256"):
+            del reset["config"][k]
+        for k in ("tree_json_path", "leaf_support_path"):
+            reset["config"][k] = parent_worker["reset"]["config"][k]
+        reset.update(pins["tree_artifacts"], authority_mode=pins["authority_mode"])
+    return screen._scripts().matrix._recorded_seal(settings["arm"], reset, plan).digest()
+
+
 def _verify_dev_tree_workers(report, artifacts, names):
-    """Rebuild each policy seal from one signed reset and plan per tree role."""
+    """Rebuild all policy seals from the signed plans and independent role pins."""
     workers = report.get("tree_workers")
     if not isinstance(workers, dict) or workers.keys() != set(names).difference(screen.COMPARATORS):
         raise ValueError("missing v4/3 DEV tree settings")
     matrix = screen._scripts().matrix
     for name, worker in workers.items():
         reset, plan = worker["reset"], worker["plan"]
-        current = matrix._verify_v43_tree_settings(name, reset["config"], receipt_or_seal=reset)
+        current = matrix._verify_v43_tree_settings(name, reset["config"], receipt_or_seal=reset,
+                                                   sealed_settings=plan["settings"])
         if (current != artifacts or reset["native_backend"] != _worker_backend(report)
                 or plan["code_commit"] != report["executable_commit"]
                 or matrix._recorded_seal("HEGEL_TREE", reset, plan).digest() != report["policy_seals"][name]):
             raise ValueError("unregistered v4/3 DEV tree settings or artifacts")
+    for name in screen.COMPARATORS:
+        if _frozen_role_seal(name, workers[_P]) != report["policy_seals"][name]:
+            raise ValueError("unregistered v4/3 comparator settings for " + name)
 
 
 def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
     """Replay the existing worker seal and feedback before authorizing v4 endpoints."""
-    pins = attempt_pins or _attempt_pins(reg)
+    pins = attempt_pins or _attempt_pins(reg, root.get("partition"))
     if screen._validate_protocol_declarations_v4(row, **pins) != pins:
         raise ValueError("unexpected v4 registration_digest before registration")
     run, metrics = row["run"], row["metrics"]
@@ -208,12 +229,13 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
             or run["follower_cohort"] != reg["follower_cohort"]
             or run["follower_cohort"] != run["timeline"]["follower_cohort"]):
         raise ValueError("incomplete or mismatched v4 trajectory")
-    seal = matrix._recorded_seal(arm, run, row["seal"])
     amended = reg.get("protocol_version") == OVERLAY_PROTOCOL_V4_3_VERSION
-    if amended and arm == "HEGEL_TREE":
-        artifacts = matrix._verify_v43_tree_settings(name, run["config"], receipt_or_seal=run)
-        if "tree_artifacts" in reg and artifacts != _tree_artifacts(reg):
+    if amended:
+        artifacts = matrix._verify_v43_tree_settings(name, run["config"], receipt_or_seal=run,
+                                                     sealed_settings=row["seal"]["settings"])
+        if arm == "HEGEL_TREE" and "tree_artifacts" in reg and artifacts != _tree_artifacts(reg):
             raise ValueError("unregistered v4/3 tree artifacts")
+    seal = matrix._recorded_seal(arm, run, row["seal"])
     if (seal.digest() != reg["active_seals"][name] or seal.code_commit != reg["executable_commit"]
             or run["native_backend"] != _worker_backend(reg)):
         raise ValueError("unregistered v4 arm seal")
@@ -225,7 +247,8 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
     matrix._trace(decisions, arm, run["prior_sha256"], run.get("tree_sha256"),
                   settings_digest=run.get("settings_digest"), wait_mode=run["config"].get("wait_mode", "full_wait"),
                   fifo=fifo)
-    observed = screen._clocked_row_v4(row, fifo=fifo)
+    contact_row = dict(row, run=matrix._spawned_actor_run_v43(run)) if amended else row
+    observed = screen._clocked_row_v4(contact_row, fifo=fifo)
     profile = observed.profile
     start, end = run["timeline"]["observation_start_frame"], decisions[-1]["applied_frame"]
     if observed.missing_gear is not None:
@@ -247,7 +270,7 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None):
                         max_ticks=matrix._max_ticks(run["prehistory_s"]))
         evidence.update(matrix._terminal_evidence_v43(row, profile))
         evidence.update(matrix._follower_evidence_v43(row, profile))
-        if not evidence["follower_tracking_ok"]:
+        if not evidence["follower_tracking_ok"] or evidence["censoring"]["right_censored"]:
             evidence["rescue_eligible"] = False
         _verify_terminal_clock(evidence)
     elif regime in matrix.REAR_DELAYS and not matrix._follower_evidence_v43(row, profile)["follower_tracking_ok"]:
@@ -383,6 +406,7 @@ def _verify_terminal_clock(arm):
             or arm["last_applied_frame"] != arm["observation_start_frame"] + arm["ticks"]
             or arm["terminal_snapshot_frame"] != arm["last_applied_frame"]
             or arm["timeout"] and (arm["completed"] or arm["ticks"] != arm["max_ticks"])
+            or arm.get("censoring") != contact_censoring_metadata(arm["contact_profile"], last_applied_frame=arm["ticks"])
             or not matrix._terminal_clock_ok_v43(arm, arm["contact_profile"])):
         raise ValueError("missing terminal snapshot or inconsistent registered trajectory clock")
 
@@ -999,13 +1023,12 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
     pairs = _pairs(partition, candidate)
     pending, ledger, seals = {}, {}, {}
     plans, tree_workers = {}, {}
-    pins = _attempt_pins(reg)
+    pins = _attempt_pins(reg, partition)
     artifacts = reg.get("tree_artifacts")
     sources = screen.source_hashes_at(screen.PROJECT, None)
 
     def validate_attempt(name, row):
-        # Startup can fail before reset. Any recorded provenance must still
-        # agree with the final attempt, including on separately resumed shards.
+        # Even a startup failure before reset belongs to its registered acquisition.
         if screen._validate_protocol_declarations_v4(row, **pins) != pins:
             raise ValueError("unexpected v4 registration_digest before registration")
         matrix._check_follower_v4(row, reg["follower_cohort"])
@@ -1150,13 +1173,25 @@ def _replay_burden(burden, base, trial, amended):
     if amended:
         paired = min(base["ticks"], trial["ticks"])
         numbers = ("C_progress", "C_brake", "C_steer", "legacy_profile_burden", "full_horizon_scalar",
-                   "paired_observed_horizon_burden", "legacy_speed_deficit", "legacy_effort")
+                   "paired_observed_horizon_burden", "legacy_speed_deficit", "legacy_effort",
+                   "legacy_brake_sum", "legacy_steer_sum", "post_prehistory_brake_sum", "post_prehistory_steer_sum")
         if any(type(burden.get(k)) not in (float, int) or not isfinite(burden[k]) or burden[k] < 0 for k in numbers):
             raise ValueError("invalid v4/3 burden components")
         deficit, legacy = burden["legacy_speed_deficit"], burden["legacy_profile_burden"]
         if (legacy != deficit + burden["legacy_effort"]
                 or paired == 157 and (deficit != burden["C_progress"] or legacy < burden["C_progress"])):
             raise ValueError("inconsistent v4/3 legacy burden")
+        # The legacy numerator charges control effort only during the 70-tick approach.
+        pre, post = min(70, paired), max(0, paired - 70)
+        brake, steer = burden["C_brake"] * paired, burden["C_steer"] * paired
+        b0, s0 = burden["legacy_brake_sum"], burden["legacy_steer_sum"]
+        b1, s1 = burden["post_prehistory_brake_sum"], burden["post_prehistory_steer_sum"]
+        minimum = max(0., brake - post) / 157. + max(0., steer - 2 * post) / 157.
+        if (b0 > pre or s0 > 2 * pre or b1 > post or s1 > 2 * post
+                or abs(brake - (b0 + b1)) > 1e-11 or abs(steer - (s0 + s1)) > 1e-11
+                or abs(burden["legacy_effort"] - (b0 + s0) / 157.) > 1e-12
+                or burden["legacy_effort"] < minimum - 1e-12):
+            raise ValueError("infeasible v4/3 legacy effort or control sums")
         scalar = burden["C_progress"] + burden["C_brake"] + burden["C_steer"]
         if (burden["follower_tracking_ok"] is not trial["follower_tracking_ok"]
                 or burden["paired_ticks"] != paired or burden["unmatched_base_ticks"] != base["ticks"] - paired
@@ -1187,8 +1222,14 @@ def _replay_ledger(report, partition, families, roster):
         if partition in _DEV:
             _verify_dev_tree_workers(report, artifacts, names)
     inventory = report["attempt_inventory"]
+    inventory_pins = None
+    if amended and partition in _STAGES:
+        _digest(report.get("registration_digest"))
+        inventory_pins = dict(protocol_version=version, protocol_digest=digest,
+                              registration_digest=report["registration_digest"])
     accepted = screen.validate_attempt_inventory_v4(inventory, _expected(families, partition, roster),
-                                                    follower_cohort=report["follower_cohort"])
+                                                    follower_cohort=report["follower_cohort"],
+                                                    protocol_pins=inventory_pins)
     if canonical_digest(inventory) != report["attempt_inventory_digest"]:
         raise ValueError("changed v4/2 attempt inventory")
     ledger = {}
@@ -1222,7 +1263,8 @@ def _replay_ledger(report, partition, families, roster):
                         or any(type(row[k]) is not bool for k in ("safe", "legal", "completed", "timeout", "rescue_eligible"))
                         or row["completed"] and row["timeout"]
                         or row["safe"] != (row["completed"] and row["legal"] and not profile.event_count)
-                        or row["rescue_eligible"] and not profile.event_count
+                        or row["rescue_eligible"] and (not profile.event_count
+                                                       or amended and row["censoring"]["right_censored"])
                         or row["censoring"] != contact_censoring_metadata(profile, last_applied_frame=row["ticks"])):
                     raise ValueError("unverified v4/2 arm evidence")
                 if amended and partition == _CERT:
@@ -1358,6 +1400,9 @@ def _dev_bindings(reg):
             panel_reg = dict(reg, active_seals={n: reg["active_seals"][n] for n in ROSTER_V4_3})
         metadata = _dev_metadata(panel_reg, panel, source, families)
         digests[panel] = _verify_panel(panel_reg, panel, receipt, families, metadata)
+        if (panel_reg is not reg
+                and _frozen_role_seal("V4.2", receipt["tree_workers"][_P]) != reg["active_seals"]["V4.2"]):
+            raise ValueError("unregistered v4/3 matched V4.2 settings")
         inventories[panel] = receipt["attempt_inventory_digest"]
     return dict(dev_qualification_receipt_digests=digests, dev_attempt_inventory_digest=canonical_digest(inventories))
 

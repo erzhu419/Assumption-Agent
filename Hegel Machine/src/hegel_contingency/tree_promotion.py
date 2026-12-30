@@ -1365,6 +1365,45 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
 OVERLAY_PROTOCOL_V4_2_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_2_SPEC)
 
 
+def _frozen_workers_v43():
+    """Independent DEV and prospective pins for the deployed empty_v3_T1 stack."""
+    tree = "ad2924638c98ac4b4ef092151890b067e9fd5cf168dc0c9ffcfa947df0511fa8"
+    support = "d17812bfb5d26f6a9baee77d27a4a8a8282d537d4c85788f378f00977d30e25f"
+    base = dict(ego_brake_mps2=6., ego_delay_s=.3, follower_brake_mps2=5., follower_delay_s=1.3,
+                follower_tail=True)
+    predictive = dict(base, conditional_recovery=True, monitor_version="predictive_v1",
+                      rear_mode="candidate_conditioned")
+    v3 = dict(predictive, library_version="v3", lane_verifier_version="actual_v1")
+    parent = dict(v3, arm="HEGEL_TREE", action_consistent=True, clean_projection=True, require_full_history=True,
+                  wait_mode="masked_wait", tree_sha256=tree, tree_file_sha256=tree, leaf_support_sha256=support)
+    revision = dict(parent, enable_owned_revision=True, enable_protective_handoff=True, revision_cost=0.,
+                    revision_yield_bank=True)
+    full = dict(revision, enable_track_memory=True, enable_v5_hidden_physics=True, enable_v5_locus_latch=True,
+                enable_v5_unified_initiation=True)
+    return {
+        "settings": {
+            "B0": dict(base, arm="B0"),
+            "B0_emg": dict(v3, arm="B0_emg", clean_projection=False),
+            "B5": dict(predictive, arm="B5", library_version="v2"),
+            "empty_v3_T1": parent, "V4.2": revision, "V5_full": full,
+        },
+        "settings_digest": {
+            "B0": "3e20f2e9f4179c71021415da4ccbe16c2490ea28b23ed2c8084086e6e0d6ce6a",
+            "B0_emg": "b9cf65cf6a02f3008b335dbc7f17eda09413400dd4844aff24409f00c945de2c",
+            "B5": "c91f03bce5c152b9755fdb732d2e47b96750da396cebad5bc391b4fb32d88e80",
+            "empty_v3_T1": "6bbb1e2981f5aee10ae96df6ce65a8c8659b811eb65f0ad19b191a73026d603d",
+            "V4.2": "315b7d2f9347b79a94aa551d66a4aa6316ffad6a62bf436125a69bfdaf953ec5",
+            "V5_full": "7b7b6444be54df0f0978dfe90c21ca03e789adb6d1f511ce99569bd6e13f03b9",
+        },
+        "authority_mode": "CALIBRATED_GUARD",
+        "tree_artifacts": {
+            "tree_sha256": tree, "tree_file_sha256": tree, "support_digest": support,
+            "leaf_support_digest": "463f43d43921d0c52e4db496f1ead600f75ce19017fbd5e8aa70fa6856a532b1",
+            "compiled_bytecode_digest": "a3de312e2a25cf0734df3c5c66a0adac7580daebd65d67e9434938a825c23a69",
+        },
+    }
+
+
 # Stage 1B uses the retained slots and stratum counts in stage_1b_designs.
 # The inherited selection rule still requires two same-episode dual rescues
 # in distinct families. The second burden threshold adds no candidate.
@@ -1372,6 +1411,7 @@ OVERLAY_PROTOCOL_V4_3_VERSION = "overlay-protocol-v4/3"
 OVERLAY_PROTOCOL_V4_3_SPEC = {
     **OVERLAY_PROTOCOL_V4_2_SPEC,
     "version": OVERLAY_PROTOCOL_V4_3_VERSION,
+    "frozen_workers": _frozen_workers_v43(),
     "predecessor_digest": OVERLAY_PROTOCOL_V4_2_DIGEST,
     "registration": "overlay-registration-v4/3",
     "adjudicator_version": "overlay-adjudicator-v4/3",
