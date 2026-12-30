@@ -35,7 +35,7 @@ takes the unopened partition of the original --manifest-v2 (also accepted via
 Both Confirmation and certification require --replication-report-json.
 Supply --signing-key-file for each v3 aggregate. The isolated worker reads
 the seed locally, and receives only its path on the command line.
-For v4/2, use --manifest-v4 for selection_v4, --manifest-criticality-v1 for
+For v4/2 and v4/3, use --manifest-v4 for selection_v4, --manifest-criticality-v1 for
 replication_sealed, --manifest-v2 for unopened_confirmation and
 --manifest-cert-cohort for certification. Supply the pinned Selection lock
 after Selection, the signed replication report from Confirmation onward and
@@ -45,9 +45,11 @@ The registration must embed the passing Stage 1B geometry receipt. Use
 overlay_v4.canonical_geometry_receipt_v4 on the offline map CLI receipt
 before building the registration. Preflight checks the independently committed
 geometry_evidence_bundle at every stage. Only the complete certification matrix
-and its producer attempt manifests can yield a v4/2 approval.
-Use --retain-dev-retries when collecting the DEV inputs for v4/2 qualification.
+and its producer attempt manifests can yield a prospective v4 approval.
+Use --retain-dev-retries when collecting the DEV inputs for v4 qualification.
 DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
+Use --manifest-criticality-v1 with --partition dev_criticality or its dev_stress
+alias. Both retain the stored dev_criticality partition on each stress row.
 Qualification seals the same runnable roots as the matrix and reports common-primary
 compatibility on each DEV panel before Stage 1B.
 Keep each <shard>.attempt_manifest.jsonl alongside its shard. Both resume and
@@ -134,6 +136,19 @@ def _v52_opt_ins(arm, settings):
                 raise ValueError(key + " requires HEGEL_TREE")
             enabled[key] = True
     return enabled
+
+
+def _verify_v43_tree_settings(name, config):
+    """Check each tree's role against the actual sealed worker settings."""
+    if name in ("B0", "B0_emg", "B5"):
+        return
+    revision = ("enable_owned_revision", "enable_protective_handoff")
+    full = (*revision, "enable_track_memory", "enable_v5_hidden_physics",
+            "enable_v5_locus_latch", "enable_v5_unified_initiation")
+    enabled = {"empty_v3_T1": (), "V4.2": revision, "V5_full": full}
+    if (name not in enabled or config.get("arm") != "HEGEL_TREE" or config.get("library_version") != "v3"
+            or any(config.get(k, False) is not (k in enabled[name]) for k in (*full, *_V52_OPT_INS))):
+        raise ValueError("worker configuration does not match the v4/3 tree " + name)
 
 
 class _ExplicitOption(argparse.Action):
@@ -1036,22 +1051,47 @@ def _expected_cells(panels, declared, expected_episode_ids, regimes, timings):
 def _registration_document(registration):
     if isinstance(registration, (str, Path)):
         assert_no_forbidden_eval_path(registration)
-        return decode_msg(Path(registration).read_bytes())
+        registration = decode_msg(Path(registration).read_bytes())
+        if not isinstance(registration, Mapping):
+            raise ValueError("expected an overlay registration object")
     return registration
+
+
+# The Python 3.8 launcher cannot import the scoring implementation.
+_REGISTRATION_PROTOCOLS = {
+    "turn8-review-contract-draft/1": "v2",
+    "turn8-overlay-registration/1": "v2",
+    "turn10-overlay-registration-v3/1": "v3",
+    **{"overlay-registration-v4/" + rev: "overlay-protocol-v4/" + rev for rev in ("1", "2", "3")},
+}
+_PROTOCOL_FAMILIES = {version: "v4" if version.startswith("overlay-protocol-v4/") else version
+                      for version in _REGISTRATION_PROTOCOLS.values()}
+_PROTOCOL_FAMILIES["v4"] = "v4"
 
 
 def _overlay_protocol(registration, requested=None):
     """Do not let a prospective registration fall through to a historical evaluator."""
     registration = _registration_document(registration)
-    detected = "v2"
-    if isinstance(registration, Mapping):
-        # Mirror OVERLAY_PROTOCOL_V4_VERSION without importing tree_promotion on Python 3.8.
-        if (registration.get("schema") in ("overlay-registration-v4/1", "overlay-registration-v4/2")
-                or registration.get("protocol_version") in ("v4", "overlay-protocol-v4/1", "overlay-protocol-v4/2")):
-            detected = "v4"
-        elif registration.get("schema") == "turn10-overlay-registration-v3/1":
-            detected = "v3"
-    if requested is not None and requested != detected:
+    version = "v2"
+    if registration is not None:
+        if not isinstance(registration, Mapping):
+            raise ValueError("expected an overlay registration object")
+        if "schema" in registration:
+            schema = registration["schema"]
+            if not isinstance(schema, str) or schema not in _REGISTRATION_PROTOCOLS:
+                raise ValueError("unknown overlay registration schema")
+            version = _REGISTRATION_PROTOCOLS[schema]
+            if registration.get("protocol_version", version) != version:
+                raise ValueError("overlay registration schema conflicts with protocol_version")
+        elif registration and registration.keys() <= {"expected_native_backend", "native_backend_seal"}:
+            # Unregistered legacy DEV preflight can supply only a native backend pin.
+            version = "v2"
+        else:
+            version = registration.get("protocol_version")
+            if not isinstance(version, str) or version not in _PROTOCOL_FAMILIES:
+                raise ValueError("unknown overlay registration protocol_version")
+    detected = _PROTOCOL_FAMILIES[version]
+    if requested not in (None, detected, version):
         raise ValueError("--protocol-version conflicts with --registration-json")
     return detected
 
@@ -1427,8 +1467,10 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
         _check_manifest_digest(manifest, require_manifest_sha256)
         if v4:
             xodrs = None
-            if xodr_root and partition == "selection_v4":
-                xodrs = {town: str(_xodr_path(xodr_root, town)) for town in manifest["opendrive_sha256_by_town"]}
+            if partition == "selection_v4":
+                _selection_v4_root_ids(manifest)
+                if xodr_root:
+                    xodrs = {town: str(_xodr_path(xodr_root, town)) for town in manifest["opendrive_sha256_by_town"]}
             manifests = [read_attempt_manifest_v4(p) for p in paths]
             if telemetry_dir and (len(manifests) != 1 or not manifests[0]
                                   or manifests[0][0].get("telemetry_dir") != str(Path(telemetry_dir).resolve())):
@@ -1653,6 +1695,14 @@ def parse_roots(spec, count=12):
             raise ValueError("expected distinct root IDs in 0-%d" % (count - 1))
         result.extend(values)
     return result
+
+
+def _selection_v4_root_ids(manifest, spec=None):
+    """Translate --roots positions exactly once, before opening a shard or connecting to CARLA."""
+    from hegel_contingency.selection_v4 import verify_sparse_root_bijection_v4
+
+    positions = parse_roots(spec or ":", len(manifest["scenarios"]))
+    return verify_sparse_root_bijection_v4(manifest, selected_positions=positions)
 
 
 def _idle(world):
@@ -2909,6 +2959,15 @@ def _check_ego_floor(e, tick):
             raise
 
 
+def _history_ticks(prehistory_s):
+    return math.ceil(prehistory_s / fixtures.DT - 1e-9)
+
+
+def _max_ticks(prehistory_s):
+    """Return the acquisition deadline shared by the runner and final adjudication."""
+    return _history_ticks(prehistory_s) + round(12. / fixtures.DT)
+
+
 def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None, expected_t0_obs=None,
              prefix_refs=None):
     if follower_cohort is None:
@@ -2917,7 +2976,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         prehistory_s = e.run.get("prehistory_s", root.get("prehistory_s", 0.))
     e.run.update(follower_cohort=follower_cohort, prehistory_s=prehistory_s)
     dt = fixtures.DT
-    history_ticks = math.ceil(prehistory_s / dt - 1e-9)
+    history_ticks = _history_ticks(prehistory_s)
     phys = _root_physics(root)
     rear_speed = phys["rear_speed_mps"]
     approach = phys["ego_speed_mps"] * prehistory_s
@@ -2969,7 +3028,7 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     completed = False
     van_seen_before_ready = False
     van_occlusion_proved = m not in ("occ_ped_dart", "occ_cross_emerg")
-    max_ticks = history_ticks + round(12. / dt)
+    max_ticks = _max_ticks(prehistory_s)
     for i in range(max_ticks):
         try:
             step, visible = _corridor_observation(e)
@@ -3289,6 +3348,10 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                             or not isinstance(run, Mapping) or run.get("partition", expected_partition) != expected_partition
                             or not expected_manifest_digest or run.get("source_manifest_digest") != expected_manifest_digest):
                         raise ValueError("mixed-stage row in resume shard or incorrect source manifest")
+                    if expected_partition == "selection_v4" and (
+                            type(row.get("root_id")) is not int or row["root_id"] != root.get("root_id")
+                            or run.get("seed") != fixtures.SEED + row["root_id"]):
+                        raise ValueError("selection_v4 resume row differs from its stored root or seed")
                     if protocol_version == "v4":
                         if row.get("arm") not in seals or row.get("seal") != seals[row["arm"]]:
                             raise ValueError("unregistered v4 attempt in resume shard")
@@ -3909,7 +3972,7 @@ def _verify_ref_trajectory(ref_row, worker_python=None):
             or not math.isclose(horizon, len(source) * fixtures.DT, rel_tol=0., abs_tol=1e-9)):
         raise ValueError(arm + " trajectory disagrees with recorded ticks or horizon")
     if metrics.get("geometric_completed") is True or metrics.get("completed") is True:
-        history_ticks = math.ceil(reference.get("prehistory_s", 0.) / fixtures.DT - 1e-9)
+        history_ticks = _history_ticks(reference.get("prehistory_s", 0.))
         if len(source) < history_ticks + 87:
             raise ValueError(arm + " trajectory is shorter than the minimum completion horizon")
     expected_frame = reference.get("timeline", {}).get("observation_start_frame")
@@ -4739,6 +4802,9 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
             if v4 and arm == "HEGEL_TREE":
                 if digest not in _v4_tree_seals(reg, partition):
                     raise ValueError("unregistered v4 tree")
+                if reg["protocol_version"] == "overlay-protocol-v4/3":
+                    name = next(n for n, d in reg["active_seals"].items() if d == digest)
+                    _verify_v43_tree_settings(name, config)
             elif arm == "HEGEL_TREE":
                 names = [k for k in reg["entrants"] if reg["active_seals"][k] == digest]
                 if len(names) != 1 or winner is not None and names[0] != winner:
@@ -4836,16 +4902,21 @@ def _collect_matrix(args, shards, *, batch=False):
     elif critical_path:
         criticality.assert_partition_allowed(args.partition, allow_sealed_replication=args.allow_sealed_replication)
         manifest = criticality.load_manifest_criticality_v1(critical_path, official_xmls=args.official_xmls or None)
+        if getattr(args, "dev_stress", False):
+            dev_stress_manifest_pin(manifest)
         partition = (probe_builder(manifest) if probe_builder else _partition_roots(manifest, args.partition))
     elif (args.partition in SEALED_PARTITIONS or preflight or getattr(args, "registration_json", None)
           or getattr(args, "require_manifest_sha256", None)
           or args.t0_reference_jsonl and args.manifest_v2 and args.partition == "discover"):
         manifest = _v2_manifest(args, None)
         partition = _partition_roots(manifest, args.partition)
+    selection_ids = None
     if partition is not None:
         _check_manifest_digest(manifest, getattr(args, "require_manifest_sha256", None))
         if not partition:
             raise ValueError("empty DEV partition: " + args.partition)
+        if args.partition == "selection_v4":
+            selection_ids = _selection_v4_root_ids(manifest, args.roots)
     if external_sealed and not getattr(args, "registration_json", None):
         raise ValueError("sealed collection requires --registration-json")
     if registered_worker:
@@ -4920,7 +4991,8 @@ def _collect_matrix(args, shards, *, batch=False):
         by_id = {r["root_id"]: r for r in partition}
         if any(by_id.get(uid) != root for uid, root in old_roots.items()):
             raise ValueError("resumed shard outside registered partition")
-        parse_roots(args.roots or ":", len(partition))
+        if selection_ids is None:
+            parse_roots(args.roots or ":", len(partition))
         if not registered_worker:
             selection_manifest = args.manifest_v2 or args.discover_manifest
             request = dict(plans=[(p.arm, p.config, p.seal) for p in plans], partition=args.partition,
@@ -4949,8 +5021,12 @@ def _collect_matrix(args, shards, *, batch=False):
         source_manifest_digest = partition[0]["source_manifest_digest"] if probe_builder else manifest["sha256"]
         roots = {r["root_id"]: r for r in partition}
         # The probe expands the requested corridors into all crossed scenarios.
-        indices = list(roots) if probe_builder else [
-            partition[i]["root_id"] for i in parse_roots(args.roots or ":", len(partition))]
+        if selection_ids is not None:
+            indices = selection_ids
+        elif probe_builder:
+            indices = list(roots)
+        else:
+            indices = [partition[i]["root_id"] for i in parse_roots(args.roots or ":", len(partition))]
     else:
         roots = discover_firewalled_dev12_roots(client, args.official_xmls, args.towns,
                                                 xodr_root=args.xodr_root, roots_cache=args.roots_cache)
@@ -5216,7 +5292,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="read a sealed dev-criticality/1 design")
     parser.add_argument("--preflight-only", action="store_true", help="verify design and policy seals offline")
     parser.add_argument("--incremental-overlay", action="store_true")
-    parser.add_argument("--protocol-version", choices=("v2", "v3", "v4"),
+    parser.add_argument("--protocol-version", choices=tuple(_PROTOCOL_FAMILIES),
                         help="require a matching protocol (default: detect from registration)")
     parser.add_argument("--expected-selection-lock-digest", metavar="SHA256")
     parser.add_argument("--require-manifest-sha256")
@@ -5247,7 +5323,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
         parser.add_argument("--allow-sealed-replication", action="store_true")
         parser.add_argument("--smoke-jsonl", type=Path, nargs="+", default=[],
                             help="prior smoke shards to pin in discover when creating --manifest-v2")
-        parser.add_argument("--partition", choices=(*ALLOWED_REGIMES, *VERSIONED_SELECTIONS), default="discover")
+        parser.add_argument("--partition", choices=(*ALLOWED_REGIMES, *VERSIONED_SELECTIONS, "dev_stress"),
+                            default="discover")
         parser.add_argument("--prehistory-s", type=float, default=0.,
                             help="causal approach in seconds (legacy 0, new crossed design defaults to 3.5)")
         parser.add_argument("--discover-prior-probe", action="store_true")
@@ -5320,7 +5397,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--out-jsonl", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--retain-dev-retries", action="store_true",
-                        help="retain separate startup attempts for prospective v4/2 DEV qualification")
+                        help="retain separate startup attempts for Discover, DEV-Criticality and DEV-Stress")
     return parser
 
 
@@ -5330,8 +5407,14 @@ def main(argv=None):
 
 
 def _run_cli(parser, args):
-    if getattr(args, "retain_dev_retries", False) and args.partition not in ("discover", "dev_criticality"):
+    if getattr(args, "retain_dev_retries", False) and args.partition not in ("discover", "dev_criticality", "dev_stress"):
         parser.error("--retain-dev-retries requires a DEV partition")
+    if args.partition == "dev_stress":
+        # Stress is a DEV-only criticality design, with its own signed assignment pin.
+        if not args.manifest_criticality_v1:
+            parser.error("dev_stress requires --manifest-criticality-v1")
+        args.partition = "dev_criticality"
+        args.dev_stress = True
     if args.excluded_dev_digests:
         if args.excluded_dev_v2_sha256 or args.excluded_dev_crit_v1_sha256:
             parser.error("specify the two DEV exclusion digests only once")

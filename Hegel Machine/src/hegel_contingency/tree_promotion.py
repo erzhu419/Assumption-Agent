@@ -1365,6 +1365,67 @@ OVERLAY_PROTOCOL_V4_2_SPEC = {
 OVERLAY_PROTOCOL_V4_2_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_2_SPEC)
 
 
+# Stage 1B uses the retained slots and stratum counts in stage_1b_designs.
+# The inherited selection rule still requires two same-episode dual rescues
+# in distinct families. The second burden threshold adds no candidate.
+OVERLAY_PROTOCOL_V4_3_VERSION = "overlay-protocol-v4/3"
+OVERLAY_PROTOCOL_V4_3_SPEC = {
+    **OVERLAY_PROTOCOL_V4_2_SPEC,
+    "version": OVERLAY_PROTOCOL_V4_3_VERSION,
+    "predecessor_digest": OVERLAY_PROTOCOL_V4_2_DIGEST,
+    "registration": "overlay-registration-v4/3",
+    "adjudicator_version": "overlay-adjudicator-v4/3",
+    "candidate": "V5_full",
+    "parent": "empty_v3_T1",
+    "alternative_promotable_candidate_count": 0,
+    "parameter_search_allowed": False,
+    "automatic_stage3": False,
+    "selection": {
+        **OVERLAY_PROTOCOL_V4_2_SPEC["selection"],
+        "roster": ("B0", "B0_emg", "B5", "empty_v3_T1", "V5_full"),
+        "optional_matched_comparators": ("V4.2",),
+        "alternative_promotable_candidate_count": 0,
+    },
+    "stage_mode": "stage_1b_12_2a",
+    "stage_1b_designs": {
+        "stage_1b_12_2a": {
+            **OVERLAY_PROTOCOL_V4_2_SPEC["stage_1b_designs"]["stage_1b_12_2a"],
+            "families": 12, "roots": 48,
+        },
+    },
+    "downstream_roster": ("B0", "B0_emg", "B5", "V5_full"),
+    "original_benchmark": {
+        "eps_n": .050, "eps_r": .050, "historical_dev_criticality_status": "FAILED_N_BUDGET",
+        "report_on_every_panel": True,
+    },
+    "prospective_operating_point": {
+        "eps_n": .055, "eps_r": .050, "provenance": "DEV_INFORMED_PRE_HOLDOUT", "binding_for_v4_3": True,
+    },
+    "burden": {
+        **OVERLAY_PROTOCOL_V4_2_SPEC["burden"],
+        "eps_n": .055, "eps_r": .050, "original_eps_n": .050,
+        "report_pass_50_and_pass_55": True, "report_full_horizon_burden": True,
+    },
+    "noncompletion": {"common_benign": "STOP_INVALID_PANEL", "candidate_benign": "STOP_NO_WINNER"},
+    "final_panel": {
+        "authority": "signed matrix adjudication of raw trajectories and producer attempts only",
+        "evidence_integrity": "complete decisions through terminal snapshot, verified follower tracking, "
+                              "contact profiles, resolved coupling and secondary harm follow-up",
+        "invalid_evidence": "STOP_INVALID_PANEL",
+        "nonbenign_regimes": ("E", "E_R", "T"),
+        "observed_failure": "retain collision or registered timeout in the denominator with all observed harms",
+        "registered_timeout": "observed through the final tick of prehistory plus 12 seconds",
+        "zero_contact_timeout": "unsafe candidate, ineligible comparator, no rescue credit",
+        "contact_rescue": "registered attribution and STRICT_CAUSAL chronology required even after timeout",
+        "illegal_uncollided_reference": "STOP_INVALID_PANEL",
+        "historical_all_arm_completion_sensitivity": True,
+    },
+    "dev_diagnostic": "rehearse final evidence integrity, observed failures, historical completion, "
+                      "common primary exposure and native containment without granting certification",
+}
+OVERLAY_PROTOCOL_V4_3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_3_SPEC)
+
+
 def evaluate_inherited_harm_containment_v4(
     *, h_upper_candidate: frozenset, h_lower_reference: frozenset,
     incremental_harm_verified: bool, secondary_uncertainty_can_flip: bool,

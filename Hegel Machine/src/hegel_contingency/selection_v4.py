@@ -877,6 +877,52 @@ def verify_selection_v4_manifest(manifest, *, official_xmls=None, xodr_by_town=N
         raise ValueError("incomplete Selection-v4 manifest") from exc
 
 
+def verify_sparse_root_bijection_v4(manifest, *, selected_positions=None):
+    """Validate the entire crossed roster, then return stored IDs in requested shard order.
+
+    Positions index the retained scenarios. Only the stored ID may enter episode
+    keys and the runner's SEED + root_id calculation. Geometry is authenticated
+    separately during registration preflight.
+    """
+    try:
+        mode = manifest["stage_mode"]
+        revised = mode in _REMOVED
+        slots = range(STAGES["stage_1b_15"] if revised else STAGES[mode])
+        # 2C replaces slot 4 in place. Only 2A leaves gaps in the ID space.
+        if mode == _FALLBACK:
+            slots = [i for i in slots if i not in _REMOVED[mode]]
+            if manifest["revision"]["retained_slots"] != slots:
+                raise ValueError("wrong retained Stage 1B slots")
+        root_ids = [4 * slot + j for slot in slots for j in range(4)]
+        positions = list(range(len(root_ids)) if selected_positions is None else selected_positions)
+        if (not positions or any(type(i) is not int or not 0 <= i < len(root_ids) for i in positions)
+                or len(set(positions)) != len(positions)):
+            raise ValueError("expected distinct in-range Selection-v4 positions")
+
+        rows = manifest["corridors"]
+        episodes = 4 * len(root_ids)
+        counts = (len(slots), len(root_ids), episodes, 5 * episodes)
+        if (manifest["schema"] != (SCHEMA_V4_2 if revised else SCHEMA_V4)
+                or (manifest["n_families"], manifest["n_roots"], manifest["episodes_per_arm"],
+                    manifest["logical_arm_cells"]) != counts
+                or len(rows) != len(slots) or len({row["family_uid"] for row in rows}) != len(rows)
+                or len({row["corridor_uid"] for row in rows}) != len(rows)
+                or any(row["partition"] != "selection_v4" or "seed" in row for row in rows)):
+            raise ValueError("invalid Selection-v4 crossed roster")
+        expected = build_crossed_scenarios_criticality_v1(rows)
+        for scenario, root_id in zip(expected, root_ids):
+            scenario["root_id"] = root_id
+        scenarios = manifest["scenarios"]
+        if (len(scenarios) != len(root_ids) or make_packet_digest(scenarios) != make_packet_digest(expected)
+                or manifest["scenario_sha256"] != make_packet_digest(
+                    dict(corridor_sha256=manifest["corridor_sha256"], scenarios=expected))
+                or not _seal_matches(manifest, manifest["sha256"])):
+            raise ValueError("Selection-v4 stored root or scenario identity changed")
+        return [scenarios[i]["root_id"] for i in positions]
+    except (AttributeError, KeyError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError("invalid Selection-v4 root assignment") from exc
+
+
 def compute_offline_geometry_census_v4(*, xodr_by_town, official_xmls, excluded_manifests,
                                        allowed_unlisted_towns=(), per_town_cap=None, town_priority=(),
                                        min_clearance_m=150., min_traffic_light_clearance_m=40.,

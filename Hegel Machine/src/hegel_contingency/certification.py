@@ -1023,7 +1023,7 @@ _CERT_EDGES_V4 = {
 
 
 def verify_geometry_replay_v4(registration, *, selection_manifest=None):
-    """Check the complete Stage 1B cross-validation receipt at every v4/2 gate."""
+    """Check the complete Stage 1B cross-validation receipt at every prospective gate."""
     from .ipc_protocol import decode_msg, encode_msg
     from .overlay_v4 import _verified_selection_bindings
     from .selection_v4 import (
@@ -1033,7 +1033,7 @@ def verify_geometry_replay_v4(registration, *, selection_manifest=None):
 
     receipt = registration.get("external_geometry_replay_receipt") if isinstance(registration, Mapping) else None
     if not isinstance(receipt, dict):
-        raise ValueError("missing v4/2 external geometry replay receipt")
+        raise ValueError("missing external geometry replay receipt")
     require_prospective_geometry_v4(registration.get("manifest_sha256"))
     expected = geometry_evidence_bundle_v4(receipt)
     rows = receipt["corridors"]
@@ -1093,17 +1093,20 @@ def certify_incremental_overlay_policy_v4(
     registration: Mapping | None = None,
     selection_lock=None, expected_lock_digest=None, replication_report=None, confirmation_report=None,
 ) -> IncrementalOverlayCertificationVerdictV4:
-    """Certify historical v4/1 pairs. Prospective v4/2 requires matrix adjudication.
+    """Certify historical v4/1 pairs. Both prospective versions require matrix adjudication.
 
     Paired summaries omit final trajectories and independently recorded attempts.
     Even valid signed ancestors cannot authorize the current panel. Use
-    overlay_v4.evaluate_overlay_stage_v4("certification", ...) for a v4/2 verdict.
+    overlay_v4.evaluate_overlay_stage_v4("certification", ...) for a prospective verdict.
     """
     from .tree_promotion import (
-        OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION, OVERLAY_PROTOCOL_V4_2_VERSION,
+        OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION,
+        OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION,
     )
 
-    prospective = protocol_version == OVERLAY_PROTOCOL_V4_2_VERSION
+    prospective = protocol_version in (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION)
+    if not prospective and protocol_version != OVERLAY_PROTOCOL_V4_VERSION:
+        raise ValueError("unknown v4 certification protocol")
     if type(seal) is not PolicySeal:
         raise TypeError("confirmation requires a complete policy seal")
     digest = seal.digest()
@@ -1112,19 +1115,22 @@ def certify_incremental_overlay_policy_v4(
         from . import overlay_v4
 
         reg = overlay_v4.validate_overlay_registration_v4(registration)
-        if not prospective:
-            raise ValueError("v4/2 registration requires explicit overlay-protocol-v4/2")
+        if protocol_version != reg["protocol_version"]:
+            raise ValueError("registration requires explicit " + reg["protocol_version"])
         if digest != reg["candidate_policy_seal"] or seal.code_commit != reg["executable_commit"]:
-            raise ValueError("candidate policy seal differs from the v4/2 registration")
+            raise ValueError("candidate policy seal differs from the registration")
         if (expected_assignment_map is None or delta_by_regime != dict.fromkeys(REGIMES, .05)
+                or dict(harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
+                        exposure_confidence=exposure_confidence) != JOINT_95_CERT_ALLOCATION
                 or max_exposure_harm not in (None, .25)):
-            raise ValueError("v4/2 requires the complete pinned assignment and joint-95 limits")
+            raise ValueError("expected the complete pinned assignment and joint-95 limits")
         assignments = _checked_assignments(expected_assignment_map)
         if canonical_digest(assignments) != reg["cert_assignment_map_digest"]:
             raise ValueError("assignment map differs from the registered certification cohort")
         overlay_v4._chain(reg, "certification", *ancestors)
-        raise ValueError("v4/2 requires final matrix adjudication of raw trajectories and producer attempt inventory")
-    if protocol_version != OVERLAY_PROTOCOL_V4_VERSION or any(a is not None for a in ancestors):
+        raise ValueError(protocol_version + " requires final matrix adjudication of raw trajectories and "
+                         "producer attempt inventory via overlay_v4.evaluate_overlay_stage_v4('certification', ...)")
+    if any(a is not None for a in ancestors):
         raise ValueError("unknown v4 certification protocol")
     statistics = compute_incremental_overlay_statistics_v4(
         seal, episodes, direct_edges=direct_edges, delta_by_regime=delta_by_regime, discovery_roots=discovery_roots,

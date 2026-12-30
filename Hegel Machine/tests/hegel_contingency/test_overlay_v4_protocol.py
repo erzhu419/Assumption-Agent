@@ -74,10 +74,10 @@ def certification_panel():
 
 
 @pytest.fixture(scope="module")
-def direct_certify_v42(qualified):
+def direct_certify_v42(_v42_panels):
     from hegel_contingency.cert_cohort_adapter import build_cert_expected_assignment_map
 
-    run, plan, _ = qualified[1][V]
+    run, plan, _ = _v42_panels[1][V]
     seal = matrix._recorded_seal(run["arm"], run, plan)
     assignments = build_cert_expected_assignment_map(geometry.source_documents()["cert_cohort_n120_v1"])
     rows, edges = _certification_evidence(seal, assignments)
@@ -327,19 +327,77 @@ def _common_pair():
     return ref, cand
 
 
+def _production_stress(docs):
+    slots = (0, 1, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17, 19, 20, 21, 22)
+    rows = [docs["dev_criticality_v1"]["corridors"][i] for i in slots]
+    assert all(r["partition"] == "dev_criticality" for r in rows)
+    return v4.critical.build_manifest_criticality_v1(
+        rows, excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
+
+
 def test_production_stress_pin_reproduces_preselected_open_dev_slots():
     from pathlib import Path
 
     archive = (Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn15_receipts"
                / "t15_stage1b_pure_xodr_15fam_manifest.json")
     docs = json.loads(archive.read_text())["exclusion_sources"]
-    slots = (0, 1, 3, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17, 19, 20, 21, 22)
-    rows = [docs["dev_criticality_v1"]["corridors"][i] for i in slots]
-    assert all(r["partition"] == "dev_criticality" for r in rows)
-    stress = v4.critical.build_manifest_criticality_v1(
-        rows, excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
+    stress = _production_stress(docs)
     assert matrix.dev_stress_manifest_pin(stress) == promotion.OVERLAY_PROTOCOL_V4_2_SPEC["dev_stress_manifest_pin"]
     assert stress["sha256"] == "b6b107526ce25e9e908c11fc9feba3e7c0b1faaac7fbaae012a1ce081bad13d2"
+
+
+def test_v43_frozen_operating_point_and_only_headline_candidate():
+    spec = promotion.OVERLAY_PROTOCOL_V4_3_SPEC
+    assert spec["predecessor_digest"] == promotion.OVERLAY_PROTOCOL_V4_2_DIGEST == (
+        "4121526e0cd4d0a99e62d20bf7bd1a2f09a6dc889fb9f5ee6c962659f5a04e7e")
+    assert promotion.OVERLAY_PROTOCOL_V4_3_DIGEST == canonical_digest(spec)
+    assert spec["version"] == "overlay-protocol-v4/3"
+    assert spec["selection"]["roster"] == v4.ROSTER_V4_3 == (B, M, B5, P, "V5_full")
+    assert spec["selection"]["optional_matched_comparators"] == ("V4.2",)
+    assert spec["candidate"] == "V5_full" and spec["parent"] == P
+    assert spec["downstream_roster"] == (B, M, B5, "V5_full")
+    assert spec["selection"]["alternative_promotable_candidate_count"] == 0
+    assert not spec["automatic_stage3"] and not spec["parameter_search_allowed"]
+    assert spec["original_benchmark"] == dict(eps_n=.05, eps_r=.05, report_on_every_panel=True,
+                                              historical_dev_criticality_status="FAILED_N_BUDGET")
+    assert spec["prospective_operating_point"] == dict(eps_n=.055, eps_r=.05, binding_for_v4_3=True,
+                                                       provenance="DEV_INFORMED_PRE_HOLDOUT")
+    assert set(spec["stage_1b_designs"]) == {"stage_1b_12_2a"}
+    assert spec["selection"]["minimum_families"] == 2 and spec["certification_min_net_E"] == 120
+    assert spec["certification"] == promotion.OVERLAY_PROTOCOL_V4_2_SPEC["certification"]
+
+
+def test_v43_matrix_version_dispatch_is_exact(tmp_path):
+    version = promotion.OVERLAY_PROTOCOL_V4_3_VERSION
+    schema = "overlay-registration-v4/3"
+    reg = dict(schema=schema, protocol_version=version)
+    path = tmp_path / "reg.json"
+    path.write_text(json.dumps(reg))
+    assert matrix._overlay_protocol(path, version) == "v4"
+    assert matrix._overlay_protocol(dict(protocol_version=version)) == "v4"
+    assert matrix._overlay_protocol(dict(schema=schema)) == "v4"
+    with pytest.raises(ValueError):
+        matrix._overlay_protocol(reg, promotion.OVERLAY_PROTOCOL_V4_2_VERSION)
+    for bad in (dict(schema="new"), dict(protocol_version="overlay-protocol-v4/4"),
+                dict(schema=schema, protocol_version=promotion.OVERLAY_PROTOCOL_V4_2_VERSION),
+                dict(schema="overlay-registration-v4/2", protocol_version=version),
+                dict(schema="turn8-overlay-registration/1", protocol_version=version),
+                dict(reg, schema="overlay-registration-v4/9"), dict(reg, protocol_version="v3")):
+        with pytest.raises(ValueError):
+            matrix._overlay_protocol(bad)
+
+
+@pytest.mark.parametrize("panel", ["discover", "dev_criticality", "dev_stress"])
+def test_v43_retry_retention_for_all_dev_inputs(panel, monkeypatch, tmp_path):
+    acquired = []
+    monkeypatch.setattr(matrix, "_run_matrix", lambda args: acquired.append(args))
+    manifest = "--manifest-v2" if panel == "discover" else "--manifest-criticality-v1"
+    assert matrix.main(["--preflight-only", "--retain-dev-retries", "--partition", panel,
+                        manifest, str(tmp_path / "dev.json")]) == 0
+    args, = acquired
+    assert args.retain_dev_retries
+    assert args.partition == ("discover" if panel == "discover" else "dev_criticality")
+    assert getattr(args, "dev_stress", False) == (panel == "dev_stress")
 
 
 def test_protocol_parity_and_gear_channels():
@@ -611,9 +669,52 @@ def _v42_worker(tmp_path, name):
         return historical._synthetic_policy(tmp_path, "video_v3_cand0" if name == V else name, added_brake=extra)
 
 
+def _v43_worker(name, paths=(None, None)):
+    """Issue worker receipts for V5, its matched comparator or the long emergency timeout."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from hegel_contingency.track_s import TrackSPlanner
+
+    tree, full = name != M, name == "V5_full"
+    arm = "HEGEL_TREE" if tree else M
+    args = SimpleNamespace(tree_json=paths[0], leaf_support_json=paths[1], prior_model_json=None,
+                           library_version="v3", rear_mode="hard_stop_legacy", clean_projection=False,
+                           enable_owned_revision=tree, enable_protective_handoff=tree,
+                           enable_track_memory=full, enable_v5_hidden_physics=full,
+                           enable_v5_locus_latch=full, enable_v5_unified_initiation=full)
+    config = matrix._policy_config(args, arm)
+    matrix._verify_v43_tree_settings(name, config)
+    seal = matrix.policy_seal(arm, config)
+    worker = matrix._tree_worker() if tree else historical.UnifiedPolicyWorkerServer()
+    ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="synthetic"))
+    ego = historical.v4.logged_tick("B0")["observation"]["ego"]
+    propose = TrackSPlanner.propose
+    brake = {"V5_full": .7, "V4.2": .5, M: .2}[name]
+
+    def synthetic_offer(planner, observation):
+        base = propose(planner, observation)
+        return replace(base, brake=brake) if observation.decision_ns == 0 else base
+
+    decisions = []
+    start = 4000 if tree else 2000
+    with patch.object(TrackSPlanner, "propose", synthetic_offer):
+        for i in range(157 if tree else 310):
+            step = historical.make_step(i * 50_000_000, ego, [], [], [], [[10., 0.]], [])
+            offer = worker.handle(step)
+            receipt = worker.handle(dict(cmd="feedback", applied=historical.v4.control(brake if i == 0 else 0.)))
+            decisions.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
+                                  frame=start+i, applied_frame=start+i+1))
+    run = dict(ack, config=config, decisions=decisions, actors=dict(ego=1, cross=2, rear=3),
+               prehistory_s=3.5, follower_cohort=COHORT, versions=dict(client="0.9.15", server="0.9.15"))
+    return run, seal, paths
+
+
 def _worker_episodes(workers, manifest, partition):
     episodes = {}
     source = "dev_criticality" if partition == "dev_stress" else partition
+    v43 = "V5_full" in workers
+    if v43:
+        emergency = workers[M][0]["decisions"][:157]
     for root in matrix._partition_roots(manifest, source):
         uid = root["root_id"]
         if partition == "dev_criticality" and uid in screen.FROZEN_CRITICALITY_EXCLUSIONS:
@@ -635,9 +736,20 @@ def _worker_episodes(workers, manifest, partition):
                            source_manifest_digest=manifest["sha256"], snapshots=[dict(frame=start+157)],
                            collisions=[dict(frame=start+75, other_actor_id=2)] if hit else [], scene_contacts=[],
                            **{k: root[k] for k in ("criticality_profile", "criticality_stratum") if k in root})
+                metrics = _row()["metrics"]
+                if v43:
+                    if name == M:
+                        if partition == "certification" and key == "0/E/exogenous":
+                            assert hit and len(run["decisions"]) == 310
+                            metrics.update(geometric_completed=False, completed=False, timeout=True)
+                        else:
+                            run["decisions"] = emergency
+                    ticks = len(run["decisions"])
+                    metrics.update(ticks=ticks, horizon_seconds=ticks * matrix.fixtures.DT)
+                    run["snapshots"] = [dict(frame=start+i) for i in range(ticks+1)]
                 panel[name] = dict(root_id=uid, root=root, mechanism=root["mechanism"], status="PASS",
                                    attempt_uid=f"{partition}/{key}/{name}", regime=regime, timing="exogenous",
-                                   safe=not hit, run=run, arm=template["arm"], seal=seal, metrics=_row()["metrics"])
+                                   safe=not hit, run=run, arm=template["arm"], seal=seal, metrics=metrics)
     return episodes
 
 
@@ -655,52 +767,79 @@ def _panel_manifests(episodes, tmp_path=None, *, previous=()):
 
 
 @pytest.fixture(scope="module")
-def qualified(tmp_path_factory, stage1b):
-    """Use generated worker traces, real C99 seals and all three complete DEV panels."""
-    path = tmp_path_factory.mktemp("v42")
+def worker_runtime(tmp_path_factory):
+    """Share the strict native backend while keeping each protocol's anchors local."""
+    path = tmp_path_factory.mktemp("v4_workers")
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("HC_NATIVE_CACHE_DIR", str(path / "native"))
         patch.setenv("HC_LATTICE_BACKEND", "c99_lattice_v1")
         patch.setenv("HC_REQUIRE_NATIVE_BACKEND", "1")
-        workers = {name: _v42_worker(path, name) for name in v4.ROSTER_V4}
-        seals = {name: matrix._recorded_seal(run["arm"], run, seal).digest()
-                 for name, (run, seal, _) in workers.items()}
-        plan = workers[V][1]
-        options = dict(active_seals=seals, selection_public_key=PUBLIC_KEY, executable_commit=plan["code_commit"],
-                       native_backend_seal=plan["native_backend"], follower_cohort=COHORT,
-                       runtime_dependency_digest=screen.compute_runtime_dependency_digest_v3(screen.PROJECT))
-        # Replay identical immutable decision lists once. All clocks, contacts,
-        # direct comparisons, attempts and burdens are reconstructed per cell.
-        replay, checked = matrix._trace, {}
+        yield path
 
-        def cached(decisions, *args, **kwargs):
-            key = id(decisions), args, tuple(kwargs.items())
-            if key not in checked:
-                checked[key] = replay(decisions, *args, **kwargs)
-            return checked[key]
 
-        patch.setattr(matrix, "_trace", cached)
-        docs = geometry.source_documents()
-        critical = docs["dev_criticality_v1"]
-        opened = [c for i, c in enumerate(critical["corridors"]) if c["partition"] == "dev_criticality"
-                  and i * 4 not in screen.FROZEN_CRITICALITY_EXCLUSIONS]
-        stress = v4.critical.build_manifest_criticality_v1(
-            opened[:18], excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
-        # Historical synthetic geography has a distinct, test-only external
-        # anchor. Production callers cannot nominate their own stress design.
+def _cache_worker_traces(patch):
+    # Replay identical immutable decision lists once. All clocks, contacts,
+    # direct comparisons, attempts and burdens are reconstructed per cell.
+    replay, checked = matrix._trace, {}
+
+    def cached(decisions, *args, **kwargs):
+        key = id(decisions), args, tuple(kwargs.items())
+        if key not in checked:
+            checked[key] = decisions, replay(decisions, *args, **kwargs)
+        return checked[key][1]
+
+    patch.setattr(matrix, "_trace", cached)
+
+
+def _qualify_workers(workers, docs, stress, receipt, version):
+    seals = {name: matrix._recorded_seal(run["arm"], run, seal).digest()
+             for name, (run, seal, _) in workers.items()}
+    plan = workers[B][1]
+    options = dict(active_seals=seals, selection_public_key=PUBLIC_KEY, executable_commit=plan["code_commit"],
+                   native_backend_seal=plan["native_backend"], follower_cohort=COHORT,
+                   runtime_dependency_digest=screen.compute_runtime_dependency_digest_v3(screen.PROJECT))
+    if version == promotion.OVERLAY_PROTOCOL_V4_3_VERSION:
+        options["protocol_version"] = version
+    receipts = {}
+    for panel, doc in (("dev_criticality", docs["dev_criticality_v1"]), ("discover", docs["dev_manifest_v2"]),
+                       ("dev_stress", stress)):
+        episodes = _worker_episodes(workers, doc, panel)
+        receipts[panel] = v4.evaluate_dev_qualification_v4(
+            panel, doc, episodes, attempt_manifest=_panel_manifests(episodes), signing_key=KEY, **options)
+        assert receipts[panel]["status"] == "QUALIFIED_STANDALONE_OVERLAY", receipts[panel]["failed_gates"]
+    return dict(options, dev_qualification_receipts=receipts, external_geometry_replay_receipt=receipt), workers
+
+
+@pytest.fixture(scope="module")
+def _v42_panels(worker_runtime, stage1b):
+    """Historical synthetic geography has its own external stress and geometry pins."""
+    workers = {name: _v42_worker(worker_runtime, name) for name in v4.ROSTER_V4}
+    docs = geometry.source_documents()
+    critical = docs["dev_criticality_v1"]
+    opened = [c for i, c in enumerate(critical["corridors"]) if c["partition"] == "dev_criticality"
+              and i * 4 not in screen.FROZEN_CRITICALITY_EXCLUSIONS]
+    stress = v4.critical.build_manifest_criticality_v1(
+        opened[:18], excluded_manifest=docs["dev_manifest_v2"], n_dev=18, n_replication=0)
+    receipt = v4.canonical_geometry_receipt_v4(_crossval(stage1b, stage1b.probe))
+    with pytest.MonkeyPatch.context() as patch:
+        _cache_worker_traces(patch)
         patch.setattr(v4, "_STRESS_PIN", matrix.dev_stress_manifest_pin(stress))
-        receipts = {}
-        for panel, doc in (("dev_criticality", critical), ("discover", docs["dev_manifest_v2"]),
-                           ("dev_stress", stress)):
-            episodes = _worker_episodes(workers, doc, panel)
-            receipts[panel] = v4.evaluate_dev_qualification_v4(
-                panel, doc, episodes, attempt_manifest=_panel_manifests(episodes), signing_key=KEY, **options)
-            assert receipts[panel]["status"] == "QUALIFIED_STANDALONE_OVERLAY"
-        receipt = v4.canonical_geometry_receipt_v4(_crossval(stage1b, stage1b.probe))
-        # Keep the trust anchor independent of mutations to the registration.
-        pin = v4.selection_v4.geometry_evidence_bundle_v4(receipt)
-        patch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
-        yield dict(options, dev_qualification_receipts=receipts, external_geometry_replay_receipt=receipt), workers
+        return _qualify_workers(workers, docs, stress, receipt, promotion.OVERLAY_PROTOCOL_V4_2_VERSION)
+
+
+def _synthetic_v42_anchors(patch, panels):
+    # These pins must never affect the production Stage 1B rehearsal.
+    options, _ = panels
+    pin = v4.selection_v4.geometry_evidence_bundle_v4(options["external_geometry_replay_receipt"])
+    patch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
+    patch.setattr(v4, "_STRESS_PIN", dict(options["dev_qualification_receipts"]["dev_stress"]["dev_stress_manifest_pin"]))
+    _cache_worker_traces(patch)
+
+
+@pytest.fixture
+def qualified(monkeypatch, _v42_panels):
+    _synthetic_v42_anchors(monkeypatch, _v42_panels)
+    return _v42_panels
 
 
 def test_v42_registered_follower_covers_whole_panel_and_interrupted_attempts(stage1b, qualified):
@@ -826,10 +965,13 @@ def test_matched_worker_panel_signed_selection_and_replay(tmp_path, monkeypatch,
         v4.validate_selection_lock_v4(report, reg, **options)
 
 
-def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None, ticks=10):
+def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None, ticks=10, roster=v4.ROSTER_V4,
+          contacts=None):
     rows, arms = {}, {}
-    for index, name in enumerate(v4.ROSTER_V4):
-        row = rows[name] = _row(100*index, [(4, 2)] if name in hits else [], ticks=ticks)
+    candidate = roster[-1]
+    for index, name in enumerate(roster):
+        events = (contacts or {}).get(name, [(4, 2)] if name in hits else [])
+        row = rows[name] = _row(100*index, events, ticks=ticks)
         if timeout == name:
             row["safe"] = False
             row["metrics"].update(timeout=True, completed=False, geometric_completed=False)
@@ -840,9 +982,151 @@ def _cell(family, *, hits=(B, M, P), regime="E", burden=0., timeout=None, ticks=
                           completed=row["metrics"]["completed"], contact_profile=profile,
                           rescue_eligible=bool(profile.event_count),
                           censoring=contact_censoring_metadata(profile, last_applied_frame=ticks))
-    edges = {k: matrix._couple_v4(rows[a], rows[b]) for k, (a, b) in v4._PAIRS.items()}
+    edges = {k: matrix._couple_v4(rows[a], rows[b]) for k, (a, b) in v4._direct_pairs(candidate).items()}
     return dict(family_uid=family, regime=regime, arms=arms, edges=edges,
-                burden=dict(legacy_profile_burden=burden, C_completion=0. if arms[V]["completed"] else 1.))
+                burden=dict(legacy_profile_burden=burden, C_completion=float(not arms[candidate]["completed"])))
+
+
+V5 = "V5_full"
+V43 = promotion.OVERLAY_PROTOCOL_V4_3_VERSION
+
+
+def _cell_v43(regime, *, hits=(), timeout=None, selection=False, family="a", burden=0., contacts=None):
+    ticks = matrix._max_ticks(3.5) if timeout else 157
+    cell = _cell(family, hits=hits, regime=regime, burden=burden, timeout=timeout, ticks=ticks, roster=v4.ROSTER_V4_3,
+                 contacts=contacts)
+    for index, arm in enumerate(cell["arms"].values()):
+        start = 100 * index
+        arm.update(observation_start_frame=start, last_applied_frame=start+ticks, terminal_snapshot_frame=start+ticks,
+                   max_ticks=matrix._max_ticks(3.5))
+    cell["burden"]["full_horizon_scalar"] = burden + .02
+    if not selection:
+        del cell["arms"][P], cell["edges"]["parent_to_candidate"]
+    return cell
+
+
+@pytest.fixture
+def final_v43():
+    return {f"0/{r}/exogenous": _cell_v43(r, hits=(B, M) if r == "E" else ()) for r in cert.REGIMES}
+
+
+def _final_score(ledger):
+    return v4._score(ledger, "certification", protocol_version=V43)
+
+
+@pytest.mark.parametrize("regime", ["E", "E_R", "T"])
+@pytest.mark.parametrize("timeout", [False, True])
+def test_v43_observed_collision_failure_retains_credit_and_discloses_old_rule(final_v43, regime, timeout):
+    key = f"0/{regime}/exogenous"
+    cell = final_v43[key] = _cell_v43(regime, hits=(B, M), timeout=M if timeout else None)
+    cell["arms"][M].update(completed=False, legal=False)
+    result = _final_score(final_v43)
+    assert result["status"] == "PASSED_OVERLAY_CERTIFICATION_V4" and result["net_verified_E"] == 1
+    assert result["historical_all_arm_completion_sensitivity"] == [[key, M]]
+    assert not result["invalid_evidence"]
+    cell["arms"][M].pop("terminal_snapshot_frame")
+    assert _final_score(final_v43)["status"] == "STOP_INVALID_PANEL"
+
+
+@pytest.mark.parametrize("name", [V5, M])
+def test_v43_zero_contact_timeout_cannot_produce_rescue(final_v43, name):
+    cell = final_v43["0/E/exogenous"] = _cell_v43("E", hits=(B, M) if name == V5 else (B,), timeout=name)
+    assert not cell["arms"][name]["safe"] and not cell["arms"][name]["rescue_eligible"]
+    result = _final_score(final_v43)
+    assert result["status"] == "STOP_NO_WINNER" and not result["invalid_evidence"]
+    assert "delta_e_vs_emg" in result["failed_gates"] and result["net_verified_E"] == 0
+    assert result["historical_all_arm_completion_sensitivity"] == [["0/E/exogenous", name]]
+
+
+@pytest.mark.parametrize("regime", ["N", "R"])
+def test_v43_benign_timeout_still_vetoes(final_v43, regime):
+    key = f"0/{regime}/exogenous"
+    cell = final_v43[key] = _cell_v43(regime, timeout=V5)
+    result = _final_score(final_v43)
+    assert result["status"] == "STOP_NO_WINNER"
+    assert "candidate_benign_noncompletion" in result["failed_gates"]
+    for arm in cell["arms"].values():
+        arm.update(completed=False, timeout=True, safe=False)
+    assert _final_score(final_v43)["status"] == "STOP_INVALID_PANEL"
+
+
+@pytest.mark.parametrize("change,reason", [
+    (dict(safe=False, completed=False), "incomplete_final_trajectory"),
+    (dict(safe=False, completed=False, timeout=True), "incomplete_final_trajectory"),
+    (dict(terminal_snapshot_frame=1), "incomplete_final_trajectory"),
+    (dict(follower_tracking_ok=False), "unverified_follower_tracking"),
+    (dict(legal=False, safe=False), "illegal_reference"),
+])
+def test_v43_missing_termination_or_integrity_fails_closed(final_v43, change, reason):
+    key = "0/T/exogenous"
+    final_v43[key]["arms"][B5].update(change)
+    result = _final_score(final_v43)
+    assert result["status"] == "STOP_INVALID_PANEL" and [key, B5, reason] in result["invalid_evidence"]
+
+
+def test_v43_incomplete_followup_cannot_erase_secondary_harm(final_v43):
+    key = "0/E/exogenous"
+    cell = final_v43[key] = _cell_v43("E", hits=(B, M), contacts={V5: [(153, 2), (157, 3)]})
+    cell["arms"][V5]["completed"] = False
+    result = _final_score(final_v43)
+    assert result["status"] == "STOP_INVALID_PANEL" and result["inherited_harm_containment"] == "UNRESOLVED"
+    assert [key, V5, "right_censored_harm_ambiguity"] in result["invalid_evidence"]
+    assert any(a["actor_role"] == "rear" for a in result["incremental_harm_atoms"])
+    assert any(a["actor_role"] == "rear" for a in result["extra_native_harm_atoms"])
+
+
+@pytest.mark.parametrize("nominal,rear,pass50,pass55", [
+    (.050623, .050, False, True), (.0551, .050, False, False), (.049, .050, True, True),
+    (.050, .050, True, True), (.055, .050, False, True), (.049, .05001, False, False),
+])
+def test_v43_paired_burden_disclosures_and_binding_gate(nominal, rear, pass50, pass55):
+    ledger = {}
+    for i in range(2):
+        for regime, value in (("E", 0.), ("N", nominal), ("R", rear)):
+            cell = _cell_v43(regime, selection=True, family=str(i), burden=value,
+                             hits=(B, M, P) if regime == "E" else ())
+            cell["arms"]["V4.2"] = dict(cell["arms"][B5])
+            if regime != "E":
+                cell["burden"]["full_horizon_scalar"] += i * .02
+                cell["v42_comparator_burden"] = dict(legacy_profile_burden=.04 + i*.008,
+                                                     full_horizon_scalar=.06 + i*.01)
+            ledger[f"{i}/{regime}/exogenous"] = cell
+    result = v4._score(ledger, protocol_version=V43)
+    assert (result["original_eps_n_benchmark"], result["binding_eps_n"], result["binding_eps_r"]) == (.05, .055, .05)
+    assert result["Pass_50"] is pass50 and result["Pass_55"] is pass55
+    assert result["status"] == ("PASSED_SELECTION_V4_3" if pass55 else "STOP_NO_WINNER")
+    assert result["failed_gates"] == ([] if pass55 else ["c_n" if nominal > .055 else "c_r"])
+    assert result["c_n_full_horizon"] == pytest.approx(nominal + .03)
+    assert result["c_r_full_horizon"] == pytest.approx(rear + .03)
+    assert result["v42_comparator_burden"] == pytest.approx(dict(
+        c_n_legacy=.044, c_n_full_horizon=.065, v5_minus_v42_legacy=nominal-.044,
+        v5_minus_v42_full_horizon=nominal+.03-.065))
+
+
+def test_v43_final_panel_diagnostic_projects_exposure_and_native_containment():
+    key = "0/E/exogenous"
+    ledger = {key: _cell_v43("E", hits=(B, M), timeout=M, selection=True)}
+    report = v4.diagnose_final_panel_compatibility_v4_3(ledger, expected_episode_ids=[key])
+    assert report["compatible"] and not report["certification_ready"] and not report["invalid_evidence"]
+    assert report["observed_adverse_noncompletion"] == report["original_all_arm_completion_would_reject"] == [[key, M]]
+    assert not v4.diagnose_final_panel_compatibility_v4_3(ledger, expected_episode_ids=[])["compatible"]
+    common = ledger["1/E/exogenous"] = _cell_v43("E", hits=(B, M, V5), selection=True)
+    left, right = _row(100, [(4, 2)], ticks=157), _row(200, [(4, 2)], ticks=157)
+    _steps(right)[4]["observation"]["ego"]["speed_mps"] += .001
+    common["edges"]["emergency_to_candidate"] = matrix._couple_v4(left, right)
+    report = v4.diagnose_final_panel_compatibility_v4_3(ledger, expected_episode_ids=ledger)
+    assert report["diagnostic_status"] == "UNRESOLVED"
+    assert report["common_primary_exposure_failures"] == report["unresolved_native_containment"] == ["1/E/exogenous"]
+    ledger[key] = _cell_v43("E", hits=(B,), timeout=M, selection=True, contacts={M: [(308, 2)]})
+    arms = ledger[key]["arms"]
+    arms[B5].pop("terminal_snapshot_frame")
+    arms[B]["follower_tracking_ok"] = False
+    report = v4.diagnose_final_panel_compatibility_v4_3(ledger, expected_episode_ids=ledger)
+    assert report["diagnostic_status"] == "INVALID_EVIDENCE" and report["invalid_evidence"]
+    assert report["trajectory_evidence_incomplete"] == [[key, B5]]
+    assert report["unverified_follower_tracking"] == [[key, B]]
+    assert report["right_censored_harm_ambiguity"] == [[key, M]]
+    assert report == v4.diagnose_final_panel_compatibility_v4_3(v4._serialize(ledger), expected_episode_ids=ledger)
 
 
 def test_stress_64_restoration_and_all_excluded_siblings_are_auditable():
@@ -1618,8 +1902,15 @@ def test_v42_direct_certification_requires_signed_ancestry_and_canonical_geometr
 
 
 @pytest.fixture(scope="module")
-def direct_registration(stage1b, qualified):
-    return v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **qualified[0])
+def _v42_registration(stage1b, _v42_panels):
+    with pytest.MonkeyPatch.context() as patch:
+        _synthetic_v42_anchors(patch, _v42_panels)
+        return v4.build_overlay_registration_v4(stage1b.manifest, stage="1B", **_v42_panels[0])
+
+
+@pytest.fixture
+def direct_registration(_v42_registration, qualified):
+    return _v42_registration
 
 
 def test_direct_rejects_partial_registration_and_missing_registration(direct_registration, direct_certify_v42):
@@ -1634,6 +1925,8 @@ def test_direct_rejects_partial_registration_and_missing_registration(direct_reg
 def test_direct_rejects_implicit_and_explicit_legacy_fallback(direct_registration, direct_certify_v42, qualified):
     with pytest.raises(ValueError, match="requires explicit"):
         direct_certify_v42(direct_registration, protocol_version=promotion.OVERLAY_PROTOCOL_V4_VERSION)
+    with pytest.raises(ValueError, match="requires explicit"):
+        direct_certify_v42(direct_registration, protocol_version=V43)
     run, plan, _ = qualified[1][V]
     seal = matrix._recorded_seal(run["arm"], run, plan)
     with pytest.raises(ValueError, match="requires explicit"):
@@ -1888,13 +2181,43 @@ def test_v42_registration_replays_dev_and_external_pins(stage1b, qualified):
 
 
 @pytest.fixture(scope="module")
-def signed_matrix_chain(tmp_path_factory, stage1b, qualified):
+def signed_matrix_chain(tmp_path_factory, stage1b, _v42_panels):
     with pytest.MonkeyPatch.context() as patch:
-        return _signed_matrix_chain(tmp_path_factory.mktemp("signed_chain"), patch, stage1b, qualified)
+        _synthetic_v42_anchors(patch, _v42_panels)
+        return _signed_matrix_chain(tmp_path_factory.mktemp("signed_chain"), patch, stage1b.manifest, _v42_panels)
 
 
-def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
-    """Full sealed 15/12/12/120 family ladder using generated inputs only."""
+@pytest.fixture(scope="module")
+def signed_matrix_chain_v43(tmp_path_factory, worker_runtime):
+    """Replay the committed 2A geography and pinned downstream assignments with synthetic trajectories."""
+    from pathlib import Path
+
+    archive = Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn16_receipts"
+    selection = json.loads((archive / "t16_stage1b_manifest_v4_2.json").read_text())
+    raw = json.loads((archive / "t16_stage1b_carla_map_crossval_v2_receipt.json").read_text())
+    assert selection["sha256"] == "0f6190f64a06bd6f5682ecc5fc9b83ae33d7f52977e7fa22ebd8978db4c5979f"
+    assert raw["sha256"] == "e765dec1fa331c6d4d299b8ce196792372b97f6b7807b6d2165935b87269230b"
+    receipt = v4.canonical_geometry_receipt_v4(raw)
+    assert receipt["sha256"] == "4fcbe51564f7720f6de392f4b858b121bfc25b3adaeabf7fe5b75af6942b6b04"
+    committed = v4.selection_v4._committed_geometry_evidence_v4(selection["sha256"])
+    assert committed["sha256"] == "6d0fd561465daa39d690a226f2b85524641f975af5fa6e2732f2fe7db98b7291"
+    assert committed == v4.selection_v4.geometry_evidence_bundle_v4(receipt)
+    docs = selection["exclusion_sources"]
+    stress = _production_stress(docs)
+    assert matrix.dev_stress_manifest_pin(stress) == promotion.OVERLAY_PROTOCOL_V4_3_SPEC["dev_stress_manifest_pin"]
+    workers = {name: _v42_worker(worker_runtime, name) for name in (B, B5, P)}
+    workers[M] = _v43_worker(M)
+    workers["V5_full"] = _v43_worker("V5_full", workers[P][2])
+    workers = {name: workers[name] for name in v4.ROSTER_V4_3}
+    with pytest.MonkeyPatch.context() as patch:
+        _cache_worker_traces(patch)
+        panels = _qualify_workers(workers, docs, stress, receipt, promotion.OVERLAY_PROTOCOL_V4_3_VERSION)
+        reg, prior, report = _signed_matrix_chain(tmp_path_factory.mktemp("chain_v43"), patch, selection, panels)
+    return reg, prior, report, workers
+
+
+def _signed_matrix_chain(tmp_path, monkeypatch, selection, qualified):
+    """Exercise four CLI aggregates, signatures, registration checks and signed ancestry."""
     from hegel_contingency import cert_cohort_adapter
 
     def save(name, value):
@@ -1903,14 +2226,19 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
         return str(path)
 
     options, workers = qualified
-    docs = geometry.source_documents()
-    cert_path = save("cert_cohort_n120_unopened_manifest", docs["cert_cohort_n120_v1"])
-    selection = stage1b.manifest
+    amended = options.get("protocol_version") == promotion.OVERLAY_PROTOCOL_V4_3_VERSION
+    candidate = "V5_full" if amended else V
+    docs = selection["exclusion_sources"]
+    # The registered projection includes the digest of the original file bytes.
+    cert_path = tmp_path / "cert_cohort_n120_unopened_manifest.json"
+    cert_path.write_bytes(docs["cert_cohort_n120_v1"]["source_json"].encode())
+    cert_path = str(cert_path)
     cohort = cert_cohort_adapter.load_cert_cohort_manifest(cert_path, expected_reserve_count=11)
     critical, dev = docs["dev_criticality_v1"], docs["dev_manifest_v2"]
     reg = v4.build_overlay_registration_v4(selection, stage="1B", **options)
     replay = reg["external_geometry_replay_receipt"]
-    assert replay["all_15_passed"] is True and replay["manifest_sha256"] == selection["sha256"]
+    assert replay["all_passed" if amended else "all_15_passed"] is True
+    assert replay["manifest_sha256"] == selection["sha256"]
     assert reg["external_geometry_replay_digest"] == replay["sha256"] == canonical_digest(
         {k: v for k, v in replay.items() if k != "sha256"})
     assert {p: len(r["attempt_inventory"]) for p, r in reg["dev_qualification_receipts"].items()} == {
@@ -1922,7 +2250,7 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
     excluded = sorted({c["family_uid"] for doc in (critical, dev) for c in doc["corridors"]})
     critical_path = save("critical", critical)
     stages = [
-        ("selection_v4", selection, 240, ["--manifest-v4", save("selection", selection)]),
+        ("selection_v4", selection, 192 if amended else 240, ["--manifest-v4", save("selection", selection)]),
         ("replication_sealed", critical, 192, ["--manifest-criticality-v1", critical_path,
                                               "--allow-sealed-replication"]),
         ("unopened_confirmation", dev, 240, ["--manifest-v2", save("dev", dev)]),
@@ -1933,12 +2261,12 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
             "--excluded-dev-digests", dev["sha256"], critical["sha256"],
             "--excluded-family-uids-json", save("excluded", excluded), "--dev-criticality-manifest", critical_path]),
     ]
-    prerequisites, ancestry = [], {}
+    prerequisites, ancestry, counts = [], {}, []
     monkeypatch.setattr(matrix, "_same_worker_runtime", lambda _: True)
     for partition, doc, count, flags in stages:
         episodes = _worker_episodes(workers, doc, partition)
         names = list(next(iter(episodes.values())))
-        retry = partition == "selection_v4"
+        retry = partition == "selection_v4" and not amended
         if retry:
             base = episodes["0/N/exogenous"][B]
             startup = _retry_history_v42()[0][2]["run"]["discarded_retry_attempts"][0]
@@ -1959,10 +2287,21 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
                             "--summary-json", str(summary), "--in-jsonl",
                             *(str(tmp_path / f"{name}.jsonl") for name in names)]) == 0
         report = json.loads(summary.read_text())
-        assert report["status"] == v4._PASSED[partition], (report["invalid_evidence"][:2], report["failed_gates"])
+        expected = "PASSED_SELECTION_V4_3" if amended and partition == "selection_v4" else v4._PASSED[partition]
+        assert report["status"] == expected, (report["invalid_evidence"][:2], report["failed_gates"])
         assert report["partition"] == partition and report["automatic_stage3"] is False
-        assert report["winner_name"] == V and len(report["episodes"]) == count
+        assert report["winner_name"] == candidate and len(report["episodes"]) == count
         assert len(report["attempt_inventory"]) == count * len(names) + int(retry)
+        counts.append(len(report["attempt_inventory"]))
+        if amended:
+            assert report["schema"] == v4._RECEIPTS[partition] + "-v4/3"
+            assert report["protocol_digest"] == promotion.OVERLAY_PROTOCOL_V4_3_DIGEST
+            assert report["Pass_50"] and report["Pass_55"]
+            assert report["c_n_full_horizon"] >= 0 and report["c_r_full_horizon"] >= 0
+            if partition == "selection_v4":
+                retained = set(range(16)) | set(range(20, 48)) | set(range(52, 56))
+                assert set(report["episodes"]) == {f"{uid}/{r}/exogenous" for uid in retained
+                                                   for r in ("N", "E", "E_R", "R")}
         assert report["attempt_inventory_digest"] == canonical_digest(report["attempt_inventory"])
         assert all(report[k] == pin for k, pin in ancestry.items())
         receipt_name = v4._RECEIPTS[partition]
@@ -1994,6 +2333,8 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
             assert report["retention_report"]["incremental_B_pass"]
         if partition in ("unopened_confirmation", "certification"):
             assert sum(c["regime"] == "T" for c in report["episodes"].values()) == count // 5
+    if amended:
+        assert counts == [960, 768, 960, 9600] and sum(counts) == 12288
     prior = dict(selection_lock=tmp_path / "selection_v4-receipt.json",
                  expected_lock_digest=ancestry["selection_lock_digest"],
                  replication_report=tmp_path / "replication_sealed-receipt.json",
@@ -2001,7 +2342,61 @@ def _signed_matrix_chain(tmp_path, monkeypatch, stage1b, qualified):
     return reg, prior, report
 
 
-def test_v42_four_stage_signed_matrix_chain(signed_matrix_chain, direct_certify_v42):
+def test_v43_committed_stage1b_four_stage_signed_matrix_chain(signed_matrix_chain_v43):
+    from hegel_contingency.cert_cohort_adapter import build_cert_expected_assignment_map
+
+    reg, prior, report, workers = signed_matrix_chain_v43
+    version = promotion.OVERLAY_PROTOCOL_V4_3_VERSION
+    assert reg["stage_mode"] == "stage_1b_12_2a"
+    assert reg["roster"] == [B, M, B5, P, "V5_full"]
+    assert reg["candidate_policy_seal"] != reg["parent_policy_seal"]
+    assert set(matrix._v4_tree_seals(reg, "selection_v4")) == {reg["candidate_policy_seal"], reg["parent_policy_seal"]}
+    assert matrix._v4_tree_seals(reg, "certification") == (reg["candidate_policy_seal"],)
+    for receipt in reg["dev_qualification_receipts"].values():
+        assert receipt["schema"] == "dev-qualification-v4/3"
+        assert receipt["protocol_digest"] == promotion.OVERLAY_PROTOCOL_V4_3_DIGEST
+        assert receipt["Pass_50"] and receipt["Pass_55"]
+        assert receipt["final_panel_compatibility_v4_3"]["certification_ready"] is False
+
+    verdict = report["incremental_certification"]
+    assert verdict["approved"] and verdict["status"] == "APPROVED"
+    assert verdict["protocol_digest"] == promotion.OVERLAY_PROTOCOL_V4_3_DIGEST
+    assert verdict["policy_digest"] == reg["candidate_policy_seal"]
+    assert verdict["assignment_map_digest"] == reg["cert_assignment_map_digest"]
+    assert verdict["exposure_bound"]["n_total"] == 120
+    assert verdict["regime_reports"]["E"]["n_episodes"] == report["W_net"] == 480
+    key = "0/E/exogenous"
+    comparator = report["episodes"][key]["arms"][M]
+    assert comparator["ticks"] == 310 and comparator["timeout"] and not comparator["completed"]
+    assert comparator["contact_profile"]["event_count"] == 1 and comparator["rescue_eligible"]
+    assert report["episodes"][key]["edges"]["emergency_to_candidate"]["classification"] == "STRICT_CAUSAL"
+    assert report["historical_all_arm_completion_sensitivity"] == [[key, M]]
+    assert key in verdict["regime_reports"]["E"]["newly_protected"]
+
+    # Even all 2,400 paired outcomes and three signed ancestors cannot approve a final panel.
+    run, plan, _ = workers["V5_full"]
+    seal = matrix._recorded_seal(run["arm"], run, plan)
+    cohort = v4.certification_projection_v3(reg["selection_manifest"]["exclusion_sources"]["cert_cohort_n120_v1"])
+    assignments = build_cert_expected_assignment_map(cohort)
+    rows, edges = _certification_evidence(seal, assignments)
+    options = dict(registration=reg, protocol_version=version, expected_assignment_map=assignments,
+                   direct_edges=edges, delta_by_regime=dict.fromkeys(cert.REGIMES, .05), **prior)
+    with pytest.raises(ValueError, match="final matrix adjudication"):
+        cert.certify_incremental_overlay_policy_v4(seal, rows.values(), **options)
+    with pytest.raises(ValueError, match="confirmation_report"):
+        cert.certify_incremental_overlay_policy_v4(seal, rows.values(), **dict(options, confirmation_report=None))
+    parent, parent_plan, _ = workers[P]
+    parent_seal = matrix._recorded_seal(parent["arm"], parent, parent_plan)
+    with pytest.raises(ValueError, match="candidate policy seal"):
+        cert.certify_incremental_overlay_policy_v4(parent_seal, rows.values(), **options)
+    for regime in cert.REGIMES:
+        episode = f"0/{regime}/exogenous"
+        assignments[episode] = (*assignments[episode][:-1], "a"*64)
+    with pytest.raises(ValueError, match="assignment map differs"):
+        cert.certify_incremental_overlay_policy_v4(seal, rows.values(), **options)
+
+
+def test_v42_four_stage_signed_matrix_chain(signed_matrix_chain, direct_certify_v42, qualified):
     reg, prior, report = signed_matrix_chain
     verdict = report["incremental_certification"]
     assert verdict["approved"] and verdict["status"] == "APPROVED"
@@ -2067,6 +2462,119 @@ def test_v42_final_matrix_rejects_incomplete_or_untracked_runs(arm, field, value
     assert v4._score(ledger, "certification")["status"] == "PASSED_OVERLAY_CERTIFICATION_V4"
     ledger["E"]["arms"][arm][field] = value
     assert v4._score(ledger, "certification")["status"] == "STOP_INVALID_PANEL"
+
+
+def test_v43_registration_and_ancestry_reject_cross_version_inputs(signed_matrix_chain_v43):
+    reg, prior, _, workers = signed_matrix_chain_v43
+    assert reg["candidate"] == V5 and reg["parent"] == P and reg["candidate_policy_seal"] == reg["active_seals"][V5]
+    assert reg["schema"] == "overlay-registration-v4/3" and reg["adjudicator_version"] == "overlay-adjudicator-v4/3"
+    old = promotion.OVERLAY_PROTOCOL_V4_2_VERSION
+    for change in (dict(protocol_version=old), dict(protocol_version="unknown"),
+                   dict(schema="overlay-registration-v4/2"), dict(protocol_digest=promotion.OVERLAY_PROTOCOL_V4_2_DIGEST),
+                   dict(adjudicator_version="overlay-adjudicator-v4/2"), dict(candidate=V),
+                   dict(roster=list(v4.ROSTER_V4)), dict(stage_mode="stage_1b_15"), dict(parameter_search_allowed=True)):
+        with pytest.raises(ValueError):
+            v4.validate_overlay_registration_v4(dict(reg, **change))
+    options = {k: reg[k] for k in ("stage", "selection_public_key", "active_seals", "executable_commit",
+                                   "runtime_dependency_digest", "native_backend_seal", "dev_qualification_receipts",
+                                   "follower_cohort", "external_geometry_replay_receipt")}
+    with pytest.raises(ValueError, match="roster"):
+        v4.build_overlay_registration_v4(reg["selection_manifest"], protocol_version=old, **options)
+    options["active_seals"] = dict(reg["active_seals"], **{V: canonical_digest(V)})
+    with pytest.raises(ValueError, match="roster"):
+        v4.build_overlay_registration_v4(reg["selection_manifest"], protocol_version=V43, **options)
+    run, plan, _ = workers[V5]
+    seal = matrix._recorded_seal(run["arm"], run, plan)
+    with pytest.raises(ValueError, match="worker configuration"):
+        matrix._verify_v43_tree_settings(V5, dict(run["config"], enable_v52_shared_profile=True))
+    for version in (old, "overlay-protocol-v4/99"):
+        with pytest.raises(ValueError, match="requires explicit|unknown"):
+            cert.certify_incremental_overlay_policy_v4(seal, (), protocol_version=version, registration=reg,
+                                                      direct_edges={}, delta_by_regime=dict.fromkeys(cert.REGIMES, .05))
+    dev = reg["dev_qualification_receipts"]
+    mixed = dict(dev["discover"], schema="dev-qualification-v4/2", protocol_digest=promotion.OVERLAY_PROTOCOL_V4_2_DIGEST)
+    with pytest.raises(ValueError, match="receipt binding"):
+        v4.validate_overlay_registration_v4(dict(reg, dev_qualification_receipts=dict(dev, discover=mixed)))
+    lock = dict(json.loads(prior["selection_lock"].read_text()), protocol_version=old)
+    with pytest.raises(ValueError, match="receipt binding"):
+        v4.preflight_overlay_v4("replication_sealed", registration=reg, selection_lock=lock,
+                                expected_lock_digest=prior["expected_lock_digest"])
+
+
+def test_v43_matched_v42_is_descriptive_only(signed_matrix_chain_v43, monkeypatch):
+    reg, _, _, workers = signed_matrix_chain_v43
+    _cache_worker_traces(monkeypatch)
+    comparator = _v43_worker("V4.2", workers[P][2])
+    run, plan, _ = comparator
+    seals = dict(reg["active_seals"], **{"V4.2": matrix._recorded_seal("HEGEL_TREE", run, plan).digest()})
+    matched = dict(reg, active_seals=seals, roster=[*v4.ROSTER_V4_3, "V4.2"])
+    design = reg["selection_manifest"]
+    plans = [(r["arm"], r["config"], seal) for r, seal, _ in (workers[P], workers[V5], comparator)]
+    assert matrix._preflight_seals(plans, "selection_v4", design["sha256"], registration=matched,
+                                   manifest=design, follower_cohort=COHORT, protocol_version=V43) == [
+        seals[P], seals[V5], seals["V4.2"]]
+    assert matrix._v4_tree_seals(matched, "replication_sealed") == (seals[V5],)
+    one = dict(design, scenarios=design["scenarios"][:1])
+    episodes = _worker_episodes(dict(workers, **{"V4.2": comparator}), one, "selection_v4")
+    ledger, _, _ = v4._collect(matched, "selection_v4", v4._roots(one, "selection_v4"), episodes,
+                               attempt_manifest=_panel_manifests(episodes))
+    result = v4._score(ledger, protocol_version=V43)
+    assert result["status"] == "INCONCLUSIVE_PARENT_HEADROOM"
+    panel = episodes["0/N/exogenous"]
+    expected = telemetry.paired_observed_horizon_burden_diagnostics(panel[B], panel["V4.2"])
+    data = result["v42_comparator_burden"]
+    assert data["c_n_legacy"] == expected["legacy_profile_burden"]
+    assert data["c_n_full_horizon"] == expected["paired_observed_horizon_burden"]
+    assert data["v5_minus_v42_full_horizon"] == result["c_n_full_horizon"] - data["c_n_full_horizon"]
+
+
+def test_v43_resigned_dev_disclosures_and_terminal_clocks_are_replayed(signed_matrix_chain_v43):
+    reg, _, _, _ = signed_matrix_chain_v43
+    receipt = reg["dev_qualification_receipts"]["discover"]
+    families = receipt["root_families"]
+    expected = v4._dev_metadata(reg, "discover", receipt["manifest_sha256"], families)
+    for field in ("Pass_50", "Pass_55", "c_n_full_horizon", "c_r_full_horizon", "final_panel_compatibility_v4_3",
+                  "terminal_snapshot_frame", "full_horizon_scalar"):
+        changed = deepcopy(receipt)
+        changed.pop("signature")
+        cell = changed["episodes"]["0/N/exogenous"]
+        if field == "terminal_snapshot_frame":
+            del cell["arms"][M][field]
+        elif field == "full_horizon_scalar":
+            cell["burden"][field] += .001
+        elif field == "final_panel_compatibility_v4_3":
+            changed[field]["certification_ready"] = True
+        elif field.startswith("Pass_"):
+            changed[field] = not changed[field]
+        else:
+            changed[field] += .001
+        v4._sign_receipt(reg, changed, KEY)
+        with pytest.raises(ValueError, match="discover"):
+            v4._verify_panel(reg, "discover", changed, families, expected)
+
+
+def test_v43_raw_terminal_snapshot_and_signed_sensitivity_are_required(signed_matrix_chain_v43):
+    reg, prior, report, workers = signed_matrix_chain_v43
+    doc = v4.certification_projection_v3(reg["selection_manifest"]["exclusion_sources"]["cert_cohort_n120_v1"])
+    # Reissue the producer record after removing the actual terminal snapshot.
+    # The trajectory itself must fail before the missing remainder of the panel.
+    one = dict(doc, scenarios=doc["scenarios"][:1])
+    key = "0/E/exogenous"
+    row = _worker_episodes(workers, one, "certification")[key][M]
+    _, arm, _ = v4._arm_evidence(matrix, reg, M, row, row["root"], "E")
+    assert arm["timeout"] and arm["rescue_eligible"]
+    row["run"]["snapshots"].pop()
+    broken = {key: {M: row}}
+    result = v4.evaluate_overlay_stage_v4("certification", doc, broken, registration=reg, signing_key=KEY,
+                                          attempt_manifest=_panel_manifests(broken), **prior)
+    assert result["status"] == "STOP_INVALID_PANEL" and "horizon" in result["invalid_evidence"][0]
+    assert "incremental_certification" not in result
+    changed = dict(report, historical_all_arm_completion_sensitivity=[])
+    changed.pop("signature")
+    v4._sign_receipt(reg, changed, KEY)
+    with pytest.raises(ValueError, match="sensitivity"):
+        v4._verified_panel(PUBLIC_KEY, "certification", v4._roster(reg, "certification"),
+                           matrix.encode_msg(reg["root_families"]["certification"]), matrix.encode_msg(changed))
 
 
 def test_v42_telemetry_sidecars_reconcile_all_attempts(tmp_path):
