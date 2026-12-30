@@ -337,7 +337,7 @@ def _validate_episode(row, arm):
     from .overlay_screen import _scripts
 
     matrix = _scripts().matrix
-    matrix._verify_ego_box_offsets(run)
+    matrix._verify_ego_box_geometry(run)
     regime = row.get("regime")
     if regime is not None or "criticality_stratum" in root:
         stratum = root.get("criticality_stratum")
@@ -789,9 +789,16 @@ def _origin_progress(first, last, yaw):
 class _ProjectedBoxes(dict):
     """Keep the local ego measurements alongside the projected actor tapes."""
 
-    def __init__(self, tapes, ego_actors):
+    def __init__(self, tapes, ego_actors, steps):
+        from .overlay_screen import _scripts
+
         super().__init__(tapes)
         self.ego_actors = ego_actors
+        # A projected half-width changes with yaw. Bind the local extents
+        # and offsets across the whole tape, including the pre-issue prefix.
+        matches = _scripts().matrix._ego_box_matches
+        self.ego_box_verified = all(matches((step.get("observation") or {}).get("ego") or {}, actor)
+                                    for step, actor in zip(steps, ego_actors))
 
 
 def _boxes(run, anchor=0):
@@ -804,7 +811,8 @@ def _boxes(run, anchor=0):
     tapes = {role: [_box(frames[t][actor_id], yaw) for t in range(
         len(run["decisions"]) if role == "ego" else len(frames))]
         for role, actor_id in run["actors"].items()}
-    return _ProjectedBoxes(tapes, [frames[t][run["actors"]["ego"]] for t in range(len(tapes["ego"]))])
+    ego_actors = [frames[t][run["actors"]["ego"]] for t in range(len(tapes["ego"]))]
+    return _ProjectedBoxes(tapes, ego_actors, run["decisions"])
 
 
 def retrospective_e_proxy_clear_tick(b0_e, b0_n, nominal_ego):
@@ -1367,8 +1375,11 @@ def _lane_profile(steps, boxes, t, end):
     """Return the station profile and the reason for any binding veto."""
     from .overlay_screen import _scripts
 
+    if not getattr(boxes, "ego_box_verified", True):
+        return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
+    # Reconcile the supplied suffix even if the projection was built earlier.
     actors = getattr(boxes, "ego_actors", None)
-    offset_matches = _scripts().matrix._ego_box_offset_matches if actors is not None else None
+    box_matches = _scripts().matrix._ego_box_matches if actors is not None else None
     obs = steps[t].get("observation")
     baseline = _lane_baseline(steps[:t], obs)
     if (baseline is None or not _finite_geometry(end)
@@ -1385,7 +1396,7 @@ def _lane_profile(steps, boxes, t, end):
     for i, (step, box) in enumerate(zip(steps[t:], boxes["ego"][t:]), t):
         e = (step.get("observation") or {}).get("ego", {})
         if (not _lane_geometry_valid(e, baseline=baseline) or not _finite_geometry(*box)
-                or actors is not None and not offset_matches(e, actors[i])):
+                or actors is not None and not box_matches(e, actors[i])):
             return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
         # Anchor each rigid field to its first value so small steps cannot accumulate.
         for key in e:
@@ -1435,6 +1446,8 @@ def _incumbent_lane_ok(steps, boxes, motion, t, paths, steers):
 
 def _incumbent_lane_veto(steps, boxes, motion, t, paths, steers):
     """Check each sweep against every lane segment it crosses, even past the incumbent clock."""
+    if not getattr(boxes, "ego_box_verified", True):
+        return INSUFFICIENT_LANE_SUFFIX_SUPPORT
     first = _lane_ego(steps, t)
     if not first:
         return INSUFFICIENT_LANE_SUFFIX_SUPPORT
@@ -2227,7 +2240,7 @@ def _compact_cell(row, arm, world, *, verified=None):
                 # Neither a cached transcript nor an unsealed fixture binds the current snapshots.
                 from .overlay_screen import _scripts
 
-                _scripts().matrix._verify_ego_box_offsets(run)
+                _scripts().matrix._verify_ego_box_geometry(run)
             cell["run"]["verified_fifo"] = verified.fifo if verified else _actuation(row)
         keys = ("u_applied", "u_selected", "phase", "emergency_active", "arbitration_reason",
                 "trigger_reason", "protective_handoff_mode", "monitor_record")

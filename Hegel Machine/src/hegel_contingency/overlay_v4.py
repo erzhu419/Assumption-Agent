@@ -409,6 +409,7 @@ def _verify_terminal_clock(arm, regime=None, cohort=None):
             or arm["observation_start_frame"] < 0
             or arm["max_ticks"] != matrix._max_ticks(critical.PREHISTORY_S)
             or not 1 <= arm["ticks"] <= arm["max_ticks"]
+            or arm.get("geometric_completed", arm["completed"]) is not arm["completed"]
             or arm["completed"] and arm["ticks"] < 157
             or arm["last_applied_frame"] != arm["observation_start_frame"] + arm["ticks"]
             or arm["terminal_snapshot_frame"] != arm["last_applied_frame"]

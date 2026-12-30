@@ -3136,23 +3136,43 @@ def _measured_rear_drop(previous, measured, cruise, responsive):
             or responsive and cruise - measured >= _REAR_PREBRAKE_MAX_SPEED_ERR)
 
 
+def _rigid_boxes_ok_v43(run):
+    """Bind each vehicle's local box to its first sample, including spin-up and impact."""
+    vehicles = {actor for role, actor in run["actors"].items() if role != "pedestrian" and actor is not None}
+    boxes = {}
+    for snapshot in run["snapshots"]:
+        seen = set()
+        for state in snapshot.get("actors", ()):
+            actor = state.get("actor_id")
+            if actor not in vehicles:
+                continue
+            if (actor in seen or type(state.get("frame")) is not int or state["frame"] != snapshot["frame"]):
+                return False
+            seen.add(actor)
+            extent, offset = state.get("extent"), state.get("box_offset")
+            if (not isinstance(extent, (tuple, list)) or len(extent) != 3
+                    or not isinstance(offset, (tuple, list)) or len(offset) != 3):
+                return False
+            values = (*extent, *offset)
+            if (any(type(x) not in (float, int) or not math.isfinite(x) for x in values)
+                    or extent[0] <= 0. or extent[1] <= 0.):
+                return False
+            first = boxes.setdefault(actor, values)
+            if values != first and any(abs(x - y) > 1e-6 for x, y in zip(values, first)):
+                return False
+        missing = snapshot.get("missing_actor_ids", ()) if snapshot is run["snapshots"][-1] else ()
+        if seen != vehicles.difference(missing):
+            return False
+    return True
+
+
 def _rear_gap_v43(snapshot, ego_id, rear_id):
     """Reconstruct _Episode.gap at decision time, before the corresponding tick."""
     states = {a["actor_id"]: a for a in snapshot["actors"]}
     ego, rear = states.get(ego_id), states.get(rear_id)
-    if not ego or not rear:
-        raise ValueError("missing follower gap sample")
-    if all("extent" not in a and "box_offset" not in a for a in (ego, rear)):
-        return None  # Pose-only histories have no measured bumper geometry.
-    for state in (ego, rear):
-        for key in ("extent", "box_offset"):
-            v = state.get(key)
-            if (not isinstance(v, (tuple, list)) or len(v) < 2
-                    or any(type(x) not in (float, int) or not math.isfinite(x) for x in v[:2])):
-                raise ValueError("invalid follower box geometry")
-        if min(state["extent"][:2]) <= 0. or any(
-                type(state.get(k)) not in (int, float) or not math.isfinite(state[k]) for k in ("x", "y", "yaw")):
-            raise ValueError("invalid follower pose or extent")
+    if not ego or not rear or any(type(state.get(k)) not in (int, float) or not math.isfinite(state[k])
+                                   for state in (ego, rear) for k in ("x", "y", "yaw")):
+        raise ValueError("invalid follower gap sample")
 
     def transform(state):
         return SimpleNamespace(location=SimpleNamespace(x=state["x"], y=state["y"]),
@@ -3162,42 +3182,14 @@ def _rear_gap_v43(snapshot, ego_id, rear_id):
                           *rear["box_offset"][:2], *rear["extent"][:2])
 
 
-def _feasible_rear_targets(samples, cruise, error, prebrake, stop):
-    """Bound a delayed response when only poses, not box extents, were recorded."""
-    drop = fixtures.F08_CONFIG["follower_brake_mps2"] * fixtures.DT
-    rise = _REAR_MAX_ACCEL_MPS2 * fixtures.DT
-    low = high = cruise
-    bounds = []
-    for frame, speed in samples:
-        # Carry forward the feasible interval. Independent step tolerances
-        # would allow excessive acceleration or deceleration to accumulate.
-        low = max(0., low - drop, speed - error)
-        high = min(cruise, high + rise, speed + error)
-        if frame == stop:
-            if speed >= _REAR_STOP_SPEED_MPS or low >= _REAR_STOP_SPEED_MPS:
-                return False
-            high = min(high, _REAR_STOP_SPEED_MPS)
-        elif speed < _REAR_STOP_SPEED_MPS and (stop is None or frame < stop):
-            low = max(low, _REAR_STOP_SPEED_MPS)
-        if low > high + 1e-9:
-            return False
-        bounds.append((low, high, speed))
-    # The reported maximum must be attainable along a path that can also
-    # reach every later sample, including any return to cruise.
-    peak = prebrake
-    for left, right, speed in reversed(bounds):
-        low, high = max(left, low - rise), min(right, high + drop)
-        peak = max(peak, speed - low, high - speed)
-    return abs(peak - error) <= 1e-6
-
-
 def _rear_motion_ok_v43(row, clock):
     """Replay every pre-contact target and measurement, including after the first drop and stop."""
     run = row["run"]
     timeline, snapshots = run["timeline"], run["snapshots"]
     rear = run["actors"].get("rear")
     start, end = clock["observation_start_frame"], clock["last_applied_frame"]
-    if type(rear) is not int or not _snapshot_clock_ok_v43(snapshots, start, end):
+    if (type(rear) is not int or not _snapshot_clock_ok_v43(snapshots, start, end)
+            or not _rigid_boxes_ok_v43(run)):
         return False
     cohort = timeline["follower_cohort"]
     cruise = _root_physics(row["root"])["rear_speed_mps"]
@@ -3216,9 +3208,8 @@ def _rear_motion_ok_v43(row, clock):
     previous = _rear_sample_speed(snapshots[first - 1], rear)
     if previous is None or abs(previous - cruise) >= .5:
         return False
-    onset = stop = has_geometry = None
+    onset = stop = None
     peak = prebrake = 0.
-    pose_only = []
     error = timeline["rear_speed_error_mps"]
     for i, snapshot in enumerate(snapshots[first:]):
         frame = snapshot["frame"]
@@ -3234,15 +3225,9 @@ def _rear_motion_ok_v43(row, clock):
             target, cruising = _legacy_rear_target(frame, clock["ego_brake_frame"], cruise, delay)
         elif follower is not None:
             gap = _rear_gap_v43(snapshots[first + i - 1], run["actors"]["ego"], rear)
-            if has_geometry is not None and has_geometry != (gap is not None):
-                return False
-            has_geometry = gap is not None
             cruising = i < follower.delay_ticks
-            if not has_geometry and not cruising:
-                pose_only.append((frame, speed))
-                continue
             ego_speed = run["decisions"][i]["observation"]["ego"]["speed_mps"]
-            target = follower.step(ego_speed, gap) if has_geometry else cruise
+            target = follower.step(ego_speed, gap)
         else:
             target, cruising = cruise, True
         if cruising:
@@ -3252,8 +3237,6 @@ def _rear_motion_ok_v43(row, clock):
             stop = frame
     if onset != clock["rear_brake_frame"] or abs(prebrake - timeline["rear_prebrake_error_mps"]) > 1e-6:
         return False
-    if pose_only:
-        return _feasible_rear_targets(pose_only, cruise, error, prebrake, clock["rear_stop_frame"])
     return stop == clock["rear_stop_frame"] and abs(peak - error) <= 1e-6
 
 
@@ -3278,8 +3261,11 @@ def _follower_evidence_v43(row, profile):
           and timeline.get("rear_collision_frame", rear) == rear
           and _follower_clock_ok_v43(clock, regime, profile, timeline.get("follower_cohort"))
           and _follower_tracking_ok(regime, timeline, row["metrics"]))
-    if ok and regime in REAR_DELAYS and run.get("snapshots") and "actors" in run["snapshots"][-1]:
-        ok = _rear_motion_ok_v43(row, clock)
+    if ok and regime in REAR_DELAYS:
+        # Historical v4/2 fixtures can have just the end clock. A v4/3 row needs the full tape.
+        if row.get("protocol_version") == "overlay-protocol-v4/3" or (
+                run.get("snapshots") and "actors" in run["snapshots"][-1]):
+            ok = bool(run.get("snapshots")) and _rear_motion_ok_v43(row, clock)
     return dict(data, follower_tracking_ok=bool(ok))
 
 
@@ -3322,6 +3308,14 @@ def _follower_tracking_ok(regime, timeline, metrics=None):
     return timeline["rear_brake_frame"] == expected
 
 
+def _inside_lane(lateral, yaw, dx, dy, hx, hy, box_yaw, width):
+    """Horizontal projection of the actor-local box about the vehicle reference point."""
+    centre = lateral + dx * math.sin(yaw) + dy * math.cos(yaw)
+    yaw += box_yaw
+    max_lat = abs(centre) + hx * abs(math.sin(yaw)) + hy * abs(math.cos(yaw))
+    return max_lat <= width / 2. + .10
+
+
 def _lane_footprint(ego, path):
     """Return lateral position and legality of all four box corners in the lane frame."""
     tf = ego.get_transform()
@@ -3329,11 +3323,8 @@ def _lane_footprint(ego, path):
     lateral = fixtures.project(lane.transform, tf.location)[1]
     yaw = math.radians(fixtures.angle_delta(tf.rotation.yaw, lane.transform.rotation.yaw))
     box = ego.bounding_box
-    # The vehicle reference point can differ from the centre of its bounding box.
-    centre = lateral + box.location.x * math.sin(yaw) + box.location.y * math.cos(yaw)
-    yaw += math.radians(box.rotation.yaw)
-    max_lat = abs(centre) + box.extent.x * abs(math.sin(yaw)) + box.extent.y * abs(math.cos(yaw))
-    return lateral, max_lat <= lane.lane_width / 2. + .10
+    return lateral, _inside_lane(lateral, yaw, box.location.x, box.location.y, box.extent.x,
+                                 box.extent.y, math.radians(box.rotation.yaw), lane.lane_width)
 
 
 def _corridor_observation(episode):
@@ -4421,22 +4412,25 @@ def _verify_ref_seal(arm, reference, seal, worker_python=None):
     _VERIFIED_REF_SEALS.add(cache_key)
 
 
-def _ego_box_offset_matches(ego, actor):
-    """Both Episode.tick and observe record actor-local offsets, before yaw projection."""
-    if "box_offset" not in actor:
-        return True
-    offset = actor["box_offset"]
-    if not isinstance(offset, (list, tuple)) or len(offset) < 2:
-        return False
-    for i, key in enumerate(("ego_box_offset_x_m", "ego_box_offset_y_m")):
-        value = ego.get(key, 0.)
-        if (any(type(v) not in (int, float) or not math.isfinite(v) for v in (value, offset[i]))
-                or not math.isclose(value, offset[i], rel_tol=0., abs_tol=1e-6)):
+def _ego_box_matches(ego, actor):
+    """Episode.observe sends the same local half-extents and offsets as Episode.tick."""
+    for field, keys in (("extent", ("ego_half_length_m", "ego_half_width_m")),
+                        ("box_offset", ("ego_box_offset_x_m", "ego_box_offset_y_m"))):
+        if field not in actor:  # Older tapes may lack a measurement. v4/3 requires both.
+            continue
+        measured = actor[field]
+        if not isinstance(measured, (list, tuple)) or len(measured) < 2:
             return False
+        for i, key in enumerate(keys):
+            value = ego.get(key, 0. if field == "box_offset" else None)
+            if (type(value) not in (int, float) or type(measured[i]) not in (int, float)
+                    or not math.isfinite(value) or not math.isfinite(measured[i])
+                    or abs(value - measured[i]) > 1e-6):
+                return False
     return True
 
 
-def _verify_ego_box_offsets(run):
+def _verify_ego_box_geometry(run):
     """Bind each geometry packet to the observation frame, before the command is applied."""
     ego_id = run.get("actors", {}).get("ego")
     start = run["timeline"]["observation_start_frame"]
@@ -4449,11 +4443,12 @@ def _verify_ego_box_offsets(run):
             continue
         ego = steps[frame - start]["observation"].get("ego", {})
         # Older workers without the optional lane channel have no box observation.
-        if not any(k in ego for k in ("ego_box_offset_x_m", "ego_box_offset_y_m", "ego_half_width_m")):
+        if not any(k in ego for k in ("ego_box_offset_x_m", "ego_box_offset_y_m",
+                                      "ego_half_width_m", "ego_half_length_m")):
             continue
         for actor in snapshot.get("actors", ()):
-            if actor.get("actor_id") == ego_id and not _ego_box_offset_matches(ego, actor):
-                raise ValueError("ego box offset disagrees with snapshot at frame %d" % frame)
+            if actor.get("actor_id") == ego_id and not _ego_box_matches(ego, actor):
+                raise ValueError("ego box offset or extent disagrees with snapshot at frame %d" % frame)
 
 
 def _verify_physical_trajectory(ref_row):
@@ -4486,7 +4481,7 @@ def _verify_physical_trajectory(ref_row):
         raise ValueError(arm + " trajectory requires a non-empty snapshot list")
     if snapshots[-1].get("frame") != end_frame:
         raise ValueError(arm + " trajectory does not end at the last snapshot")
-    _verify_ego_box_offsets(reference)
+    _verify_ego_box_geometry(reference)
     if reference.get("post_collision_route_exit") and not reference.get("collisions"):
         raise ValueError("post_collision_route_exit requires recorded collisions")
     if ((reference.get("post_collision_route_exit") or "post_collision_route_exit_frame" in reference)
@@ -4515,17 +4510,51 @@ def _verify_terminal_declarations_v43(source, ticks, end, reason):
         raise ValueError("inconsistent v4/3 termination evidence")
 
 
-def _can_observe_route_exit_v43(position, lateral, ticks, timeline, regime, cohort):
-    """An empty forward window is detected on the next observation, after all drive-time stops."""
-    if position is None or position >= 77. or abs(lateral) > 4.:
+def _completed_at_v43(position, ticks, timeline, regime, cohort):
+    """Evaluate _rollout's completion gate with just the events known after this drive."""
+    if position is None or position < 56. or ticks < _history_ticks(criticality.PREHISTORY_S) + 87:
         return False
-    if position < 56. or ticks < _history_ticks(criticality.PREHISTORY_S) + 87:
+    if regime not in REAR_DELAYS or cohort != "irreversible_legacy":
         return True
-    # Only a tight legacy follower awaiting rest can postpone geometric completion.
     frame = timeline["observation_start_frame"] + ticks
     ego, stop = timeline.get("ego_brake_frame"), timeline.get("rear_stop_frame")
-    return (regime in REAR_DELAYS and cohort in (None, "irreversible_legacy")
-            and ego is not None and ego < frame and (stop is None or stop > frame))
+    # Brake frames name the decision, stop frames name the resulting measurement.
+    return ego is None or ego >= frame or stop is not None and stop <= frame
+
+
+def _can_observe_route_exit_v43(position, lateral, ticks, timeline, regime, cohort):
+    """An empty forward window is detected on the next observation, after all drive-time stops."""
+    return (position is not None and position < 77. and abs(lateral) <= 4.
+            and not _completed_at_v43(position, ticks, timeline, regime, cohort or "irreversible_legacy"))
+
+
+def _compact_completion_ok_v43(arm, regime, cohort):
+    """A post-contact stop can end a drive even though tracking excludes it."""
+    recovered = "completion_rear_stop_frame" in arm or "completion_rear_stop_speed_mps" in arm
+    timeline = arm
+    if recovered:
+        # A censored stop belongs only to drive-time completion, never to follower tracking.
+        stop, cutoff = arm.get("completion_rear_stop_frame"), arm.get("tracking_cutoff_frame")
+        if (cohort not in (None, "irreversible_legacy") or regime not in REAR_DELAYS
+                or arm.get("ego_brake_frame") is None or arm.get("rear_stop_frame") is not None
+                or type(stop) is not int or type(cutoff) is not int
+                or not arm["observation_start_frame"] <= cutoff <= stop):
+            return False
+        cohort = "irreversible_legacy"
+        timeline = dict(arm, rear_stop_frame=stop, rear_stop_speed_mps=arm.get("completion_rear_stop_speed_mps"))
+    if cohort == "irreversible_legacy" and regime in REAR_DELAYS:
+        if "ego_brake_frame" not in timeline:
+            return False
+        brake = timeline["ego_brake_frame"]
+        if brake is not None:
+            start, end = arm["observation_start_frame"], arm["last_applied_frame"]
+            stop, speed = timeline.get("rear_stop_frame"), timeline.get("rear_stop_speed_mps")
+            cruise = min(fixtures.F08_REAR_SPEED, *(p["rear_speed_mps"] for p in criticality.STRATA.values()))
+            if (type(brake) is not int or type(stop) is not int or not start <= brake < stop <= end
+                    or type(speed) not in (float, int) or not 0. <= speed < _REAR_STOP_SPEED_MPS
+                    or _legacy_rear_target(stop, brake, cruise, REAR_DELAYS[regime])[0] >= _REAR_STOP_SPEED_MPS):
+                return False
+    return _completed_at_v43(arm["route_position_m"], arm["ticks"], timeline, regime, cohort)
 
 
 def _terminal_clock_ok_v43(arm, profile, regime=None, cohort=None):
@@ -4568,7 +4597,9 @@ def _terminal_clock_ok_v43(arm, profile, regime=None, cohort=None):
     if exited and not _can_observe_route_exit_v43(position, lateral, ticks, arm, regime, cohort):
         return False
     if arm["completed"]:
-        return reason == "completed" and not arm["timeout"] and (position is None or position >= 56.)
+        return reason == "completed" and not arm["timeout"] and _compact_completion_ok_v43(arm, regime, cohort)
+    if "completion_rear_stop_frame" in arm or "completion_rear_stop_speed_mps" in arm:
+        return False
     if missing:
         # Episode.tick breaks before the completion test, even on the deadline tick.
         return profile.first_tick is not None and arm["timeout"] == (ticks == arm["max_ticks"])
@@ -4582,17 +4613,20 @@ def _terminal_clock_ok_v43(arm, profile, regime=None, cohort=None):
 def _route_geometry_v43(row):
     """Prepare the same extended path as _episode once for all applied frames."""
     root, run = row["root"], row["run"]
-    source = root if root.get("route") else run
-    extension = source.get("upstream_extension", {})
-    points = list(extension.get("route", ())) + list(source.get("route", ()))
-    rotations = list(extension.get("rotations", ())) + list(source.get("rotations", ()))
+    extension = root.get("upstream_extension", {})
+
+    def samples(key):
+        return list(extension.get(key, ())) + list(root.get(key, ()))
+
+    points, rotations, widths = samples("route"), samples("rotations"), samples("lane_widths")
     if any(not isinstance(p, (list, tuple)) or len(p) != 3
            or any(type(x) not in (float, int) or not math.isfinite(x) for x in p)
            for p in points + rotations):
         raise ValueError("invalid registered route geometry")
     reference = 5. * len(extension.get("route", ()))
-    if rotations and len(points) >= 10 and (
-            len(points) != len(rotations) or run.get("reference_m", reference) != reference):
+    if (len(points) < 10 or len(points) != len(rotations) or len(points) != len(widths)
+            or any(type(w) not in (int, float) or not math.isfinite(w) or w <= 0. for w in widths)
+            or run.get("reference_m", reference) != reference):
         raise ValueError("inconsistent registered route reference")
 
     # CARLA stores Location and Rotation as floats. In large towns the full
@@ -4602,8 +4636,8 @@ def _route_geometry_v43(row):
 
     points = [carla_xyz(p) for p in points]
     path = [SimpleNamespace(location=SimpleNamespace(x=x, y=y, z=z),
-                            rotation=SimpleNamespace(yaw=carla_xyz(r)[1]))
-            for (x, y, z), r in zip(points, rotations)]
+                            rotation=SimpleNamespace(yaw=carla_xyz(r)[1]), lane_width=w)
+            for (x, y, z), r, w in zip(points, rotations, widths)]
     return points, path, reference
 
 
@@ -4630,23 +4664,45 @@ def _nearest_waypoint_v43(points, xyz):
     return min(candidates, key=distance)
 
 
-def _terminal_route_v43(row, ego, *, geometry=None, forward_window=True):
-    """Replay Episode.observe's forward window, _Episode.position and _lane_footprint."""
-    points, path, reference = geometry or _route_geometry_v43(row)
-    forward = None
-    if not points:
-        return None, None, None
-    if any(type(ego.get(k)) not in (float, int) or not math.isfinite(ego[k]) for k in ("x", "y", "z")):
-        raise ValueError("invalid applied ego position")
-    location = SimpleNamespace(x=ego["x"], y=ego["y"], z=ego["z"])
-    if forward_window:
-        heading = SimpleNamespace(location=location, rotation=SimpleNamespace(yaw=ego["yaw"]))
-        forward = sum(0. < fixtures.project(heading, SimpleNamespace(x=x, y=y))[0] <= 30. for x, y, _ in points)
-    if len(path) < 10:
-        return forward, None, None
+def _snapshot_route_v43(geometry, ego):
+    """Replay Episode.observe's forward window and both lane projections in one pass."""
+    points, path, reference = geometry
+    if any(type(ego.get(k)) not in (float, int) or not math.isfinite(ego[k]) for k in ("x", "y", "z", "yaw")):
+        raise ValueError("invalid applied ego pose")
+    x, y, z = ego["x"], ego["y"], ego["z"]
+    location = SimpleNamespace(x=x, y=y, z=z)
+    # fixtures.project's horizontal dot product. Compute the ego basis once per tick.
+    yaw = math.radians(ego["yaw"])
+    c, s = math.cos(yaw), math.sin(yaw)
+    forward = sum(0. < c * (px - x) + s * (py - y) <= 30. for px, py, _ in points)
+    lane = path[_nearest_waypoint_v43(points, (x, y, z))]
+    return forward, fixtures.project(path[9], location)[0] - reference, fixtures.project(lane, location)[1], lane
 
-    nearest = _nearest_waypoint_v43(points, (location.x, location.y, location.z))
-    return forward, fixtures.project(path[9], location)[0] - reference, fixtures.project(path[nearest], location)[1]
+
+def _terminal_route_v43(row, ego, *, geometry=None):
+    return _snapshot_route_v43(geometry or _route_geometry_v43(row), ego)[:3]
+
+
+def _snapshot_lane_footprint_v43(state, lane, lateral, box_yaw):
+    yaw = math.radians(fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
+    return _inside_lane(lateral, yaw, *state["box_offset"][:2], *state["extent"][:2], box_yaw, lane.lane_width)
+
+
+def _observation_lane_ok_v43(decisions):
+    """Tick zero precedes the first drive. The last applied pose has no further IPC packet."""
+    # Episode.tick does not record local box rotation. Episode.observe records it on every tick.
+    box_yaw = decisions[0]["observation"]["ego"].get("ego_box_yaw_rad")
+    keys = ("lateral_offset_m", "relative_heading_rad", "ego_box_offset_x_m", "ego_box_offset_y_m",
+            "ego_half_length_m", "ego_half_width_m", "ego_box_yaw_rad", "lane_width_m")
+    inside = True
+    for i, decision in enumerate(decisions):
+        ego = decision["observation"]["ego"]
+        if (any(type(ego.get(k)) not in (int, float) or not math.isfinite(ego[k]) for k in keys)
+                or abs(ego["ego_box_yaw_rad"] - box_yaw) > 1e-6 or ego["lane_width_m"] <= 0.):
+            raise ValueError("invalid observed lane or ego box geometry")
+        if i:
+            inside &= _inside_lane(*(ego[k] for k in keys))
+    return box_yaw, inside
 
 
 def _completion_timeline_v43(row, applied):
@@ -4658,19 +4714,29 @@ def _completion_timeline_v43(row, applied):
     run, regime = row["run"], row["regime"]
     timeline = run["timeline"]
     cutoff, brake = timeline.get("tracking_cutoff_frame"), timeline.get("ego_brake_frame")
-    if (regime not in REAR_DELAYS or run["follower_cohort"] != "irreversible_legacy"
-            or cutoff is None or brake is None or timeline.get("rear_stop_frame") is not None):
+    if regime not in REAR_DELAYS or run["follower_cohort"] != "irreversible_legacy":
+        return timeline
+    if brake != next((d["frame"] for d in run["decisions"] if d["receipt"]["u_applied"]["brake"] > .01), None):
+        raise ValueError("inconsistent legacy ego brake frame")
+    if brake is None:
         return timeline
     cruise = _root_physics(row["root"])["rear_speed_mps"]
+    stop = None
     for snapshot in applied:
         frame = snapshot["frame"]
-        if frame < cutoff or _legacy_rear_target(frame, brake, cruise, REAR_DELAYS[regime])[0] >= _REAR_STOP_SPEED_MPS:
+        if _legacy_rear_target(frame, brake, cruise, REAR_DELAYS[regime])[0] >= _REAR_STOP_SPEED_MPS:
             continue
         speed = _rear_sample_speed(snapshot, run["actors"]["rear"])
         if speed is None:
             raise ValueError("missing legacy completion sample")
         if speed < _REAR_STOP_SPEED_MPS:
-            return dict(timeline, rear_stop_frame=frame)
+            stop = frame
+            break
+    censored = stop is not None and cutoff is not None and stop >= cutoff
+    if timeline.get("rear_stop_frame") != (None if censored else stop):
+        raise ValueError("inconsistent legacy rear stop frame")
+    if censored:
+        return dict(timeline, rear_stop_frame=stop)
     return timeline
 
 
@@ -4680,8 +4746,9 @@ def _terminal_evidence_v43(row, profile):
     end = _verify_physical_trajectory(row)
     ticks, snapshots = metrics["ticks"], run["snapshots"]
     start = run["timeline"]["observation_start_frame"]
-    if not _snapshot_clock_ok_v43(snapshots, start, end) or any(
-            not isinstance(s.get("actors"), list) or not s["actors"] for s in snapshots[-ticks:]):
+    if (not _snapshot_clock_ok_v43(snapshots, start, end)
+            or len(snapshots) <= ticks or snapshots[-ticks - 1]["frame"] != start
+            or any(not isinstance(s.get("actors"), list) or not s["actors"] for s in snapshots[-ticks - 1:])):
         raise ValueError("incomplete applied snapshot history or actor evidence")
     terminal = snapshots[-1]
     actors = {}
@@ -4723,9 +4790,14 @@ def _terminal_evidence_v43(row, profile):
         if (not isinstance(declared, list) or any(type(i) is not int for i in declared)
                 or sorted(declared) != sorted(missing)):
             raise ValueError("missing or unexplained terminal actor")
+    if not _rigid_boxes_ok_v43(run):
+        raise ValueError("missing or inconsistent rigid vehicle snapshot geometry")
     exited = run.get("post_collision_route_exit", False)
     geometry = _route_geometry_v43(row)
-    forward, position, lateral = _terminal_route_v43(row, ego, geometry=geometry)
+    initial = next(s for s in snapshots[-ticks - 1]["actors"] if s["actor_id"] == ego["actor_id"])
+    if not _terminal_route_v43(row, initial, geometry=geometry)[0]:
+        raise ValueError("recording started with an empty forward window")
+    forward, position, lateral, lane = _snapshot_route_v43(geometry, ego)
     if (type(exited) is not bool or exited != ("post_collision_route_exit_frame" in run)
             or exited and (missing or metrics["timeout"] or forward != 0)
             or (exited or missing) and metrics["geometric_completed"]):
@@ -4733,17 +4805,28 @@ def _terminal_evidence_v43(row, profile):
     # Every further decision requires the preceding drive to have survived
     # _rollout's mandatory stops, regardless of how the last tick ended.
     preceding = snapshots[-ticks:-1]
-    timeline = _completion_timeline_v43(row, snapshots[-ticks:] if exited else preceding)
+    timeline = _completion_timeline_v43(row, preceding if missing else snapshots[-ticks:])
+    box_yaw, observed_inside = _observation_lane_ok_v43(run["decisions"])
+    inside = True
     for i, snapshot in enumerate(preceding, 1):
         state = next(s for s in snapshot["actors"] if s["actor_id"] == ego["actor_id"])
-        _, station, offset = _terminal_route_v43(row, state, geometry=geometry, forward_window=False)
-        if station is not None and not _can_observe_route_exit_v43(
-                station, offset, i, timeline, row["regime"], run["follower_cohort"]):
+        count, station, offset, near = _snapshot_route_v43(geometry, state)
+        if not _can_observe_route_exit_v43(station, offset, i, timeline, row["regime"], run["follower_cohort"]):
             event = "post-collision route exit" if exited else "recording continued"
             raise ValueError("%s after corridor termination at frame %d" % (event, snapshot["frame"]))
+        if not count:
+            raise ValueError("recording continued after empty forward window at frame %d" % snapshot["frame"])
+        inside &= _snapshot_lane_footprint_v43(state, near, offset, box_yaw)
+    # The missing-actor break precedes both the final lane and completion tests.
+    if not missing:
+        inside &= _snapshot_lane_footprint_v43(ego, lane, lateral, box_yaw)
+    completed = not missing and _completed_at_v43(position, ticks, timeline, row["regime"], run["follower_cohort"])
+    if exited and (completed or position >= 77. or abs(lateral) > 4.):
+        raise ValueError("post-collision route exit after corridor termination")
+    if metrics["geometric_completed"] is not completed or metrics["completed"] is not (
+            completed and metrics["follower_tracking_ok"]):
+        raise ValueError("inconsistent completion station, horizon or legacy rear rest")
     if metrics["completed"]:
-        if position is not None and position < 56.:
-            raise ValueError("terminal ego has not reached the registered completion station")
         reason = "completed"
     elif missing:
         reason = "missing_actor"
@@ -4752,18 +4835,21 @@ def _terminal_evidence_v43(row, profile):
     elif profile.first_tick is None:
         raise ValueError("incomplete trajectory without collision evidence")
     elif exited:
-        # Unlike a drive-time stop, route exit is observed on the next decision.
-        if not _can_observe_route_exit_v43(position, lateral, ticks, timeline, row["regime"],
-                                           run["follower_cohort"]):
-            raise ValueError("post-collision route exit after corridor termination")
         reason = "post_collision_route_exit"
     elif position is not None and (position >= 77. or abs(lateral) > 4.):
         reason = "corridor_exit"
     else:
         raise ValueError("unverified early termination after collision")
+    if metrics["legal"] is not inside or inside and not observed_inside:
+        raise ValueError("declared legality disagrees with measured lane footprint")
+    if row["safe"] is not (metrics["completed"] and inside and not run["collisions"]):
+        raise ValueError("inconsistent v4/3 safety label")
     facts = dict(ego_actor_id=ego["actor_id"], expected_actor_ids=sorted(expected), terminal_actor_ids=sorted(actors),
                  missing_actor_ids=sorted(missing), route_exited=exited, route_exit_frame=end if exited else None,
                  route_forward_waypoints_in_30m=forward, route_position_m=position, route_lateral_m=lateral)
+    if completed and timeline.get("rear_stop_frame") != run["timeline"].get("rear_stop_frame"):
+        stop = timeline["rear_stop_frame"]
+        facts.update(completion_rear_stop_frame=stop, completion_rear_stop_speed_mps=_rear_snapshot_speed(run, stop))
     for source in (row, run, run["timeline"], run.get("metrics", {}), metrics):
         _verify_terminal_declarations_v43(source, ticks, end, reason)
         if (source.get("observation_start_frame", start) != start

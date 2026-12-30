@@ -851,6 +851,54 @@ def test_r4_box_offset_substitution_cannot_hide_measured_lane_exit(zero_from):
         audit.VERIFIED_LANE_EXIT: int(zero_from is None)}
 
 
+@pytest.mark.parametrize("measured,ipc,reason", [
+    (1., 1., audit.VERIFIED_LANE_EXIT),
+    (1., .90, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT),
+    (.90, .90, None),
+])
+def test_r5_constant_width_substitution_cannot_restore_recovery_credit(measured, ipc, reason):
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        steps = run["decisions"]
+        for step, snapshot in zip(steps, run["snapshots"]):
+            actor = snapshot["actors"][0]
+            actor["extent"][1], actor["box_offset"][1] = measured, .07
+            step["observation"]["ego"].update(
+                lateral_offset_m=.66, ego_half_width_m=ipc, ego_box_offset_y_m=.07)
+        for key in ("u_selected", "u_applied"):
+            steps[120]["receipt"][key]["steer"] = .007
+        _refresh_ipc(steps)
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["frozen_online_causal_policy_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["recovery_status"] == ("LANE_GEOMETRY_VETO" if reason else audit.ADMISSIBLE)
+    credit = 0. if reason else pytest.approx(.060264576188)
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == credit
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: int(reason == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT),
+        audit.VERIFIED_LANE_EXIT: int(reason == audit.VERIFIED_LANE_EXIT)}
+
+
+@pytest.mark.parametrize("axis,tick", [(0, 0), (1, 103), (0, 104)])
+def test_r5_local_extents_bind_prefix_and_suffix_even_when_rotated(axis, tick):
+    run = _run()
+    actor = run["snapshots"][tick]["actors"][0]
+    actor["yaw"] = 12.
+    actor["extent"][axis] += 5.e-7
+    assert audit._lane_profile(run["decisions"], audit._boxes(run), 103, .5)[1] is None
+    actor["extent"][axis] += 1.e-6
+    assert audit._lane_profile(run["decisions"], audit._boxes(run), 103, .5) == (
+        None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+
+
+def test_r5_prior_projection_cannot_attest_substituted_half_length():
+    run = _run()
+    boxes = audit._boxes(run)
+    for step in run["decisions"]:
+        step["observation"]["ego"]["ego_half_length_m"] = 1.9
+    assert audit._lane_profile(run["decisions"], boxes, 103, .5) == (
+        None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+
+
 @pytest.mark.parametrize("field", ["ego_half_length_m", "ego_half_width_m", "ego_box_offset_x_m",
                                    "ego_box_offset_y_m", "ego_box_yaw_rad"])
 def test_r4_lane_suffix_requires_a_rigid_box(field):
@@ -1160,7 +1208,7 @@ def test_conservative_fifo_delays_handback_even_when_archive_is_immediate():
 
 
 def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, lateral_offset=0.,
-                   ticks=12, box_y=0., zero_from=None):
+                   ticks=12, box_y=0., zero_from=None, ipc_half_width=1.):
     from hegel_contingency.overlay_screen import _scripts
 
     config = dict(arm="HEGEL_TREE", library_version="v3", lane_verifier_version="actual_v1",
@@ -1173,6 +1221,7 @@ def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, later
     for snap in run["snapshots"]:
         snap["actors"][0]["box_offset"][1] = box_y
     ego = dict(run["decisions"][0]["observation"]["ego"], lateral_offset_m=lateral_offset,
+               ego_half_width_m=ipc_half_width,
                yaw_rad=0., curvature_inv_m=0.,
                red_light_stop_dist_m=None)
     run.update(ack, config=config, decisions=[], source_manifest_digest=audit.MANIFEST, collisions=[],
@@ -1229,6 +1278,30 @@ def test_r4_box_offset_contradiction_rejected_by_v5_episode_and_compaction():
         audit._validate_episode(row, "V5_full")
     with pytest.raises(ValueError, match="ego box offset"):
         audit._compact_cell(row, "V5_full", "N")
+
+
+def test_r5_substituted_width_rejected_by_physical_episode_and_cached_compaction():
+    from hegel_contingency.overlay_screen import _scripts
+
+    matrix = _scripts().matrix
+    row = _v5_transcript(ticks=157, lateral_offset=.66, box_y=.07, ipc_half_width=.90)
+    # The worker signed a consistent 0.90 m input from tick zero. Bind the
+    # resulting transcript to a matching car, then restore the 1.00 m tape.
+    for snapshot in row["run"]["snapshots"]:
+        snapshot["actors"][0]["extent"][1] = .90
+    verified = audit._validate_episode(row, "V5_full")
+    assert matrix._verify_physical_trajectory(row) == 162
+    assert len(audit._compact_cell(row, "V5_full", "N", verified=verified)["run"]["decisions"]) == 157
+    for snapshot in row["run"]["snapshots"]:
+        snapshot["actors"][0]["extent"][1] = 1.
+    with pytest.raises(ValueError, match="ego box .*frame 5"):
+        matrix._verify_physical_trajectory(row)
+    with pytest.raises(ValueError, match="ego box .*frame 5"):
+        audit._validate_episode(row, "V5_full")
+    with pytest.raises(ValueError, match="ego box .*frame 5"):
+        audit._compact_cell(row, "V5_full", "N")
+    with pytest.raises(ValueError, match="ego box .*frame 5"):
+        audit._compact_cell(row, "V5_full", "N", verified=verified)
 
 
 def test_signed_v5_feedback_and_compacted_planning_share_the_verified_fifo():

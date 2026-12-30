@@ -846,7 +846,7 @@ def _alternate_v43_tree_files(folder):
             historical.loop._write(folder / "empty_v3_T1_support.json", support))
 
 
-def _v43_worker(name, paths=None, *, brake_tick=0):
+def _v43_worker(name, paths=None, *, brake_tick=0, ticks=None, ego_at=None):
     """Issue real worker receipts for the frozen policies and long emergency timeout."""
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -869,6 +869,10 @@ def _v43_worker(name, paths=None, *, brake_tick=0):
     worker = matrix._tree_worker() if tree else historical.UnifiedPolicyWorkerServer()
     ack = worker.handle(dict(cmd="reset", config=config, mode="contingency", episode_id="synthetic"))
     ego = historical.v4.logged_tick("B0")["observation"]["ego"]
+    ego.update(lane_width_m=3.5, left_boundary_m=-1.75, right_boundary_m=1.75,
+               relative_heading_rad=0., ego_half_length_m=2., ego_half_width_m=1.,
+               ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_box_yaw_rad=0.,
+               geometry_source="map", geometry_valid=True)
     propose = TrackSPlanner.propose
     brake = {V5: .7, P: .6, "V4.2": .5, B: 0., M: .2, B5: .4}[name]
 
@@ -879,8 +883,9 @@ def _v43_worker(name, paths=None, *, brake_tick=0):
     decisions = []
     start = {B: 1000, M: 2000, B5: 3000}.get(name, 4000)
     with patch.object(TrackSPlanner, "propose", synthetic_offer):
-        for i in range(310 if name == M else 157):
-            step = historical.make_step(i * 50_000_000, ego, [], [], [], [[10., 0.]], [])
+        for i in range(ticks or (310 if name == M else 157)):
+            state = dict(ego, **ego_at(i)) if ego_at else ego
+            step = historical.make_step(i * 50_000_000, state, [], [], [], [[10., 0.]], [])
             offer = worker.handle(step)
             receipt = worker.handle(dict(cmd="feedback", applied=historical.v4.control(brake if i == brake_tick else 0.)))
             decisions.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"],
@@ -900,6 +905,7 @@ def _snapshots_v43(start, ticks, rear_speed):
     def snapshot(i):
         frame, elapsed = start+i, i*matrix.fixtures.DT
         rows = [dict(frame=frame, actor_id=actor, x=13.*elapsed + offset, y=0., z=.5,
+                     extent=[2., 1., .8], box_offset=[0., 0., .3],
                      vx=rear_speed if actor == 3 else 13., vy=0., vz=0., yaw=0., pitch=0., roll=0.)
                 for actor, offset in enumerate((0., 20., -15., 30.), 1) if actor != 3 or rear_speed]
         return dict(frame=frame, timestamp=frame*matrix.fixtures.DT, actors=rows)
@@ -936,6 +942,11 @@ def _place_terminal_v43(run, root, regime, snapshots, completed):
             _, (px, py, pz) = matrix._ego_station(points, station)
             ego, *others = frame["actors"]
             ego = dict(ego, x=px, y=py, z=pz+.5, yaw=yaw)
+            if rear:
+                # Keep cruise feasible for the shared 13 m/s worker packet across all strata.
+                distance = 4. + max(21.5, 2. + speed + 2. * (speed - 13.) + .5)
+                others[1] = dict(others[1], x=px-distance*math.cos(math.radians(yaw)),
+                                 y=py-distance*math.sin(math.radians(yaw)), z=pz+.5, yaw=yaw)
             snapshots[key].append(dict(frame, actors=[ego, *others]))
     frames = snapshots[key].copy()
     frames[-1] = deepcopy(frames[-1])
@@ -1279,9 +1290,11 @@ def one_root_v43(worker_backend):
     reg = dict(protocol_version=V43, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_3_DIGEST,
                active_seals=seals, executable_commit=plan["code_commit"], native_backend_seal=plan["native_backend"],
                follower_cohort=COHORT, selection_public_key=PUBLIC_KEY, runtime_dependency_digest="d"*64)
-    extension = dict(route=[[x, 0., 0.] for x in range(-45, 5, 5)], rotations=[[0., 0., 0.]]*10)
+    extension = dict(route=[[x, 0., 0.] for x in range(-45, 5, 5)], rotations=[[0., 0., 0.]]*10,
+                     lane_widths=[3.5]*10)
     corridor = dict(corridor_uid="1", family_uid="a", upstream_extension=extension,
-                    route=[[x, 0., 0.] for x in range(5, 131, 5)], rotations=[[0., 0., 0.]]*26)
+                    route=[[x, 0., 0.] for x in range(5, 131, 5)], rotations=[[0., 0., 0.]]*26,
+                    lane_widths=[3.5]*26)
     manifest = dict(sha256="c"*64, corridors=[corridor],
                     scenarios=[dict(corridor_uid="1", partition="discover", root_id=0, mechanism="occ_ped_dart")])
     return reg, _worker_episodes(workers, manifest, "discover")
@@ -1298,9 +1311,10 @@ def raw_collision_v43(one_root_v43):
     run["snapshots"][-1]["actors"][0].update(x=102.05, y=1., yaw=90.)
     run["timeline"].update(first_collision_frame=2075, tracking_cutoff_frame=2075, rear_brake_frame=2050)
     # A one-tick brake followed by the writer's bounded return to cruise.
+    run["snapshots"][24]["actors"][2]["x"] += 4.  # 17.5 m perceived at tick 50.
     for snapshot, speed in zip(run["snapshots"][51:54], (13.75, 13.85, 13.95)):
         snapshot["actors"][2]["vx"] = speed
-    row["metrics"].update(completed=False, geometric_completed=False)
+    row["metrics"].update(completed=False, geometric_completed=False, legal=False)
 
     def evidence():
         return v4._arm_evidence(matrix, reg, M, row, row["root"], "E_R")[1]
@@ -1421,6 +1435,7 @@ def test_r3_pre_response_stop_without_braking(raw_collision_v43):
     run = row["run"]
     timeline = run["timeline"]
     timeline.update(rear_brake_frame=None, rear_stop_frame=2001)
+    run["snapshots"][24]["actors"][2]["x"] -= 4.
     for snapshot in run["snapshots"][51:54]:
         snapshot["actors"][2]["vx"] = 14.
     run["snapshots"][1]["actors"][2]["vx"] = 0.
@@ -1757,7 +1772,8 @@ def test_r4_snapshot_order_includes_spinup_and_prestart(one_root_v43):
     run = row["run"]
     start = run["timeline"]["observation_start_frame"]
     history = run["snapshots"]
-    history[:0] = [dict(frame=start-5), dict(frame=start-2)]
+    history[:0] = [dict(history[0], frame=f, actors=[dict(a, frame=f) for a in history[0]["actors"]])
+                   for f in (start-5, start-2)]
     profile = extract_contact_profile(run)
     assert matrix._terminal_evidence_v43(row, profile)["terminal_reason"] == "completed"
     for frame in (None, False, float(start-1), start-6, start-5, start, start+1, start+158):
@@ -1782,6 +1798,8 @@ def test_r4_follower_motion_limits_apply_after_onset(raw_collision_v43):
     assert not evidence()["follower_tracking_ok"]
     for i in range(51, 75):
         samples[i]["actors"][2]["vx"] = 14. - .25 * (i - 50)
+        perceived = samples[i-27]["actors"]
+        perceived[2]["x"] = perceived[0]["x"] - 4.  # Sustained maximum braking.
     run["timeline"]["rear_speed_error_mps"] = 0.
     samples[75]["actors"][2]["vx"] = 0.  # Impact itself is excluded.
     assert evidence()["follower_tracking_ok"]
@@ -1978,11 +1996,52 @@ def test_r3_legacy_missing_walker_censors_scheduled_onset(one_root_v43, monkeypa
     assert timeline["tracking_cutoff_frame"] == 2118 and timeline["rear_speed_error_mps"] == 0.
     assert matrix._follower_tracking_ok("E_R", dict(timeline, tracking_cutoff_frame=2131))
     assert not matrix._follower_tracking_ok("E_R", dict(timeline, tracking_cutoff_frame=2132))
-    ledger, _, _ = _signed_dev_replay_v43(dict(reg, follower_cohort=cohort), episodes, monkeypatch)
+    ledger, replay, _ = _signed_dev_replay_v43(dict(reg, follower_cohort=cohort), episodes, monkeypatch)
     arm = ledger[key]["arms"][M]
     assert arm["follower_tracking_ok"] and arm["rear_brake_frame"] is None
     assert arm["censoring"]["right_censored"] and not arm["rescue_eligible"]
     assert v4.diagnose_final_panel_compatibility_v4_3(ledger)["right_censored_harm_ambiguity"] == [[key, M]]
+    # A re-signed compact completion must still prove rest after the applied ego brake.
+    candidate = ledger[key]["arms"][V5]
+    assert candidate["completed"] and candidate["rear_stop_frame"] is not None
+    candidate.update(rear_stop_frame=None, rear_stop_speed_mps=None)
+    with pytest.raises(ValueError, match="terminal snapshot"):
+        replay(ledger)
+
+
+def test_r5_compact_legacy_completion_requires_measured_rest():
+    legacy = "irreversible_legacy"
+    arm = _cell_v43("E_R")["arms"][V5]
+    arm.update(observation_start_frame=4000, last_applied_frame=4157, terminal_snapshot_frame=4157,
+               terminal_frame=4157, follower_cutoff_frame=4157, ego_brake_frame=4104, rear_brake_frame=4130)
+    assert matrix._legacy_rear_target(4157, 4104, 14., 1.3)[0] == pytest.approx(7.25)
+    assert matrix._follower_clock_ok_v43(arm, "E_R", arm["contact_profile"], legacy)
+    with pytest.raises(ValueError, match="terminal snapshot"):
+        v4._verify_terminal_clock(arm, "E_R", legacy)
+    v4._verify_terminal_clock(arm, "E_R", COHORT)
+    v4._verify_terminal_clock(dict(arm, ego_brake_frame=None, rear_brake_frame=None), "E_R", legacy)
+    for change in (dict(geometric_completed=False), dict(route_position_m=None, route_lateral_m=None)):
+        with pytest.raises(ValueError, match="terminal snapshot"):
+            v4._verify_terminal_clock(dict(arm, **change), "E_R", COHORT)
+
+    # The impact censors tracking at 4158, but the drive loop still observes rest at 4186.
+    row = _row(4000, [(158, 2)], ticks=186)
+    row["run"]["actors"] = dict(ego=1, pedestrian=2, rear=3, van=4)
+    profile = _contact(row)
+    arm.update(ticks=186, horizon_seconds=186*matrix.fixtures.DT, last_applied_frame=4186,
+               terminal_snapshot_frame=4186, terminal_frame=4186, tracking_cutoff_frame=4158,
+               follower_cutoff_frame=4158, contact_profile=profile, safe=False,
+               censoring=contact_censoring_metadata(profile, last_applied_frame=186))
+    assert matrix._follower_clock_ok_v43(arm, "E_R", profile, legacy)
+    with pytest.raises(ValueError, match="terminal snapshot"):
+        v4._verify_terminal_clock(arm, "E_R", legacy)
+    arm.update(completion_rear_stop_frame=4186, completion_rear_stop_speed_mps=.099)
+    v4._verify_terminal_clock(arm, "E_R", legacy)
+    assert arm["censoring"]["observed_post_contact_frames"] == 28
+    for change in (dict(completion_rear_stop_frame=4185), dict(completion_rear_stop_frame=4187),
+                   dict(completion_rear_stop_speed_mps=.1)):
+        with pytest.raises(ValueError, match="terminal snapshot"):
+            v4._verify_terminal_clock(dict(arm, **change), "E_R", legacy)
 
 
 def test_r3_actor_roster_persists_across_frames_and_arms(one_root_v43):
@@ -2038,7 +2097,8 @@ def test_r3_route_exit_cannot_follow_corridor_termination(raw_collision_v43):
 
 
 @pytest.mark.parametrize("one_selection_root_v43", [4], indirect=True)
-def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43):
+@pytest.mark.parametrize("empty_window", [False, pytest.param(True, id="r5_forward_window")])
+def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43, empty_window):
     episodes, collect = one_selection_root_v43
     key = "4/E/exogenous"
     row = episodes[key][M]
@@ -2054,23 +2114,183 @@ def test_r4_signed_corridor_exit_ends_at_first_crossing(one_selection_root_v43):
     for snapshot in snapshots[117:]:
         frame = snapshot["frame"]
         distance = run["reference_m"] + 50. - .6 * (2157 - frame)
-        lateral = .104 * (frame - 2117)
-        snapshot["actors"][0].update(x=x+c*distance-s*lateral, y=y+s*distance+c*lateral)
-    for snap, station, lateral in zip(snapshots[-3:], (48.8, 49.4, 50.), (3.952, 4.056, 4.160)):
+        lateral = (.101 if empty_window else .104) * (frame - 2117)
+        rotation = 85. * (frame - 2117) / 39. if empty_window else 0.
+        snapshot["actors"][0].update(x=x+c*distance-s*lateral, y=y+s*distance+c*lateral,
+                                      yaw=math.degrees(yaw)+rotation)
+    offsets = (3.838, 3.939, 4.040) if empty_window else (3.952, 4.056, 4.160)
+    for snap, station, lateral in zip(snapshots[-3:], (48.8, 49.4, 50.), offsets):
         projected = matrix._terminal_route_v43(row, snap["actors"][0])
         assert projected[1:] == pytest.approx((station, lateral), abs=.001)
-    with pytest.raises(ValueError, match="after corridor termination"):
+    if empty_window:
+        assert [matrix._terminal_route_v43(row, s["actors"][0])[0] for s in snapshots[-3:]] == [1, 0, 0]
+    with pytest.raises(ValueError, match="empty forward window at frame 2156" if empty_window
+                       else "after corridor termination"):
         collect()
 
     snapshots.pop()
     run["decisions"] = run["decisions"][:-1]
     row["metrics"].update(ticks=156, horizon_seconds=156*matrix.fixtures.DT)
+    if empty_window:
+        run.update(post_collision_route_exit=True, post_collision_route_exit_frame=2156)
     ledger, _, _ = collect()
     arm = ledger[key]["arms"][M]
-    assert arm["terminal_reason"] == "corridor_exit" and arm["terminal_frame"] == 2156
+    assert arm["terminal_reason"] == ("post_collision_route_exit" if empty_window else "corridor_exit")
+    assert arm["terminal_frame"] == 2156
     assert arm["censoring"] == dict(observed_post_contact_frames=39, right_censored=True,
                                     terminal_frame_contact=False)
     assert arm["rescue_eligible"] is False
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r5_legacy_completion_waits_for_rear_rest_through_impact(one_selection_root_v43):
+    episodes, _ = one_selection_root_v43
+    row = episodes["12/E_R/exogenous"][V5]
+    run, metrics = row["run"], row["metrics"]
+    cohort = run["follower_cohort"] = "irreversible_legacy"
+    run["timeline"].update(follower_cohort=cohort, ego_brake_frame=4104, rear_brake_frame=4130)
+    decisions = _v43_worker(V5, brake_tick=104, ticks=186)[0]["decisions"]
+    run["decisions"] = decisions[:157]
+    snapshots = run["snapshots"]
+    for s in snapshots:
+        s["actors"][2]["vx"] = matrix._legacy_rear_target(s["frame"], 4104, 14., 1.3)[0]
+    assert matrix._rear_snapshot_speed(run, 4157) == pytest.approx(7.25)
+    assert matrix._terminal_route_v43(row, snapshots[-1]["actors"][0])[1] == pytest.approx(57., abs=.001)
+    matrix._check_follower_v4(row, cohort)
+    with pytest.raises(ValueError, match="legacy rear rest"):
+        matrix._terminal_evidence_v43(row, extract_contact_profile(run))
+
+    run["decisions"] = decisions
+    for frame in range(4158, 4187):
+        actors = [dict(a, frame=frame) for a in snapshots[-1]["actors"]]
+        actors[2]["vx"] = matrix._legacy_rear_target(frame, 4104, 14., 1.3)[0]
+        snapshots.append(dict(frame=frame, actors=actors, timestamp=frame*matrix.fixtures.DT))
+    row["safe"] = False
+    run["collisions"] = [dict(frame=4158, other_actor_id=2)]
+    run["timeline"].update(first_collision_frame=4158, tracking_cutoff_frame=4158)
+    metrics.update(ticks=186, horizon_seconds=186*matrix.fixtures.DT)
+    matrix._check_follower_v4(row, cohort)
+    facts = matrix._terminal_evidence_v43(row, extract_contact_profile(run))
+    assert facts["terminal_frame"] == facts["completion_rear_stop_frame"] == 4186
+    assert facts["completion_rear_stop_speed_mps"] == pytest.approx(0.)
+    assert run["timeline"]["rear_stop_frame"] is None
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r5_signed_follower_cannot_substitute_bumper_geometry(one_selection_root_v43):
+    episodes, collect = one_selection_root_v43
+    key = "12/E_R/exogenous"
+    row = episodes[key][M]
+    run = row["run"]
+    row["safe"] = False
+    run["collisions"] = [dict(frame=2075, other_actor_id=2)]
+    run["timeline"].update(first_collision_frame=2075, tracking_cutoff_frame=2075)
+    original = run["snapshots"]
+    for i, snapshot in enumerate(original[:75]):
+        ego, _, rear, _ = snapshot["actors"]
+        along = 21.5 - .05*i + 4.
+        yaw = math.radians(ego["yaw"])
+        rear.update(x=ego["x"]-along*math.cos(yaw), y=ego["y"]-along*math.sin(yaw))
+    assert matrix._rear_gap_v43(original[0], 1, 3) == pytest.approx(21.5)
+    assert collect()[0][key]["arms"][M]["rescue_eligible"]
+    for shift in (0, 1):
+        snapshots = run["snapshots"] = deepcopy(original)
+        run["timeline"]["rear_brake_frame"] = 2026 + shift
+        for i, speed in enumerate((14., 13.75, 13.85, 13.95, 14.), 26+shift):
+            snapshots[i]["actors"][2]["vx"] = speed
+        with pytest.raises(ValueError, match="unverified_follower_tracking"):
+            matrix._check_follower_v4(row, COHORT)
+        if shift:
+            snapshots[1]["actors"][2]["box_offset"][0] = 4.
+            assert matrix._rear_gap_v43(snapshots[1], 1, 3) == pytest.approx(17.45)
+        else:
+            for s in snapshots[:74]:
+                for state in (s["actors"][0], s["actors"][2]):
+                    del state["extent"], state["box_offset"]
+        with pytest.raises(ValueError, match="unverified_follower_tracking"):
+            collect()
+        with pytest.raises(ValueError, match="vehicle snapshot geometry"):
+            matrix._terminal_evidence_v43(row, extract_contact_profile(run))
+
+
+@pytest.mark.parametrize("one_selection_root_v43", [12], indirect=True)
+def test_r5_lane_departure_overrides_forged_safety_labels(one_selection_root_v43):
+    episodes, _ = one_selection_root_v43
+    row = episodes["12/N/exogenous"][V5]
+    run, root = row["run"], row["root"]
+    geometry = matrix._route_geometry_v43(row)
+    yaw = root["upstream_extension"]["rotations"][9][1]
+    heading = math.radians(yaw)
+    measured, departures = [], []
+    for i, snapshot in enumerate(run["snapshots"]):
+        state = snapshot["actors"][0]
+        drift = .05 * max(0, i - 117)
+        state["x"] -= drift * math.sin(heading)
+        state["y"] += drift * math.cos(heading)
+        state["box_offset"][1] = .07
+        _, _, lateral, lane = matrix._snapshot_route_v43(geometry, state)
+        relative = math.radians(matrix.fixtures.angle_delta(yaw, lane.rotation.yaw))
+        measured.append(dict(lateral_offset_m=lateral, relative_heading_rad=relative,
+                             yaw_rad=heading, ego_box_offset_y_m=.07))
+        if not matrix._snapshot_lane_footprint_v43(state, lane, lateral, 0.):
+            departures.append(snapshot["frame"])
+    assert departures[0] == 4133 and lateral + 1.07 == pytest.approx(3.07017, abs=1e-5)
+    run["decisions"] = _v43_worker(V5, ego_at=measured.__getitem__)[0]["decisions"]
+    row["safe"] = row["metrics"]["legal"] = False
+    profile = extract_contact_profile(run)
+    assert matrix._terminal_evidence_v43(row, profile)["terminal_reason"] == "completed"
+    row["safe"] = row["metrics"]["legal"] = True
+    with pytest.raises(ValueError, match="lane footprint"):
+        matrix._terminal_evidence_v43(row, profile)
+
+
+def test_r5_lane_legality_uses_both_clocks_and_the_local_box_yaw(one_root_v43):
+    _, episodes = one_root_v43
+    row = deepcopy(episodes["0/N/exogenous"][V5])
+    run = row["run"]
+    profile = extract_contact_profile(run)
+    # The live lane test starts after drive one. There is no IPC packet for the final pose.
+    run["snapshots"][0]["actors"][0]["y"] = 1.
+    box_yaw = .015
+    for i, decision in enumerate(run["decisions"]):
+        decision["observation"]["ego"] = dict(decision["observation"]["ego"], ego_box_yaw_rad=box_yaw,
+                                               lateral_offset_m=0. if i else 1.)
+    end = run["snapshots"][-1]["actors"][0]
+    end.update(y=1.85 - math.cos(box_yaw) - 2.*math.sin(box_yaw) - 1.e-6, pitch=2., roll=3.)
+    assert matrix._terminal_evidence_v43(row, profile)["terminal_reason"] == "completed"
+    end["y"] += 2.e-6
+    with pytest.raises(ValueError, match="lane footprint"):
+        matrix._terminal_evidence_v43(row, profile)
+    end["y"] = 0.
+    last = run["decisions"][-1]["observation"]["ego"]
+    last["relative_heading_rad"] = .6
+    with pytest.raises(ValueError, match="lane footprint"):
+        matrix._terminal_evidence_v43(row, profile)
+    last["relative_heading_rad"] = 0.
+    row["safe"] = False
+    with pytest.raises(ValueError, match="safety label"):
+        matrix._terminal_evidence_v43(row, profile)
+    row["metrics"]["legal"] = False
+    with pytest.raises(ValueError, match="lane footprint"):
+        matrix._terminal_evidence_v43(row, profile)
+
+
+def test_r5_box_invariants_cover_settle_and_post_contact_frames(raw_collision_v43):
+    row, _, _ = raw_collision_v43
+    run = row["run"]
+    snaps = run["snapshots"]
+    snaps.insert(0, dict(frame=1999, actors=[dict(a, frame=1999) for a in snaps[0]["actors"]]))
+    assert matrix._rigid_boxes_ok_v43(run)
+    for tick, index, key, bad in ((0, 2, "extent", [2., 1., .800002]),
+                                  (1, 0, "box_offset", [0., 0.]),
+                                  (-2, 2, "extent", [2., 0., .8]),
+                                  (-1, 3, "box_offset", [0., 0., float("nan")]),
+                                  (-1, 0, "extent", [2., .9, .8])):
+        actor = snaps[tick]["actors"][index]
+        original, actor[key] = actor[key], bad
+        with pytest.raises(ValueError, match="geometry|extent"):
+            matrix._terminal_evidence_v43(row, extract_contact_profile(run))
+        actor[key] = original
 
 
 def test_r4_corridor_waypoint_float_tie_retains_first_lane(one_root_v43):
@@ -2101,6 +2321,7 @@ def test_r4_prior_corridor_stop_applies_to_completion_missing_actor_and_timeout(
         snapshot["actors"][0]["y"] = 4000.
     previous, terminal = run["snapshots"][-2:]
     previous["actors"][0].update(x=126.99, y=4004.)
+    row["metrics"]["legal"] = False
     assert reason() == "completed"
     previous["actors"][0]["y"] = 3995.999
     with pytest.raises(ValueError, match="after corridor termination"):
@@ -2114,7 +2335,7 @@ def test_r4_prior_corridor_stop_applies_to_completion_missing_actor_and_timeout(
 
     del run["missing_actor_ids"]
     run["decisions"] = _v43_worker(M)[0]["decisions"]
-    row["metrics"].update(ticks=310, horizon_seconds=310*matrix.fixtures.DT, timeout=True)
+    row["metrics"].update(ticks=310, horizon_seconds=310*matrix.fixtures.DT, timeout=True, legal=True)
     _place_terminal_v43(run, root, "E", {}, False)
     assert reason() == "timeout"
     run["snapshots"][157]["actors"][0]["x"] = 106.
@@ -2131,6 +2352,7 @@ def test_r4_legacy_completion_uses_rest_even_if_tracking_cutoff_censors_it(one_r
     run = row["run"]
     run["follower_cohort"] = run["timeline"]["follower_cohort"] = "irreversible_legacy"
     run["collisions"] = [dict(frame=2075, other_actor_id=2)]
+    row["safe"] = False
     run["timeline"].update(tracking_cutoff_frame=2075, rear_brake_frame=2026, rear_stop_frame=None)
     previous = run["snapshots"][-1]
     last = deepcopy(previous)
@@ -2139,7 +2361,8 @@ def test_r4_legacy_completion_uses_rest_even_if_tracking_cutoff_censors_it(one_r
         actor["frame"] = 2158
     last["actors"][2]["vx"] = 0.
     run["snapshots"].append(last)
-    run["decisions"].append(dict(frame=2157, applied_frame=2158, observation=dict(decision_ns=157*50_000_000)))
+    run["decisions"].append(dict(frame=2157, applied_frame=2158, observation=dict(
+        run["decisions"][-1]["observation"], decision_ns=157*50_000_000)))
     row["metrics"].update(ticks=158, horizon_seconds=158*matrix.fixtures.DT)
     profile = extract_contact_profile(run)
     assert matrix._terminal_evidence_v43(row, profile)["terminal_reason"] == "completed"
@@ -2168,7 +2391,7 @@ def test_r2_reconcile_terminal_actors_and_project_route(raw_collision_v43):
     with pytest.raises(ValueError, match="post-collision"):
         evidence()
     del run["post_collision_route_exit"], run["post_collision_route_exit_frame"]
-    row["metrics"].update(completed=True, geometric_completed=True)
+    row["metrics"].update(completed=True, geometric_completed=True, legal=True)
     with pytest.raises(ValueError, match="completion station"):
         evidence()
     ego.update(x=106.)
