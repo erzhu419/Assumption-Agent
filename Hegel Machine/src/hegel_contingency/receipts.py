@@ -509,6 +509,14 @@ def _validate_direct_edge_v44(edge, outcome, flags, data):
     post = data["verified_post_primary_policy_divergence"]
     kind = data["divergence_kind"]
     boundary = edge.classification in ("IMPACT_INTERVAL_AMBIGUITY", "COMMON_PRIMARY_ONLY")
+    if "post_drift_applied_decision_tick" in data:
+        tick = data["post_drift_applied_decision_tick"]
+        horizon = data.get("matched_horizon")
+        if (edge.classification != "COMMON_PRIMARY_ONLY" or p is not None
+                or outcome.reason != "post_contact_numerical_divergence" or kind != outcome.reason
+                or type(horizon) is not int or type(tick) is not int or tick >= horizon
+                or first is None or first > tick or end is None or end > tick):
+            raise ValueError("invalid post-drift applied decision tick")
     if "clipped_ineffective_policy_diff_tick" in data:
         clipped = data["clipped_ineffective_policy_diff_tick"]
         if (type(clipped) is not int or type(end) is not int or not 0 <= clipped < end

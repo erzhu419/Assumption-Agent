@@ -9,6 +9,7 @@ to the policy. Frames and actor IDs in the report are evaluator-local.
 F02 reloads the dedicated world before every replay.
 """
 import argparse
+from collections.abc import Mapping
 from contextlib import contextmanager
 import json
 import math
@@ -19,9 +20,10 @@ from threading import Condition
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.contact_adjudication import CONTROL_FIELDS, is_impulse_vector_v44
 from hegel_contingency.ipc_protocol import (
-    SCHEMA_VERSION, WorkerProcessClient, encode_msg, make_step,
+    SCHEMA_VERSION, WorkerProcessClient, encode_msg, make_step, validate_feedback,
 )
 
 
@@ -99,7 +101,7 @@ class CollisionLog:
         self.run_id = run_id
         self.events = []
         self.condition = Condition()
-        self.on_contact = None
+        self.on_contact = self.on_late_contact = None
         self._frozen = self.late_after_freeze = False
         self._last_event_mono = 0.
 
@@ -112,19 +114,19 @@ class CollisionLog:
         with self.condition:
             if self._frozen:
                 self.late_after_freeze = True
-                return
-            self._last_event_mono = time.monotonic()
-            self.events.append(dict(run_id=self.run_id, frame=int(event.frame),
-                                    timestamp=float(event.timestamp),
-                                    actor_id=getattr(event.actor, "id", None),
-                                    other_actor_id=getattr(event.other_actor, "id", None),
-                                    normal_impulse=xyz(event.normal_impulse)))
-            hit = self.events[-1]
-            callback = self.on_contact
+                callback, args = self.on_late_contact, ()
+            else:
+                self._last_event_mono = time.monotonic()
+                hit = dict(run_id=self.run_id, frame=int(event.frame), timestamp=float(event.timestamp),
+                           actor_id=getattr(event.actor, "id", None),
+                           other_actor_id=getattr(event.other_actor, "id", None),
+                           normal_impulse=xyz(event.normal_impulse))
+                self.events.append(hit)
+                callback, args = self.on_contact, (hit,)
             self.condition.notify_all()
         # Do not hold a sensor lock while persisting a joint checkpoint.
         if callback is not None:
-            callback(hit)
+            callback(*args)
 
     def clear_pre_observation(self, observation_start_frame):
         """Remove only pre-observation road landings, preserving raw evidence on overlap."""
@@ -490,14 +492,43 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     return verified
 
 
+def _verify_drive_trace_v44(offer, final):
+    """The unified worker binds the offer digest into a new command/1 receipt."""
+    if "observation_digest" not in offer and "observation_digest" not in final:
+        if "trace_digest" in offer:
+            check(final.get("trace_digest") == offer["trace_digest"], "worker feedback trace mismatch")
+        return
+    # Mirror CommandReceipt.create on the Python 3.8 CARLA side. Both receipts
+    # use the same decision and commands, with different applied control and memory.
+    bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
+    if final["arm"] != "B0":
+        bindings["settings_digest"] = final["settings_digest"]
+    path = dict(schema="command/1", u_base=final["u_base"], u_proposed=final["u_proposed"],
+                u_selected=final["u_selected"], arbitration_reason=final["arbitration_reason"],
+                guard_state=final.get("command_guard_state", final["guard_state"]))
+    decision = canonical_digest(dict(path, u_applied=final["u_selected"], causal_state=dict(
+        bindings, decision_state_digest=final["decision_state_digest"])))
+    feedback = canonical_digest(dict(path, u_applied=final["u_applied"], causal_state=dict(
+        bindings, decision=decision, memory_after=final["controller_memory_digest"])))
+    check(offer.get("trace_digest") == decision and final.get("trace_digest") == feedback,
+          "worker feedback trace mismatch")
+
+
 def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     actual = command(episode.ego)
     episode.worker_request_pending = True
     final = episode.worker.request(dict(cmd="feedback", applied=actual))
     episode.worker_request_pending = False
+    check(isinstance(final, Mapping), "missing worker feedback")
+    if getattr(episode, "instrument_all_scene_actors", False):
+        for field in ("u_selected", "u_applied"):
+            validate_feedback(dict(cmd="feedback", applied=final.get(field)))
+        check(encode_msg(final["u_selected"]) == encode_msg(offer["u_selected"]),
+              "worker feedback selected command mismatch")
+        _verify_drive_trace_v44(offer, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
     episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
-                                         policy_ns=latency, offered_trace=offer["trace_digest"],
+                                         policy_ns=latency, offered_trace=offer.get("trace_digest"),
                                          receipt=final))
     return final
 
@@ -613,6 +644,7 @@ class Episode:
         return dict(speed=control.speed, direction=xyz(control.direction), jump=control.jump)
 
     def _tick_snapshot(self, controls, target_velocities):
+        self._rpc_stage = None
         if controls or target_velocities:
             cmds = [self.api.command.ApplyVehicleControl(actor.id, ctrl) for actor, ctrl in controls]
             cmds.extend(self.api.command.ApplyTargetVelocity(
@@ -621,12 +653,18 @@ class Episode:
             # CARLA 0.9.15 ApplyBatchCommandsSync holds the GIL across an inline
             # tick, blocking collision callbacks. Splitting the same server RPCs
             # lets world.tick() release the GIL while waiting for the frame.
+            self._rpc_stage = "batch"
             responses = self.client.apply_batch_sync(cmds, False)
             check(all(not r.error for r in responses), "apply_batch_sync failed")
+        self._rpc_stage = "tick"
         frame = self.world.tick()
+        check(self.frame is None or type(frame) is int and frame == self.frame + 1, "skipped simulation frame")
+        self._rpc_stage = "snapshot"
         snapshot = self.world.get_snapshot()
         check(frame == snapshot.frame, "lost ownership of world tick")
-        return self._record_snapshot(snapshot)
+        result = self._record_snapshot(snapshot)
+        self._rpc_stage = None
+        return result
 
     def _record_snapshot(self, snapshot):
         frame = snapshot.frame
@@ -849,8 +887,8 @@ class Episode:
                                candidates, visible.__contains__)
         return step, visible
 
-    def _confirm_timeout_frame_v44(self, prev_frame, step, offer, latency):
-        """Observe the server once without issuing another tick or replaying controls."""
+    def _confirm_timeout_frame_v44(self, prev_frame, step, offer, latency, *, rpc_stage):
+        """Require the same owned frame on both sides of the callback drain."""
         self.applied_rpc_pending = True
         self.run["unobserved_final_rpc_effect"] = True
         try:
@@ -862,18 +900,23 @@ class Episode:
                 snap_frame = getattr(snapshot, "frame", None)
                 if type(snap_frame) is not int:
                     return
-                if snap_frame == prev_frame:
+                if snap_frame == prev_frame and rpc_stage in ("batch", "tick"):
                     effect = "not_applied"
-                elif snap_frame == prev_frame + 1:
+                elif snap_frame == prev_frame + 1 and rpc_stage in ("tick", "snapshot"):
                     self._record_snapshot(snapshot)
                     _record_drive_feedback(self, prev_frame, step, offer, latency)
                     effect = "applied_and_observed"
                 else:
                     return
+                logs = (self.log, *self.scene_logs.values())
+                drain_collision_logs(logs)
+                post_frame = getattr(self.world.get_snapshot(), "frame", None)
+                if (type(post_frame) is not int or post_frame != snap_frame
+                        or any(hit["frame"] > snap_frame for log in logs for hit in log.snapshot())):
+                    return
             finally:
                 if callable(set_timeout):
                     set_timeout(rpc_timeout_s(180.))
-            drain_collision_logs((self.log, *self.scene_logs.values()))
             self.run.setdefault("server_confirmed_rpc_timeouts", []).append(
                 dict(prev_frame=prev_frame, observed_frame=snap_frame, effect=effect))
         except Exception:
@@ -905,9 +948,15 @@ class Episode:
             if (getattr(self, "instrument_all_scene_actors", False) and prev_frame is not None
                     and self.client is not None
                     and any(term in str(exc).lower() for term in ("time-out", "timeout", "timed out"))):
-                self._confirm_timeout_frame_v44(prev_frame, step, offer, latency)
+                self._confirm_timeout_frame_v44(prev_frame, step, offer, latency,
+                                                rpc_stage=getattr(self, "_rpc_stage", None))
             raise
-        final = _record_drive_feedback(self, prev_frame, step, offer, latency)
+        try:
+            final = _record_drive_feedback(self, prev_frame, step, offer, latency)
+        except Exception:
+            if getattr(self, "instrument_all_scene_actors", False):
+                self.run["unobserved_final_rpc_effect"] = True
+            raise
         self.applied_rpc_pending = False
         return final
 

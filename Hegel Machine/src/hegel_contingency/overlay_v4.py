@@ -36,7 +36,6 @@ from .tree_promotion import (
     OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_SPEC as _SPEC,
     OVERLAY_PROTOCOL_V4_3_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_3_SPEC as _SPEC_3,
     OVERLAY_PROTOCOL_V4_4_DIGEST, OVERLAY_PROTOCOL_V4_4_VERSION, OVERLAY_PROTOCOL_V4_4_SPEC as _SPEC_4,
-    PRE_DIVERGENCE_PHYSX_TOLERANCE_V44,
     classify_family_rescue_decomposition_v4,
     compute_overlay_retention_report, evaluate_inherited_harm_containment_v4,
 )
@@ -286,14 +285,11 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, ph
             evidence.update(matrix._terminal_evidence_v44(row, profile))
             # Reuse only the same row's independently reconciled checkpoint hashes.
             observed = screen._physical_trace_v44(row, observed, physical_prefix=physical_prefix)
-            evidence.update(physical_evidence_digest=observed.physical_evidence_digest,
-                            applied_commands_digest=observed.applied_commands_digest,
-                            physical_callbacks_digest=observed.physical_callbacks_digest,
-                            actor_states_digest=observed.actor_states_digest)
+            evidence.update(observed.compact_evidence(start))
         else:
             evidence.update(matrix._terminal_evidence_v43(row, profile, projections=archived_projections))
         evidence.update(matrix._follower_evidence_v43(row, profile))
-        if run["scene_contacts"]:
+        if not v44 and run["scene_contacts"]:
             # ContactProfile records ego callbacks only. Keep each validated scene
             # callback separately, including the rear as the other actor.
             roles = {actor: role for role, actor in contact_row["run"]["actors"].items()}
@@ -712,10 +708,13 @@ def _joint_summary_v44(results):
 
 def _departure_v44(cell, joint):
     arms = cell["arms"]
-    trial = cell["edges"]["emergency_to_candidate"]
+    receipt = cell["edges"]["emergency_to_candidate"].strict_receipt
+    first_applied_diff = receipt["applied_decision_tick"]
+    if first_applied_diff is None:
+        first_applied_diff = receipt.get("post_drift_applied_decision_tick")
     return _legality_decision_v44(
         arms[_CANDIDATE_44], cell["regime"], emergency=arms[_M],
-        first_applied_diff_vs_emg=trial.strict_receipt["applied_decision_tick"],
+        first_applied_diff_vs_emg=first_applied_diff,
         incremental=joint["incremental_atoms"])
 
 
@@ -1286,9 +1285,19 @@ def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READI
                     or any(arm["censoring"]["right_censored"] for cell in receipt.get("episodes", {}).values()
                            for arm in cell["arms"].values())):
                 reasons.append(panel + ".invalid_evidence")
+            exposure_reports = [(panel, receipt)]
             for field in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
-                if receipt.get(field, {}).get("compatible") is not True:
+                report = receipt.get(field, {})
+                if report.get("compatible") is not True:
                     reasons.append(panel + "." + field)
+                if "exposure_bound_compatible" in report or "exposure_failure_ucb_95" in report:
+                    exposure_reports.append((panel + "." + field, report))
+            for path, report in exposure_reports:
+                if report.get("exposure_bound_compatible") is not True:
+                    reasons.append(path + ".exposure_bound_compatible")
+                upper = report.get("exposure_failure_ucb_95")
+                if type(upper) not in (int, float) or not 0 <= upper <= _SPEC_4["certification"]["max_exposure_harm"]:
+                    reasons.append(path + ".exposure_failure_ucb_95")
             if receipt.get("attempt_history_valid") is not True:
                 reasons.append(panel + ".attempt_history_valid")
             for field in ("unresolved_binding_edges", "LostT1"):
@@ -1610,6 +1619,8 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
         if record["status"] == "PASS":
             key = record["root_id"], record["regime"], record["arm"]
             accepted[key]["trajectory_digest"] = record["row_digest"]
+            if "referenced_prefix_digests" in record:
+                accepted[key]["referenced_prefix_digests"] = deepcopy(record["referenced_prefix_digests"])
     history = dict(attempt_inventory=inventory, attempt_inventory_digest=digest)
     if spec is not _SPEC and partition in _DEV:
         history["tree_workers"] = tree_workers
@@ -1634,6 +1645,13 @@ def _edge_within_matched_horizon(edge, left, right):
     if prefix is None or not 0 <= prefix <= matched_horizon:
         return False
     if receipt.get("schema") == "direct-edge-v4/4":
+        if "post_drift_applied_decision_tick" in receipt:
+            tick = receipt["post_drift_applied_decision_tick"]
+            if (coupling.reason != "post_contact_numerical_divergence" or receipt["applied_decision_tick"] is not None
+                    or receipt.get("matched_horizon") != matched_horizon
+                    or type(tick) is not int or edge.first_mismatch_tick is None
+                    or not edge.first_mismatch_tick <= tick < matched_horizon):
+                return False
         clipped = receipt.get("clipped_ineffective_policy_diff_tick")
         if clipped is not None and (type(clipped) is not int or not 0 <= clipped < matched_horizon
                                     or coupling.reason != "no_divergence"):
@@ -1690,47 +1708,41 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
         raise ValueError("mixed direct edge version")
     if v44 and receipt["prefix_verified"]:
         effect = receipt["effective_state_frame"]
-        if observed_contacts is not None:
-            # Compact replay has the signed callback tapes. Without an effect,
-            # compare through the common primary or through the entire horizon.
-            stop = effect
-            if stop is None and edge.classification == "COMMON_PRIMARY_ONLY":
-                stop = receipt["contact_frame"] + 1
-            if screen.first_contact_mismatch_v44(
-                    observed_contacts[left["attempt_uid"]],
-                    observed_contacts[right["attempt_uid"]], stop=stop) is not None:
-                raise ValueError("compact physical callback direction/prefix mismatch")
+        reason = edge.coupling.reason
+        drift_tick = receipt.get("post_drift_applied_decision_tick")
+        for arm in (left, right):
+            _digest(arm["applied_commands_digest"])
+        same_commands = left["applied_commands_digest"] == right["applied_commands_digest"]
+        if (receipt["applied_decision_tick"] is not None or drift_tick is not None) and same_commands:
+            raise ValueError("applied divergence contradicts command commitments")
+        if reason == "post_contact_numerical_divergence":
+            if drift_tick is not None and not _edge_within_matched_horizon(edge, left, right):
+                raise ValueError("post-drift applied decision outside matched horizon")
+            if left["ticks"] == right["ticks"] and not same_commands:
+                for arm in (left, right):
+                    _digest(arm.get("applied_without_gear_digest"))
+                gear_only = left["applied_without_gear_digest"] == right["applied_without_gear_digest"]
+                if gear_only != (drift_tick is None):
+                    raise ValueError("post-drift applied decision contradicts command commitments")
+        if reason == "no_divergence" and (not same_commands or any(
+                left.get(k) != right.get(k) for k in ("ticks", "completed", "timeout", "legal", "safe",
+                                                      "geometric_completed", "follower_tracking_ok"))):
+            raise ValueError("no divergence contradicts command commitments or outcomes")
+        # The profile retains scalar norms only. Rebind every vector to its
+        # arm before comparing both channels up to the same causal boundary.
+        callbacks = [screen._endpoint_callbacks_v44(arm) for arm in (left, right)]
+        stop = effect
+        if stop is None and edge.classification == "COMMON_PRIMARY_ONLY":
+            stop = receipt["contact_frame"] + 1
+        if (observed_contacts is not None and any(
+                observed_contacts[arm["attempt_uid"]] != tape for arm, tape in zip((left, right), callbacks))
+                or reason == "no_divergence" and callbacks[0] != callbacks[1]
+                or screen.first_contact_mismatch_v44(*callbacks, stop=stop) is not None):
+            raise ValueError("compact physical callback direction/prefix mismatch")
         if ("clipped_ineffective_policy_diff_tick" in receipt
                 and any(left[k] != right[k] for k in ("physical_evidence_digest", "actor_states_digest",
                                                       "applied_commands_digest", "physical_callbacks_digest"))):
             raise ValueError("ineffective selection contradicts physical evidence")
-        if effect is not None:
-            def prefix(arm):
-                start = arm["observation_start_frame"]
-                ego = defaultdict(list)
-                for t, role, _, impulse in arm["contact_profile"].raw_events:
-                    if t < effect:
-                        ego[(t, role)].append(impulse)
-                scene = Counter((t - start, actor, other) for t, actor, other in arm.get("scene_contact_events", ())
-                                if t - start < effect)
-                return ego, scene
-
-            (l_ego, l_scene), (r_ego, r_scene) = prefix(left), prefix(right)
-            if (observed_contacts is None and l_scene != r_scene) or l_ego.keys() != r_ego.keys():
-                raise ValueError("unmatched pre-effect contact evidence")
-            imp = PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["impulse"]
-            for key, l_norms in l_ego.items():
-                r_norms = r_ego[key]
-                if len(l_norms) != len(r_norms):
-                    raise ValueError("unmatched pre-effect contact evidence")
-                if Counter(l_norms) == Counter(r_norms):
-                    continue
-                if any(v is None for v in l_norms) or any(v is None for v in r_norms):
-                    raise ValueError("unmatched pre-effect contact evidence")
-                # Component-wise tolerance of (abs, rel) bounds Euclidean norm diff by sqrt(3)*tol <= 2*tol.
-                if any(abs(u - v) > 2. * max(imp["abs"], imp["rel"] * max(abs(u), abs(v)))
-                       for u, v in zip(sorted(l_norms), sorted(r_norms))):
-                    raise ValueError("unmatched pre-effect contact evidence")
     build = build_direct_edge_evidence_v44 if v44 else build_direct_edge_evidence_v4
     rebuilt = build(
         strict_receipt=receipt, scenario_identity_match=True,
@@ -1788,7 +1800,7 @@ def _replay_burden(burden, base, trial, amended, *, v44=False):
 def _scene_clock_matches(arm, attempt):
     """Bind the first rear contact to the complete signed scene log, in either direction."""
     events = arm.get("scene_contact_events", [])
-    if type(events) is not list or len(events) != attempt["scene_contacts"]:
+    if type(events) is not list or len(events) != attempt.get("raw_scene_callbacks", attempt["scene_contacts"]):
         return False
     first = None
     for event in events:
@@ -1889,6 +1901,16 @@ def _replay_ledger(report, partition, families, roster, limits):
                     if v44:
                         _digest(arm["physical_evidence_digest"])
                         screen.verify_attempt_contacts_v44(arm, attempt)
+                        # Inventory replay has joined every discard to the named PASS,
+                        # its producer order, and the commitments computed from that tape.
+                        proofs = attempt.get("referenced_prefix_digests", {})
+                        if arm.get("referenced_prefix_digests", {}) != proofs:
+                            raise ValueError("changed v4/4 pre-divergence reference commitments")
+                        for t in proofs:
+                            if (arm["ticks"] <= int(t) or any(
+                                    arm[k] is not None and arm[k] <= int(t)
+                                    for k in ("first_ego_contact_frame", "first_scene_contact_frame"))):
+                                raise ValueError("invalid v4/4 pre-divergence reference contact or horizon")
                         observed_contacts[attempt["attempt_uid"]] = attempt["checkpoint"]["observed_contacts"]
                         _legality_decision_v44(arm, regime)
                         if arm["censoring"]["right_censored"] and (
@@ -2190,9 +2212,7 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
                         run=dict(raw["run"], protocol_version=source_protocol, **coverage))
             trace = screen._physical_trace_v44(tape, observation, archived_diagnostic=True)
             reconstructed[n] = tape, trace, dict(
-                endpoint, **facts, **coverage, physical_evidence_digest=trace.physical_evidence_digest,
-                applied_commands_digest=trace.applied_commands_digest, actor_states_digest=trace.actor_states_digest,
-                physical_callbacks_digest=trace.physical_callbacks_digest)
+                endpoint, **facts, **coverage, **trace.compact_evidence(endpoint["observation_start_frame"]))
         amended[key] = _matched_cell_v4(reconstructed, root["family_uid"], regime, roster, pairs, _SPEC_4)
         del pending[key]
     if producer is not None:

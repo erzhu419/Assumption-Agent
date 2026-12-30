@@ -119,7 +119,7 @@ from hegel_contingency.firewall import (
 )
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, _EGO_OPTIONAL, decode_msg, encode_msg, make_packet_digest,
-    worker_environment,
+    validate_step, worker_environment,
 )
 
 
@@ -1104,8 +1104,10 @@ MAX_INFRA_RETRIES_V44 = 2
 MAX_STARTUP_DISCARDS_V44 = 8
 MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 = 16
 _PRE_DIV_CLASS_V44 = "PRE_DIVERGENCE_PHYSX_BISTABILITY_ZERO_CONTACT"
+_PRE_DIV_DIGESTS_V44 = ("pre_divergence_prefix_digest", "pre_divergence_mismatch_obs_digest",
+                        "pre_divergence_ref_obs_digest")
 _PRE_DIV_FIELDS_V44 = ("pre_divergence_ref_arm", "pre_divergence_ref_attempt_uid",
-                       "pre_divergence_mismatch_tick", "error")
+                       "pre_divergence_mismatch_tick", "error", *_PRE_DIV_DIGESTS_V44)
 _RETRY_BUDGETS_V44 = {
     ("FAIL", "INFRA_TIMEOUT_ZERO_CONTACT"): ("infra_failures", MAX_INFRA_RETRIES_V44),
     ("FAIL", "INFRA_TIMEOUT_CONTACT_BEARING"): ("infra_failures", MAX_INFRA_RETRIES_V44),
@@ -1293,6 +1295,57 @@ def _startup_discard_reason_v44(error):
     return None
 
 
+def _require_zero_contact_v44(item):
+    """A retained contact clock is evidence even if the callback arrays were emptied."""
+    run = item.get("run") or {}
+    for source in (item, run, item.get("timeline", {}), run.get("timeline", {}),
+                   item.get("metrics", {}), run.get("metrics", {})):
+        if (not isinstance(source, Mapping)
+                or any(source.get(k) is not None for k in (
+                    "first_collision_frame", "live_ego_contact_first_tick", "post_collision_route_exit_frame",
+                    "first_ego_contact_frame", "first_scene_contact_frame"))
+                or source.get("live_ego_snapshot_count") not in (None, 0)
+                or source.get("post_collision_route_exit") not in (None, False)):
+            raise ValueError("contradictory v4/4 zero-contact discard chronology")
+    if ("observation_start_frame" in run.get("timeline", {})
+            and extract_contact_profile(_spawned_actor_run_v43(run)).event_count):
+        raise ValueError("contact-bearing v4/4 discard")
+
+
+def _first_contact_tick_v44(row):
+    """Earliest relative ego or scene contact on the already completed reference."""
+    run = row["run"]
+    start = run["timeline"]["observation_start_frame"]
+    ticks = [hit["frame"] - start for channel in ("collisions", "scene_contacts") for hit in run[channel]]
+    for source in (row.get("metrics", {}), run.get("metrics", {}), run["timeline"]):
+        for key in ("first_ego_contact_frame", "first_scene_contact_frame", "live_ego_contact_first_tick"):
+            if source.get(key) is not None:
+                ticks.append(source[key])
+    if run["timeline"].get("first_collision_frame") is not None:
+        ticks.append(run["timeline"]["first_collision_frame"] - start)
+    if any(type(t) is not int or t < 0 for t in ticks):
+        raise ValueError("invalid v4/4 reference contact clock")
+    return min(ticks, default=None)
+
+
+def _pre_divergence_prefix_digest_v44(decisions, tick):
+    prefix = decisions[:tick]
+    return canonical_digest(([d["observation"] for d in prefix],
+                             [d["receipt"]["u_selected"] for d in prefix],
+                             [d["receipt"]["u_applied"] for d in prefix]))
+
+
+def _pre_divergence_observation_digest_v44(step, tick):
+    """The live matrix uses synchronous make_step packets in channel order."""
+    validate_step(step)
+    ns = tick * 50_000_000
+    if (step["decision_ns"] != ns
+            or [p["sensor"] for p in step["packets"]] != ["speed", "front", "rear", "lidar", "route"]
+            or any(p["capture_ns"] != ns or p["arrival_ns"] != ns for p in step["packets"])):
+        raise ValueError("invalid v4/4 pre-divergence observation clock or packet order")
+    return canonical_digest(step)
+
+
 def _validate_startup_discard_v44(item, finish=None):
     error = item.get("error")
     reason = _startup_discard_reason_v44(error)
@@ -1306,19 +1359,25 @@ def _validate_startup_discard_v44(item, finish=None):
             or run is not None and (run["decisions"] or run["collisions"] or run["scene_contacts"]
                                     or run.get("unobserved_final_rpc_effect"))):
         raise ValueError("exposed startup discard")
+    _require_zero_contact_v44(item)
 
 
 def _validate_pre_divergence_discard_v44(item, finish=None):
-    arm, uid, tick, error = (item.get(k) for k in _PRE_DIV_FIELDS_V44)
+    arm, uid = item.get("pre_divergence_ref_arm"), item.get("pre_divergence_ref_attempt_uid")
+    tick, error = item.get("pre_divergence_mismatch_tick"), item.get("error")
     checkpoint = item.get("checkpoint")
     if (item.get("attempt_class") != _PRE_DIV_CLASS_V44 or item.get("status") != "DISCARDED"
             or item.get("unobserved_final_rpc_effect") is not False
-            or arm not in ("B0", "B0_emg", "parent_HEGEL_TREE") or type(uid) is not str or not uid.strip()
+            or arm not in ("B0", "B0_emg", "empty_v3_T1") or type(uid) is not str or not uid.strip()
             or type(tick) is not int or tick <= 0
             or error != "_PhysXT0Mismatch: pre-divergence %s observation mismatch at tick %d" % (arm, tick)
             or not _verified_checkpoint_v44(checkpoint) or checkpoint["last_confirmed_frame"] != tick
             or checkpoint["observed_contacts"] != []):
         raise ValueError("invalid v4/4 pre-divergence discard")
+    if (any(type(item.get(k)) is not str or not re.fullmatch("[0-9a-f]{64}", item[k])
+            for k in _PRE_DIV_DIGESTS_V44)
+            or item["pre_divergence_mismatch_obs_digest"] == item["pre_divergence_ref_obs_digest"]):
+        raise ValueError("invalid v4/4 pre-divergence digest commitments")
     if "run" in item:
         run = item["run"]
         ref = run.get("pre_divergence_ref") if isinstance(run, Mapping) else None
@@ -1329,6 +1388,12 @@ def _validate_pre_divergence_discard_v44(item, finish=None):
                 or run.get("collisions") != [] or run.get("scene_contacts") != []
                 or run.get("unobserved_final_rpc_effect")):
             raise ValueError("inconsistent raw v4/4 pre-divergence discard")
+        if (item["pre_divergence_prefix_digest"] != _pre_divergence_prefix_digest_v44(run["decisions"], tick)
+                or item["pre_divergence_mismatch_obs_digest"] != _pre_divergence_observation_digest_v44(
+                    ref["mismatch_observation"], tick)
+                or item["pre_divergence_ref_obs_digest"] != ref.get("ref_obs_digest")):
+            raise ValueError("changed v4/4 pre-divergence raw observations or controls")
+    _require_zero_contact_v44(item)
     if finish is not None and (type(finish.get("pre_divergence_mismatch_tick")) is not int
                                or any(finish.get(k) != item[k] for k in _PRE_DIV_FIELDS_V44)):
         raise ValueError("inconsistent v4/4 pre-divergence discard FINISH")
@@ -1346,16 +1411,21 @@ def _sanitize_nonfinite_v44(value):
     return value
 
 
+def _collision_logs_v44(episode):
+    return tuple(log for log in (getattr(episode, "log", None), *getattr(episode, "scene_logs", {}).values())
+                 if log is not None)
+
+
 def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledger=None):
     """A failed server call may have ticked the world without returning its effect."""
     if hasattr(writer, "_drain_async"):
         writer._drain_async()
     run = row["run"]
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
-    late_log = (episode is not None and any(
-        getattr(log, "late_after_freeze", False)
-        for log in (getattr(episode, "log", None), *getattr(episode, "scene_logs", {}).values())
-        if log is not None))
+    # An early settle failure can precede the initial checkpoint attachment.
+    if episode is not None and isinstance(writer, _CheckpointWriterV44) and not hasattr(writer, "logs"):
+        writer.watch_late_contacts(episode)
+    late_log = any(getattr(log, "late_after_freeze", False) for log in _collision_logs_v44(episode))
     unknown = bool(run.get("unobserved_final_rpc_effect")
                    or getattr(episode, "applied_rpc_pending", False) or writer.failed
                    or getattr(writer, "watermark_violation", False)
@@ -1390,6 +1460,11 @@ def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledge
     ref = run.get("pre_divergence_ref")
     if (not contacts and not run["decisions"] and reason
             and (isinstance(exc, (_PhysXT0Mismatch, fixtures.ActorFloorDrop)) or infra)):
+        try:
+            _require_zero_contact_v44(row)
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            row["attempt_class"] = "CONTROLLER_OR_MODEL_EXCEPTION"
+            return False
         row.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE", startup_discard_reason=reason)
     elif not contacts and run["decisions"] and isinstance(exc, _PhysXT0Mismatch) and isinstance(ref, Mapping):
         discard = dict(status="DISCARDED", attempt_class=_PRE_DIV_CLASS_V44,
@@ -1397,8 +1472,13 @@ def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledge
                        pre_divergence_ref_attempt_uid=ref.get("ref_attempt_uid"),
                        pre_divergence_mismatch_tick=ref.get("mismatch_tick"))
         try:
+            tick = ref["mismatch_tick"]
+            discard.update(pre_divergence_prefix_digest=_pre_divergence_prefix_digest_v44(run["decisions"], tick),
+                           pre_divergence_mismatch_obs_digest=_pre_divergence_observation_digest_v44(
+                               ref["mismatch_observation"], tick),
+                           pre_divergence_ref_obs_digest=ref["ref_obs_digest"])
             _validate_pre_divergence_discard_v44(dict(row, **discard))
-        except ValueError:
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
             row["attempt_class"] = "CONTROLLER_OR_MODEL_EXCEPTION"
             return False
         row.update(discard)
@@ -1574,12 +1654,17 @@ class _CheckpointWriterV44:
         if thread is not None and thread is not current_thread():
             thread.join()
 
+    def watch_late_contacts(self, e):
+        self.episode = e
+        self.logs = _collision_logs_v44(e)
+        for log in self.logs:
+            log.on_late_contact = self.on_late_contact
+
     def attach(self, e):
         with self.lock:
             if set(e.scene_logs) != set(self.run["scene_sensor_roles"]):
                 raise ValueError("incomplete v4/4 live scene sensor logs")
-            self.episode = e
-            self.logs = [e.log, *e.scene_logs.values()]
+            self.watch_late_contacts(e)
             self.prefix = PhysicalPrefixV44(self.run, live=True)
             self._cb_base = {k: self.run[k] for k in (
                 "protocol_version", "diagnostic_only", "archived_scene_sensor_coverage") if k in self.run}
@@ -1641,6 +1726,11 @@ class _CheckpointWriterV44:
             except Exception:
                 self.failed = True
 
+    def on_late_contact(self):
+        # Stay attached after close through FINISH publication. Never wait on
+        # the checkpoint writer from a CARLA callback thread.
+        self.watermark_violation = True
+
     def on_contact(self, hit):
         # Keep checkpoint hashing and fsync off CARLA's Boost.Asio sensor thread
         # so collision callbacks can return promptly during world.tick().
@@ -1692,6 +1782,7 @@ class _CheckpointWriterV44:
 
     def _drain_complete(self):
         return (getattr(getattr(self, "episode", None), "callback_drain_complete", True)
+                and not self.watermark_violation
                 and not any(getattr(log, "late_after_freeze", False) for log in getattr(self, "logs", ())))
 
     def _invalidate_callbacks(self, row, reason):
@@ -1704,7 +1795,7 @@ class _CheckpointWriterV44:
                    error=", ".join(filter(None, (row.get("error"), reason))))
 
     def finish(self, row):
-        """Episode.close has frozen and copied both channels. Now detach their hooks."""
+        """Detach checkpoint handlers while retaining the late-dispatch guard."""
         self.close()
         run = row["run"]
         if self.chain and not self._drain_complete():
@@ -1893,6 +1984,13 @@ def read_attempt_manifest_v4(path):
     return records
 
 
+def _event_timestamp_v44(event):
+    stamp = datetime.fromisoformat(event["timestamp_utc"].replace("Z", "+00:00"))
+    if stamp.tzinfo is None or stamp.utcoffset().total_seconds() != 0:
+        raise ValueError("invalid v4/4 producer UTC timestamp")
+    return stamp
+
+
 def _manifest_pairs_v44(records):
     """The producer is sequential per shard. An interrupted pair blocks the entire chain."""
     if len(records) % 2:
@@ -1907,13 +2005,13 @@ def _manifest_pairs_v44(records):
         for kind, entry in (("START", start), ("FINISH", finish)):
             body = dict(entry)
             digest = body.pop("sha256", None)
-            stamp = datetime.fromisoformat(body["timestamp_utc"].replace("Z", "+00:00"))
             if (body.get("event_type") != kind or body.get("schema") != "attempt-manifest-v4/4"
                     or body.get("protocol_version") != _V44 or digest != canonical_digest(body)
                     or type(body.get("total_attempts_recorded")) is not int or body["total_attempts_recorded"] != total
-                    or body["telemetry_dir"] != records[0]["telemetry_dir"]
-                    or stamp.tzinfo is None or stamp.utcoffset().total_seconds() != 0):
+                    or body["telemetry_dir"] != records[0]["telemetry_dir"]):
                 raise ValueError("invalid v4/4 producer event seal, order or timestamp")
+        if _event_timestamp_v44(start) > _event_timestamp_v44(finish):
+            raise ValueError("reversed v4/4 producer timestamps")
         uid = start["attempt_uid"]
         cell = start["root_id"], start["regime"], start["arm"]
         index, previous = last.get(cell, (0, None))
@@ -1948,6 +2046,7 @@ class _AttemptManifestV4:
         if isinstance(shards[0], Mapping):
             shards = [shards]
         self.pending, self.sidecars, self.starts, self.checkpoints = {}, {}, {}, {}
+        self.manifest_first_uid = {}
         self.recovery_frames = {}
         self.calibrations = {}
         revision = None
@@ -1967,6 +2066,7 @@ class _AttemptManifestV4:
                     if uid in self.pending:
                         raise ValueError("duplicate v4/4 producer attempt UID")
                     self.pending[uid], self.starts[uid], self.checkpoints[uid] = finish, start, chain
+                    self.manifest_first_uid[uid] = records[0]["attempt_uid"]
                     self.calibrations[uid] = calibration
                     cell = tuple(start["cell"])
                     if finish["status"] == "FAIL":
@@ -2099,6 +2199,20 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
     amended = row.get("protocol_version") == _V44
     if amended:
         chain = writer.finish(row)
+
+    def recheck_finish(*, published):
+        if writer._drain_complete() or row["unobserved_final_rpc_effect"]:
+            return None
+        writer._invalidate_callbacks(row, "callback arrived after freeze")
+        ledger = entry.attempt_ledger
+        ledger.blocked.add((row["root_id"], row["regime"], row["arm"]))
+        invalid = _attempt_event_v44(row, "FINISH", ledger.total, ledger.telemetry_dir, chain)
+        if published:
+            # An append-only manifest cannot retract an already flushed PASS.
+            # A second FINISH for this UID blocks both resume and raw replay.
+            _append_durable_v44(entry.attempt_stream, invalid)
+        return invalid
+
     episode = telemetry.build_episode_manifest(row)
     row.update({key: episode[key] for key in telemetry.JOIN_KEYS})
     try:
@@ -2110,12 +2224,15 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
     finally:
         if amended:
             record = entry.attempt_ledger.record(row, chain, writer=writer)
-            _append_durable_v44(entry.attempt_stream, record)
+            _append_durable_v44(entry.attempt_stream, recheck_finish(published=False) or record)
+            recheck_finish(published=True)
         else:
             _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
         _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
+        if amended:
+            recheck_finish(published=True)
     if amended and writer.watermark_violation:
-        raise ValueError("invalid collision callback watermark: " + row["error"])
+        raise ValueError("invalid collision callback watermark: " + row.get("error", "late callback after freeze"))
     return baseline
 
 
@@ -3395,6 +3512,7 @@ class _Episode(fixtures.Episode):
                                                actors=rows, missing_actor_ids=missing))
             # The server snapshot above accounts for the pending tick.
             self.run.pop("unobserved_final_rpc_effect", None)
+            self._rpc_stage = None
             return self.frame
 
     def position(self, actor):
@@ -4311,8 +4429,8 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
     # The episode may have verified this corridor lazily, after prefix selection.
-    active_refs = [(name, decisions, uid[0] if uid else None)
-                   for name, decisions, triggers, *uid in prefix_refs or ()
+    active_refs = [(name, decisions, *metadata) if protocol_version == _V44 else (name, decisions, None, None)
+                   for name, decisions, triggers, *metadata in prefix_refs or ()
                    if triggers == e.run.get("verified_transparent_triggers")]
     _check_ego_floor(e, 0)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
@@ -4411,7 +4529,9 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
         if active_refs:
             observed = encode_msg(step)
-            for ref_name, ref_decs, ref_uid in active_refs:
+            for ref_name, ref_decs, ref_uid, first_contact_tick in active_refs:
+                if first_contact_tick is not None and first_contact_tick <= i:
+                    continue
                 if i >= len(ref_decs) or observed == encode_msg(ref_decs[i]["observation"]):
                     continue
                 if _has_observed_contact(e, timeline["observation_start_frame"]):
@@ -4419,8 +4539,9 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                     break
                 e.run["t0_observation_diff"] = _t0_observation_diff(ref_decs[i]["observation"], step)
                 if protocol_version == _V44 and i > 0:
-                    e.run["pre_divergence_ref"] = dict(ref_arm=ref_name, ref_attempt_uid=ref_uid,
-                                                       mismatch_tick=i, mismatch_observation=step)
+                    e.run["pre_divergence_ref"] = dict(
+                        ref_arm=ref_name, ref_attempt_uid=ref_uid, mismatch_tick=i, mismatch_observation=step,
+                        ref_obs_digest=_pre_divergence_observation_digest_v44(ref_decs[i]["observation"], i))
                 raise _PhysXT0Mismatch("pre-divergence %s observation mismatch at tick %d" % (ref_name, i))
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
@@ -4479,8 +4600,9 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         if active_refs:
             # Retry eligibility is stricter than coupling, which tolerates rounding and gear shifts.
             applied = receipt["u_applied"]
-            active_refs = [(name, decs, uid) for name, decs, uid in active_refs
-                           if i < len(decs) and not _control_diverged(applied, decs[i]["receipt"]["u_applied"])
+            active_refs = [(name, decs, uid, contact) for name, decs, uid, contact in active_refs
+                           if (contact is None or i < contact)
+                           and i < len(decs) and not _control_diverged(applied, decs[i]["receipt"]["u_applied"])
                            and encode_msg(applied) == encode_msg(decs[i]["receipt"]["u_applied"])
                            and (protocol_version != _V44 or encode_msg(receipt["u_selected"])
                                 == encode_msg(decs[i]["receipt"]["u_selected"]))]
@@ -5413,6 +5535,10 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                 raise RuntimeError("contact during canonical largemap t=0 calibration")
             if amended and run.get("unobserved_final_rpc_effect"):
                 raise RuntimeError("unobserved RPC effect during calibration")
+            if amended and (getattr(e, "callback_drain_complete", False) is not True or any(
+                    getattr(log, "late_after_freeze", False) for log in _collision_logs_v44(e))):
+                run["unobserved_final_rpc_effect"] = True
+                raise RuntimeError("incomplete collision callback drain during calibration")
             observation = encode_msg(step)
             status = "OBSERVED"
         except _PhysXT0Mismatch:
@@ -7540,9 +7666,12 @@ def _collect_matrix(args, shards, *, batch=False):
                                                    source_manifest_digest, transparent_cache)
                     if source:
                         if ref_name == "HEGEL_TREE":
-                            ref_name = "parent_HEGEL_TREE"
+                            # The signed /4 inventory names the policy, not its shared worker.
+                            ref_name = "empty_v3_T1" if amended else "parent_HEGEL_TREE"
                         ref = (ref_name, source, ref_row["run"].get("verified_transparent_triggers"))
-                        prefix_refs.append(ref + (ref_row.get("attempt_uid"),) if amended else ref)
+                        if amended:
+                            ref += (ref_row["attempt_uid"], _first_contact_tick_v44(ref_row))
+                        prefix_refs.append(ref)
                 rollout_options = dict(expected_t0_obs=expected_t0)
                 if amended:
                     rollout_options.update(protocol_version=_V44, checkpoint_writer=writer)
