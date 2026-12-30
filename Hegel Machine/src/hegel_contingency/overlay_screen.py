@@ -1611,18 +1611,27 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
 
     f = None if p is None else p + 1
     first = min((t for t in (first, p, drift, contact, missing) if t is not None), default=None)
-    if missing is not None:
+    # With p >= obs >= common, the scans through p (or the full tapes
+    # without p) include the primary. A verified FIFO response to later
+    # observation drift cannot establish an independent intervention.
+    if (kind == "post_contact_numerical_divergence" and common is not None
+            and error is None and missing is None and obs is not None and obs >= common
+            and (drift is None or drift >= common) and (contact is None or contact > common)
+            and all(t is None or t >= obs for t in (policy, p, gear))):
+        p = s = f = gear = None
+        end = min(end, obs)
+    elif missing is not None:
         error = "missing_applied_gear"
     elif gear is not None and (p is None or gear < p):
         error = _GEAR_ONLY
-    elif p is not None and obs is not None and obs <= p:
-        error = "observation_mismatch"
     elif drift is not None and (drift < f if f is not None else common is None or drift < common):
         error = "pre_divergence_physics_mismatch"
+    elif contact is not None and f is not None and contact < f:
+        error = "pre_divergence_contact_mismatch"
+    elif obs is not None and (p is None or obs <= p):
+        error = error or "observation_mismatch"
     elif p is not None:
-        if contact is not None and contact < f:
-            error = "pre_divergence_contact_mismatch"
-        elif c is not None and f > c and common is None:
+        if c is not None and f > c and common is None:
             error = "unmatched_primary"
         elif kind != "policy_command_divergence" or s is None:
             error = error or _UNEXPLAINED
@@ -1644,7 +1653,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         outcome = EpisodeCouplingOutcome(True, True, first, None, "applied_divergence", f)
     elif first is None:
         outcome = EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
-    elif len(left) != len(right) and first == end:
+    elif len(left) != len(right) and first == min(len(left), len(right)):
         outcome = EpisodeCouplingOutcome(False, False, None, first, "unmatched_end")
     else:
         kind = "post_contact_numerical_divergence"

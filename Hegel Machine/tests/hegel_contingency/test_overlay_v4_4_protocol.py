@@ -9,7 +9,7 @@ import gzip
 import json
 from math import hypot
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -37,7 +37,7 @@ def _manifest():
     return json.loads((DOCS / "turn16_receipts/t16_stage1b_manifest_v4_2.json").read_bytes())
 
 
-def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
+def test_t17_01_protocol_digests_and_v44_spec():
     expected = {
         "V2": "a30ce7297658f9d74103d471ef9488b4c4ffbf1fff6d3d167d23e7b7607c862c",
         "V3": "ffb7421f3d4f6a38b57ce8e2bcd0fc70a4dac7f870f425b32e9c49c56fd19051",
@@ -58,6 +58,8 @@ def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
     assert spec["alternative_promotable_candidate_count"] == 0
     assert [spec["burden"][k] for k in ("eps_n", "eps_r", "original_eps_n")] == [.055, .050, .050]
 
+
+def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
     archive = DOCS / "turn17_receipts"
     summary = json.loads((archive / "t17_v43_dev_3panel_complete_forensic_summary.json").read_bytes())
     reg = dict(selection_manifest=_manifest(), selection_public_key=summary["selection_public_key"])
@@ -747,6 +749,144 @@ def _replay_certificate_v44(report):
                              promotion.OVERLAY_PROTOCOL_V4_4_SPEC["downstream_roster"], {"1": [14., 3.5]})
 
 
+def _r9_feedback(row, *, obs=6, policy=8, gear=None):
+    """Perturb ego velocity, then mirror a PID steering response through the FIFO."""
+    run = row["run"]
+    steps = run["decisions"]
+    steps[obs]["observation"]["ego"]["speed_mps"] += 3.58e-7
+    run["snapshots"][obs]["actors"][0]["vx"] += 3.58e-7
+    if policy is not None:
+        steps[policy]["receipt"]["u_selected"]["steer"] = 3e-6
+        applied = policy + run["timeline"]["actuation_delay_ticks"]
+        if applied < len(steps):
+            steps[applied]["receipt"]["u_applied"]["steer"] = 3e-6
+    if gear is not None:
+        steps[gear]["receipt"]["u_applied"]["gear"] = 2
+    _stamp_ego_commands_v44(run)
+
+
+@pytest.mark.parametrize("delay,gear", [(0, None), (0, 9), (1, None), (1, 7)])
+def test_r9_post_contact_pid_response_replays_without_credit(delay, gear):
+    left = _row(M, [(4, 2)], delay=delay)
+    right = _row(V, [(4, 2)], delay=delay, start=2000)
+    _r9_feedback(right, gear=gear)
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    receipt = edge.strict_receipt
+    assert edge.classification == "COMMON_PRIMARY_ONLY" and edge.common_primary_tick == 4
+    assert edge.coupling.reason == receipt["divergence_kind"] == "post_contact_numerical_divergence"
+    assert edge.first_mismatch_tick == edge.coupling.coupling_failure_tick == edge.prefix_end_applied_frame == 6
+    assert receipt["prefix_verified"] and receipt["fifo_delay"] == delay
+    assert all(receipt[k] is None for k in ("selection_tick", "actuation_source_tick", "applied_decision_tick",
+                                            "effective_state_frame", "first_gear_divergence_tick"))
+    assert not receipt["verified_post_primary_policy_divergence"]
+    assert edge.primary_verified and not edge.suffix_verified
+    assert not (edge.rescue_credit_allowed or edge.retention_credit_allowed or edge.exposure_verified)
+    assert not _witness(left, right)["verified"]
+    arms = _arm(left), _arm(right)
+    tapes = {row["attempt_uid"]: matrix.physical_callbacks_v44(row["run"]) for row in (left, right)}
+    assert v4._replay_edge(edge.to_dict(), *arms, v44=True, observed_contacts=tapes) == edge
+    tapes[right["attempt_uid"]][0][4] = [0., 125., 0.]
+    with pytest.raises(ValueError, match="compact physical callback"):
+        v4._replay_edge(edge.to_dict(), *arms, v44=True, observed_contacts=tapes)
+
+
+@pytest.mark.parametrize("obs,policy,first", [(4, 4, 4), (6, 8, 5), (6, None, 4)])
+def test_r9_numerical_drift_precedes_unequal_horizons(obs, policy, first):
+    left = _row(M, [(4, 2)], ticks=11)
+    right = _row(V, [(4, 2), (5, 4)] if first == 5 else [(4, 2)], ticks=10)
+    _r9_feedback(right, obs=obs, policy=policy, gear=obs)
+    if first == 4:
+        right["run"]["snapshots"][4]["actors"][0]["y"] = .05
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "COMMON_PRIMARY_ONLY"
+    assert edge.coupling.reason == "post_contact_numerical_divergence"
+    assert edge.first_mismatch_tick == first and edge.prefix_end_applied_frame == obs
+    assert v4._edge_within_matched_horizon(edge, left["metrics"], right["metrics"])
+    # Both the bounded scan (including p == common) and the full scan must catch this.
+    right["run"]["collisions"][0]["normal_impulse"] = [0., 125., 0.]
+    assert screen.reconstruct_direct_edge_v44(left, right).classification == "UNRESOLVED"
+
+
+def test_r9_post_contact_pid_containment_and_exposure_survive_signed_replay():
+    # Both interventions precede impact and introduce the same secondary contact.
+    rows = {n: _row(n, [(4, 2)], delay=1) for n in (B, B5)}
+    rows.update({n: _row(n, [(4, 2), (20, 4)], delay=1, changes=(1,)) for n in (M, V)})
+    _r9_feedback(rows[V], gear=9)
+    live, report = _compact_certificate(None, emergency=rows)
+    replay = _replay_certificate_v44(report)
+    assert live[E]["edges"] == replay[E]["edges"]
+    edges = live[E]["edges"]
+    assert edges["native_to_emergency"].classification == edges["native_to_candidate"].classification == "STRICT_CAUSAL"
+    assert edges["emergency_to_candidate"].classification == "COMMON_PRIMARY_ONLY"
+    assert not live[E]["emergency_candidate_identity_witness"]["verified"]
+    joint = v4.evaluate_episode_joint_containment_v44(E, live[E])
+    assert joint == v4.evaluate_episode_joint_containment_v44(E, replay[E])
+    assert joint["status"] == "CONTAINED" and not joint["identity_verified"]
+    assert joint["native_atoms"] == joint["inherited_lower"] and not joint["incremental_atoms"]
+    assert [atom.kind for atom in joint["native_atoms"]] == ["secondary_role"]
+    diagnostics = v4.diagnose_final_panel_compatibility_v4_4(live)
+    assert diagnostics == v4.diagnose_final_panel_compatibility_v4_4(replay)
+    assert not diagnostics["out_of_horizon_edges"]
+    for result in (report, diagnostics):
+        assert not result["invalid_evidence"] and result["unresolved_binding_edges"] == 0
+        assert result["inherited_harm_containment"] == "CONTAINED"
+        assert result["common_primary_exposure_failures"] == [E]
+        assert result["exposure_failure_families"] == ["family"]
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("observation", "observation_mismatch"),
+    ("state", "pre_divergence_physics_mismatch"),
+    ("primary_impulse", "pre_divergence_contact_mismatch"),
+    ("primary_role", "pre_divergence_contact_mismatch"),
+    ("scene", "pre_divergence_contact_mismatch"),
+    ("gear", "autonomous_transmission_state_divergence"),
+    ("missing_gear", "missing_applied_gear"),
+    ("unexplained", "unexplained_physical_divergence"),
+    ("scenario", "scenario_identity_mismatch"),
+])
+def test_r9_post_contact_pid_requires_a_verified_prefix(fault, reason):
+    left, right = (_row(n, [(4, 2)], ticks=10) for n in (M, V))
+    run = right["run"]
+    if fault == "observation":
+        _r9_feedback(right, obs=3, policy=5)
+    else:
+        _r9_feedback(right, gear=5 if fault == "gear" else None)
+    if fault == "state":
+        run["snapshots"][3]["actors"][0]["y"] = .05
+    elif fault == "primary_impulse":
+        run["collisions"][0]["normal_impulse"] = [0., 125., 0.]
+    elif fault == "primary_role":
+        run["collisions"][0]["other_actor_id"] = 4
+    elif fault == "scene":
+        run["scene_contacts"] = [dict(frame=1003, actor_id=2, other_actor_id=4, normal_impulse=[14., 0., 0.],
+                                      impulse_norm=14., raw_event_count=1)]
+    elif fault == "missing_gear":
+        del run["decisions"][9]["receipt"]["u_applied"]["gear"]
+    elif fault == "unexplained":
+        run["decisions"][8]["receipt"]["u_selected"]["steer"] = 0.
+    elif fault == "scenario":
+        run["seed"] += 1
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "UNRESOLVED" and edge.coupling.reason == reason
+    assert not edge.strict_receipt["prefix_verified"]
+
+
+@pytest.mark.parametrize("policy,delay", [(3, 1), (5, 1), (5, 6)])
+def test_r9_earlier_policy_is_not_post_contact_feedback(policy, delay):
+    left, right = (_row(n, [(4, 2)], ticks=10, delay=delay) for n in (M, V))
+    _r9_feedback(right, policy=policy)
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.first_mismatch_tick == policy
+    if policy == 3:
+        assert edge.coupling.reason == "post_primary_policy_divergence"
+        assert edge.strict_receipt["applied_decision_tick"] == 4
+        assert edge.strict_receipt["verified_post_primary_policy_divergence"]
+    else:
+        # The earlier offer is applied at obs or is still queued at the horizon.
+        assert edge.classification == "UNRESOLVED" and edge.coupling.reason == "observation_mismatch"
+
+
 def test_r3_p0_01_resigned_rotated_primary_contradicts_compact_prefix():
     live, report = _compact_certificate("post")
     edge = live[E]["edges"]["native_to_emergency"]
@@ -1080,14 +1220,45 @@ def test_r1_p0_06_dev_resume_requires_both_flags_even_for_a_failed_row_or_sideca
             matrix._completed(other, True, {})
 
 
-def test_r1_p0_07_spinup_rpc_timeout_blocks_startup_retry():
+def test_r9_tick_queues_one_batch_and_checks_frame_ownership():
+    episode = _fake_episode()
+    actor = Mock(id=1)
+    actor.get_transform.return_value.get_forward_vector.return_value = 1.
+    commands = episode.api.command
+    commands.ApplyVehicleControl.return_value = "control"
+    commands.ApplyTargetVelocity.return_value = "velocity"
+    rpc = Mock()
+    rpc.attach_mock(episode.client.apply_batch_sync, "batch")
+    rpc.attach_mock(episode.world.tick, "tick")
+    rpc.attach_mock(episode.world.get_snapshot, "snapshot")
+    episode.world.tick.return_value = 42
+    episode.world.get_snapshot.return_value = SimpleNamespace(
+        frame=42, timestamp=SimpleNamespace(delta_seconds=matrix.fixtures.DT, elapsed_seconds=2.1))
+    assert episode.tick([(actor, object())], [(actor, 13.)]) == 42
+    assert rpc.mock_calls == [call.batch(["control", "velocity"], False), call.tick(), call.snapshot()]
+
+    rpc.reset_mock()
+    episode.world.tick.return_value = 43
+    with pytest.raises(AssertionError, match="lost ownership of world tick"):
+        episode.tick()
+    assert rpc.mock_calls == [call.tick(), call.snapshot()]
+    assert [s["frame"] for s in episode.run["snapshots"]] == [42]
+
+
+@pytest.mark.parametrize("timeout_at", ["batch", "tick"])
+def test_r1_p0_07_spinup_rpc_timeout_blocks_startup_retry(timeout_at):
     episode = _fake_episode()
     row = dict(run=episode.run, attempt_index=1)
     writer = matrix._CheckpointWriterV44(None, episode.run)
-    episode.client.apply_batch_sync.side_effect = TimeoutError("CARLA RPC timeout")
+    rpc = episode.client.apply_batch_sync if timeout_at == "batch" else episode.world.tick
+    rpc.side_effect = TimeoutError("CARLA RPC timeout")
     with pytest.raises(TimeoutError) as failed:
         episode.tick([(SimpleNamespace(id=1), object())])
-    assert episode.client.apply_batch_sync.call_args.args[1] is True
+    assert episode.client.apply_batch_sync.call_count == 1
+    assert episode.client.apply_batch_sync.call_args.args[1] is False
+    assert episode.world.tick.call_count == int(timeout_at == "tick")
+    episode.world.get_snapshot.assert_not_called()
+    assert episode.run["unobserved_final_rpc_effect"] is True
     assert not matrix._failed_attempt_v44(row, failed.value, episode, writer)
     assert row["unobserved_final_rpc_effect"] and row["attempt_class"] == "UNOBSERVED_FINAL_RPC_EFFECT"
 
@@ -2598,12 +2769,13 @@ def _r8_server_snapshot(episode, frame):
     return SimpleNamespace(frame=frame["frame"], timestamp=timestamp, find=samples.get)
 
 
-@pytest.mark.parametrize("outcome", [
-    "dead_server", "not_applied", "applied_and_observed", "skipped_frame",
-    "noninteger_frame", "bad_delta", "missing_actor", "feedback_error", "feedback_mismatch", "drain_error",
-    "late_callback",
+@pytest.mark.parametrize("timeout_at,outcome", [
+    ("batch", "not_applied"), ("tick", "not_applied"), ("tick", "applied_and_observed"),
+    ("tick", "dead_server"), ("tick", "skipped_frame"), ("tick", "noninteger_frame"),
+    ("tick", "bad_delta"), ("tick", "missing_actor"), ("tick", "feedback_error"),
+    ("tick", "feedback_mismatch"), ("tick", "drain_error"), ("tick", "late_callback"),
 ])
-def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, outcome):
+def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, timeout_at, outcome):
     applied = outcome == "applied_and_observed"
     confirmed = applied or outcome in ("not_applied", "late_callback")
     passed = _row(B, [(2, 2)] if applied else (), ticks=3)
@@ -2647,7 +2819,8 @@ def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, out
         timeout = RuntimeError("CARLA RPC timeout")
     elif applied:
         timeout = TimeoutError("CARLA RPC timed out")
-    episode.client.apply_batch_sync.side_effect = timeout
+    rpc = episode.client.apply_batch_sync if timeout_at == "batch" else episode.world.tick
+    rpc.side_effect = timeout
     ledger = matrix._AttemptLedgerV44()
     ledger.start(row)
     with (tmp_path / "checkpoints.jsonl").open("wb") as stream:
@@ -2668,9 +2841,9 @@ def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, out
             episode.drive(decision["observation"])
         assert raised.value is timeout
         assert episode.client.apply_batch_sync.call_count == 1
-        assert episode.client.apply_batch_sync.call_args.args[1] is True
+        assert episode.client.apply_batch_sync.call_args.args[1] is False
+        assert episode.world.tick.call_count == int(timeout_at == "tick")
         episode.world.get_snapshot.assert_called_once_with()
-        episode.world.tick.assert_not_called()
         assert [call.args for call in episode.client.set_timeout.call_args_list] == [
             (15.,), (matrix.fixtures.rpc_timeout_s(180.),)]
         assert episode.applied_rpc_pending is (not confirmed)

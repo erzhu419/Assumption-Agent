@@ -1642,8 +1642,8 @@ class _CheckpointWriterV44:
                 self.failed = True
 
     def on_contact(self, hit):
-        # Offload checkpoint hashing and fsync off CARLA's C++ Boost.Asio sensor
-        # thread, which shares libcarla's streaming ThreadPool with apply_batch_sync.
+        # Keep checkpoint hashing and fsync off CARLA's Boost.Asio sensor thread
+        # so collision callbacks can return promptly during world.tick().
         if current_thread() is self._owner_thread:
             self._record_contacts((hit,))
             return
@@ -3357,8 +3357,8 @@ class _Episode(fixtures.Episode):
         self.worker_healthy = True
 
     def tick(self, controls=(), target_velocities=()):
-        # Queue scripted vehicle controls in the SAME apply_batch_sync(..., True)
-        # as the worker command. Parent tick also logs the complete world snapshot.
+        # Queue scripted vehicle controls and the worker command in the same
+        # apply_batch_sync(..., False) batch immediately before world.tick().
         batch = list(controls) + getattr(self, "scripted", [])
         self.scripted = []
         try:

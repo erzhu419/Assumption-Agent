@@ -618,13 +618,13 @@ class Episode:
             cmds.extend(self.api.command.ApplyTargetVelocity(
                 actor.id, actor.get_transform().get_forward_vector() * v)
                 for actor, v in target_velocities)
-            responses = self.client.apply_batch_sync(cmds, True)
-            check(all(not r.error for r in responses), "apply_batch_sync tick failed")
-            snapshot = self.world.get_snapshot()
-            frame = snapshot.frame
-        else:
-            frame = self.world.tick()
-            snapshot = self.world.get_snapshot()
+            # CARLA 0.9.15 ApplyBatchCommandsSync holds the GIL across an inline
+            # tick, blocking collision callbacks. Splitting the same server RPCs
+            # lets world.tick() release the GIL while waiting for the frame.
+            responses = self.client.apply_batch_sync(cmds, False)
+            check(all(not r.error for r in responses), "apply_batch_sync failed")
+        frame = self.world.tick()
+        snapshot = self.world.get_snapshot()
         check(frame == snapshot.frame, "lost ownership of world tick")
         return self._record_snapshot(snapshot)
 
