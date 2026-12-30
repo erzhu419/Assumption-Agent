@@ -14,19 +14,21 @@ import hashlib
 import json
 import math
 import time
+import warnings
 from dataclasses import FrozenInstanceError, dataclass
 from fractions import Fraction as F
 from functools import lru_cache
 from itertools import combinations, islice, permutations
-from typing import Iterator, Sequence
+from typing import Any, Iterator, Sequence
 
 import numpy as np
 from numpy.random import Generator
-from scipy import signal
+from scipy import optimize, signal
 
 from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow, Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult, ResourceCutRow,
+    Support, ViolationCert,
 )
 
 CATALOG = ((10.0, 0.15, 0.07), (15.0, 0.20, 0.10), (20.0, 0.32, 0.18))
@@ -454,11 +456,32 @@ def _rayleigh_terms(currents, cell, ff, load):
     return a, caps
 
 
-def _majorant(currents, cell, ff, load):
+def _apply_phase_bound(matrix, currents):
+    """Tighten the two-stage off-diagonal only for PM-qualified crossings.
+
+    Write xi=1/T, z=conj(v1)*v2. Multiplying the node equations by v*
+    and taking imaginary parts gives, even with series RC branches,
+
+      w v*Cv + sum Im(y_u)|u'v|²
+        = Im((gm2 - xi gm1) z) + gm_f Im(xi)|v2|².
+
+    At unity |xi|=1 and PM >= 60 implies Re(xi) >= -1/2. Thus the first
+    term is at most sqrt(gm1²+gm2²+gm1 gm2) |v1||v2|. This bounds the
+    imaginary part required by the proof, not the full complex form.
+    """
+    a, b = map(_q, currents)
+    scale = F(root(frac(a*a + b*b + a*b))[1], S * (a + b))
+    matrix[0][1] = matrix[1][0] = matrix[0][1] * scale
+
+
+def _majorant(currents, cell, ff, load, *, phase_aware=False):
     """Enclose C^(-1/2) A C^(-1/2) in rad/ns, dropping passive RC terms."""
     a, caps = _rayleigh_terms(currents, cell, ff, load)
-    return [[x * S / root(frac(ci * cj))[0] for x, cj in zip(row, caps)]
-            for row, ci in zip(a, caps)]
+    matrix = [[x * S / root(frac(ci * cj))[0] for x, cj in zip(row, caps)]
+              for row, ci in zip(a, caps)]
+    if phase_aware and len(currents) == 2:
+        _apply_phase_bound(matrix, currents)
+    return matrix
 
 
 def _upper(x: F) -> float:
@@ -476,18 +499,29 @@ def _ceiling(matrix) -> float:
     return _upper(rho * (500 * S) / _PI_LO)
 
 
-def _compensated_ceiling(n, cell, ff, load, rows, upper):
-    """Prove a common Rayleigh ceiling for active-only and RC repairs.
+def _biases(n, active):
+    return permutations((150, 100 - active) if n == 2 else (150, 95 - active, 5))
 
-    At unity, x = |v| satisfies w x' C x <= x' A x. For fixed x >= 0 the
-    RHS is affine and nondecreasing in the currents. Fill the 250 uA budget
-    and check its vertices. All but one current are at a limit. No sum of
-    n stage endpoints (5 or 150) lies in [200, 250], so If is at an endpoint
-    too. The other stage endpoints must be 150 (and 5 for n=3).
+
+def _budget_ceiling(n, cell, ff, load, *, phase_aware=True):
+    """Common ceiling before feedback, with If in [0, ff].
+
+    For fixed x = |v| the numerator x' A x is nondecreasing and convex
+    in the biases (the two-stage radical is a norm). Saturate 250 uA,
+    then check the vertices. All but one current are at a limit. No sum
+    of stage endpoints (5 or 150) lies in [200, 250], so If is at an
+    endpoint too. The other stage limits must be 150 (and 5 for n=3).
     """
-    def biases(active):
-        return permutations((150, 100 - active) if n == 2 else (150, 95 - active, 5))
+    if n == 1:
+        return _ceiling(_majorant((150,), cell, 0, load))
+    return max(
+        _ceiling(_majorant(currents, cell, active, load, phase_aware=phase_aware))
+        for active in ((0, ff) if ff else (0,)) for currents in _biases(n, active)
+    )
 
+
+def _compensated_ceiling(n, cell, ff, load, rows, upper):
+    """Try an incremental tightening using the verified compensation floor."""
     # An If-only repair has no extra capacitance. It must instead cover
     # every row with If alone. This also bounds any RC design with If >= floor.
     floor = max((F(r.rhs) / F(r.coeffs["If"]) for r in rows if r.coeffs.get("If", 0) > 0),
@@ -495,8 +529,8 @@ def _compensated_ceiling(n, cell, ff, load, rows, upper):
     if not 0 < floor <= ff:
         return upper
     trial = max(
-        _ceiling(_majorant(currents, cell, active, load))
-        for active in (floor, ff) for currents in biases(active)
+        _ceiling(_majorant(currents, cell, active, load, phase_aware=True))
+        for active in (floor, ff) for currents in _biases(n, active)
     )
     if trial >= upper:
         return upper
@@ -510,8 +544,14 @@ def _compensated_ceiling(n, cell, ff, load, rows, upper):
     w = F(trial) * _PI_LO / (500 * S)
     # The floor endpoint was checked above. At If=0 prove positive
     # definiteness for every possible branch, dropping any second branch.
-    for currents in biases(0):
+    # The imaginary-part identity in _apply_phase_bound retains the RC
+    # term on the left. Thus at a crossing with frequency omega and x=|v|,
+    # omega x'(C + delta uu')x <= x' A_phase x. Convexity as in
+    # _budget_ceiling covers the interval [0,floor].
+    for currents in _biases(n, 0):
         a, caps = _rayleigh_terms(currents, cell, 0, load)
+        if n == 2:
+            _apply_phase_bound(a, currents)
         for u in _ports(n).values():
             gap = [[w * (caps[i] * (i == j) + delta * ui * uj) - a[i][j]
                     for j, uj in enumerate(u)] for i, ui in enumerate(u)]
@@ -677,11 +717,15 @@ def _start(box, support):
     return values
 
 
+def _worst_corner(corners):
+    return min(corners, key=lambda r: (r.open_stable and r.closed_stable, r.margins_ok,
+                                       min(r.pm_deg / 60, r.gm_db / 10)))
+
+
 def _diagnostic(arena, c, corners, gain_ok):
     started = time.process_time()
     scope = arena._scope(c.box_id, _supports(len(c.x)))
-    worst = min(corners, key=lambda r: (r.open_stable and r.closed_stable, r.margins_ok,
-                                        min(r.pm_deg / 60, r.gm_db / 10)))
+    worst = _worst_corner(corners)
     scores, poles = {}, ()
     if not gain_ok:
         mode = "DC gain"
@@ -749,16 +793,18 @@ class Arena2Adapter:
         if not _meets_gain(gain, self.instance.gain_floor_db):
             return BoxBound(-math.inf, _VERIFIED, "exact DC gain ceiling",
                             notes=f"maximum DC gain {gain}")
-        # The largest load minimizes the entrywise majorant. Spend the
-        # additional vertex solves on feedback after a verified null cut.
+        # Every feasible design must pass at the largest load, even before
+        # any contour proof. Only the RC enclosure depends on feedback.
         load = max(self.instance.exact_loads)
-        upper = _ceiling(_majorant([150] * n, cell, ff, load))
-        method = "active Rayleigh majorant"
+        upper = _budget_ceiling(n, cell, ff, load)
+        method = "Rayleigh majorant with shared current budget"
+        if n == 2:
+            method += " and phase margin"
         if n > 1 and any(() in r.excluded_supports for r in rows):
             refined = _compensated_ceiling(n, cell, ff, load, rows, upper)
             if refined < upper:
                 upper = refined
-                method += " with shared current budget and RC branch enclosure"
+                method += " and RC branch enclosure"
         return BoxBound(upper, _VERIFIED, method,
                         (math.nextafter(upper, 0.), upper), 0.,
                         f"{len(live)} supports after cover, If <= {ff} uA")
@@ -801,25 +847,124 @@ class Arena2Adapter:
 
     def prove_resource_rows(self, candidate: Candidate,
                             cert: ViolationCert) -> tuple[ResourceCutRow, ...]:
+        matches = (cert.box_id == candidate.box_id and cert.support == candidate.support
+                   and _legal(candidate))
+        return (self._contour_row(candidate.box_id, matches),)
+
+    def _contour_row(self, box_id: str, enabled: bool = True) -> ResourceCutRow:
+        """A contour proof depends on the box alone, including for D_static."""
         started = time.process_time()
-        box_id = candidate.box_id
         n, cell = _CLASSES.get(box_id, (0, 0))
         load = min(self.instance.exact_loads)
-        result = None
-        if cert.box_id == box_id and cert.support == candidate.support and _legal(candidate):
-            result = _contour(n, cell, load)
+        result = _contour(n, cell, load) if enabled else None
         if result is None:
             kappa, coeffs, status = "unresolved", {}, _UNKNOWN
         else:
             kappa, coeffs = result
             status = _VERIFIED
         scope = self._scope(box_id, _supports(n))
-        return (_ScopedRow(f"{box_id}/contour/{load}", box_id, 0., coeffs, 1., status,
-                           "Proposition A, normalized cycle on RHP half-disk",
-                           time.process_time() - started,
-                           f"kappa={kappa}, load={load} pF, sizes in pF and uA",
-                           scope_fingerprint=scope,
-                           excluded_supports=((),) if status == _VERIFIED else ()),)
+        return _ScopedRow(f"{box_id}/contour/{load}", box_id, 0., coeffs, 1., status,
+                          "Proposition A, normalized cycle on RHP half-disk",
+                          time.process_time() - started,
+                          f"kappa={kappa}, load={load} pF, sizes in pF and uA",
+                          scope_fingerprint=scope,
+                          excluded_supports=((),) if status == _VERIFIED else ())
+
+    def _gain_ok(self, c: Candidate) -> bool:
+        gain = _dc_gain(c.x, _CLASSES[c.box_id][1], c.z.get("If", 0))
+        return _meets_gain(gain, self.instance.gain_floor_db)
+
+    def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
+                               derivative_cache: dict[str, Any] | None = None) -> ViolationCert | None:
+        if ev.feasible or not ev.h_ok or ev.status != _VERIFIED:
+            return None
+        if ev.violation_cert is not None:
+            return ev.violation_cert
+        corners = ev.extra.get("corners")
+        if not corners:
+            return self.evaluate(candidate, extract_cert=True).violation_cert
+        return _diagnostic(self, candidate, corners, self._gain_ok(candidate))
+
+    def refine(self, box: BoxSpec, support: Support, start: Candidate | None,
+               deadline_sec: float, active_constraints: Sequence[str] = (),
+               rng: Generator | None = None, ranking_hint: dict[str, float] | None = None,
+               extract_cert: bool = False) -> RefinementResult | None:
+        """One bounded simplex search and an optional continuous crossing polish."""
+        t0 = time.process_time()
+        end = t0 + deadline_sec
+        if deadline_sec <= 0:
+            return None
+        if support not in box.supports or (start is not None and (
+                start.box_id != box.box_id or start.support != support or not _legal(start))):
+            raise ValueError("invalid refinement support or start")
+        if start is None:
+            if rng is None:
+                rng = np.random.default_rng()
+            start = self.sample_candidate(box, support, rng, ranking_hint)
+
+        # An exact corner analysis is indivisible. Keep room for the next
+        # evaluation, endpoint bookkeeping and any requested diagnostic.
+        stop = end - (.001 if extract_cert else .0002)
+        reserve = .001 * len(self.instance.load_corners_pf)
+        trials = []
+
+        def score(c):
+            nonlocal reserve
+            before = time.process_time()
+            if before + reserve >= stop:
+                raise TimeoutError
+            ev = self.evaluate(c, extract_cert=False)
+            after = time.process_time()
+            reserve = max(reserve, 1.5 * (after - before))
+            if after >= stop:
+                raise TimeoutError
+            return ev
+
+        def observe(c):
+            ev = score(c)
+            yield c, ev
+            return ev
+
+        try:
+            graph = _size_graph(box.box_id, support, _values(start), observe)
+            trials.extend(islice(graph, 32))
+        except TimeoutError:
+            pass
+        if not trials:
+            return None
+        candidate, ev = min(trials, key=lambda pair: _merit(pair[1]))
+        corners = ev.extra["corners"]
+        if (time.process_time() + reserve < stop and ev.status == _VERIFIED
+                and all(r.open_stable and r.closed_stable and len(r.unity_mhz) == 1
+                        for r in corners)):
+            def rescore(proposal):
+                nonlocal candidate, ev
+                if proposal != candidate:
+                    result = score(proposal)
+                    trials.append((proposal, result))
+                    if result.status == _VERIFIED:
+                        candidate, ev = proposal, result
+
+            try:
+                _polish_crossings(candidate, corners, stop - reserve, rescore)
+            except (TimeoutError, ArithmeticError, np.linalg.LinAlgError):
+                pass  # A singular or interrupted branch supplies no new evidence.
+
+        best, best_ev = max(((c, e) for c, e in trials if e.feasible and e.status == _VERIFIED),
+                            key=lambda pair: pair[1].objective, default=(None, None))
+        signature = None
+        if not ev.feasible:
+            worst = _worst_corner(ev.extra["corners"])
+            signature = (box.box_id, support, worst.load_pf, worst.open_stable,
+                         worst.closed_stable, worst.pm_deg >= 60, worst.gm_db >= 10,
+                         self._gain_ok(candidate))
+            if extract_cert:
+                ev.violation_cert = self.extract_violation_cert(candidate, ev)
+        elapsed = time.process_time() - t0
+        if elapsed > deadline_sec:
+            return None
+        return RefinementResult(candidate, ev, best, best_ev, tuple(trials), signature,
+                                cpu_sec=elapsed)
 
     def run_feasible_first(self, deadline_sec: float,
                            rng: Generator) -> Iterator[tuple[Candidate, EvalResult]]:
@@ -908,20 +1053,155 @@ class Arena2Adapter:
         except TimeoutError:
             return
 
+    def run_static_rival(self, deadline_sec: float, rng: Generator,
+                         initial_bounds: dict[str, float]) -> Iterator[tuple[Candidate, EvalResult]]:
+        """Charge box-only proofs up front, then interleave ranked supports."""
+        end = time.process_time() + deadline_sec
+        # Leave room for an indivisible vertex enumeration and RC proof.
+        proof_reserve = .015
+        if deadline_sec <= proof_reserve:
+            return
+        plans = []
+        load = min(self.instance.exact_loads)
+        for box in self.get_boxes():
+            if time.process_time() + proof_reserve >= end:
+                return
+            row = self._contour_row(box.box_id)
+            rows = (row,) if row.status == _VERIFIED else ()
+            # Also works for a standalone caller with only coarse initial
+            # envelopes. A verified contour permits the incremental RC test.
+            bound = self.compute_box_bound(box, rows, rng)
+            upper = initial_bounds.get(box.box_id, math.inf)
+            if bound.status == _VERIFIED:
+                upper = min(upper, bound.upper_bound)
+            if upper == -math.inf:
+                continue
+            live = [s for s in box.supports if _can_cover(s, rows)]
+            if box.metadata["n"] > 1:
+                # The fixed bare reference is only a linearization point.
+                # Never send an excluded null support to the optimizer.
+                bare = _sizes(box.box_id, (), _start(box, ()))
+                corner = _corner(bare, load)
+                if corner.status == _VERIFIED:
+                    scores = _adjoint_scores(bare, load, corner.fu_mhz)
+                    live.sort(key=lambda s: sum(scores[k] for k in s), reverse=True)
+            if live:
+                plans.append((upper, box, live))
+
+        best = -math.inf
+        first = True
+        while plans:
+            for j in range(max(len(live) for _, _, live in plans)):
+                for upper, box, live in plans:
+                    if upper < best or j >= len(live):
+                        continue
+                    support = live[j]
+                    start = _sizes(box.box_id, support, _start(box, support)) if first else None
+                    remaining = end - time.process_time()
+                    if remaining <= 0:
+                        return
+                    result = self.refine(box, support, start, remaining, rng=rng)
+                    if result is None:
+                        return
+                    for candidate, ev in result.observations:
+                        if time.process_time() >= end:
+                            return
+                        if ev.feasible and ev.status == _VERIFIED:
+                            best = max(best, ev.objective)
+                        yield candidate, ev
+            first = False
+            plans = [plan for plan in plans if plan[0] >= best]
+
+
+def _polish_crossings(candidate, corners, stop, rescore):
+    """Follow one unity frequency per load, maximizing their common floor.
+
+    SLSQP differentiates the unrounded node equations with frequency as a
+    variable, avoiding both root sorting and finite differences of _sizes.
+    Stability, all crossings and GM are checked again by the exact evaluator.
+    """
+    n, cell = _CLASSES[candidate.box_id]
+    support = candidate.support
+    count = n + int("If" in support)
+    lo, hi = np.array(_bounds(n, support)).T
+    dim = len(lo)
+    frequencies = np.array([r.fu_mhz for r in corners])
+    ratios = frequencies / frequencies.min()
+    # Each row of G is linear in its own bias. Reuse the model stamps at
+    # unit current so every numerical derivative sees continuous sizes.
+    g, caps, source = _stamps([1] * n, cell, int("If" in support), 0)
+    g = np.array(g, float)
+    caps = np.tile(np.diag(np.array(caps, float)), (len(corners), 1, 1))
+    caps[:, -1, -1] += [r.load_pf for r in corners]
+    ports = _ports(n)
+    branches = [np.outer(ports[key], ports[key]) for key in support if key != "If"]
+
+    def sizes(x):
+        return lo + (hi - lo) * x[:dim]
+
+    @lru_cache(maxsize=32)
+    def response(point):
+        if time.process_time() >= stop:
+            raise TimeoutError
+        x = np.asarray(point)
+        values = sizes(x)
+        s = (2j * math.pi / 1000 * frequencies * x[dim:-1])[:, None, None]
+        y = g * values[:n, None] + s * caps
+        for branch, cap, res in zip(branches, values[count::2], values[count+1::2]):
+            y += branch * s * cap / (1 + s * cap * res)
+        b = np.array(source, float)
+        b[0] *= values[0]
+        if "If" in support:
+            b[-1] *= values[n]
+        rhs = np.broadcast_to(b[:, None], (len(corners), n, 1))
+        return np.linalg.solve(y, rhs)[:, -1, 0]
+
+    def slacks(x):
+        values = sizes(x)
+        # Leave a small PM buffer for projection onto the six-decimal grid.
+        return np.r_[response(tuple(x)).real + .5 - 1e-5, ratios * x[dim:-1] - x[-1],
+                     1 - values[:count].sum() / 250, 1 - values[count::2].sum() / 4]
+
+    def check_iterate(x):
+        if time.process_time() >= stop:
+            raise TimeoutError
+        if not np.isfinite(x).all():
+            raise ArithmeticError("nonfinite crossing proposal")
+        rescore(_sizes(candidate.box_id, support, np.clip(sizes(x), lo, hi)))
+
+    x0 = np.r_[(_values(candidate) - lo) / (hi - lo), np.ones(len(corners) + 1)]
+    # SciPy clips occasional bound overshoots of a few ulps internally.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Values in x were outside bounds during a "
+                                "minimize step, clipping to bounds", RuntimeWarning,
+                                module=r"scipy\.optimize\.")
+        result = optimize.minimize(
+            lambda x: -x[-1], x0, method="SLSQP", callback=check_iterate,
+            bounds=[(0., 1.)] * dim + [(.25, 4.)] * (len(corners) + 1),
+            constraints=({"type": "eq", "fun": lambda x: abs(response(tuple(x)))**2 - 1},
+                         {"type": "ineq", "fun": slacks}),
+            options={"maxiter": 10, "ftol": 1e-7},
+        )
+    check_iterate(result.x)
+
+
+def _merit(trial):
+    if trial.feasible:
+        return -trial.objective
+    if trial.status == _UNKNOWN:
+        return 1e6
+    return 1 + sum(
+        100 * (int(not r.open_stable) + int(not r.closed_stable))
+        + max(0., 60 - r.pm_deg) + 4 * max(0., 10 - r.gm_db)
+        for r in trial.extra["corners"]
+    )
+
 
 def _size_graph(key, support, start, observe):
     """Bounded Nelder-Mead with one yield per merit call, including shrinks."""
     def merit(x):
         trial = yield from observe(_sizes(key, support, x))
-        if trial.feasible:
-            return -trial.objective
-        if trial.status == _UNKNOWN:
-            return 1e6
-        return 1 + sum(
-            100 * (int(not r.open_stable) + int(not r.closed_stable))
-            + max(0., 60 - r.pm_deg) + 4 * max(0., 10 - r.gm_db)
-            for r in trial.extra["corners"]
-        )
+        return _merit(trial)
 
     lo, hi = np.array(_bounds(_CLASSES[key][0], support)).T
     x = np.asarray(start, dtype=float)

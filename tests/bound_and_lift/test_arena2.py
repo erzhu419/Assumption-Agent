@@ -3,12 +3,14 @@
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from fractions import Fraction
+from itertools import permutations
 import math
 import time
 
 import numpy as np
 import pytest
 
+from bound_and_lift.arenas import arena2_opamp as opamp
 from bound_and_lift.arenas.arena2_opamp import (
     CATALOG, Arena2Adapter, Arena2Instance, _GRID, _positive_roots,
     analyze_corner, audit_step_response, transfer_polynomials,
@@ -16,6 +18,10 @@ from bound_and_lift.arenas.arena2_opamp import (
 )
 from bound_and_lift.core import ARM_NAMES, CertStatus
 from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
+from bound_and_lift.core.interval import S, frac, root
+from bound_and_lift.core.types import (
+    RefinementAdapter, RefinementResult, StaticRivalAdapter, ViolationCertAdapter,
+)
 
 
 def test_two_stage_fixture_and_fixed_bias_ceiling():
@@ -178,6 +184,119 @@ def test_class_gain_cuts_and_support_library():
     assert audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
 
 
+def _reference_vertex(currents, cell, ff, load, pm):
+    # Independent transcription of BoundAndLift_DEV_recheck.py, starting
+    # from the public fixed-bias rule's *unscaled* rational matrix.
+    matrix = opamp._majorant(currents, cell, ff, load)
+    if len(currents) == 2 and pm:
+        a, b = currents
+        scale = Fraction(root(frac(a*a + b*b + a*b))[1], S * (a + b))
+        matrix[0][1] = matrix[1][0] = matrix[0][1] * scale
+    return opamp._ceiling(matrix)
+
+
+def test_dev_vertex_ceiling_is_universal_before_any_feedback():
+    reductions = []
+    rng = np.random.default_rng(8)
+    for instance in generate_instances("dev", 4, 0):
+        arena = Arena2Adapter(instance)
+        load = max(instance.exact_loads)
+        for box in arena.get_boxes():
+            n, cell = box.metadata["n"], box.metadata["cell"]
+            if n == 1:
+                continue
+            vertices = [(currents, ff) for ff in (0, 50) for currents in permutations(
+                (150, 100 - ff) if n == 2 else (150, 95 - ff, 5))]
+            cap = max(_reference_vertex(x, cell, ff, load, False) for x, ff in vertices)
+            phase = max(_reference_vertex(x, cell, ff, load, True) for x, ff in vertices)
+            assert cap == opamp._budget_ceiling(n, cell, 50, load, phase_aware=False)
+            assert cap < opamp._ceiling(opamp._majorant((150,) * n, cell, 50, load))
+            bound = arena.compute_box_bound(box, (), rng)
+            assert bound.status == CertStatus.VERIFIED and bound.upper_bound == phase
+            passive = replace(box, supports=tuple(s for s in box.supports if "If" not in s))
+            restricted = arena.compute_box_bound(passive, (), rng)
+            assert restricted.notes.endswith("If <= 0 uA")
+            assert restricted.upper_bound == max(
+                _reference_vertex(x, cell, 0, load, True) for x, ff in vertices if ff == 0)
+            if n == 2:
+                reductions.append(cap - phase)
+            else:
+                assert cap == phase
+    assert len(reductions) == 12
+    assert (min(reductions), np.mean(reductions), max(reductions)) == pytest.approx(
+        (39.57, 49.50, 59.42), abs=.005)
+
+
+def test_random_feasible_designs_respect_all_crossing_ceilings():
+    arena = Arena2Adapter()
+    rng = np.random.default_rng(42)
+    boxes = {b.box_id: b for b in arena.get_boxes() if b.metadata["n"] > 1}
+    ceilings, refined = {}, {}
+    for key, box in boxes.items():
+        n, cell = box.metadata["n"], box.metadata["cell"]
+        row = arena._contour_row(key)
+        assert row.status == CertStatus.VERIFIED
+        ceilings[key] = [(opamp._budget_ceiling(n, cell, 50, load),
+                          opamp._budget_ceiling(n, cell, 0, load))
+                         for load in arena.instance.exact_loads]
+        assert ceilings[key][-1][0] == arena.compute_box_bound(box, (), rng).upper_bound
+        refined[key] = arena.compute_box_bound(box, (row,), rng).upper_bound
+        assert refined[key] < ceilings[key][-1][0]
+
+    # Include grounded and interstage RC, both If endpoints and interior
+    # currents. Exercise the exact all-corner tests on every accepted sample.
+    for n, count in ((2, 1200), (3, 120)):
+        for i in range(count):
+            cell = i % 3
+            key = f"n{n}-c{cell}"
+            active = i % 2 == 1
+            if n == 2 and i % 4 < 2:
+                # Exactly saturate the shared budget, including If=0
+                # vertices and intermediate splits with the same total.
+                ff = int(rng.integers(1, 51)) if active else 0
+                currents = [100 - ff, 150]
+                support = ("C12",)
+                rc = [rng.uniform(1.5, 2.7), rng.uniform(21, 24) / CATALOG[cell][0]]
+            elif n == 2:
+                ff = 50
+                currents = [rng.uniform(5, 13), rng.uniform(105, 150)]
+                support = ("C12", "C20")
+                rc = [rng.uniform(1.3, 2.7), rng.uniform(0, .7),
+                      rng.uniform(.1, .4), rng.uniform(0, 5)]
+            else:
+                ff = rng.uniform(0, 50)
+                currents = [rng.uniform(5, 7), rng.uniform(28, 36), rng.uniform(135, 150)]
+                support = ("C13", "C23")
+                rc = [rng.uniform(1.5, 2), rng.uniform(0, .1),
+                      rng.uniform(.7, .9), rng.uniform(0, .1)]
+            if active:
+                currents.append(ff)
+                support += ("If",)
+            c = opamp._sizes(key, support, currents + rc)
+            ev = arena.evaluate(c, extract_cert=False)
+            assert ev.feasible and ev.status == CertStatus.VERIFIED
+            assert ev.objective <= refined[key]
+            for corner, (universal, passive) in zip(ev.extra["corners"], ceilings[key]):
+                assert corner.pm_deg >= 60
+                assert max(corner.unity_mhz) <= universal
+                if not active:
+                    assert max(corner.unity_mhz) <= passive
+
+
+def test_phase_boundary_and_multiple_crossings_with_active_rc():
+    # Adjacent projected capacitances on either side of PM=60 degrees.
+    for cap, ok in ((.491798, False), (.491799, True)):
+        c = make_candidate((10, 100), edges=((1, 2, cap, 0),))
+        corner = analyze_corner(c, 2.)
+        assert abs(corner.pm_deg - 60) < .00004 and corner.margins_ok == ok
+        if ok:
+            assert corner.fu_mhz <= opamp._budget_ceiling(2, 1, 0, 2)
+    c = make_candidate((9, 121), edges=((1, 2, 2.7, 4.9),), feedforward_ua=47)
+    corner = analyze_corner(c, 1.)
+    assert corner.margins_ok and len(corner.unity_mhz) == 3
+    assert max(corner.unity_mhz) <= opamp._budget_ceiling(2, 1, 50, 1)
+
+
 def test_rayleigh_majorant_covers_sampled_feasible_designs_and_active_lifts():
     arena = Arena2Adapter(Arena2Instance(gain_floor_db=35))
     rng = np.random.default_rng(317)
@@ -193,17 +312,19 @@ def test_rayleigh_majorant_covers_sampled_feasible_designs_and_active_lifts():
             rows = arena.prove_resource_rows(bare, arena.evaluate(bare).violation_cert)
             refined = arena.compute_box_bound(box, rows, rng)
             assert refined.status == CertStatus.VERIFIED
-            # A full-budget bare vertex still attains a larger Rayleigh
-            # quotient. The additional tightening requires compensation.
+            # The fixed-bias API also covers crossings that fail PM. For
+            # two stages its maximum exceeds the new feasible-only bound.
             vertex = make_candidate((150, 100) if n == 2 else (95, 150, 5), cell=cell)
-            assert refined.upper_bound < rayleigh_bound_mhz(vertex, 5.) < bound.upper_bound
+            assert refined.upper_bound < bound.upper_bound <= rayleigh_bound_mhz(vertex, 5.)
+            assert bound.upper_bound == _reference_vertex(vertex.x, cell, 0, 5, True)
             assert refined.notes == f"{len(box.supports) - 1} supports after cover, If <= 50 uA"
             # The smallest row-covering If can be tiny. Its full-budget
             # vertex must still be covered without any RC capacitance.
             floor = Fraction(rows[0].rhs) / Fraction(rows[0].coeffs["If"])
             currents = (150, 100 - floor) if n == 2 else (95 - floor, 150, 5)
             active_only = make_candidate(currents, cell=cell, feedforward_ua=floor)
-            assert rayleigh_bound_mhz(active_only, 5.) <= refined.upper_bound
+            assert _reference_vertex(active_only.x, cell, floor, 5, True) <= refined.upper_bound
+        unscaled = opamp._budget_ceiling(n, cell, 50, 5, phase_aware=False)
         samples = [arena.sample_candidate(box, support, rng) for support in box.supports]
         if box.box_id == active.box_id:
             samples.append(active)
@@ -218,10 +339,10 @@ def test_rayleigh_majorant_covers_sampled_feasible_designs_and_active_lifts():
                 np.linalg.eigvalsh(rayleigh_majorant(candidate, load))[-1] * 1000 / (2 * math.pi)
                 for load in (1., 2., 5.)
             )
-            assert rho_mhz <= bound.upper_bound + 1e-10
+            assert rho_mhz <= unscaled + 1e-10
             if ev.feasible:
                 assert ev.objective <= rho_mhz + 1e-10
-                assert ev.objective <= refined.upper_bound
+                assert ev.objective <= refined.upper_bound <= bound.upper_bound
 
 
 def test_inconclusive_rc_enclosure_keeps_original_ceiling_and_null_cut(monkeypatch):
@@ -353,24 +474,177 @@ def test_domain_rival_streams_each_simplex_trial(monkeypatch):
     assert len({ev.candidate_id for _, ev in completed}) > 3
 
 
-def test_ten_arm_smoke_and_cut_replay():
-    arena = Arena2Adapter(Arena2Instance(gain_floor_db=35))
+def test_refinement_polishes_unrounded_branch_and_exactly_rescores(monkeypatch):
+    arena = Arena2Adapter()
+    assert isinstance(arena, RefinementAdapter) and isinstance(arena, ViolationCertAdapter)
+    start = make_candidate((10, 140), edges=((1, 2, 1.6, 0),), feedforward_ua=10)
+    box = next(b for b in arena.get_boxes() if b.box_id == start.box_id)
+    minimize = opamp.optimize.minimize
+    calls = []
+
+    def inspect_branch(fun, x0, **options):
+        calls.append(options["method"])
+        unity = options["constraints"][0]["fun"]
+        assert unity(x0) == pytest.approx(np.zeros(3), abs=1e-10)
+        shifted = x0.copy()
+        shifted[3] += 1e-9  # Capacitance change far below one projection tick.
+        assert np.max(abs(unity(shifted) - unity(x0))) > 1e-12
+        return minimize(fun, x0, **options)
+
+    monkeypatch.setattr(opamp.optimize, "minimize", inspect_branch)
+    t0 = time.process_time()
+    result = arena.refine(box, start.support, start, .3)
+    assert 0 < result.cpu_sec <= time.process_time() - t0 < .3
+    assert calls == ["SLSQP"] and len(result.observations) > 32
+    assert result.observations[0][0] == start
+    assert (result.candidate, result.eval_result) in result.observations
+    for c, ev in result.observations:
+        assert c.support == start.support and c.box_id == box.box_id
+        assert opamp._legal(c) and all(v == round(v, 6) for v in opamp._values(c))
+        exact = arena.evaluate(c, extract_cert=False)
+        assert (exact.status, exact.feasible, exact.objective, exact.extra) == (
+            ev.status, ev.feasible, ev.objective, ev.extra)
+        assert ev.violation_cert is None
+    best = max(((c, ev) for c, ev in result.observations if ev.feasible),
+               key=lambda pair: pair[1].objective)
+    assert (result.best_feasible_candidate, result.best_feasible_eval) == best
+
+
+def test_refinement_eager_and_deferred_endpoint_diagnostic(monkeypatch):
+    arena = Arena2Adapter()
+    start = make_candidate((10, 140))
+    box = next(b for b in arena.get_boxes() if b.box_id == start.box_id)
+    eager = arena.refine(box, (), start, .3, extract_cert=True)
+    lazy = arena.refine(box, (), start, .3)
+    assert lazy.best_feasible_candidate is lazy.best_feasible_eval is None
+    assert lazy.candidate == eager.candidate
+    assert lazy.failure_signature == eager.failure_signature
+    assert lazy.failure_signature[:2] == (box.box_id, ())
+    assert lazy.failure_signature[-3:] == (False, True, True)
+    assert lazy.eval_result.violation_cert is None
+    assert eager.eval_result.violation_cert.mode == "phase margin"
+    monkeypatch.setattr(opamp, "_corner", lambda *_: pytest.fail("recomputed cached corner"))
+    cert = arena.extract_violation_cert(lazy.candidate, lazy.eval_result, lazy.derivative_cache)
+    assert cert.ranking_scores == eager.eval_result.violation_cert.ranking_scores
+    assert cert.scope_fingerprint == box.scope_fingerprint
+    unknown = replace(lazy.eval_result, status=CertStatus.UNKNOWN)
+    assert arena.extract_violation_cert(lazy.candidate, unknown) is None
+
+
+def test_refinement_stops_before_next_exact_evaluation(monkeypatch):
+    arena = Arena2Adapter()
+    box = next(b for b in arena.get_boxes() if b.box_id == "n2-c1")
+    support = ("C12",)
+    expected = arena.sample_candidate(box, support, np.random.default_rng(7))
+    evaluate = arena.evaluate
+    now = 0.
+
+    def timed(c, extract_cert=True):
+        nonlocal now
+        now += .004
+        return evaluate(c, extract_cert)
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(arena, "evaluate", timed)
+    assert arena.refine(box, support, None, 0.) is None and now == 0
+    result = arena.refine(box, support, None, .02, rng=np.random.default_rng(7))
+    assert result.observations[0][0] == expected
+    assert .01 < result.cpu_sec == now < .02
+    assert now == pytest.approx(.004 * len(result.observations))
+
+
+def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch):
+    arena = Arena2Adapter(Arena2Instance(gain_floor_db=70))
+    assert isinstance(arena, StaticRivalAdapter)
+    contour, seen = opamp._contour, []
+
+    def logged(n, cell, load):
+        seen.append((n, cell, load))
+        return contour(n, cell, load)
+
+    monkeypatch.setattr(opamp, "_contour", logged)
+    monkeypatch.setattr(opamp, "_diagnostic", lambda *_: pytest.fail("failure feedback"))
+    rng = np.random.default_rng(8)
+    stream = arena.run_static_rival(.3, rng, {"n2-c0": -math.inf})
+    assert not seen
+    t0 = time.process_time()
+    first = next(stream)
+    assert set(seen) == {(n, k, 1) for n in (1, 2, 3) for k in range(3)}
+    trials = [first, *stream]
+    assert time.process_time() - t0 <= .3
+    assert len(seen) == 9
+    assert any(ev.feasible and ev.status == CertStatus.VERIFIED for c, ev in trials)
+    assert all(c.support and not c.box_id.startswith("n1") and c.box_id != "n2-c0"
+               for c, ev in trials)
+    assert first[0].support == ("C10", "C12", "If")
+    assert len({c.box_id for c, _ in trials}) >= 2
+
+
+def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
+    arena = Arena2Adapter()
+    rng = np.random.default_rng(8)
+    bounds = {b.box_id: -math.inf for b in arena.get_boxes()}
+    bounds.update({"n2-c0": math.inf, "n2-c1": 20., "n2-c2": 20.,
+                   "n3-c0": math.nextafter(20., 0.)})
+    visited = []
+
+    def scripted(box, support, start, deadline_sec, **kwargs):
+        visited.append(box.box_id)
+        ev = arena.evaluate(start, extract_cert=False)
+        assert ev.feasible
+        if box.box_id == "n2-c0":
+            ev = replace(ev, status=CertStatus.NUMERICAL, objective=50.)
+        else:
+            ev = replace(ev, objective=20.)
+        return RefinementResult(start, ev, observations=((start, ev),))
+
+    monkeypatch.setattr(arena, "refine", scripted)
+    stream = arena.run_static_rival(1., rng, bounds)
+    for _ in range(4):
+        next(stream)
+    # The numerical 50 cannot prune, the verified 20 preserves its tie,
+    # and the next class is one binary64 step below the verified incumbent.
+    assert visited == ["n2-c0", "n2-c1", "n2-c2", "n2-c0"]
+
+
+def test_eleven_arm_smoke_and_cut_replay():
+    # The engine also retires a support when the remaining quantum cannot
+    # fit one exact observation. Distinguish these from verified exclusions.
+    exhausted = {}
+
+    class ReplayArena(Arena2Adapter):
+        def reset_proof_cache(self):
+            self.expired = exhausted[ARM_NAMES[len(exhausted)]] = set()
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            result = super().refine(box, support, start, deadline_sec, **kwargs)
+            if result is None:
+                assert deadline_sec < .01
+                self.expired.add((box.box_id, support))
+            return result
+
+    arena = ReplayArena(Arena2Instance(gain_floor_db=35))
     runs = run_all_arms(arena, instance_id="ota", seed=8, cpu_deadline_sec=.5)
     assert tuple(runs) == ARM_NAMES
     assert runs["M_full"].ledger.n_resource_rows > 0
     assert runs["M_no_res_fb"].ledger.proof_sec == runs["A2_cert_routing"].ledger.proof_sec == 0
-    for arm in ("P_feasible_first", "D_domain_rival"):
+    for arm in ("P_feasible_first", "D_domain_rival", "D_static"):
         assert runs[arm].best_verified_value is not None and runs[arm].ledger.n_lift_evals > 0
     boxes = {b.box_id: b for b in arena.get_boxes()}
     for row in runs["M_full"].resource_rows:
         key = row.box_id
         assert row.excluded_supports == ((),)
         assert row.scope_fingerprint == boxes[key].scope_fingerprint
-        assert runs["M_full"].extra["frontier"][key] == tuple(s for s in boxes[key].supports if s)
-        assert () in runs["M_no_res_fb"].extra["frontier"][key]
+        for arm in ("M_full", "M_no_res_fb"):
+            frontier = runs[arm].extra["frontier"].get(key, ())
+            expected = tuple(s for s in boxes[key].supports if s or arm == "M_no_res_fb")
+            assert set(frontier) <= set(expected)
+            assert all((key, s) in exhausted[arm] for s in set(expected) - set(frontier))
         visits = [t for t in runs["M_full"].trace if t["box_id"] == key]
-        assert visits[0]["support"] == () and visits[0]["excluded_supports"] == ((),)
-        assert all(t["support"] for t in visits[1:])
+        first_batch = [t for t in visits if t["cpu_sec"] == visits[0]["cpu_sec"]]
+        assert all(t["support"] == () for t in first_batch)
+        assert [t["excluded_supports"] for t in first_batch if "excluded_supports" in t] == [((),)]
+        assert all(t["support"] for t in visits[len(first_batch):])
     for run in runs.values():
         ledger = run.ledger
         assert all(math.isfinite(x) and x >= 0 for x in vars(ledger).values())

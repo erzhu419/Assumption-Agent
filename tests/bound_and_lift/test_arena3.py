@@ -1,9 +1,10 @@
-"""Fast IEEE14 regressions. The ten-arm run uses the native simulator."""
+"""IEEE14 regressions. All eleven arms use the native simulator."""
 
 import sys
 from dataclasses import replace
 from fractions import Fraction
 from math import inf, isfinite, nextafter
+from time import process_time
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,6 +13,9 @@ from scipy.linalg import eigvals, matrix_balance
 
 from bound_and_lift.arenas import arena3_grid as grid
 from bound_and_lift.core import ARM_NAMES, CertStatus, engine
+from bound_and_lift.core.types import (
+    RefinementAdapter, StaticRivalAdapter, SupportBoundAdapter, WarmStartAdapter,
+)
 
 
 def native(**kwargs):
@@ -42,6 +46,9 @@ def test_case_and_library(monkeypatch):
     matched = grid.GridArena(backend="andes")
     assert matched.backend == "andes" and matched.table is grid._RAW
     assert matched.model_version == "andes_ieee14_raw_dyr"
+    for box in matched.get_boxes():
+        assert matched._cross_contingency_excluded(box.box_id) == ()
+        assert len(matched._separate(box.box_id)) == 17
     assert a.demand.real.sum() == pytest.approx(2.59)
     assert grid.GEN_BUSES == (1, 2, 3, 6, 8)
     assert grid.H == (4, 6.5, 5, 5, 5)
@@ -202,10 +209,14 @@ def test_unsolved_is_unknown(monkeypatch):
         return solve(c, outage)
 
     monkeypatch.setattr(a, "power_flow", fail_one)
-    ev = a.evaluate(a.candidate(parallel=10, shunt=(14, 10)))
+    c = a.candidate(parallel=10, shunt=(14, 10))
+    ev = a.evaluate(c)
     assert ev.status is ev.violation_cert.status is CertStatus.UNKNOWN
     assert not ev.feasible and isfinite(ev.objective) and ev.extra["errors"] == [(3, "singular")]
     assert not ev.violation_cert.excluded_supports and ev.violation_cert.compatible_supports is None
+    result = a.refine(a.get_boxes()[-1], c.support, c, .5, extract_cert=True)
+    assert result.failure_signature == (c.box_id, c.support, ev.extra["worst_outage"], "unsolved")
+    assert result.eval_result.violation_cert.status is CertStatus.UNKNOWN
 
 
 def test_price_sensitivities_and_no_manufactured_pss():
@@ -233,8 +244,8 @@ def test_all_layouts_and_exact_passive_rows():
         ev = a.evaluate(c)
         assert not ev.feasible and ev.violation_cert.status != CertStatus.VERIFIED
         assert ev.violation_cert.scope_fingerprint == b.scope_fingerprint
-        rows = a.prove_resource_rows(c, ev.violation_cert)
-        assert len(rows) == 17
+        *rows, preventive = a.prove_resource_rows(c, ev.violation_cert)
+        assert len(rows) == 17 and preventive.scope_meta["outages"] == (0, 10)
         assert all(r.status == CertStatus.VERIFIED and r.box_id == b.box_id for r in rows)
         assert all(r.scope_fingerprint == b.scope_fingerprint for r in rows)
         plain = a.compute_box_bound(b, [], None)
@@ -262,6 +273,124 @@ def test_all_layouts_and_exact_passive_rows():
         c = a.candidate(p8=p8, parallel=10, shunt=shunt)
         ev = a.evaluate(c)
         assert ev.feasible and ev.objective <= bound.upper_bound
+
+
+def test_native_preventive_dispatch_preconditions():
+    a = native()
+    edges = [line[:2] for line in (*grid.LINES, *a.table.transformers)]
+    assert [edge for edge in edges if 1 in edge] == [(1, 2), (1, 5)]
+    assert grid.LINES[1][:3] == (1, 5, .05403)
+    assert grid.LINES[10][:3] == (7, 9, 0)
+    assert [e for e in edges if len({7, 8}.intersection(e)) == 1] == [(7, 9), (4, 7)]
+    assert grid.RATINGS[16] == 20 and a.table.transformers[0][:2] == (4, 7)
+    assert a.table.pd[6:8] == (0, 0) and grid.GEN_BUSES == (1, 2, 3, 6, 8)
+    assert tuple(grid._HI[:2]) == (50, 50) and 20 + 30 == grid._HI[1]
+    assert grid.BASE == 100 and grid.VMAX == 1.10
+    loss_factor = Fraction(5403, 100000) / (100 * Fraction(11, 10)**2)
+    assert 2 * loss_factor * 100 < 1
+    assert 100 - loss_factor * 100**2 < 96
+    without_shunts = grid._network(replace(a.table, shunts=()), None, None, None)
+    for bus in grid.CAP:
+        shunted = grid._network(a.table, None, (bus, 10), None)
+        np.testing.assert_array_equal(shunted.ybus.real, without_shunts.ybus.real)
+    for i in (0, 1):
+        net = grid._network(a.table, i, None, 0)
+        assert net.ratings[1] + net.ratings[-1] == 96 + 104
+    # Removing every PSS changes damping, leaving equilibrium dispatch intact.
+    np.testing.assert_array_equal(a.power_flow(a.candidate(), 0).pg,
+                                  a.power_flow(a.candidate(pss=(0.,)*3), 0).pg)
+
+
+@pytest.mark.parametrize("line", [0, 1, 10])
+def test_outage_16_trips_only_the_copy(line):
+    a = native()
+    c = a.candidate(parallel=line, shunt=(14, 10))
+    tripped = a.power_flow(c, 16)
+    original = a.power_flow(a.candidate(shunt=(14, 10)))
+    assert not tripped.network.stamps[-1].any()
+    np.testing.assert_array_equal(tripped.network.stamps[:-1], original.network.stamps)
+    np.testing.assert_array_equal(tripped.network.ybus, original.network.ybus)
+    np.testing.assert_allclose(tripped.flows[:-1], original.flows)
+    assert all(tripped.flows[e].any() for e in (0, 1, 10))
+    for outage in (0, 10):
+        net = grid._network(a.table, line, None, outage)
+        assert not net.stamps[outage].any() and net.stamps[-1].any()
+    assert c.support not in a._cross_contingency_excluded(c.box_id)
+
+
+def test_combined_dev_screen_matches_exact_preventive_dispatch():
+    passive = combined = total = 0
+    for instance in grid.generate_instances("dev", 4, 0):
+        a = native(instance=instance)
+        demand = 259 * Fraction(instance.load_scale)
+        assert sum(map(grid._exact, a._mw)) == demand
+        assert a.demand.real.sum() * grid.BASE == pytest.approx(float(demand), abs=1e-12)
+        for box in a.get_boxes():
+            *rows, row = a._separate(box.box_id)
+            assert row.status is CertStatus.VERIFIED and row.scope_fingerprint == box.scope_fingerprint
+            assert row.coeffs == {"line1-2": 104, "line1-5": 104, "line7-9": 30}
+            assert "Outage 16" in row.notes
+            rhs = demand - 166 - box.metadata["p2"] - box.metadata["p3"]
+            assert row.rhs <= rhs < nextafter(row.rhs, inf)
+            expected = {s for s in box.supports
+                        if 104 * len({"line1-2", "line1-5"}.intersection(s))
+                        + 30 * ("line7-9" in s) < rhs}
+            assert set(row.excluded_supports) == expected
+            old = {s for r in rows for s in r.excluded_supports}
+            passive += len(old)
+            combined += len(old | expected)
+            total += len(box.supports)
+    assert (passive, combined, total) == (5400, 14472, 19584)
+    assert f"{combined / total:.2%}" == "73.90%"
+
+
+def test_preventive_screen_resolves_sub_ulp_demand():
+    scale = 256 / 259
+    above = native(instance=grid.GridInstance(scale))
+    below = native(instance=grid.GridInstance(nextafter(scale, 0.)))
+    assert float(sum(above._mw)) == 256 and sum(above._mw) > 256 > sum(below._mw)
+    assert () in above._cross_contingency_excluded("P2=45,P3=45")
+    assert () not in below._cross_contingency_excluded("P2=45,P3=45")
+
+
+def test_sampled_exclusions_fail_complete_ac_security_checks():
+    a = native()
+    for c in (a.candidate(), a.candidate(p8=20, shunt=(14, 10)),
+              a.candidate(25, 25, parallel=10, shunt=(14, 10)),
+              a.candidate(parallel=2, pss=(.5, 1.5, 0.), shunt=(4, 5)),
+              a.candidate(25, 45, pss=(0.,)*3, parallel=15)):
+        assert c.support in a._cross_contingency_excluded(c.box_id)
+        ev = a.evaluate(c, extract_cert=False)
+        assert not ev.feasible and ev.status is CertStatus.NUMERICAL and not ev.extra["errors"]
+        cases = {s["outage"]: s for s in ev.extra["cases"]}
+        copy = any(k in grid.COPY for k in c.support)
+        assert set(cases) == {None, *range(17 if copy else 16)}
+        assert all(s["n_modes"] == 25 and "mu" in s for s in cases.values())
+        assert min(cases[e]["min_slack"] for e in (0, 10)) < -1e-9
+    warm = a._start()
+    assert a.evaluate(warm).feasible and warm.support not in a._cross_contingency_excluded(warm.box_id)
+
+
+def test_support_bound_uses_only_supplied_verified_rows_and_minimum_kit():
+    a = native()
+    box = a.get_boxes()[-1]
+    c = a.candidate()
+    rows = a.prove_resource_rows(c, a.evaluate(c).violation_cert)
+    row = rows[-1]
+    plain = a.compute_box_bound(box, (), None)
+    assert a.support_bound(box, (), ()) == a.compute_box_bound(box, rows[:-1], None) == plain
+    assert a.compute_box_bound(box, rows, None).upper_bound == pytest.approx(plain.upper_bound - 40)
+    for proof in (row, replace(row, excluded_supports=()), replace(row, rhs=0., coeffs={})):
+        cut = a.support_bound(box, c.support, (proof,))
+        assert cut.status is CertStatus.VERIFIED and cut.upper_bound == -inf
+    for foreign in (replace(row, scope_fingerprint="bad"), replace(row, box_id="bad"),
+                    replace(row, status=CertStatus.NUMERICAL)):
+        assert a.support_bound(box, (), (foreign,)) == plain
+    assert a.support_bound(replace(box, scope_fingerprint="bad"), (), rows) is None
+    warm = a._start()
+    assert a._charge(warm.support, warm.z) == 56
+    assert a.support_bound(box, warm.support, rows) == grid._copper_plate(
+        *a._bounds(box.box_id), sum(a._mw), 51)
 
 
 def test_proof_scope_rejects_replay_and_protects_cached_rows(monkeypatch):
@@ -304,7 +433,7 @@ def test_proof_scope_rejects_replay_and_protects_cached_rows(monkeypatch):
     row.excluded_supports = ()
     other_failure = a.candidate(25, 25, shunt=(14, 10))
     replay = a.prove_resource_rows(other_failure, a.evaluate(other_failure).violation_cert)
-    assert len(replay) == 17 and all(r.proof_sec == 0 for r in replay)
+    assert len(replay) == 18 and all(r.proof_sec == 0 for r in replay)
     assert replay[0].coeffs == {"line1-2": 100, "line1-5": 100}
     assert replay[0].excluded_supports == rows[1].excluded_supports != ()
 
@@ -315,9 +444,9 @@ def test_tightened_dev_cut_sets_reduce_live_frontier():
     a.prewarm()
     box = a.get_boxes()[0]
     run = engine.run_arm(a, "M_full", instance_id=instance.instance_id, seed=14,
-                         cpu_deadline_sec=.35)
+                         cpu_deadline_sec=1.)
     rows = [r for r in run.resource_rows if r.box_id == box.box_id]
-    assert len(rows) == 17 and run.ledger.n_rejected_foreign_rows == 0
+    assert len(rows) == 18 and run.ledger.n_rejected_foreign_rows == 0
 
     # Independent cut around buses 2..14. All load is on this side, with at
     # most 150 MW local generation. Tripping either bus 1 line leaves a
@@ -327,14 +456,19 @@ def test_tightened_dev_cut_sets_reduce_live_frontier():
     infeasible = {s for s in box.supports
                   if local + 100 + 100 * len({"line1-2", "line1-5"}.intersection(s)) < demand}
     assert len(infeasible) == 1080 and () in infeasible
-    for row in rows:
+    for row in rows[:-1]:
         expected = infeasible if row.scope_meta["outage"] in (0, 1) else set()
         assert set(row.excluded_supports) == expected
+    assert set(rows[-1].excluded_supports) == infeasible
     live = run.extra["frontier"][box.box_id]
     assert 0 < len(live) < len(box.supports)
     assert set(live) == set(box.supports) - infeasible
-    assert run.trace[0]["box_id"] == box.box_id and run.trace[0]["support"] == ()
-    assert all(t["support"] in live for t in run.trace[1:] if t["box_id"] == box.box_id)
+    assert run.trace[0]["support"] == a._start().support
+    assert run.trace[1]["box_id"] == box.box_id and run.trace[1]["support"] == ()
+    # Feedback is applied after all observations from the first refinement.
+    routed = next(i for i, t in enumerate(run.trace) if "excluded_supports" in t)
+    assert set(run.trace[routed]["excluded_supports"]) == infeasible
+    assert all(t["support"] in live for t in run.trace[routed+1:] if t["box_id"] == box.box_id)
 
 
 def test_lp_proposal_cannot_certify_its_own_objective(monkeypatch):
@@ -369,7 +503,9 @@ def test_nested_numpy_load_matches_float_cuts_and_copper_plate(scale, expected_4
         assert bound == reference.compute_box_bound(ref_box, ref_rows, None)
         if box.box_id == "P2=45,P3=45":
             assert bound.status is CertStatus.VERIFIED
-            assert bound.upper_bound == pytest.approx(expected_45, abs=1e-8)
+            passive = actual.compute_box_bound(box, rows[:-1], None)
+            assert passive.upper_bound == pytest.approx(expected_45, abs=1e-8)
+            assert bound.upper_bound == pytest.approx(expected_45 - 40, abs=1e-8)
 
 
 def test_copper_plate_rebuilds_nested_numpy_inputs_before_tangent_arithmetic():
@@ -422,13 +558,137 @@ def test_noninteger_load_outward_rounding_and_feasible_unreinforced_layout():
         assert ev.feasible and ev.objective <= bound.upper_bound
 
 
-def test_all_ten_arms():
+def test_grid_adapters_and_random_delegate_starts(monkeypatch):
+    warm, cold = native(), native(cold_start=True)
+    for protocol in (WarmStartAdapter, RefinementAdapter, SupportBoundAdapter, StaticRivalAdapter):
+        assert isinstance(warm, protocol)
+    assert warm.warm_start_candidate() == warm._start()
+    assert cold.warm_start_candidate() is None
+    assert warm.get_boxes() == cold.get_boxes()
+    bounds = dict.fromkeys(grid._CLASSES, 0.)
+    starts = []
+    for a in (warm, cold):
+        monkeypatch.setattr(a, "_start", lambda: pytest.fail("delegate re-injected the warm start"))
+        first, _ = next(iter(a.run_feasible_first(.5, np.random.default_rng(14))))
+        domain, _ = next(iter(a.run_domain_rival(.5, np.random.default_rng(14), bounds)))
+        for c in (first, domain):
+            a._check(c)
+        starts.append((first, domain))
+    assert starts[0] == starts[1]
+    run = engine.run_arm(cold, "P_feasible_first", instance_id=cold.instance.instance_id,
+                         seed=14, cpu_deadline_sec=.3)
+    assert run.trace and not run.extra.get("warm_start_evaluated")
+
+
+def test_static_exchange_cannot_reinject_charged_start(monkeypatch):
+    a = native()
+    warm = a._start()
+    neighbor = a.candidate(parallel=10, shunt=(14, 5))
+    moves = iter((neighbor, warm))
+    monkeypatch.setattr(a, "_exchange", lambda c, rng: next(moves))
+    # Make the first neighbor the center and force the second exchange to undo it.
+    def single_trial(c, active, end):
+        yield c, a.evaluate(c, extract_cert=False)
+
+    monkeypatch.setattr(a, "_active_search", single_trial)
+    stream = iter(a.run_static_rival(2., np.random.default_rng(5), {}))
+    first, ev = next(stream)
+    assert first == neighbor and ev.feasible
+    assert next(stream)[0] != warm
+    assert next(stream)[0] != warm
+
+
+def test_refinement_sqp_full_rescoring_and_best_feasible(monkeypatch):
+    a = native()
+    a.prewarm()
+    box, start = a.get_boxes()[-1], a._start()
+    calls = []
+    solve = a._sqp
+
+    def record(c, active, reserve, end):
+        calls.append(tuple(active))
+        return solve(c, active, reserve, end)
+
+    monkeypatch.setattr(a, "_sqp", record)
+    result = a.refine(box, start.support, start, 1.5, active_constraints=("outage=10",))
+    assert 0 < result.cpu_sec <= 1.5 and 1 <= len(calls) <= 4
+    assert calls[0][:2] == (None, 10) and "outage=10" in result.active_constraints
+    assert 2 <= len(result.observations) <= 5
+    assert result.observations[0][0] == start
+    assert result.observations[-1] == (result.candidate, result.eval_result)
+    for c, ev in result.observations:
+        assert c.support == start.support and ev.violation_cert is None
+        assert [s["outage"] for s in ev.extra["cases"]] == [None, *range(17)]
+        assert all("mu" in s and s["n_modes"] == 25 for s in ev.extra["cases"])
+    best = max((ev.objective for _, ev in result.observations if ev.feasible))
+    assert result.best_feasible_eval.objective == best
+    assert a.evaluate(result.best_feasible_candidate, False).objective == best
+    assert a.refine(box, start.support, start, 0.) is None
+
+
+def test_refinement_deadline_preserves_endpoint_and_routes_once(monkeypatch):
+    a = native()
+    box = a.get_boxes()[0]
+    support = ("pss1",)
+    start = a.sample_candidate(box, support, np.random.default_rng(7))
+    attempted = []
+
+    def interrupt(c, active, reserve, end):
+        attempted.append(c.support)
+        raise grid._Deadline
+
+    monkeypatch.setattr(a, "_sqp", interrupt)
+    result = a.refine(box, support, None, .5, rng=np.random.default_rng(7), extract_cert=True)
+    assert attempted == [support] and result.candidate == start
+    ev = result.eval_result
+    assert result.observations == ((start, ev),) and not ev.feasible
+    assert result.best_feasible_eval is result.best_feasible_candidate is None
+    assert result.failure_signature == (box.box_id, support, ev.extra["worst_outage"],
+                                        ev.violation_cert.mode)
+    assert ev.violation_cert.scope_fingerprint == box.scope_fingerprint
+    assert ev.violation_cert.ranking_scores == a.evaluate(start).violation_cert.ranking_scores
+
+
+@pytest.mark.parametrize("cold_start", [False, True])
+def test_static_rival_preprocesses_every_box_and_only_searches_survivors(monkeypatch, cold_start):
+    a = native(cold_start=cold_start)
+    a.prewarm()
+    exclusions = {}
+    bounds = dict.fromkeys(grid._CLASSES, 0.)
+    separate, evaluate = a._separate, a.evaluate
+    warm = a._start()
+
+    def record(box_id):
+        assert box_id not in exclusions
+        rows = separate(box_id)
+        exclusions[box_id] = {s for r in rows for s in r.excluded_supports}
+        return rows
+
+    def check(c, *args, **kwargs):
+        assert exclusions.keys() == bounds.keys()
+        assert c != warm and c.support not in exclusions[c.box_id]
+        return evaluate(c, *args, **kwargs)
+
+    monkeypatch.setattr(a, "_separate", record)
+    monkeypatch.setattr(a, "evaluate", check)
+    if cold_start:
+        monkeypatch.setattr(a, "_start", lambda: pytest.fail("cold rival used warm center"))
+    # This exchange loses the 7-9 copy, so the rival must fall back to a survivor.
+    monkeypatch.setattr(a, "_exchange", lambda c, rng: a.candidate())
+    t0 = process_time()
+    observations = list(a.run_static_rival(.65, np.random.default_rng(14), bounds))
+    assert process_time() - t0 <= .65
+    assert observations and all(exclusions.values()) and not a._separation_cache
+
+
+def test_all_eleven_arms():
     a = native()
     a.prewarm()
     fixed_data = (grid._init_highs, grid._network_template, grid._cut_matrices)
     misses = [f.cache_info().misses for f in fixed_data]
     runs = engine.run_all_arms(a, instance_id=a.instance.instance_id, seed=14, cpu_deadline_sec=1.0)
-    assert tuple(runs) == ARM_NAMES
+    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
+    warm = a.evaluate(a._start(), False)
     assert [f.cache_info().misses for f in fixed_data] == misses
     # The same separation must be paid for in both arms. Ledger proof CPU
     # alone includes time spent copying cached rows even on a cache hit.
@@ -451,6 +711,12 @@ def test_all_ten_arms():
             assert ledger.n_resource_rows > 0 and ledger.proof_sec > 0
         else:
             assert ledger.n_resource_rows == 0
-        if arm in ("P_feasible_first", "D_domain_rival"):
+        if arm == "B1_null_only":
+            assert not run.extra.get("warm_start_evaluated") and ledger.n_lift_evals == 0
+        else:
+            assert run.extra["warm_start_evaluated"] and run.extra["warm_start_feasible"]
+            assert run.trace[0]["candidate_id"] == warm.candidate_id
+            assert sum(t["candidate_id"] == warm.candidate_id for t in run.trace) == 1
+            assert ledger.eval_lift_sec > 0
             assert run.feasible and run.best_numerical_candidate is not None
             assert a.evaluate(run.best_numerical_candidate, False).objective == run.returned_value

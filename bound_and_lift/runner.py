@@ -28,7 +28,7 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
@@ -117,7 +117,7 @@ def _options(args) -> dict:
         return {"continuous_union": args.continuous_union}
     if args.arena == "3":
         return {"backend": args.backend, "stock_controls_fixed": args.stock_controls_fixed,
-                "zero_existing_charge": args.zero_existing_charge}
+                "zero_existing_charge": args.zero_existing_charge, "cold_start": args.cold_start}
     return {}
 
 
@@ -297,6 +297,13 @@ def _count(value) -> bool:
     return type(value) is int and value >= 0
 
 
+_EXTRA_DIAGNOSTICS = {
+    "warm_start_evaluated": lambda v: type(v) is bool,
+    "warm_start_feasible": lambda v: type(v) is bool,
+    "proofs_skipped_by_gate": _count,
+}
+
+
 def _identifier(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
@@ -430,6 +437,7 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
 
     design = data["design"]
     if not (_count(data["instance_index"]) and data["instance_index"] == task.instance_index
+            and all(check(data[k]) for k, check in _EXTRA_DIAGNOSTICS.items() if k in data)
             and _count(design["n_instances"]) and task.instance_index < design["n_instances"]
             and _strings(design["arms"]) and task.arm in design["arms"]
             and set(design["arms"]) <= set(ARM_NAMES) and isinstance(design["seeds"], list)
@@ -524,6 +532,7 @@ def _run_one(task: _Task) -> None:
         "best_verified_witness_id": result.best_verified_witness_id,
         "best_numerical_value": result.best_numerical_value, "feasible": result.feasible,
         "first_feasible_cpu_sec": result.first_feasible_cpu_sec,
+        **{k: result.extra[k] for k in _EXTRA_DIAGNOSTICS if k in result.extra},
         "ledger": {**asdict(result.ledger), "total_cpu_sec": result.ledger.total_cpu_sec},
         "pruned_box_ids": result.pruned_box_ids,
         "counterfactual_pruned_box_ids": result.counterfactual_pruned_box_ids,
@@ -596,6 +605,7 @@ _COUNTS = {
     "mean_cuts": "n_cuts",
     "mean_cuts_before_first_feas": "n_cuts_before_first_feasible",
     "mean_shadow_cuts": "n_shadow_cuts",
+    "mean_support_cuts": "n_support_cuts",
     "mean_res_rows": "n_resource_rows",
     "mean_failures": "n_failures",
     "mean_unknowns": "n_unknowns",
@@ -637,6 +647,8 @@ def _read_runs(directory: Path, arena: str):
                 "returned_value", "feasible", "best_verified_value", "first_feasible_cpu_sec",
                 "ledger", "oracle_audit",
             )}
+            run["ledger"].setdefault("n_support_cuts", 0)  # Pre-v5 records.
+            run.update({k: row[k] for k in _EXTRA_DIAGNOSTICS if k in row})
             # Earlier records only stored audit coverage inside the oracle report.
             audited = row.get("oracle_audited_cuts", (row["oracle_audit"] or {}).get("n_checked", 0))
             run["oracle_audited_cuts"] = audited
@@ -701,6 +713,11 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
     }
     for key in ("oracle_audited_cuts", "unaudited_cuts"):
         metrics[key] = sum(r[key] for runs in instances for r in runs.values())
+    # Count warm starts and proof skips only where the engine reported them.
+    for key in _EXTRA_DIAGNOSTICS:
+        values = [r[key] for runs in instances for r in runs.values() if key in r]
+        if values:
+            metrics[key] = sum(values)
     for key, field in _COUNTS.items():
         metrics[key] = mean(lambda r: r["ledger"][field])
     for field in _CPU_FIELDS:
@@ -829,7 +846,7 @@ def _markdown(report: dict) -> str:
     if not any(row["feas_rate"] for row in report["arms"].values()):
         lines.append("No run found a feasible design. All runs score −1.")
     arm_table("Search diagnostics",
-              "Cuts | Before feasible | Shadow cuts | Resource rows | Failures | Unknowns "
+              "Cuts | Before feasible | Shadow cuts | Support cuts | Resource rows | Failures | Unknowns "
               "| False flags | Audits | Oracle-audited cuts | Unaudited cuts",
               (*_COUNTS, "false_cut_flags", "n_oracle_audits",
                "oracle_audited_cuts", "unaudited_cuts"))
@@ -888,14 +905,16 @@ def _seeds(value: str) -> list[int]:
     return seeds
 
 
-def _arms(value: str) -> list[str]:
+def _arms(value: str, arena: str | None = None) -> list[str]:
     from .core import ARM_NAMES
 
+    # The archived wing adapter predates the static rival.
+    available = [a for a in ARM_NAMES if arena != "1b" or a != "D_static"]
     if value == "all":
-        return list(ARM_NAMES)
+        return available
     arms = [a.strip() for a in value.split(",")]
-    if len(set(arms)) != len(arms) or not set(arms).issubset(ARM_NAMES):
-        raise argparse.ArgumentTypeError("choose distinct arms from " + ", ".join(ARM_NAMES))
+    if len(set(arms)) != len(arms) or not set(arms).issubset(available):
+        raise argparse.ArgumentTypeError("choose distinct arms from " + ", ".join(available))
     return arms
 
 
@@ -914,6 +933,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="3 only (default: native)")
         command.add_argument("--stock-controls-fixed", action="store_true", help="3 only")
         command.add_argument("--zero-existing-charge", action="store_true", help="3 only")
+        command.add_argument("--cold-start", action="store_true",
+                             help="3 only: disable shared warm start")
     timing.set_defaults(action=_timing)
     timing.add_argument("--n-evals", type=_positive, default=30)
     timing.add_argument("--seed", type=int, default=0)
@@ -923,7 +944,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--split", choices=("dev", "eval"), required=True)
     run.add_argument("--n-instances", type=_positive, required=True)
     run.add_argument("--seeds", type=_seeds, default="0", help="comma-separated search seeds")
-    run.add_argument("--arms", type=_arms, default="all", help="all or comma-separated arm names")
+    run.add_argument("--arms", default="all",
+                     help="all or comma-separated arm names (1b excludes D_static)")
     run.add_argument("--cpu-deadline", type=float, help="CPU seconds per arm (default by arena)")
     run.add_argument("--workers", type=_positive, default=1)
     run.add_argument("--out-dir", type=Path, required=True)
@@ -938,6 +960,10 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--out-md", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.action == _run:
+        try:
+            args.arms = _arms(args.arms, args.arena)
+        except argparse.ArgumentTypeError as exc:
+            run.error(f"argument --arms: {exc}")
         if not 0 <= args.shard_index < args.num_shards:
             parser.error("require 0 <= shard-index < num-shards")
         if args.cpu_deadline is None:

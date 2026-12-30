@@ -12,13 +12,13 @@ import json
 import math
 import time
 import warnings
-from dataclasses import FrozenInstanceError, dataclass, replace
+from dataclasses import FrozenInstanceError, dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 from itertools import combinations, product
 from numbers import Real
-from typing import Iterator, Sequence
+from typing import Any, Iterator, Sequence
 
 import numpy as np
 from numpy.random import Generator
@@ -28,7 +28,7 @@ from scipy.integrate import solve_ivp
 from bound_and_lift.core import interval as iv
 from bound_and_lift.core.interval import S, Z, frac, root
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow,
+    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult, ResourceCutRow,
     Support, ViolationCert,
 )
 
@@ -393,11 +393,17 @@ class _Contour:
     edges: int
     ratio_sq: float
     modulus_excluded: tuple[str, ...]
+    _exclusions: dict[str, tuple[Support, ...]] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
 
     def exclusions(self, box: RijkeBox) -> tuple[Support, ...]:
-        cap = _rational(box.b[1])**2
-        return tuple(s for s in box.supports
-                     if cap*sum(Fraction(self.coeffs[int(j)-1]) for j in s) < 1)
+        key = box.box_id
+        if key not in self._exclusions:
+            cap = _rational(box.b[1])**2
+            self._exclusions[key] = tuple(
+                s for s in box.supports
+                if cap*sum(Fraction(self.coeffs[int(j)-1]) for j in s) < 1)
+        return self._exclusions[key]
 
 
 def _proposal(instance: RijkeInstance, box: RijkeBox, beta: Z):
@@ -438,7 +444,7 @@ def _magnitude(z: Z) -> Z:
     return Z(root(z.mag2()))
 
 
-def _prove_contour(instance: RijkeInstance, box: RijkeBox) -> _Contour:
+def _prove_contour(instance: RijkeInstance, box: RijkeBox, stop: float = math.inf) -> _Contour:
     """Matrix determinant lemma on the pressure pencil, with no unstable eliminations."""
     beta = Z(_rational(instance.Gamma))*_span(box.q_frac)
     center, slope, width, beta, n = _proposal(instance, box, beta)
@@ -458,6 +464,8 @@ def _prove_contour(instance: RijkeInstance, box: RijkeBox) -> _Contour:
     directional = [0]*9
     majorants = [0]*9
     for offset in _edge_offsets(width, n):
+        if time.process_time() >= stop:
+            raise TimeoutError
         s = center + offset
         s2 = s*s
         inv = [(s2 + d*s + w*w).inv() for d, w in zip(_DAMP, _W)]
@@ -526,9 +534,21 @@ def _clip(value: float, bounds: Range) -> float:
     return max(bounds[0], min(bounds[1], value))
 
 
-def _rank_ports(A: np.ndarray, box: RijkeBox) -> dict[str, float]:
-    """Predict reduction of the worst violating real part. Never exclude by score."""
+def _eigenpairs(A: np.ndarray, cache: dict[str, Any] | None
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if (cache is not None and cache.get("A") is A
+            and all(cache.get(k) is not None for k in ("values", "left", "right"))):
+        return cache["values"], cache["left"], cache["right"]
     values, left, right = linalg.eig(A, left=True)
+    if cache is not None:
+        cache.update(A=A, values=values, left=left, right=right)
+    return values, left, right
+
+
+def _rank_ports(A: np.ndarray, box: RijkeBox,
+                cache: dict[str, Any] | None = None) -> dict[str, float]:
+    """Predict reduction of the worst violating real part. Never exclude by score."""
+    values, left, right = _eigenpairs(A, cache)
     active = np.flatnonzero((values.real > LIMIT) & (values.imag >= 0))
     if not len(active):
         return {}
@@ -575,6 +595,7 @@ class RijkeArena:
         self._scopes = {key: _fingerprint(self.model_version, instance, box)
                         for key, box in self._boxes.items()}
         self._proofs: dict[str, _Contour | None] = {}
+        self._rows: dict[str, tuple[ResourceCutRow, ...]] = {}
 
     @property
     def instance(self) -> RijkeInstance:
@@ -584,6 +605,7 @@ class RijkeArena:
     def reset_proof_cache(self) -> None:
         """Discard this arm's contour proofs and inconclusive attempts."""
         self._proofs.clear()
+        self._rows.clear()
 
     def get_boxes(self) -> list[BoxSpec]:
         return [
@@ -597,18 +619,23 @@ class RijkeArena:
             for box in self._boxes.values()
         ]
 
+    def _matching_proof(self, box: BoxSpec, rows: Sequence[ResourceCutRow]) -> _Contour | None:
+        scope = self._scopes[box.box_id]
+        proof = self._proofs.get(scope) if box.scope_fingerprint == scope else None
+        if proof and any(row.status == CertStatus.VERIFIED and row.box_id == box.box_id
+                         and row.scope_fingerprint == scope
+                         and row.a0 == 0 and row.rhs == 1
+                         and row.coeffs == dict(zip(PORTS, proof.coeffs)) for row in rows):
+            return proof
+        return None
+
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
         region = self._boxes[box.box_id]
-        scope = self._scopes[box.box_id]
-        proof = self._proofs.get(scope) if box.scope_fingerprint == scope else None
+        proof = self._matching_proof(box, resource_rows)
         floor = Fraction(0)
         method = "heater cap and shell mass"
-        if proof and any(row.status == CertStatus.VERIFIED and row.box_id == region.box_id
-                         and row.scope_fingerprint == scope
-                         and row.a0 == 0 and row.rhs == 1
-                         and row.coeffs == dict(zip(PORTS, proof.coeffs))
-                         for row in resource_rows):
+        if proof:
             if len(proof.exclusions(region)) == len(region.supports):
                 return BoxBound(-math.inf, CertStatus.VERIFIED, "Rouché excludes every support")
             # 1 <= sum K_j b_j² <= max K_j sum b_j². Pay the mass only once.
@@ -617,6 +644,37 @@ class RijkeArena:
         enclosure = _objective_interval(region, region.q_frac[1], Z(floor))
         return BoxBound(enclosure[1], CertStatus.VERIFIED, method, enclosure, 0.0,
                         f"minimum added mass >= {_outward(floor, False)} kg")
+
+    def support_bound(self, box: BoxSpec, support: Support,
+                      resource_rows: Sequence[ResourceCutRow]) -> BoxBound | None:
+        """Minimize installed mass subject to the verified contour inequality."""
+        region = self._boxes[box.box_id]
+        if support not in region.supports:
+            return None
+        lo = _rational(region.b[0])**2
+        cost = lo * len(support)
+        proof = self._matching_proof(box, resource_rows)
+        if proof is None:
+            upper = _objective_interval(region, region.q_frac[1], Z(cost / 10))[1]
+            return BoxBound(upper, CertStatus.VERIFIED, "mandatory device mass floor")
+
+        # Each extra unit of b² costs the same. Fill the largest K first,
+        # retaining the exact binary64 majorants from the outward proof.
+        hi = _rational(region.b[1])**2
+        coeffs = sorted((Fraction(proof.coeffs[int(j)-1]) for j in support), reverse=True)
+        needed = Fraction(1) - lo * sum(coeffs, Fraction())
+        for k in coeffs:
+            if needed <= 0 or k <= 0:
+                break
+            extra = min(hi - lo, needed / k)
+            needed -= k * extra
+            cost += extra
+        if needed > 0:
+            return BoxBound(-math.inf, CertStatus.VERIFIED,
+                            "Rouché fractional-knapsack infeasible support")
+        enclosure = _objective_interval(region, region.q_frac[1], Z(cost / 10))
+        return BoxBound(enclosure[1], CertStatus.VERIFIED,
+                        "heater cap + Rouché fractional-knapsack support floor", enclosure, 0.0)
 
     def sample_candidate(self, box: BoxSpec, support: Support, rng: Generator,
                          ranking_hint: dict[str, float] | None = None) -> Candidate:
@@ -632,6 +690,80 @@ class RijkeArena:
             ports[j] = (w, rng.uniform(*region.zeta), rng.uniform(*region.b))
         return region.candidate(q, xi, ports)
 
+    def refine(self, box: BoxSpec, support: Support, start: Candidate | None,
+               deadline_sec: float, active_constraints: Sequence[str] = (),
+               rng: Generator | None = None, ranking_hint: dict[str, float] | None = None,
+               extract_cert: bool = False) -> RefinementResult | None:
+        """Run the adjoint epigraph solve and report its endpoint and best feasible trial."""
+        t0 = time.process_time()
+        stop = t0 + deadline_sec
+        region = self._boxes[box.box_id]
+        if support not in region.supports or deadline_sec <= 0:
+            return None
+        bounds = [region.q_frac, region.xi_f] + list(region.ranges[2:])*len(support)
+        seed = region._checked(start) if start is not None and start.support == support else None
+        if seed is not None:
+            x = [*seed.x, *(seed.z[f"{key}_{j}"] for j in support for key in PARAMS)]
+        else:
+            if rng is None:
+                rng = np.random.default_rng()
+            if rng.random() < .5:
+                x = [region.q_frac[0], region.xi_f[1]]
+                for _ in support:
+                    x.extend((_clip(rng.uniform(.95, 1.15), region.omega_pi),
+                              _clip(.12, region.zeta), _clip(.45, region.b)))
+            else:
+                x = [rng.uniform(*b) for b in bounds]
+
+        # Leave room to score both designs and, if requested, rank the ports.
+        trace = _SQPTrace()
+        local_stop = stop - (.003 if extract_cert else .0015)
+        try:
+            best = _sqp(self.instance, region, support, x, bounds, local_stop, trace)
+        except (TimeoutError, np.linalg.LinAlgError):
+            best = _unpack(region, support, x)
+            trace.endpoint = best
+        if time.process_time() >= stop:
+            return None
+        endpoint = trace.endpoint or best
+        cache = trace.derivative_cache
+        if trace.endpoint is not None and not cache:
+            # SLSQP can stop before its first derivative or return a different
+            # point from the last line-search trial.
+            try:
+                _eigenpairs(_matrix(self.instance, endpoint), cache)
+            except np.linalg.LinAlgError:
+                pass
+            if time.process_time() >= stop:
+                return None
+        if cache:
+            ev = self._evaluate(endpoint, False, verify=False, cache=cache)
+            cache["candidate_id"] = ev.candidate_id
+        else:
+            ev = self.evaluate(endpoint, extract_cert=False)
+        feasible, score = (endpoint, ev) if ev.feasible else (None, None)
+        if best != endpoint and time.process_time() < stop:
+            trial = self.evaluate(best, extract_cert=False)
+            if trial.feasible and (score is None or trial.objective > score.objective):
+                feasible, score = best, trial
+
+        signature = None
+        active = ()
+        if not ev.feasible and ev.status != CertStatus.UNKNOWN:
+            modes = {round(abs(v.imag)/math.pi, 1) for v in cache.get("values", ())
+                     if v.real > LIMIT}
+            signature = (region.box_id, support, tuple(sorted(modes)), "alpha")
+            active = ("alpha",)
+            if extract_cert:
+                if time.process_time() >= stop:
+                    return None
+                ev.violation_cert = self.extract_violation_cert(endpoint, ev, cache)
+        elapsed = time.process_time() - t0
+        if elapsed > deadline_sec:
+            return None
+        return RefinementResult(endpoint, ev, feasible, score, failure_signature=signature,
+                                active_constraints=active, derivative_cache=cache, cpu_sec=elapsed)
+
     def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
         """Score every arm numerically. The engine requests proof separately."""
         return self._evaluate(candidate, extract_cert, verify=False)
@@ -639,16 +771,19 @@ class RijkeArena:
     def _label(self, c: Candidate) -> str:
         return f"{self.instance.instance_id}/{c.box_id}/{c.x}/{sorted(c.z.items())}"
 
-    def _evaluate(self, c: Candidate, extract_cert: bool, verify: bool) -> EvalResult:
+    def _evaluate(self, c: Candidate, extract_cert: bool, verify: bool,
+                  cache: dict[str, Any] | None = None) -> EvalResult:
         start, wall = time.process_time(), time.perf_counter()
         box = self._boxes.get(c.box_id)
         if box is None or (checked := box._checked(c)) is None:
             return EvalResult(self._label(c), 0., 0., 0., False, False, CertStatus.UNKNOWN)
         c = checked
         label = self._label(c)
-        A = _matrix(self.instance, c)
         try:
-            values = np.linalg.eigvals(A)
+            if cache is None:
+                A = _matrix(self.instance, c)
+                cache = {"A": A, "values": np.linalg.eigvals(A)}
+            values = cache["values"]
         except np.linalg.LinAlgError:
             return EvalResult(label, 0., 0., 0., True, False, CertStatus.UNKNOWN)
         alpha = float(values.real.max())
@@ -660,24 +795,45 @@ class RijkeArena:
         # at the upper endpoint, a rounded Q/m0 must never escape its envelope.
         objective = _objective_interval(box, c.x[0], Z(mass))[0]
         gross = objective if c.is_null else _objective_interval(box, c.x[0], Z())[0]
-        cert = None
+        ev = EvalResult(label, objective, gross, gross-objective, True, valid, status,
+                        extra={"alpha": alpha, "Q": Q, "lift_mass": float(mass)})
         if extract_cert and not valid:
-            then = time.process_time()
-            try:
-                ranking = _rank_ports(A, box)
-            except np.linalg.LinAlgError:
-                ranking = {}
-            proof = self._proofs.get(self._scopes[c.box_id])
-            excluded = proof.exclusions(box) if proof else ()
-            cert = ViolationCert(
-                "spectral abscissa", c.box_id, c.support,
-                tuple(complex(s) for s in values if s.real > LIMIT), ranking, None, excluded, (),
-                CertStatus.VERIFIED if proof else CertStatus.NUMERICAL, time.process_time() - then,
-                scope_fingerprint=self._scopes[c.box_id],
-            )
-        return EvalResult(label, objective, gross, gross-objective, True, valid, status, cert,
-                          time.perf_counter()-wall, time.process_time()-start,
-                          {"alpha": alpha, "Q": Q, "lift_mass": float(mass)})
+            ev.violation_cert = self.extract_violation_cert(c, ev, cache)
+        ev.wall_sec = time.perf_counter() - wall
+        ev.cpu_sec = time.process_time() - start
+        return ev
+
+    def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
+                               derivative_cache: dict[str, Any] | None = None
+                               ) -> ViolationCert | None:
+        """Route an unstable endpoint without initiating a contour proof."""
+        then = time.process_time()
+        box = self._boxes.get(candidate.box_id)
+        if (ev.feasible or not ev.h_ok or ev.status == CertStatus.UNKNOWN or box is None
+                or (c := box._checked(candidate)) is None or ev.candidate_id != self._label(c)):
+            return None
+        cache = derivative_cache if derivative_cache is not None else {}
+        if cache.get("candidate_id", ev.candidate_id) != ev.candidate_id:
+            cache = {}
+        cache["candidate_id"] = ev.candidate_id
+        A = cache.get("A")
+        if A is None:
+            A = _matrix(self.instance, c)
+        try:
+            ranking = _rank_ports(A, box, cache)
+        except np.linalg.LinAlgError:
+            if "values" not in cache:
+                return None
+            ranking = {}
+        unstable = tuple(complex(s) for s in cache["values"] if s.real > LIMIT)
+        scope = self._scopes[c.box_id]
+        proof = self._proofs.get(scope)
+        excluded = proof.exclusions(box) if proof else ()
+        return ViolationCert(
+            "spectral abscissa", c.box_id, c.support, unstable, ranking, None, excluded, (),
+            CertStatus.VERIFIED if proof else CertStatus.NUMERICAL, time.process_time() - then,
+            scope_fingerprint=scope,
+        )
 
     def certify_witness(self, candidate: Candidate, ev: EvalResult
                         ) -> tuple[CertStatus, float | None, float]:
@@ -695,7 +851,6 @@ class RijkeArena:
 
     def prove_resource_rows(self, candidate: Candidate, cert: ViolationCert
                             ) -> tuple[ResourceCutRow, ...]:
-        start = time.process_time()
         box = self._boxes.get(candidate.box_id)
         if (box is None or not box.contains(candidate) or cert.box_id != candidate.box_id
                 or cert.support != candidate.support or not cert.unstable_values):
@@ -703,29 +858,39 @@ class RijkeArena:
         key = self._scopes[box.box_id]
         if cert.scope_fingerprint != key:
             return ()
-        if key not in self._proofs:
+        rows = self._contour_rows(box)
+        cert.status = CertStatus.VERIFIED if rows else CertStatus.UNKNOWN
+        cert.excluded_supports = rows[0].excluded_supports if rows else ()
+        return rows
+
+    def _contour_rows(self, box: RijkeBox, stop: float = math.inf) -> tuple[ResourceCutRow, ...]:
+        """Share complete proof outcomes between requests within this arm."""
+        key = self._scopes[box.box_id]
+        elapsed = 0.
+        if key not in self._rows:
+            start = time.process_time()
             try:
-                self._proofs[key] = _prove_contour(self.instance, box)
+                proof = _prove_contour(self.instance, box, stop)
             except (ArithmeticError, np.linalg.LinAlgError, TimeoutError):
-                self._proofs[key] = None
-        proof = self._proofs[key]
-        if proof is None:
-            cert.status = CertStatus.UNKNOWN
-            return ()
-        cert.status = CertStatus.VERIFIED
-        cert.excluded_supports = proof.exclusions(box)
+                proof = None
+            self._proofs[key] = proof
+            self._rows[key] = () if proof is None else (self._contour_row(box, proof),)
+            elapsed = time.process_time() - start
+        # The core's row and its dictionaries are mutable, including on a miss.
+        return tuple(replace(row, coeffs=row.coeffs.copy(), scope_meta=row.scope_meta.copy(),
+                             proof_sec=elapsed) for row in self._rows[key])
+
+    def _contour_row(self, box: RijkeBox, proof: _Contour) -> ResourceCutRow:
         method = "real-direction homotopy" if box.max_ports == 1 else "port matrix homotopy"
         notes = f"sum K_j b_j^2 >= 1, {proof.edges} edge boxes, squared ratio <= {proof.ratio_sq}"
         if box.max_ports == 1:
             notes += f", modulus alone excludes ports {proof.modulus_excluded}"
-        row = _ScopedRow(
+        return _ScopedRow(
             f"RHP/{self.instance.tau_phys}/{self.instance.Gamma}/{box.box_id}", box.box_id,
             0., dict(zip(PORTS, proof.coeffs)), 1., CertStatus.VERIFIED,
             f"integer interval Rouché and {method}", 0., notes,
-            scope_fingerprint=key, excluded_supports=cert.excluded_supports,
+            scope_fingerprint=self._scopes[box.box_id], excluded_supports=proof.exclusions(box),
         )
-        row.proof_sec = time.process_time()-start
-        return (row,)
 
     def run_feasible_first(self, deadline_sec: float, rng: Generator) -> Iterator[Observation]:
         """Grow a feasible low-throughput seed with bracketed steps in Q."""
@@ -768,19 +933,59 @@ class RijkeArena:
                          initial_bounds: dict[str, float]) -> Iterator[Observation]:
         """Enumerate supports, exchanging devices from the best nearby SQP solution."""
         stop = time.process_time() + deadline_sec
+        yield from self._exchange(stop, rng, initial_bounds)
+
+    def run_static_rival(self, deadline_sec: float, rng: Generator,
+                         initial_bounds: dict[str, float]) -> Iterator[Observation]:
+        """Screen supports before device exchange, independently of observed failures."""
+        stop = time.process_time() + deadline_sec
+        self.reset_proof_cache()
+        # Keep a margin for the last indivisible contour edge and row assembly.
+        proof_stop = stop - .002
+        if time.process_time() >= proof_stop:
+            return
+        ceilings = {}
+        # Try the narrow high-Q tiles first. Explicit sub-boxes elsewhere can
+        # also admit a contour, so give their base-zero tests the same chance.
+        for spec in sorted(self.get_boxes(), key=lambda s: s.metadata["q_frac"][0], reverse=True):
+            if time.process_time() >= proof_stop:
+                return
+            box = self._boxes[spec.box_id]
+            rows = self._contour_rows(box, proof_stop)
+            for support in spec.supports:
+                if time.process_time() >= proof_stop:
+                    return
+                bound = self.support_bound(spec, support, rows)
+                upper = (bound.upper_bound if bound and bound.status == CertStatus.VERIFIED
+                         else math.inf)
+                if upper != -math.inf:
+                    ceilings[spec.box_id, support] = upper
+        yield from self._exchange(stop, rng, initial_bounds, ceilings)
+
+    def _exchange(self, stop: float, rng: Generator, initial_bounds: dict[str, float],
+                  ceilings: dict[tuple[str, Support], float] | None = None
+                  ) -> Iterator[Observation]:
         boxes = sorted(self._boxes.values(), key=lambda b: initial_bounds[b.box_id], reverse=True)
+        verified = -math.inf
         first = True
         while time.process_time() < stop:
+            attempted = False
             for box in boxes:
                 best = None
                 best_value = -math.inf
                 order = list(box.supports)
+                if ceilings is not None:
+                    order = [s for s in order if (box.box_id, s) in ceilings
+                             and ceilings[box.box_id, s] >= verified]
                 rng.shuffle(order)
                 order.sort(key=len)
                 for index, support in enumerate(order):
                     now = time.process_time()
                     if now >= stop:
                         return
+                    if ceilings is not None and ceilings[box.box_id, support] < verified:
+                        continue
+                    attempted = True
                     # Keep shared devices, move the others, initialize new slots
                     # close to the fundamental. Later passes are random restarts.
                     x = [box.q_frac[0], box.xi_f[1]] if best is None else list(best.x)
@@ -801,6 +1006,10 @@ class RijkeArena:
                     # support. Later sweeps can spend the remaining time freely.
                     share = .85*(stop-now)/(len(order)-index)
                     local_stop = min(stop, now + max(.0015, share)) if first else stop
+                    if ceilings is not None:
+                        local_stop = min(local_stop, stop - .0015)
+                        if now >= local_stop:
+                            return
                     try:
                         c = _sqp(self.instance, box, support, start, bounds, local_stop)
                     except (TimeoutError, np.linalg.LinAlgError):
@@ -808,9 +1017,23 @@ class RijkeArena:
                     if time.process_time() >= stop:
                         return
                     ev = self.evaluate(c, extract_cert=False)
+                    if ceilings is not None and time.process_time() > stop:
+                        return
                     yield c, ev
                     if ev.feasible and ev.objective > best_value:
                         best, best_value = c, ev.objective
+                    # Numerical designs guide exchange. Only a certified lower
+                    # bound can eliminate another support. Reserve time for the
+                    # indivisible interval Lyapunov solve before starting it.
+                    if (ceilings is not None and ev.feasible and ev.objective > verified
+                            and time.process_time() + .05 < stop):
+                        status, lower, _ = self.certify_witness(c, ev)
+                        if time.process_time() >= stop:
+                            return
+                        if status == CertStatus.VERIFIED and lower is not None and math.isfinite(lower):
+                            verified = max(verified, lower)
+            if not attempted:
+                return
             first = False
 
 
@@ -819,11 +1042,12 @@ def _unpack(box: RijkeBox, support: Support, x: Sequence[float]) -> Candidate:
                          {j: tuple(map(float, x[2+3*i:5+3*i])) for i, j in enumerate(support)})
 
 
-def _pole_jacobian(instance: RijkeInstance, c: Candidate, stop: float
+def _pole_jacobian(instance: RijkeInstance, c: Candidate, stop: float,
+                   cache: dict[str, Any] | None = None
                    ) -> tuple[np.ndarray, np.ndarray]:
     """Leading real parts and w* A' v / (w* v), with a cluster finite-change fallback."""
     A = _matrix(instance, c)
-    values, left, right = linalg.eig(A, left=True)
+    values, left, right = _eigenpairs(A, cache)
     indices = np.argsort(-values.real)[:4]
     poles = values[indices].real
     jac = np.empty((len(indices), 2+3*len(c.support)))
@@ -864,11 +1088,18 @@ def _pole_jacobian(instance: RijkeInstance, c: Candidate, stop: float
     return poles, jac
 
 
+@dataclass
+class _SQPTrace:
+    endpoint: Candidate | None = None
+    derivative_cache: dict[str, Any] = field(default_factory=dict)
+
+
 def _sqp(instance: RijkeInstance, box: RijkeBox, support: Support, start: list[float],
-         bounds: list[Range], stop: float) -> Candidate:
+         bounds: list[Range], stop: float, trace: _SQPTrace | None = None) -> Candidate:
     """Exact-penalty epigraph of max(0, alpha - target), with an interior buffer."""
     target = LIMIT - 1e-6
     best, best_value = None, -math.inf
+    last = _unpack(box, support, start)
 
     def check_time(*_):
         if time.process_time() >= stop:
@@ -885,17 +1116,25 @@ def _sqp(instance: RijkeInstance, box: RijkeBox, support: Support, start: list[f
 
     @lru_cache(maxsize=1)
     def spectrum(x):
-        return _pole_jacobian(instance, _unpack(box, support, x), stop)
+        nonlocal best, best_value, last
+        c = _unpack(box, support, x)
+        cache = {} if trace is not None else None
+        poles, jac = _pole_jacobian(instance, c, stop, cache)
+        if all(lo <= v <= hi for v, (lo, hi) in zip(x, bounds)):
+            last = c
+            if trace is not None:
+                trace.derivative_cache = cache
+            # The optimization target has a buffer. Retain all feasible trials,
+            # including the seed and points visited during the line search.
+            if poles[0] <= LIMIT:
+                value = x[0]/(box.m0 + .1*sum(b*b for b in x[4::3]))
+                if value > best_value:
+                    best, best_value = c, value
+        return poles, jac
 
     def constraints(x):
-        nonlocal best, best_value
         check_time()
         poles = spectrum(tuple(x[:-1]))[0]
-        if poles[0] <= target:
-            b = x[4:-1:3]
-            value = x[0]/(box.m0 + .1*(b @ b))
-            if value > best_value and all(lo <= v <= hi for v, (lo, hi) in zip(x, bounds)):
-                best, best_value = x[:-1].copy(), value
         return target + x[-1] - poles
 
     def derivative(x):
@@ -918,10 +1157,14 @@ def _sqp(instance: RijkeInstance, box: RijkeBox, support: Support, start: list[f
                 constraints={"type": "ineq", "fun": constraints, "jac": derivative},
                 options={"maxiter": 35, "ftol": 1e-8},
             )
-            fallback = [_clip(v, bound) for v, bound in zip(result.x, bounds)]
-        except TimeoutError:
-            fallback = start
-    return _unpack(box, support, best if best is not None else fallback)
+            endpoint = _unpack(box, support, [_clip(v, b) for v, b in zip(result.x, bounds)])
+        except (TimeoutError, np.linalg.LinAlgError):
+            endpoint = last
+    if trace is not None:
+        trace.endpoint = endpoint
+        if endpoint != last:
+            trace.derivative_cache.clear()
+    return best if best is not None else endpoint
 
 
 def audit_n16_and_kicks(instance: RijkeInstance, candidate: Candidate) -> dict:

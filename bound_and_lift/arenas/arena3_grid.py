@@ -10,8 +10,9 @@ https://github.com/CURENT/andes/tree/master/andes/cases/ieee14.
 Bus numbers are one-based. Outages index LINES from zero, with 16 reserved
 for the added circuit. Candidate.x = (P6, P8, V1, V2, V3, V6, V8). Each
 support names installed devices, z contains their sizes. Fixed stock PSS
-are implicit even on the null path. Only the passive cuts and cost bounds
-are proofs. All equilibrium, continuation and modal tests are numerical.
+are implicit even on the null path. Only the passive and preventive-dispatch
+cuts and cost bounds are proofs. Equilibrium, continuation and modal tests
+are numerical.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from functools import cache
 from hashlib import sha256
 from itertools import product
 from json import dumps
-from math import isfinite, lcm, nextafter, pi, sin
+from math import inf, isfinite, lcm, nextafter, pi, sin
 from pathlib import Path
 from time import perf_counter, process_time
 from typing import Iterable, Sequence
@@ -34,11 +35,12 @@ from scipy.optimize import OptimizeWarning, linprog, minimize
 
 from bound_and_lift.core.interval import _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow,
-    Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult,
+    ResourceCutRow, Support, ViolationCert,
 )
 
 BASE = 100
+VMAX = 1.10
 GEN_BUSES = (1, 2, 3, 6, 8)
 GEN = np.array(GEN_BUSES) - 1
 H = (4., 6.5, 5., 5., 5.)
@@ -316,7 +318,7 @@ class _PowerEquations:
 
 def _slacks(table, pf):
     v = abs(pf.voltage)
-    return np.concatenate((v - .90, 1.10 - v, (pf.pg - table.pmin) / BASE,
+    return np.concatenate((v - .90, VMAX - v, (pf.pg - table.pmin) / BASE,
                            (table.pmax - pf.pg) / BASE,
                            (pf.network.ratings - abs(pf.flows).max(axis=1)) / BASE))
 
@@ -606,6 +608,8 @@ _CLASSES = {f"P2={p2},P3={p3}": (p2, p3) for p2, p3 in product((25, 45), repeat=
 _LO = np.array([10., 10.] + [.98]*5)
 _HI = np.array([50., 50.] + [1.05]*5)
 _START = (50., 44., 1.04, 1.04, 1.03, 1.04, 1.04)
+# Leave room for an indivisible native contingency or subset scan to finish.
+_CPU_MARGIN = .02
 Observation = tuple[Candidate, EvalResult]
 
 
@@ -640,7 +644,7 @@ class GridArena:
 
     def __init__(self, instance: GridInstance = GridInstance(), *, backend: str = "native",
                  zero_existing_charge: bool = False, stock_controls_fixed: bool = False,
-                 constant_pq_dynamics: bool = False):
+                 constant_pq_dynamics: bool = False, cold_start: bool = False):
         if backend not in ("auto", "native", "andes"):
             raise ValueError("unknown grid backend")
         self.paths = None if backend == "native" else _matched_case()
@@ -653,6 +657,7 @@ class GridArena:
         self.zero_existing_charge = zero_existing_charge
         self.stock_controls_fixed = stock_controls_fixed
         self.constant_pq_dynamics = constant_pq_dynamics
+        self.cold_start = cold_start
         self.demand = (np.array(self.table.pd) + 1j*np.array(self.table.qd)) * instance.load_scale / BASE
         # Table entries are exact decimal MW. The sampled scale is binary64.
         scale = _exact(instance.load_scale)
@@ -785,29 +790,47 @@ class GridArena:
         return ([Fraction(str(a)) for a in (self.table.pmin[0], p2, p3, 10, 10)],
                 [Fraction(str(a)) for a in (self.table.pmax[0], p2, p3, 50, 50)])
 
-    def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
-                          rng: Generator) -> BoxBound:
+    def _matches_box(self, box: BoxSpec) -> bool:
         # A matching box/row pair may itself have come from another arena.
-        scope = self._scopes[box.box_id]
-        rows = []
         schedule = box.metadata.get("p2"), box.metadata.get("p3")
-        if (box.scope_fingerprint == scope and box.supports == self.supports
-                and schedule == _CLASSES[box.box_id]
-                and box.metadata.get("model_version") == self.model_version):
+        return (box.box_id in self._scopes and box.scope_fingerprint == self._scopes[box.box_id]
+                and box.supports == self.supports and schedule == _CLASSES[box.box_id]
+                and box.metadata.get("model_version") == self.model_version)
+
+    def _survivors(self, box: BoxSpec, supports: Iterable[Support],
+                   resource_rows: Sequence[ResourceCutRow]) -> Iterable[Support]:
+        """Use only supplied proofs. Exact exclusions can beat a rounded-down RHS."""
+        excluded = set()
+        rows = []
+        if self._matches_box(box):
             for row in resource_rows:
-                if (row.box_id != box.box_id or row.scope_fingerprint != scope
+                if (row.box_id != box.box_id or row.scope_fingerprint != box.scope_fingerprint
                         or row.status != CertStatus.VERIFIED):
                     continue
+                excluded.update(row.excluded_supports)
                 rhs = _exact(row.rhs)
                 if rhs > 0:
                     rows.append(({k: _exact(v) for k, v in row.coeffs.items()}, rhs))
+        for s in supports:
+            if s not in excluded and all(sum(c.get(k, 0) for k in s) >= rhs for c, rhs in rows):
+                yield s
+
+    def support_bound(self, box: BoxSpec, support: Support,
+                      resource_rows: Sequence[ResourceCutRow]) -> BoxBound | None:
+        if not self._matches_box(box) or support not in self._legal:
+            return None
+        if support not in self._survivors(box, (support,), resource_rows):
+            return BoxBound(-inf, CertStatus.VERIFIED, "verified N-1 / cross-contingency cut")
+        return _copper_plate(*self._bounds(box.box_id), sum(self._mw), self._charge(support))
+
+    def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
+                          rng: Generator) -> BoxBound:
         # All sizes on an enabled PSS have the same price and the minimum
-        # legal capacitor costs 5. Only crossing copies appear in these rows.
-        kit = min((self._charge(s) for s in box.supports
-                   if all(sum(coeffs.get(k, 0) for k in s) >= rhs for coeffs, rhs in rows)),
-                  default=None)
+        # legal capacitor costs 5. Never separate new rows in a bound solve.
+        live = self._survivors(box, box.supports, resource_rows)
+        kit = min(map(self._charge, live), default=None)
         if kit is None:
-            return BoxBound(-np.inf, CertStatus.VERIFIED, "empty passive N-1 cover")
+            return BoxBound(-inf, CertStatus.VERIFIED, "empty verified N-1 cover")
         return _copper_plate(*self._bounds(box.box_id), sum(self._mw), kit)
 
     def prove_resource_rows(self, candidate: Candidate, cert: ViolationCert
@@ -825,6 +848,59 @@ class GridArena:
         return tuple(replace(row, coeffs=row.coeffs.copy(), scope_meta=row.scope_meta.copy(),
                              proof_sec=row.proof_sec if cached is None else 0.)
                      for row in rows)
+
+    def _cross_contingency_excluded(self, box_id: str) -> tuple[Support, ...]:
+        """Combine two single outages through the unchanged preventive P8."""
+        if self.paths is not None:
+            return ()
+        assert self.table is _NATIVE and BASE == 100 and GEN_BUSES == (1, 2, 3, 6, 8)
+        assert len(LINES) == 16 and {0, 10} <= set(OUTAGES)
+        edges = [(i, j) for i, j, *_ in (*LINES, *_NATIVE.transformers)]
+        assert [e for e in edges if 1 in e] == [(1, 2), (1, 5)]
+        assert LINES[0][:2] == (1, 2) and LINES[1][:3] == (1, 5, .05403)
+        assert LINES[10][:3] == (7, 9, 0) and _NATIVE.transformers[0][:2] == (4, 7)
+        assert [e for e in edges if len({7, 8}.intersection(e)) == 1] == [(7, 9), (4, 7)]
+        assert [e[:2] for e in _NATIVE.transformers if 8 in e[:2]] == [(7, 8)]
+        assert all(8 not in e[:2] for e in LINES)
+        assert all(r >= 0 for _, _, r, *_ in LINES)
+        assert self._mw[0] == self._mw[6] == self._mw[7] == 0
+        assert COPY == tuple(f"line{i}-{j}" for i, j, *_ in LINES)
+        assert all(sum(k in COPY for k in s) <= 1 for s in self.supports)
+
+        # Fixed and switchable shunts have G=0. PSS settings enter only
+        # the dynamic pencil. Neither supplies MW to the preventive balance.
+        net = _network_template(self.table, None, None)
+        conductance = np.zeros_like(net.ybus.real)
+        np.add.at(conductance, (net.ends[:, :, None], net.ends[:, None, :]), net.stamps.real)
+        assert np.array_equal(net.ybus.real, conductance)
+        assert all(np.array_equal(_network(self.table, None, (bus, size), None).ybus.real,
+                                  conductance) for bus in CAP for size in (5, 10))
+
+        # Trip 1-2. At sending power p the series loss on 1-5 is at
+        # least r*p²/(BASE*Vmax²). The delivered upper bound increases
+        # up to 100 MW. With either copy, sum the two surviving ratings.
+        vmax = Fraction(str(VMAX))
+        assert vmax == Fraction(11, 10) and RATINGS[:2] == (100, 100)
+        assert Fraction(str(LINES[1][2])) == Fraction(5403, 100000)
+        loss_factor = Fraction(5403, 100000) / (100 * Fraction(11, 10)**2)
+        assert 2 * loss_factor * 100 < 1 and 100 - loss_factor * 100**2 < 96
+        assert all(RATINGS[1] + RATINGS[k] == 200 == 96 + 104 for k in (0, 1))
+
+        # Separately trip 7-9. The lossless 7-8 transformer and zero
+        # local demand force P8 through 4-7 unless 7-9 was copied.
+        assert RATINGS[16] == 20
+        assert tuple(map(_exact, _HI[:2])) == (50, 50) == tuple(self._bounds(box_id)[1][3:])
+        assert RATINGS[16] + 30 == 50 and 96 + 50 + RATINGS[16] == 166
+        demand = sum(map(_exact, self._mw))
+        assert demand == 259 * _exact(self.instance.load_scale)
+        p2, p3 = _CLASSES[box_id]
+        excluded = []
+        for s in self.supports:
+            remote = int("line1-2" in s or "line1-5" in s)
+            local = int("line7-9" in s)
+            if demand > 166 + p2 + p3 + 104 * remote + 30 * local:
+                excluded.append(s)
+        return tuple(excluded)
 
     def _separate(self, box_id: str) -> tuple[ResourceCutRow, ...]:
         """Separate over all nonempty proper bus sets in exact integer units.
@@ -868,9 +944,23 @@ class GridArena:
                 excluded_supports=excluded,
             ))
             start = process_time()
+        if self.paths is None:
+            excluded = self._cross_contingency_excluded(box_id)
+            rhs = sum(map(_exact, self._mw)) - 166 - sum(_CLASSES[box_id])
+            rows.append(_GridRow(
+                f"{scope}:cross-contingency", box_id, _down(1 - rhs),
+                {"line1-2": 104, "line1-5": 104, "line7-9": 30}, _down(rhs),
+                CertStatus.VERIFIED, "native cross-contingency preventive dispatch",
+                process_time() - start,
+                f"Separate trips of 1-2 and 7-9 share preventive P8. Exact residual MW={rhs}. "
+                "Outage 16 trips only the copy, leaving all original circuits online.",
+                scope_fingerprint=scope, scope_meta={"outages": (0, 10)},
+                excluded_supports=excluded,
+            ))
         return tuple(rows)
 
-    def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
+    def evaluate(self, candidate: Candidate, extract_cert: bool = True, *,
+                 _end: float = inf) -> EvalResult:
         start, wall = process_time(), perf_counter()
         self._check(candidate)
         kit = self._charge(candidate.support, candidate.z)
@@ -880,11 +970,17 @@ class GridArena:
         worst, severity = None, -1.
         has_copy = any(k in COPY for k in candidate.support)
         for outage in (None, *OUTAGES, *((16,) if has_copy else ())):
+            if process_time() >= _end:
+                raise _Deadline  # Never return a partially screened design.
             try:
                 pf = self.power_flow(candidate, outage)
                 if outage is None:
                     gross = -_cost(pf.pg)
+                if process_time() >= _end:
+                    raise _Deadline
                 margin = self.continuation(pf)
+                if process_time() >= _end:
+                    raise _Deadline
                 damping = self.damping(candidate, pf)
             except (ArithmeticError, np.linalg.LinAlgError) as exc:
                 errors.append((outage, str(exc)))
@@ -906,50 +1002,63 @@ class GridArena:
                 worst, severity = (pf, margin, damping, loading), score
 
         status = CertStatus.UNKNOWN if errors else CertStatus.NUMERICAL
-        cert = None
-        if extract_cert and not (h_ok and g_ok):
-            tick = process_time()
-            scores = {}
-            mode = "unsolved"
-            if worst is not None:
-                pf, margin, damping, loading = worst
-                # Local stress scores are routing hints only. In particular,
-                # never screen a support by the sign of a modal derivative.
-                scores.update({k: float(loading[i]) for i, k in enumerate(COPY)})
-                if pf.network.outage in OUTAGES:
-                    scores[COPY[pf.network.outage]] += 1.
-                scores.update({k: float(1.10 - abs(pf.voltage[i-1])) for i, k in CAP.items()})
-                scores.update({k: float(not damping.stable) for k in PSS})
-                if not errors:
-                    mode = margin.first_limit or ("fold" if margin.fold_mu is not None else "damping")
-            cert = ViolationCert(mode, candidate.box_id, candidate.support, tuple(bad), scores,
-                                 None, (), (), status, process_time() - tick,
-                                 scope_fingerprint=self._scopes[candidate.box_id])
         extra = dict(model_version=self.model_version, cases=cases, errors=errors,
                      worst_outage=worst[0].network.outage if worst else None)
+        if not (h_ok and g_ok):
+            # Save the endpoint inputs for deferred routing without repeating
+            # the contingency, continuation and modal solves.
+            extra.update(mode="unsolved", bad_modes=tuple(bad))
+            if worst is not None:
+                pf, margin, damping, loading = worst
+                extra.update(loading=tuple(map(float, loading)), unstable=not damping.stable,
+                             voltage=tuple(map(float, abs(pf.voltage))))
+                if not errors:
+                    extra["mode"] = margin.first_limit or (
+                        "fold" if margin.fold_mu is not None else "damping")
         identity = (self.model_version, self.instance.load_scale, candidate.box_id,
                     candidate.x, sorted(candidate.z.items()), self.constant_pq_dynamics,
                     self.stock_controls_fixed, self.zero_existing_charge)
         key = sha256(repr(identity).encode()).hexdigest()[:20]
-        return EvalResult(key, gross - kit, gross, kit, h_ok, g_ok, status, cert,
-                          perf_counter() - wall, process_time() - start, extra)
+        ev = EvalResult(key, gross - kit, gross, kit, h_ok, g_ok, status, extra=extra)
+        if extract_cert and not ev.feasible:
+            ev.violation_cert = self.extract_violation_cert(candidate, ev)
+        ev.wall_sec, ev.cpu_sec = perf_counter() - wall, process_time() - start
+        return ev
+
+    def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
+                               derivative_cache: dict | None = None) -> ViolationCert | None:
+        """Local stresses guide routing only. They never exclude a support."""
+        if ev.feasible:
+            return None
+        tick = process_time()
+        data, scores = ev.extra, {}
+        if "loading" in data:
+            scores.update(zip(COPY, data["loading"]))
+            outage = data["worst_outage"]
+            if outage in OUTAGES:
+                scores[COPY[outage]] += 1.
+            scores.update({k: VMAX - data["voltage"][i-1] for i, k in CAP.items()})
+            scores.update({k: float(data["unstable"]) for k in PSS})
+        return ViolationCert(data["mode"], candidate.box_id, candidate.support, data["bad_modes"],
+                             scores, None, (), (), ev.status, process_time() - tick,
+                             scope_fingerprint=self._scopes[candidate.box_id])
 
     def _start(self):
         # Reinforce the export path from machine 8 past the 20 MVA
         # transformer at 4-7. Leave room at 7-8 for reactive power and CPF.
         return self.candidate(pss=STOCK, parallel=10, shunt=(14, 10))
 
+    def warm_start_candidate(self) -> Candidate | None:
+        return None if self.cold_start else self._start()
+
     def run_feasible_first(self, deadline_sec: float, rng: Generator) -> Iterable[Observation]:
-        end = process_time() + deadline_sec
-        c = self._start()
+        """The engine alone scores the shared start. Standalone runs also start randomly."""
+        end = process_time() + deadline_sec - _CPU_MARGIN
+        boxes = self.get_boxes()
         incumbent, best = None, self.no_solution_floor
         while process_time() < end:
-            ev = self.evaluate(c, extract_cert=False)
-            yield c, ev
-            if ev.feasible and ev.objective > best:
-                incumbent, best = c, ev.objective
             if incumbent is None or rng.random() < .2:
-                box = self.get_boxes()[rng.integers(4)]
+                box = boxes[rng.integers(len(boxes))]
                 support = self.supports[rng.integers(len(self.supports))]
                 c = self.sample_candidate(box, support, rng)
             elif rng.random() < .5:
@@ -958,6 +1067,13 @@ class GridArena:
                 # Only a fully rescored feasible move becomes a new center.
                 step = rng.normal(-.035, .06, 7) * (_HI - _LO)
                 c = replace(incumbent, x=tuple(map(float, np.clip(incumbent.x + step, _LO, _HI))))
+            try:
+                ev = self.evaluate(c, extract_cert=False, _end=end)
+            except _Deadline:
+                return
+            if ev.feasible and ev.objective > best:
+                incumbent, best = c, ev.objective
+            yield c, ev
 
     def _exchange(self, c, rng):
         """Exchange one PSS setting, shunt location/size or parallel circuit."""
@@ -984,7 +1100,11 @@ class GridArena:
             if key not in cache:
                 point = replace(c, x=tuple(map(float, _LO + x*(_HI - _LO))))
                 try:
-                    flows = [self.power_flow(point, e) for e in active]
+                    flows = []
+                    for e in active:
+                        if process_time() >= end:
+                            raise _Deadline
+                        flows.append(self.power_flow(point, e))
                     constraints = np.concatenate([_slacks(self.table, pf) for pf in flows])
                     # Allow extra headroom if a previous continuation stopped
                     # early. Never use this local restriction in a proof.
@@ -1005,48 +1125,121 @@ class GridArena:
             return c
         return replace(c, x=tuple(map(float, np.clip(_LO + result.x*(_HI - _LO), _LO, _HI))))
 
-    def run_domain_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterable[Observation]:
-        end = process_time() + deadline_sec
-        order = sorted(_CLASSES, key=lambda b: initial_bounds[b], reverse=True)
-        best, center = self.no_solution_floor, self._start()
-        restart = 0
-        while process_time() < end:
-            if restart == 0:
-                c = center
-            elif restart % 2:
-                c = self._exchange(center, rng)
-            else:
-                box = order[(restart//2 - 1) % len(order)]
-                c = replace(self._exchange(center, rng), box_id=box,
-                            x=tuple(map(float, rng.uniform(_LO, _HI))))
-            restart += 1
-            active = [None]
-            reserve = 0.
+    def _active_search(self, c: Candidate, active: list[int | None],
+                       end: float) -> Iterable[Observation]:
+        """Rescore the start and up to four active-outage SQP proposals in full."""
+        reserve = 0.
+        try:
             for iteration in range(5):
                 if process_time() >= end:
                     return
-                ev = self.evaluate(c, extract_cert=False)
+                ev = self.evaluate(c, extract_cert=False, _end=end)
+                if process_time() >= end:
+                    return
                 yield c, ev
-                if ev.feasible and ev.objective > best:
-                    center, best = c, ev.objective
-                if ev.status == CertStatus.UNKNOWN or iteration == 4:
-                    break
+                if iteration == 0:
+                    # Only reserve a return margin after a complete observation.
+                    # The engine interprets an early None as support exhaustion.
+                    end -= _CPU_MARGIN
+                # Reserve the last measured rescore cost for the next proposal.
+                solve_end = end - ev.cpu_sec
+                if ev.status == CertStatus.UNKNOWN or iteration == 4 or process_time() >= solve_end:
+                    return
                 cases = ev.extra["cases"]
                 # Add the most violated missing contingency. Once secure,
                 # retain the most nearly binding one for economic redispatch.
                 inactive = [s for s in cases if s["outage"] not in active]
-                critical = min(inactive, key=lambda s: (s["mu"], s["min_slack"]))
-                active.append(critical["outage"])
+                if inactive:
+                    critical = min(inactive, key=lambda s: (s["mu"], s["min_slack"]))
+                    active.append(critical["outage"])
                 if any(s["min_slack"] >= -1e-7 and s["mu"] < .05 for s in cases):
                     reserve = min(.105, reserve + .035)
                 if not self.stock_controls_fixed and any(s["min_zeta"] < .05 for s in cases):
-                    z = {**dict.fromkeys(PSS, 1.5), **{k: v for k, v in c.z.items() if k not in PSS}}
-                    c = replace(c, support=tuple(z), z=z)
-                try:
-                    c = self._sqp(c, active, reserve, end)
-                except _Deadline:
-                    return
+                    # Gains may change, but a refinement cannot install absent devices.
+                    c = replace(c, z={k: 1.5 if k in PSS else v for k, v in c.z.items()})
+                c = self._sqp(c, active, reserve, solve_end)
+        except _Deadline:
+            return
+
+    def refine(self, box: BoxSpec, support: Support, start: Candidate | None, deadline_sec: float,
+               active_constraints: Sequence[str] = (), rng: Generator | None = None,
+               ranking_hint: dict[str, float] | None = None,
+               extract_cert: bool = False) -> RefinementResult | None:
+        """Keep the last fully screened endpoint and the best feasible observation."""
+        t0 = process_time()
+        end = t0 + deadline_sec
+        if end <= t0:
+            return None
+        if start is None:
+            rng = rng if rng is not None else np.random.default_rng()
+            start = self.sample_candidate(box, support, rng, ranking_hint)
+        if start.box_id != box.box_id or start.support != support:
+            raise ValueError("grid refinement requires the requested box and support")
+        outages = (*OUTAGES, 16) if any(k in COPY for k in support) else OUTAGES
+        active = [None, *(e for e in outages if f"outage={e}" in active_constraints)]
+        observations = tuple(self._active_search(start, active, end))
+        if not observations:
+            return None
+        c, ev = observations[-1]
+        best, best_ev = max(((p, r) for p, r in observations if r.feasible),
+                            key=lambda pair: pair[1].objective, default=(None, None))
+        signature = None
+        if not ev.feasible:
+            signature = (box.box_id, support, ev.extra["worst_outage"], ev.extra["mode"])
+            if extract_cert:
+                ev.violation_cert = self.extract_violation_cert(c, ev)
+        constraints = tuple(f"outage={e}" for e in active[1:])
+        elapsed = process_time() - t0
+        if elapsed > deadline_sec:
+            return None
+        return RefinementResult(c, ev, best, best_ev, observations, signature,
+                                active_constraints=constraints, cpu_sec=elapsed)
+
+    def run_domain_rival(self, deadline_sec: float, rng: Generator,
+                         initial_bounds: dict[str, float]) -> Iterable[Observation]:
+        """Start randomly even standalone. Only the engine scores the warm start."""
+        end = process_time() + deadline_sec - _CPU_MARGIN
+        live = {box.box_id: box.supports for box in self.get_boxes()}
+        yield from self._run_rival(end, rng, initial_bounds, live)
+
+    def run_static_rival(self, deadline_sec: float, rng: Generator,
+                         initial_bounds: dict[str, float]) -> Iterable[Observation]:
+        """Pay for all failure-independent separation before the first local solve."""
+        end = process_time() + deadline_sec - _CPU_MARGIN
+        live = {}
+        for box in self.get_boxes():
+            if process_time() >= end:
+                return
+            rows = self._separate(box.box_id)
+            survivors = tuple(self._survivors(box, box.supports, rows))
+            if survivors:
+                live[box.box_id] = survivors
+        # Use the charged design only as an exchange center, never as a trial.
+        center = None if self.cold_start else self._start()
+        yield from self._run_rival(end, rng, initial_bounds, live, center)
+
+    def _run_rival(self, end: float, rng: Generator, initial_bounds: dict[str, float],
+                   live: dict[str, tuple[Support, ...]],
+                   center: Candidate | None = None) -> Iterable[Observation]:
+        boxes = sorted((b for b in self.get_boxes() if b.box_id in live),
+                       key=lambda b: initial_bounds.get(b.box_id, b.initial_upper_bound), reverse=True)
+        best, restart = self.no_solution_floor, 0
+        warm = center  # A later exchange could undo the first move.
+        exchange = center is not None
+        while boxes and process_time() < end:
+            c = self._exchange(center, rng) if exchange else None
+            if c is None or c == center or c == warm or c.support not in live.get(c.box_id, ()):
+                box = boxes[restart % len(boxes)]
+                supports = live[box.box_id]
+                c = self.sample_candidate(box, supports[rng.integers(len(supports))], rng)
+                restart += 1
+            exchange = not exchange
+            if center is None:
+                center = c
+            for point, ev in self._active_search(c, [None], end):
+                if ev.feasible and ev.objective > best:
+                    center, best = point, ev.objective
+                yield point, ev
 
 
 def _cost(pg):

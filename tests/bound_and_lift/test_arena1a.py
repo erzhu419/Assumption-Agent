@@ -17,7 +17,7 @@ from bound_and_lift.arenas.arena1a_rijke import (
 )
 from bound_and_lift.core import interval
 from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
-from bound_and_lift.core.types import ARM_NAMES, CertStatus
+from bound_and_lift.core.types import ARM_NAMES, BoxBound, CertStatus, RefinementResult
 
 REFERENCE = RijkeInstance()
 FIXED = RijkeBox(1., .06, (.7, .7), (.25, .25), max_ports=1,
@@ -166,16 +166,29 @@ def test_phase0_directional_cut_scope_and_cache():
     assert not cert.excluded_supports and not cert.resource_rows
     assert max(cert.ranking_scores, key=cert.ranking_scores.get) == "5"
 
-    with patch.object(rijke, "_prove_contour", wraps=rijke._prove_contour) as prove:
+    with (patch.object(rijke, "_prove_contour", wraps=rijke._prove_contour) as prove,
+          patch.object(arena, "_contour_row", wraps=arena._contour_row) as build):
         row, = arena.prove_resource_rows(BARE, cert)
         cached, = arena.prove_resource_rows(BARE, cert)
-        assert prove.call_count == 1
+        assert cached.proof_sec == 0. and cached == replace(row, proof_sec=0.)
+        cached.coeffs.clear()
+        cached.scope_meta["bad"] = 1
+        cached.status = CertStatus.UNKNOWN
+        cached, = arena.prove_resource_rows(BARE, cert)
+        assert cached == replace(row, proof_sec=0.) and cached.coeffs is not row.coeffs
+        assert prove.call_count == build.call_count == 1
     assert row.status == cert.status == CertStatus.VERIFIED
     assert row.proof_sec > 0 and 0 <= cached.proof_sec < row.proof_sec
     assert row.box_id == spec.box_id and row.rhs == 1 and row.a0 == 0
     assert "512 edge boxes" in row.notes and "squared ratio <= 0.457" in row.notes
     assert "modulus alone excludes ports ('1', '9')" in row.notes
     assert row.excluded_supports == cert.excluded_supports == ((), ("1",), ("2",), ("8",), ("9",))
+    proof = arena._proofs[spec.scope_fingerprint]
+    assert proof.exclusions(FIXED) is proof.exclusions(FIXED) is row.excluded_supports
+    for support in row.excluded_supports:
+        excluded = arena.support_bound(spec, support, [row])
+        assert excluded.status == CertStatus.VERIFIED and excluded.upper_bound == -math.inf
+    assert arena.support_bound(spec, (), []).upper_bound == spec.initial_upper_bound
     assert [round(1000/row.coeffs[str(j)]) for j in range(1, 10)] == [
         1077, 254, 132, 94, 81, 90, 127, 267, 982,
     ]
@@ -200,9 +213,14 @@ def test_phase0_directional_cut_scope_and_cache():
     for record in (row, spec):
         with pytest.raises(AttributeError):
             record.scope_fingerprint = other_row.scope_fingerprint
-    for invalid in (other_row, replace(row, scope_fingerprint=""),
+    floor = arena.support_bound(spec, ("1",), [])
+    assert math.isfinite(floor.upper_bound) and floor.upper_bound < spec.initial_upper_bound
+    for invalid in (other_row, replace(row, scope_fingerprint=""), replace(row, box_id=wide.box_id),
+                    replace(row, rhs=2.), replace(row, a0=1.),
                     replace(row, status=CertStatus.NUMERICAL), replace(row, coeffs={"5": .01})):
         assert arena.compute_box_bound(spec, [invalid], rng).upper_bound == spec.initial_upper_bound
+        assert arena.support_bound(spec, ("1",), [invalid]) == floor
+    assert arena.support_bound(other_spec, ("1",), [other_row]) == floor
     replay = arena.compute_box_bound(other_spec, [other_row], rng)
     assert replay.upper_bound == spec.initial_upper_bound
 
@@ -249,8 +267,14 @@ def test_nonpoint_box_and_inconclusive_proposal():
     assert arena.evaluate(right).violation_cert.status == CertStatus.VERIFIED
     arena.reset_proof_cache()
     cert = arena.evaluate(right).violation_cert
-    with patch.object(rijke, "_prove_contour", side_effect=TimeoutError):
+    assert arena.support_bound(spec, (), [row]).upper_bound == spec.initial_upper_bound
+    with patch.object(rijke, "_prove_contour", side_effect=TimeoutError) as prove:
         assert arena.prove_resource_rows(right, cert) == ()
+        assert arena.prove_resource_rows(left, arena.evaluate(left).violation_cert) == ()
+        prove.assert_called_once()
+        arena.reset_proof_cache()
+        assert arena.prove_resource_rows(right, cert) == ()
+        assert prove.call_count == 2
     assert cert.status == CertStatus.UNKNOWN and cert.excluded_supports == ()
 
 
@@ -302,17 +326,18 @@ def test_foreign_violation_certificate_cannot_close_a_live_box(monkeypatch, arm)
     evaluate = target.evaluate
     now = 0.
 
-    def replay(candidate, extract_cert=True):
+    def replay(spec, support, *args, **kwargs):
         nonlocal now
-        ev = evaluate(candidate, extract_cert)
+        assert spec.box_id == first.box_id and support == first.support
+        ev = evaluate(first, extract_cert=False)
         if now == 0.:
-            assert candidate == first and not ev.feasible
+            assert not ev.feasible
             ev.violation_cert = cert
         now += .06  # Only the first observation completes within budget.
-        return ev
+        return RefinementResult(first, ev)
 
     monkeypatch.setattr(time, "process_time", lambda: now)
-    monkeypatch.setattr(target, "evaluate", replay)
+    monkeypatch.setattr(target, "refine", replay)
     run = run_arm(target, arm, instance_id="replay", seed=0, cpu_deadline_sec=.1)
     assert run.ledger.n_evals == 1 and run.ledger.n_rejected_foreign_rows > 0
     assert not run.cuts and not run.pruned_box_ids and not run.resource_rows
@@ -392,6 +417,149 @@ def test_adjoint_sqp_derivatives_and_deadlines():
     rng = np.random.default_rng(1)
     assert not list(arena.run_feasible_first(0, rng))
     assert not list(arena.run_domain_rival(0, rng, {box.box_id: 1000.}))
+    assert not list(arena.run_static_rival(0, rng, {box.box_id: 1000.}))
+    spec, = arena.get_boxes()
+    assert arena.refine(spec, support, c, 0., rng=rng) is None
+
+
+def test_refine_reuses_endpoint_eigenpairs_and_defers_contour():
+    arena = RijkeArena(REFERENCE, [FIXED])
+    spec, = arena.get_boxes()
+    with (patch.object(rijke, "_sqp", wraps=rijke._sqp) as solve,
+          patch.object(rijke, "_pole_jacobian", wraps=rijke._pole_jacobian) as adjoint,
+          patch.object(rijke, "_rank_ports", side_effect=AssertionError)):
+        start = time.process_time()
+        result = arena.refine(spec, (), BARE, .1)
+        elapsed = time.process_time()-start
+    solve.assert_called_once()
+    assert adjoint.called and isinstance(result, RefinementResult)
+    assert 0 < result.cpu_sec <= elapsed <= .1
+    assert result.candidate == BARE and result.best_feasible_candidate is None
+    ev, cache = result.eval_result, result.derivative_cache
+    assert not ev.feasible and ev.violation_cert is None
+    assert result.failure_signature == (FIXED.box_id, (), (1.1,), "alpha")
+    assert {"A", "values", "left", "right"} <= cache.keys()
+    np.testing.assert_array_equal(cache["A"], rijke._matrix(REFERENCE, BARE))
+    np.testing.assert_allclose(cache["A"] @ cache["right"], cache["right"]*cache["values"],
+                               atol=1e-10)
+    with (patch.object(rijke, "_prove_contour", side_effect=AssertionError),
+          patch.object(rijke, "_matrix", side_effect=AssertionError),
+          patch.object(rijke.linalg, "eig", side_effect=AssertionError),
+          patch.object(np.linalg, "eigvals", side_effect=AssertionError)):
+        cert = arena.extract_violation_cert(BARE, ev, cache)
+    assert cert.status == CertStatus.NUMERICAL and cert.excluded_supports == ()
+    assert max(cert.ranking_scores, key=cert.ranking_scores.get) == "5"
+    row, = arena.prove_resource_rows(BARE, cert)
+    with (patch.object(rijke, "_prove_contour", side_effect=AssertionError),
+          patch.object(rijke.linalg, "eig", wraps=rijke.linalg.eig) as eig):
+        fresh = arena.extract_violation_cert(BARE, ev)
+        eig.assert_called_once()
+        cached = arena.extract_violation_cert(BARE, ev, cache)
+        eig.assert_called_once()
+    assert fresh.ranking_scores == cached.ranking_scores == cert.ranking_scores
+    assert cached.status == CertStatus.VERIFIED and cached.excluded_supports == row.excluded_supports
+
+
+def test_refine_retains_feasible_seed_when_sqp_returns_a_different_unstable_endpoint():
+    arena = RijkeArena(REFERENCE, [FIXED])
+    spec, = arena.get_boxes()
+    weak = FIXED.candidate(.7, .25, {"5": (1., .12, .1)})
+
+    def finish_at_weak_device(fun, x, **kwargs):
+        assert x[:-1] == [.7, .25, 1., .12, .5]
+        x[4] = .1  # The last adjoint evaluation was at the feasible seed.
+        return rijke.optimize.OptimizeResult(x=x)
+
+    with patch.object(rijke.optimize, "minimize", side_effect=finish_at_weak_device):
+        result = arena.refine(spec, KIT.support, KIT, .1, extract_cert=True)
+    assert result.best_feasible_candidate == KIT and result.best_feasible_eval.feasible
+    assert result.candidate == weak and not result.eval_result.feasible
+    assert result.eval_result.violation_cert.unstable_values
+    np.testing.assert_array_equal(result.derivative_cache["A"], rijke._matrix(REFERENCE, weak))
+
+
+def test_refine_short_quantum_scores_seed_with_modes_before_cert_extraction(monkeypatch):
+    arena = RijkeArena(REFERENCE, [FIXED])
+    spec, = arena.get_boxes()
+    # Only the reserved scoring time remains. The foreign support must also
+    # be replaced by a start on the requested (here, singleton) design domain.
+    monkeypatch.setattr(time, "process_time", lambda: 1.)
+    with (patch.object(rijke.optimize, "minimize", side_effect=AssertionError),
+          patch.object(rijke.linalg, "eig", wraps=rijke.linalg.eig) as eig):
+        result = arena.refine(spec, (), KIT, .002, rng=np.random.default_rng(4), extract_cert=True)
+        eig.assert_called_once()
+    assert result.candidate == BARE
+    assert result.failure_signature == (spec.box_id, (), (1.1,), "alpha")
+    assert result.eval_result.violation_cert.unstable_values
+
+
+def test_static_rival_charges_fresh_contour_and_skips_excluded_support():
+    box = RijkeBox(1., .06, (.998, 1.), (.2499, .2501), max_ports=0)
+    arena = RijkeArena(REFERENCE, [box])
+    spec, = arena.get_boxes()
+    bounds = {box.box_id: spec.initial_upper_bound}
+    rng = np.random.default_rng(1)
+    with (patch.object(rijke, "_prove_contour", wraps=rijke._prove_contour) as prove,
+          patch.object(rijke, "_sqp", side_effect=AssertionError)):
+        for _ in range(2):
+            start = time.process_time()
+            assert not list(arena.run_static_rival(.25, rng, bounds))
+            assert 0 < time.process_time()-start <= .25
+            assert arena._proofs[spec.scope_fingerprint].exclusions(box) == ((),)
+        assert prove.call_count == 2
+
+
+def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
+    arena = RijkeArena(REFERENCE, [FIXED])
+    spec, = arena.get_boxes()
+    now = 0.
+    edges = rijke._edge_offsets
+
+    def slow_edges(width, n):
+        nonlocal now
+        for offset in edges(width, n):
+            now += .025
+            yield offset
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(rijke, "_edge_offsets", slow_edges)
+    with patch.object(rijke, "_sqp", side_effect=AssertionError):
+        assert not list(arena.run_static_rival(.1, np.random.default_rng(1),
+                                               {spec.box_id: spec.initial_upper_bound}))
+    assert now == .1 and arena._proofs[spec.scope_fingerprint] is None
+    assert arena._rows[spec.scope_fingerprint] == ()
+
+
+@pytest.mark.parametrize("status", [CertStatus.NUMERICAL, CertStatus.VERIFIED])
+def test_static_rival_prunes_strictly_below_verified_incumbent_only(monkeypatch, status):
+    box = RijkeBox(1.2, .06, (.2, .2), (.4, .4), max_ports=1)
+    arena = RijkeArena(REFERENCE, [box])
+    spec, = arena.get_boxes()
+    best = arena.evaluate(box.candidate(.2, .4)).objective
+    support_bound = arena.support_bound
+    now = 0.
+
+    def bound(spec, support, rows):
+        if support == ("1",):
+            return BoxBound(best, CertStatus.VERIFIED)  # a tie must remain live
+        if support == ("2",):
+            return BoxBound(-math.inf, CertStatus.NUMERICAL)
+        return support_bound(spec, support, rows)
+
+    def solve(instance, region, support, start, bounds, stop):
+        nonlocal now
+        now += 1/32
+        return rijke._unpack(region, support, start)
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(rijke, "_sqp", solve)
+    monkeypatch.setattr(arena, "support_bound", bound)
+    monkeypatch.setattr(arena, "certify_witness", lambda c, ev: (status, ev.objective, 0.))
+    runs = list(arena.run_static_rival(.5, np.random.default_rng(0),
+                                      {box.box_id: spec.initial_upper_bound}))
+    assert now == .5 and runs[0][0].is_null and runs[0][1].feasible
+    seen = {c.support for c, _ in runs}
+    assert seen == ({(), ("1",), ("2",)} if status == CertStatus.VERIFIED else set(box.supports))
 
 
 @pytest.mark.parametrize("completion", [.100, .105])
@@ -511,6 +679,51 @@ def test_default_dev_cover_and_verified_rows():
     assert verified >= 1
 
 
+def _minimum_mass_at_vertex(coeffs, lo, hi):
+    """Enumerate corners and intersections of the row plane with every box edge."""
+    costs = []
+    for vertex in product((lo, hi), repeat=len(coeffs)):
+        lhs = sum((k*x for k, x in zip(coeffs, vertex)), Fraction())
+        if lhs >= 1:
+            costs.append(sum(vertex))
+        for k, x in zip(coeffs, vertex):
+            if k:
+                delta = (1-lhs)/k
+                if lo <= x+delta <= hi:
+                    costs.append(sum(vertex)+delta)
+    return min(costs)/10 if costs else None
+
+
+def test_fractional_knapsack_dev_ceilings_match_exact_lp_vertices():
+    reductions = []
+    for instance in generate_instances("dev", 4, 0):
+        arena = RijkeArena(instance)
+        for spec in arena.get_boxes():
+            region = rijke._region(spec.box_id)
+            if region.q_frac[0] < .997:
+                continue
+            c = region.candidate(sum(region.q_frac)/2, sum(region.xi_f)/2)
+            row, = arena.prove_resource_rows(c, arena.evaluate(c).violation_cert)
+            lo, hi = (Fraction(str(v))**2 for v in region.b)
+            for support in spec.supports:
+                if not support:
+                    continue
+                coeffs = [Fraction(row.coeffs[j]) for j in support]
+                mass = _minimum_mass_at_vertex(coeffs, lo, hi)
+                assert mass is not None
+                enclosure = rijke._objective_interval(region, region.q_frac[1], interval.Z(mass))
+                tightened = arena.support_bound(spec, support, [row])
+                assert tightened.status == CertStatus.VERIFIED
+                assert tightened.rounding_enclosure == enclosure
+                assert tightened.upper_bound == enclosure[1] and tightened.relaxation_residual == 0.
+                floor = arena.support_bound(spec, support, [])
+                assert floor.upper_bound == rijke._objective_interval(
+                    region, region.q_frac[1], interval.Z(lo*len(support)/10))[1]
+                reductions.append(floor.upper_bound - tightened.upper_bound)
+    assert len(reductions) == 540 and sum(d > 0 for d in reductions) == 257
+    assert max(reductions) == pytest.approx(10.7389, abs=.0001)
+
+
 def test_ten_arm_finite_oracle_smoke():
     top = replace(FIXED, max_ports=2, b=(.5, .5))
     regions = [top, replace(top, L=.8, q_frac=(.2, .2), xi_f=(.4, .4)),
@@ -520,7 +733,7 @@ def test_ten_arm_finite_oracle_smoke():
     assert all(math.isfinite(v) for v in oracle.values())
     runs = run_all_arms(RijkeArena(REFERENCE, regions), instance_id="finite",
                         seed=42, cpu_deadline_sec=.5)
-    assert tuple(runs) == ARM_NAMES and len(runs) == 10
+    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
     for name, result in runs.items():
         ledger = result.ledger
         assert math.isfinite(result.returned_value)
@@ -548,6 +761,7 @@ def test_ten_arm_finite_oracle_smoke():
     assert full.ledger.n_cuts > 0 and full.ledger.n_resource_rows > 0
     assert full.ledger.proof_sec > 0 and full.best_verified_value is not None
     assert runs["B1_null_only"].ledger.n_lift_evals == 0
+    assert runs["D_static"].feasible and runs["D_static"].ledger.n_lift_evals > 0
     for name in ("P_feasible_first", "D_domain_rival"):
         assert runs[name].feasible and runs[name].ledger.n_lift_evals > 0
         assert len({step["support"] for step in runs[name].trace}) == 46

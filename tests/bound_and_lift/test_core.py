@@ -534,6 +534,7 @@ def test_frozen_numpy_fraction_matches_python_fraction_in_rijke(
         return evaluate(candidate, extract_cert)
 
     monkeypatch.setattr(arena, "evaluate", timed_evaluate)
+    monkeypatch.setattr(arena, "refine", None)
     exact = Fraction(670801, 3354)
     traces = []
     for value in (Fraction(np.int64(670801), np.int64(3354)), exact):
