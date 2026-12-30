@@ -1,4 +1,4 @@
-"""Pure synthetic XML and sealed design fixtures. No simulator or evaluation data."""
+"""Synthetic XML and sealed design fixtures. No simulator or evaluation data."""
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
@@ -195,6 +195,7 @@ def test_stages_balanced_and_replayed(sources, stage, n):
     assert manifest["simulator_rollouts_executed"] == 0
     assert (manifest["n_families"], manifest["n_roots"], manifest["episodes_per_arm"],
             manifest["logical_arm_cells"]) == (n, 4*n, 16*n, 80*n)
+    assert v4.verify_sparse_root_bijection_v4(manifest) == list(range(4*n))
     rows = manifest["corridors"]
     assert Counter(row["criticality_stratum"] for row in rows) == dict.fromkeys(v4.STRATA, n//3)
     assert Counter(row["town"] for row in rows) == dict.fromkeys(maps, n//3)
@@ -1655,6 +1656,7 @@ def test_stage1b_2c_linked_replacement_preserves_slot_order_and_all_other_roots(
             v4.verify_selection_v4_manifest(history.reseal(altered), official_xmls=stage.official,
                                             xodr_by_town=stage.maps)
     assert manifest["stage_mode"] == "stage_1b_15_2c"
+    assert v4.verify_sparse_root_bijection_v4(manifest) == list(range(60))
     assert manifest["candidate_source"] == "opendrive+carla_map_linked"
     assert Counter(r["town"] for r in manifest["corridors"]) == dict(Town11=6, Town12=2, Town13=7)
     assert Counter(r["criticality_stratum"] for r in manifest["corridors"]) == dict(S0=5, S1=5, S2=5)
@@ -1722,6 +1724,63 @@ def test_stage1b_2a_preserves_sparse_root_ids_and_matches_automatic_fallback(arc
     assert not path.exists()
     assert stage.cli.main([*args, "--auto-fallback"]) == 0
     assert decode_msg(path.read_bytes()) == manifest
+
+
+@pytest.fixture(scope="module")
+def sparse_2a_manifest():
+    path = (Path(__file__).resolve().parents[2] / "docs/hegel_contingency/turn16_receipts"
+            / "t16_stage1b_manifest_v4_2.json")
+    manifest = decode_msg(path.read_bytes())
+    assert manifest["sha256"] == "0f6190f64a06bd6f5682ecc5fc9b83ae33d7f52977e7fa22ebd8978db4c5979f"
+    return manifest
+
+
+def test_sparse_root_bijection_preserves_episode_keys_and_runner_seeds(sparse_2a_manifest):
+    from types import SimpleNamespace
+    from hegel_contingency import overlay_screen
+
+    matrix = overlay_screen._scripts().matrix
+    doc = sparse_2a_manifest
+    roots = matrix._partition_roots(doc, "selection_v4")
+    ids = v4.verify_sparse_root_bijection_v4(doc)
+    assert ids == [*range(16), *range(20, 48), *range(52, 56)]
+    assert ids == [r["root_id"] for r in roots]
+    assert len(set(ids)) == 48
+    episodes = {(i, regime, "exogenous") for i in ids for regime in matrix._allowed_regimes("selection_v4")}
+    assert len(episodes) == 192
+    assert len({(ep, arm) for ep in episodes for arm in ("B0", "B0_emg", "B5", "empty_v3_T1", "V5_full")}) == 960
+    positions = [44, 45, 46, 47, 15, 16, 17]
+    selected = matrix._selection_v4_root_ids(doc, "44:48,15-17")
+    assert selected == [52, 53, 54, 55, 15, 20, 21]
+    with pytest.raises(ValueError):
+        matrix._selection_v4_root_ids(doc, "15-17,16")
+    args = SimpleNamespace(prehistory_s=3.5, follower_cohort="continuous_gap_delayed", tm_port=8000)
+    for position, root_id in zip(positions, selected):
+        root = roots[position]
+        run = matrix._new_run(args, root, "B0", "E", {}, {}, doc["sha256"])
+        assert run["seed"] == matrix.fixtures.SEED + root_id
+        assert root["variant_uid"] == doc["scenarios"][position]["variant_uid"]
+
+
+@pytest.mark.parametrize("positions", [[], [0, 16, 16], [-1], [48], [True], [1.0]])
+def test_sparse_root_bijection_rejects_bad_positions(sparse_2a_manifest, positions):
+    with pytest.raises(ValueError, match="positions"):
+        v4.verify_sparse_root_bijection_v4(sparse_2a_manifest, selected_positions=positions)
+
+
+@pytest.mark.parametrize("change", [
+    {"root_id": 16}, {"root_id": 48}, {"root_id": 56}, {"root_id": 21},
+    {"root_id": 20.0}, {"seed": 419 + 16}, {"variant_uid": "renumbered"}, {"mechanism": "adj_cut_in"},
+])
+def test_sparse_root_bijection_rejects_resealed_identity_changes(sparse_2a_manifest, change):
+    # Even a shard restricted to position 0 must reject corruption elsewhere.
+    doc = sparse_2a_manifest
+    scenarios = list(doc["scenarios"])
+    scenarios[16] = dict(scenarios[16], **change)
+    seal = make_packet_digest(dict(corridor_sha256=doc["corridor_sha256"], scenarios=scenarios))
+    altered = history.reseal(dict(doc, scenarios=scenarios, scenario_sha256=seal))
+    with pytest.raises(ValueError, match="identity"):
+        v4.verify_sparse_root_bijection_v4(altered, selected_positions=[0])
 
 
 def test_stage1b_2a_rejects_substituted_archive_receipt(archived_stage1b, tmp_path):
