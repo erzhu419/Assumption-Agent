@@ -490,11 +490,13 @@ class InvalidAttemptHistoryV4(ValueError):
         self.attempt_inventory_digest = canonical_digest(inventory)
 
 
-def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None):
+def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None):
     """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
     fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
               "scene_contacts", "row_digest", "discarded_retry_attempts", "attempt_index",
               "previous_attempt_uid", "follower_cohort"}
+    if protocol_pins is not None:
+        fields.update(protocol_pins)
     expected = set(expected_cells)
     accepted, retained, declared = {}, {}, {}
     chains = defaultdict(list)
@@ -503,6 +505,8 @@ def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=
     for item in inventory:
         if not isinstance(item, Mapping) or set(item) != fields:
             raise ValueError("invalid v4 attempt record")
+        if protocol_pins is not None and any(item[k] != value for k, value in protocol_pins.items()):
+            raise ValueError("mismatched v4 inventory protocol or registration")
         uid, status = item["attempt_uid"], item["status"]
         cell = item["root_id"], item["regime"], item["arm"]
         if (type(uid) is not str or not uid or uid != uid.strip() or not uid.isprintable()
@@ -594,7 +598,7 @@ def _discarded_metadata_v4(row, run, item):
 
 
 def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_digest=None, registration_digest=None):
-    """Validate explicit identities without requiring stamps on older acquisition shards."""
+    """Registered /3 evidence needs positive stamps. Pre-registration DEV may lack them."""
     from .tree_promotion import (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_DIGEST,
                                  OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_3_DIGEST)
 
@@ -602,14 +606,15 @@ def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_d
                  OVERLAY_PROTOCOL_V4_3_VERSION: OVERLAY_PROTOCOL_V4_3_DIGEST}
     pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
                 registration_digest=registration_digest)
-    sources = [row, row.get("run") or {}, row.get("root", {})]
-    for source in sources[:2]:
-        for key in ("discarded_retry_attempts", "discarded_retry_metadata"):
-            sources.extend(source.get(key, ()))
-    for source in sources:
+    matrix = _scripts().matrix
+    sources = matrix._attempt_protocol_sources_v4(row)
+    for source in [*sources, row.get("root", {})]:
         for key, expected in pins.items():
             if key in source:
                 value = source[key]
+                if (key == "registration_digest" and value is None and expected is None
+                        and pins["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION):
+                    continue
                 if type(value) is not str or expected is not None and expected != value:
                     raise ValueError("mismatched v4 attempt " + key)
                 pins[key] = value
@@ -618,10 +623,18 @@ def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_d
         if version not in protocols or digest is not None and digest != protocols[version]:
             raise ValueError("invalid v4 attempt protocol_version or protocol_digest")
         pins["protocol_digest"] = protocols[version]
+    elif digest == OVERLAY_PROTOCOL_V4_3_DIGEST:
+        pins["protocol_version"] = OVERLAY_PROTOCOL_V4_3_VERSION
     elif digest is not None and digest not in protocols.values():
         raise ValueError("invalid v4 attempt protocol_digest")
     if pins["registration_digest"] is not None:
         _digest(pins["registration_digest"])
+    elif pins["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION and any(
+            source.get("partition") in matrix._V4_STAGES for source in (row, row.get("run") or {}, row.get("root", {}))):
+        raise ValueError("missing v4/3 stage registration_digest")
+    if matrix._registered_attempt_v43(pins) and any(
+            source.get(k) != expected for source in sources for k, expected in pins.items()):
+        raise ValueError("missing v4/3 attempt protocol or registration stamp")
     return pins
 
 
@@ -639,6 +652,7 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
     declared, retained = {}, {}
     pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
                 registration_digest=registration_digest)
+    inventory_pins = None
     error = None
     try:
         producer = matrix._AttemptManifestV4(attempt_manifest) if attempt_manifest is not None else None
@@ -659,6 +673,9 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
         try:
             worker = name if name in COMPARATORS else TREE
             pins = _validate_protocol_declarations_v4(row, **pins)
+            if matrix._registered_attempt_v43(pins):
+                inventory_pins = pins
+                item.update({k: row[k] for k in inventory_pins})
             if (run.get("attempt_uid", uid) != uid or row.get("timing", "exogenous") != "exogenous"
                     or row["arm"] not in (name, worker)):
                 raise ValueError("v4 attempt cell or UID mismatch")
@@ -703,7 +720,7 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
     try:
         if error is not None:
             raise ValueError(error)
-        validate_attempt_inventory_v4(inventory, expected_cells)
+        validate_attempt_inventory_v4(inventory, expected_cells, protocol_pins=inventory_pins)
         for uid, retry in declared.items():
             if canonical_digest(retry) != canonical_digest(retained[uid]):
                 raise ValueError("mismatched_discarded_retry_metadata")

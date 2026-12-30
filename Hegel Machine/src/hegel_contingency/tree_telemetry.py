@@ -426,7 +426,7 @@ def reference_motion_from_final_row(row):
     return reference_motion(dict(run, completed=completed, metrics=metrics))
 
 
-def compute_full_horizon_burden(base_motion, trial_motion, *, v_ref=13.0):
+def compute_full_horizon_burden(base_motion, trial_motion, *, v_ref=13.0, include_effort_sums=False):
     """Compare all paired 20 Hz ticks. Only an explicit completion earns credit.
 
     Jerk is the positive increase in mean absolute jerk over paired intervals.
@@ -457,14 +457,21 @@ def compute_full_horizon_burden(base_motion, trial_motion, *, v_ref=13.0):
 
     # dt / H is exactly 1 / n for each sample, including the entire approach.
     progress = fsum(max(0., base.speed_mps[i] - trial.speed_mps[i]) for i in range(n)) / (n * v_ref)
-    brake = fsum(max(0., trial.brake[i] - base.brake[i]) for i in range(n)) / n
-    steer = fsum(abs(trial.steer[i] - base.steer[i]) for i in range(n)) / n
+    brake_delta = [max(0., trial.brake[i] - base.brake[i]) for i in range(n)]
+    steer_delta = [abs(trial.steer[i] - base.steer[i]) for i in range(n)]
+    brake, steer = fsum(brake_delta) / n, fsum(steer_delta) / n
+    sums = {}
+    if include_effort_sums:
+        split = base.prehistory_ticks
+        sums = dict(legacy_brake_sum=fsum(brake_delta[:split]), legacy_steer_sum=fsum(steer_delta[:split]),
+                    post_prehistory_brake_sum=fsum(brake_delta[split:]),
+                    post_prehistory_steer_sum=fsum(steer_delta[split:]))
     lateral = max((abs(x - y) for x, y in zip(base.lateral_offset_m, trial.lateral_offset_m)
                    if x is not None and y is not None), default=0.)
     return dict(C_progress=progress, C_brake=brake, C_steer=steer,
                 C_jerk=max(0., mean_abs_jerk(trial) - mean_abs_jerk(base)), C_lateral=lateral,
                 C_completion=0. if trial.completed is True else 1., horizon_seconds=n * DT,
-                full_horizon_scalar=progress + brake + steer)
+                full_horizon_scalar=progress + brake + steer, **sums)
 
 
 def _control_delta(base, trial, key, magnitude):
@@ -556,7 +563,7 @@ def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_t
     if any(v != speed for v in speeds):
         raise ValueError("mismatched reference speeds")
     paired = min(base.ticks, trial.ticks)
-    costs = compute_full_horizon_burden(base, trial, v_ref=speed)
+    costs = compute_full_horizon_burden(base, trial, v_ref=speed, include_effort_sums=include_legacy_components)
     costs["paired_observed_horizon_burden"] = costs.pop("full_horizon_scalar")
     if include_legacy_components:
         fixed = compute_fixed_horizon_burden(base, trial, horizon_ticks=horizon_ticks)
