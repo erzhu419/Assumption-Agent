@@ -600,6 +600,9 @@ class WingArena:
         _mesh(16)
         _mesh(8, exact=True)
 
+    def reset_proof_cache(self) -> None:
+        self._failed_contours.clear()
+
     def _scope_fingerprint(self, name: str, lo: Sequence[float], hi: Sequence[float],
                            supports: tuple[Support, ...]) -> str:
         intervals = tuple((a.hex(), b.hex()) for a, b in zip(lo, hi))
@@ -619,15 +622,15 @@ class WingArena:
         return "union" if self.continuous_union else "".join(
             "L" if t <= 1 else "H" for t in gauges)
 
+    def _search_box(self, name: str) -> BoxSpec:
+        stocks = "UUU" if self.continuous_union else name
+        lo = tuple(1.0 if c == "H" else 0.65 for c in stocks)
+        hi = tuple(1.0 if c == "L" else 1.35 for c in stocks)
+        return self._box(name, lo, hi)
+
     def get_boxes(self) -> list[BoxSpec]:
-        ids = ["union"] if self.continuous_union else list(map("".join, product("LH", repeat=3)))
-        boxes = []
-        for name in ids:
-            stocks = "UUU" if self.continuous_union else name
-            lo = tuple(1.0 if c == "H" else 0.65 for c in stocks)
-            hi = tuple(1.0 if c == "L" else 1.35 for c in stocks)
-            boxes.append(self._box(name, lo, hi))
-        return boxes
+        ids = ["union"] if self.continuous_union else map("".join, product("LH", repeat=3))
+        return [self._search_box(name) for name in ids]
 
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
@@ -677,10 +680,12 @@ class WingArena:
                 scores = model.rank_ports(V, pole)
             except np.linalg.LinAlgError:
                 scores = {}
+            box = self._search_box(candidate.box_id)
             cert = ViolationCert(
                 "flutter" if pole.imag else "divergence", candidate.box_id, candidate.support,
                 info["violations"], scores, None, (), (), CertStatus.NUMERICAL,
                 process_time() - cert_start, f"Worst grid speed {V:g} m/s, ranking only",
+                scope_fingerprint=box.scope_fingerprint,
             )
         return EvalResult(key, -float(mass + lift), -float(mass), float(lift),
                           tip <= _LIMIT, g_ok, status, cert, perf_counter() - wall,
@@ -693,8 +698,7 @@ class WingArena:
         if (candidate.box_id != cert.box_id or candidate.support != cert.support
                 or candidate.box_id != self._box_id(gauges)):
             raise ValueError("violation certificate does not match the candidate")
-        box = next(b for b in self.get_boxes() if b.box_id == candidate.box_id)
-        return (self._contour_row(box),)
+        return (self._contour_row(self._search_box(candidate.box_id)),)
 
     def contour_subboxes(
         self, parent: BoxSpec, intervals: Sequence[tuple[Sequence[float], Sequence[float]]],

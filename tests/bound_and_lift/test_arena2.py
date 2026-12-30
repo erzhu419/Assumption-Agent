@@ -106,6 +106,22 @@ def test_unresolved_margin_cannot_supply_an_incumbent_or_cut():
     assert ev.violation_cert is None
 
 
+def test_nested_numpy_rationals_match_python_integer_circuit():
+    arena = Arena2Adapter()
+
+    def circuit(integer):
+        resistance = Fraction(integer(2**61), integer(2**61 + 1))
+        return make_candidate((Fraction(integer(5)), Fraction(integer(145))),
+                              edges=((1, 2, Fraction(integer(1), integer(5)), resistance),),
+                              feedforward_ua=Fraction(integer(50)))
+
+    expected = arena.evaluate(circuit(int))
+    actual = arena.evaluate(circuit(np.int64))
+    assert actual.feasible and actual.status == expected.status == CertStatus.VERIFIED
+    assert actual.objective == expected.objective == pytest.approx(45.140364, abs=1e-6)
+    assert actual.extra == expected.extra
+
+
 def test_series_rc_restores_state_and_moves_zero_through_infinity():
     # Cell 0 gives gm2=1 mS, hence cancellation at R12=1 kOhm.
     for resistance, sign in ((.5, -1), (1., 0), (1.5, 1)):
@@ -227,6 +243,8 @@ def test_deferred_rows_and_hard_caps():
     assert arena.evaluate(bare, extract_cert=False).violation_cert is None
     cert = arena.evaluate(bare).violation_cert
     assert cert is not None and not cert.resource_rows
+    box = next(b for b in arena.get_boxes() if b.box_id == bare.box_id)
+    assert cert.scope_fingerprint == box.scope_fingerprint
     rows = arena.prove_resource_rows(bare, cert)
     assert rows and all(row.status == CertStatus.VERIFIED for row in rows)
     repair = make_candidate((5, 145), edges=((1, 2, .2, 1),), feedforward_ua=50)

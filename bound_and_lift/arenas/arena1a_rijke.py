@@ -1,9 +1,9 @@
 """Open–open Rijke heater, in time units L/c0.
 
 Port names "1" through "9" denote stations j/10. Candidate.z uses omega_pi_j,
-zeta_j and b_j. Use RijkeBox.candidate to construct a design directly. Coordinates
-and box endpoints are binary64, interpreted throughout the physical model as
-their exact round-trip decimals. An explicit fractional delay stays exact.
+zeta_j and b_j. Use RijkeBox.candidate to construct a design directly. Instance
+parameters, coordinates and box endpoints are binary64, interpreted throughout
+the physical model as their exact round-trip decimals.
 """
 from __future__ import annotations
 
@@ -13,9 +13,11 @@ import math
 import time
 import warnings
 from dataclasses import FrozenInstanceError, dataclass, replace
+from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 from itertools import combinations, product
+from numbers import Real
 from typing import Iterator, Sequence
 
 import numpy as np
@@ -42,11 +44,22 @@ Observation = tuple[Candidate, EvalResult]
 
 @dataclass(frozen=True)
 class RijkeInstance:
-    tau_phys: float | Fraction = Fraction(1, 1715)  # tau = 1/5 at L = 1
+    tau_phys: float = 1/1715  # nominal tau = 1/5 at L = 1
     Gamma: float = 1.0
     instance_id: str = "rijke-reference"
 
     def __post_init__(self):
+        # A frozen dataclass can still alias a mutable zero-dimensional array.
+        for name in ("tau_phys", "Gamma"):
+            value = getattr(self, name)
+            if isinstance(value, np.ndarray) and value.ndim == 0:
+                value = value.item()
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (Real, Decimal)):
+                raise TypeError(f"{name} must be a real scalar")
+            try:
+                object.__setattr__(self, name, float(value))
+            except OverflowError as exc:
+                raise ValueError(f"{name} must be finite") from exc
         if not (_inside(self.tau_phys, (0.45e-3, 0.75e-3)) and _inside(self.Gamma, (0.5, 2))):
             raise ValueError("delay or gain outside the Rijke instance domain")
 
@@ -64,9 +77,10 @@ def _inside(value: float | Fraction, bounds: Range) -> bool:
 
 
 def generate_instances(split: str, n: int, seed: int) -> list[RijkeInstance]:
-    if split not in ("dev", "eval") or n < 0:
-        raise ValueError("expected dev or eval and a nonnegative count")
-    rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(int(split == "eval"),)))
+    streams = {"dev": 0, "eval": 1, "dev_alt": 2}
+    if split not in streams or n < 0:
+        raise ValueError("expected dev, dev_alt or eval and a nonnegative count")
+    rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(streams[split],)))
     return [
         RijkeInstance(float(rng.uniform(0.45e-3, 0.75e-3)), float(rng.uniform(0.5, 2)),
                       f"rijke-{split}-{seed}-{i}")
@@ -567,9 +581,11 @@ class RijkeArena:
         """Keep the physics fixed for the lifetime of the proof scopes."""
         return self._instance
 
-    def get_boxes(self) -> list[BoxSpec]:
-        """Open a fresh search, clearing the previous arm's proof cache."""
+    def reset_proof_cache(self) -> None:
+        """Discard this arm's contour proofs and inconclusive attempts."""
         self._proofs.clear()
+
+    def get_boxes(self) -> list[BoxSpec]:
         return [
             _ScopedBox(
                 box.box_id, box.class_id, _objective_interval(box, box.q_frac[1], Z())[1],
@@ -657,6 +673,7 @@ class RijkeArena:
                 "spectral abscissa", c.box_id, c.support,
                 tuple(complex(s) for s in values if s.real > LIMIT), ranking, None, excluded, (),
                 CertStatus.VERIFIED if proof else CertStatus.NUMERICAL, time.process_time() - then,
+                scope_fingerprint=self._scopes[c.box_id],
             )
         return EvalResult(label, objective, gross, gross-objective, True, valid, status, cert,
                           time.perf_counter()-wall, time.process_time()-start,
@@ -684,6 +701,8 @@ class RijkeArena:
                 or cert.support != candidate.support or not cert.unstable_values):
             return ()
         key = self._scopes[box.box_id]
+        if cert.scope_fingerprint != key:
+            return ()
         if key not in self._proofs:
             try:
                 self._proofs[key] = _prove_contour(self.instance, box)
@@ -726,12 +745,10 @@ class RijkeArena:
                     q = lo
                     bracketed = False
                     for step in range(10):
-                        if time.process_time() >= stop:
-                            return
                         c = box.candidate(q, xi, ports)
-                        ev = self.evaluate(c, extract_cert=False)
                         if time.process_time() >= stop:
                             return
+                        ev = self.evaluate(c, extract_cert=False)
                         yield c, ev
                         if ev.feasible:
                             lo = q
@@ -791,8 +808,6 @@ class RijkeArena:
                     if time.process_time() >= stop:
                         return
                     ev = self.evaluate(c, extract_cert=False)
-                    if time.process_time() >= stop:
-                        return
                     yield c, ev
                     if ev.feasible and ev.objective > best_value:
                         best, best_value = c, ev.objective

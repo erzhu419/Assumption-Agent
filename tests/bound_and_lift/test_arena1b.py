@@ -255,7 +255,7 @@ def test_contour_subboxes_verified_floor_cannot_be_replayed_in_wide_lll():
     wide = arena.get_boxes()[0]
     candidate = arena.candidate((0.65,) * 3)
     cert = arena.evaluate(candidate).violation_cert
-    assert cert is not None
+    assert cert is not None and cert.scope_fingerprint == wide.scope_fingerprint
     with patch.object(wing, "_contour_cover", wraps=wing._contour_cover) as cover:
         for _ in range(2):
             unknown, = arena.prove_resource_rows(candidate, cert)
@@ -263,9 +263,14 @@ def test_contour_subboxes_verified_floor_cannot_be_replayed_in_wide_lll():
             assert unknown.scope_fingerprint == wide.scope_fingerprint
         assert cover.call_count == 1
         assert unknown.proof_sec == 0.
+        mesh = wing._mesh(8)
+        arena.reset_proof_cache()
+        assert wing._mesh(8) is mesh
+        retry, = arena.prove_resource_rows(candidate, cert)
+        assert cover.call_count == 2 and retry.proof_sec > 0.
         # Same ID and physics. Only the three upper endpoints change.
         (narrow, row), = arena.contour_subboxes(wide, [((0.65,) * 3, (0.650001,) * 3)])
-        assert cover.call_count == 2
+        assert cover.call_count == 3
 
     assert row.box_id == narrow.box_id == wide.box_id == "LLL"
     assert row.status == CertStatus.VERIFIED and row.rhs > 0

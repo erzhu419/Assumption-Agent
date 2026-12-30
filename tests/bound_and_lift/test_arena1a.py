@@ -16,7 +16,7 @@ from bound_and_lift.arenas.arena1a_rijke import (
     certify_rijke_feasible, generate_instances, rijke_matrix, spectral_abscissa,
 )
 from bound_and_lift.core import interval
-from bound_and_lift.core.engine import run_all_arms, verify_cuts_against_oracle
+from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
 from bound_and_lift.core.types import ARM_NAMES, CertStatus
 
 REFERENCE = RijkeInstance()
@@ -96,6 +96,41 @@ def test_float32_cannot_escape_the_certified_ceiling():
     assert bound.upper_bound == spec.initial_upper_bound
 
 
+def test_instance_snapshots_mutable_physics_for_contour_and_bound():
+    delay, g = np.array(.00075), np.array(2.)
+    instance = RijkeInstance(delay, g)
+    box = RijkeBox(1.2, .06, (.279, .281), (.25, .25), max_ports=0)
+    arena = RijkeArena(instance, [box])
+    spec, = arena.get_boxes()
+    c = box.candidate(.279, .25)
+    before = arena.evaluate(c)
+    row, = arena.prove_resource_rows(c, before.violation_cert)
+    bound = arena.compute_box_bound(spec, [row], None)
+    assert bound.status == CertStatus.VERIFIED and bound.upper_bound == -math.inf
+
+    g[...] = .915
+    delay[...] = .00045
+    assert type(instance.tau_phys) is type(instance.Gamma) is float
+    assert (instance.tau_phys, instance.Gamma) == (.00075, 2.)
+    assert instance == RijkeInstance(Fraction(3, 4000), Decimal("2.0"))
+    after = arena.evaluate(c)
+    assert not after.feasible and after.extra == before.extra
+    assert after.violation_cert.scope_fingerprint == spec.scope_fingerprint
+    assert arena.compute_box_bound(spec, [row], None) == bound
+    arena.reset_proof_cache()
+    fresh, = arena.prove_resource_rows(c, after.violation_cert)
+    assert replace(fresh, proof_sec=row.proof_sec) == row
+    assert arena.compute_box_bound(spec, [fresh], None) == bound
+
+
+@pytest.mark.parametrize("name", ["tau_phys", "Gamma"])
+def test_instance_rejects_non_scalar_boolean_and_nonfinite_inputs(name):
+    for value in (np.array([getattr(REFERENCE, name)]), True, np.bool_(True),
+                  np.array(True), math.inf, -math.inf, math.nan):
+        with pytest.raises((TypeError, ValueError)):
+            RijkeInstance(**{name: value})
+
+
 def test_normalize_raw_candidate_and_port_coordinates_before_arithmetic():
     box = RijkeBox(1.2, .06)
     arena = RijkeArena(RijkeInstance(.00045, .5), [box])
@@ -127,6 +162,7 @@ def test_phase0_directional_cut_scope_and_cache():
     assert not ev.feasible and math.isclose(ev.extra["alpha"], .1056506, abs_tol=5e-8)
     cert = ev.violation_cert
     assert cert.status == CertStatus.NUMERICAL and cert.cert_sec > 0
+    assert cert.scope_fingerprint == spec.scope_fingerprint
     assert not cert.excluded_supports and not cert.resource_rows
     assert max(cert.ranking_scores, key=cert.ranking_scores.get) == "5"
 
@@ -209,7 +245,9 @@ def test_nonpoint_box_and_inconclusive_proposal():
     assert arena.compute_box_bound(spec, [row], np.random.default_rng(1)).upper_bound < (
         spec.initial_upper_bound)
 
-    arena.get_boxes()  # a new arm has no access to the preceding proof
+    assert arena.get_boxes() == [spec]
+    assert arena.evaluate(right).violation_cert.status == CertStatus.VERIFIED
+    arena.reset_proof_cache()
     cert = arena.evaluate(right).violation_cert
     with patch.object(rijke, "_prove_contour", side_effect=TimeoutError):
         assert arena.prove_resource_rows(right, cert) == ()
@@ -248,6 +286,39 @@ def test_infeasibility_cannot_follow_a_change_of_instance():
     assert ev.objective <= local.initial_upper_bound
 
 
+@pytest.mark.parametrize("arm", ["M_full", "M_no_res_fb"])
+def test_foreign_violation_certificate_cannot_close_a_live_box(monkeypatch, arm):
+    box = RijkeBox(1.2, .06, (.279, .281), (.25, .25), max_ports=0)
+    source = RijkeArena(RijkeInstance(.00075, 2.), [box])
+    target = RijkeArena(RijkeInstance(.00075, .915), [box])
+    first = box.candidate(.2807899454815797, .25)
+    cert = source.evaluate(first).violation_cert
+    source.prove_resource_rows(first, cert)
+    assert cert.status == CertStatus.VERIFIED and cert.excluded_supports == ((),)
+    assert cert.scope_fingerprint != target.get_boxes()[0].scope_fingerprint
+    legal = box.candidate(.279, .25)
+    assert target.certify_witness(legal, target.evaluate(legal))[0] == CertStatus.VERIFIED
+
+    evaluate = target.evaluate
+    now = 0.
+
+    def replay(candidate, extract_cert=True):
+        nonlocal now
+        ev = evaluate(candidate, extract_cert)
+        if now == 0.:
+            assert candidate == first and not ev.feasible
+            ev.violation_cert = cert
+        now += .06  # Only the first observation completes within budget.
+        return ev
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(target, "evaluate", replay)
+    run = run_arm(target, arm, instance_id="replay", seed=0, cpu_deadline_sec=.1)
+    assert run.ledger.n_evals == 1 and run.ledger.n_rejected_foreign_rows > 0
+    assert not run.cuts and not run.pruned_box_ids and not run.resource_rows
+    assert run.extra["frontier"] == {box.box_id: ((),)}
+
+
 def test_diameter_dominance_at_both_mass_endpoints():
     specs = RijkeArena(REFERENCE, subdivide_q_xi=False).get_boxes()
     assert [(s.metadata["L"], s.metadata["D"]) for s in specs] == [
@@ -266,8 +337,8 @@ def test_diameter_dominance_at_both_mass_endpoints():
 def test_draws_classes_and_physical_bounds():
     draws = generate_instances("dev", 5, 42)
     assert draws == generate_instances("dev", 5, 42)
-    assert [(d.tau_phys, d.Gamma) for d in draws] != [
-        (d.tau_phys, d.Gamma) for d in generate_instances("eval", 5, 42)]
+    assert {(d.tau_phys, d.Gamma) for d in draws}.isdisjoint(
+        (d.tau_phys, d.Gamma) for d in generate_instances("dev_alt", 5, seed=42))
     assert all(.45e-3 <= d.tau_phys <= .75e-3 and .5 <= d.Gamma <= 2. for d in draws)
     arena = RijkeArena(draws[0], screen_dominated=False, subdivide_q_xi=False)
     specs = arena.get_boxes()
@@ -321,6 +392,36 @@ def test_adjoint_sqp_derivatives_and_deadlines():
     rng = np.random.default_rng(1)
     assert not list(arena.run_feasible_first(0, rng))
     assert not list(arena.run_domain_rival(0, rng, {box.box_id: 1000.}))
+
+
+@pytest.mark.parametrize("completion", [.100, .105])
+def test_rival_deadline_accounting_matches_null_arm(monkeypatch, completion):
+    box = RijkeBox(1.2, .06, (.28, .28), (.25, .25), max_ports=0)
+    arena = RijkeArena(RijkeInstance(.00045, .5), [box])
+    c = box.candidate(.28, .25)
+    evaluate = arena.evaluate
+
+    def timed_evaluate(candidate, extract_cert=True):
+        nonlocal now
+        assert now == 0. and candidate == c
+        ev = evaluate(candidate, extract_cert)
+        assert ev.feasible
+        now = ev.cpu_sec = completion
+        return ev
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(arena, "evaluate", timed_evaluate)
+    monkeypatch.setattr(rijke, "_sqp", lambda *args: c)
+    for arm in ("B1_null_only", "P_feasible_first", "D_domain_rival"):
+        now = 0.
+        run = run_arm(arena, arm, instance_id="deadline", seed=1, cpu_deadline_sec=.1)
+        assert run.ledger.eval_base_sec == .1 and run.ledger.opt_overhead_sec == 0
+        assert run.ledger.overrun_cpu_sec == pytest.approx(completion - .1)
+        if completion == .1:
+            assert run.ledger.n_evals == 1 and run.first_feasible_cpu_sec == .1
+            assert run.returned_candidate == c and run.returned_value == pytest.approx(187.6)
+        else:
+            assert run.ledger.n_evals == 0 and not run.feasible
 
 
 def _finite_feasible(box, instance=REFERENCE):

@@ -24,7 +24,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy import signal
 
-from bound_and_lift.core.interval import S, _positive_definite, frac, pi_box, root
+from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow, Support, ViolationCert,
 )
@@ -37,7 +37,9 @@ _VERIFIED, _UNKNOWN = CertStatus.VERIFIED, CertStatus.UNKNOWN
 
 
 def _q(x) -> F:
-    return F(str(x))
+    # Preserve the model's printed-decimal convention for floating inputs.
+    # Rebuild rational inputs before any arithmetic or range comparison.
+    return _exact(str(x) if isinstance(x, (float, np.floating)) else x)
 
 
 @dataclass(frozen=True)
@@ -143,13 +145,14 @@ def _legal(c: Candidate) -> bool:
         return False
     if not all(math.isfinite(v) for v in (*c.x, *c.z.values())):
         return False
-    ff = _q(c.z.get("If", 0))
     currents = tuple(map(_q, c.x))
+    ff = _q(c.z.get("If", 0))
+    caps = tuple(_q(c.z[k]) for k in edges)
+    resistances = tuple(_q(c.z["R" + k[1:]]) for k in edges)
     return (all(5 <= x <= 150 for x in currents) and 0 <= ff <= 50
             and sum(currents) + ff <= 250
-            and all(F(1, 10) <= _q(c.z[k]) <= 3 and 0 <= c.z["R" + k[1:]] <= 5
-                    for k in edges)
-            and sum(_q(c.z[k]) for k in edges) <= 4)
+            and all(F(1, 10) <= cap <= 3 for cap in caps) and sum(caps) <= 4
+            and all(0 <= resistance <= 5 for resistance in resistances))
 
 
 def _stamps(currents, cell, ff, load_pf):
@@ -674,8 +677,9 @@ def _start(box, support):
     return values
 
 
-def _diagnostic(c, corners, gain_ok):
+def _diagnostic(arena, c, corners, gain_ok):
     started = time.process_time()
+    scope = arena._scope(c.box_id, _supports(len(c.x)))
     worst = min(corners, key=lambda r: (r.open_stable and r.closed_stable, r.margins_ok,
                                         min(r.pm_deg / 60, r.gm_db / 10)))
     scores, poles = {}, ()
@@ -694,7 +698,7 @@ def _diagnostic(c, corners, gain_ok):
         pass  # Ranking is optional, and never excludes a support.
     return ViolationCert(mode, c.box_id, c.support, poles, scores, None, (), (),
                          CertStatus.NUMERICAL, time.process_time() - started,
-                         notes=f"load {worst.load_pf} pF")
+                         notes=f"load {worst.load_pf} pF", scope_fingerprint=scope)
 
 
 class Arena2Adapter:
@@ -790,7 +794,7 @@ class Arena2Adapter:
                 ok = gain_ok and all(r.open_stable and r.closed_stable and r.margins_ok
                                      for r in corners)
                 if extract_cert and not ok:
-                    cert = _diagnostic(c, corners, gain_ok)
+                    cert = _diagnostic(self, c, corners, gain_ok)
         # Lift costs are hard caps, with no penalty in MHz.
         return EvalResult(key, objective, objective, 0., valid, ok, status, cert,
                           time.perf_counter() - wall, time.process_time() - start, extra)

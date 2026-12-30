@@ -269,6 +269,23 @@ def test_all_ten_equal_budget_arms():
     assert summary.count("\n") == 11 and "| `M_full` | 1 | 12 | 100.0%" in summary
 
 
+def test_public_arm_boundaries_reset_proof_work_once_unless_opted_out():
+    class Cached(Grid):
+        resets = 0
+
+        def reset_proof_cache(self):
+            self.resets += 1
+            self.proofs.clear()
+
+    arena = Cached()
+    run_all_arms(arena, **OPTIONS)
+    assert arena.resets == len(ARM_NAMES) and not arena.proofs
+    run_arm(arena, "M_full", **OPTIONS)
+    assert arena.resets == len(ARM_NAMES) + 1 and arena.proofs
+    run_arm(arena, "B1_null_only", reset_caches=False, **OPTIONS)
+    assert arena.resets == len(ARM_NAMES) + 1 and arena.proofs
+
+
 @pytest.mark.parametrize("arm", ARM_NAMES[:8])
 def test_ablation_switches_and_sampler_stream(arm):
     arena = Grid()
@@ -433,6 +450,76 @@ def test_frozen_threshold_keeps_ties_and_reports_the_live_alternative():
         run_arm(Scoped(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=FROZEN)
 
 
+def test_frozen_witness_requires_feasibility_and_a_verified_lower_bound():
+    class Numerical(Grid):
+        def evaluate(self, candidate, extract_cert=True):
+            assert not extract_cert
+            return replace(super().evaluate(candidate, extract_cert), status=NUMERICAL)
+
+    class Certifier(Numerical):
+        def __init__(self, proof):
+            super().__init__()
+            self.proof = proof
+
+        def certify_witness(self, candidate, ev):
+            assert candidate == FROZEN.candidate and ev.objective == FROZEN.value
+            return self.proof
+
+    infeasible = Candidate("repair", (), (0.,), {})
+    for arena, witness in (
+        (Grid(), replace(FROZEN, value=13)),
+        (Grid(), replace(FROZEN, candidate=infeasible)),
+        (Grid(), replace(FROZEN, candidate=replace(FROZEN.candidate, box_id="missing"))),
+        (Numerical(), FROZEN),
+        (Certifier((UNKNOWN, 12, 0)), FROZEN),
+        (Certifier((VERIFIED, math.nan, 0)), FROZEN),
+        (Certifier((VERIFIED, 11, 0)), FROZEN),
+    ):
+        with pytest.raises(ValueError, match="frozen"):
+            run_arm(arena, "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=witness)
+        assert not arena.bound_calls
+
+
+def test_frozen_witness_rechecks_real_rijke_design_even_with_no_search_budget():
+    from bound_and_lift.arenas.arena1a_rijke import RijkeArena, RijkeInstance
+
+    arena = RijkeArena(RijkeInstance(.00045, .5))
+    spec = next(b for b in arena.get_boxes() if b.metadata["L"] == 1.2
+                and b.metadata["q_frac"][0] <= .3 <= b.metadata["q_frac"][1]
+                and b.metadata["xi_f"][0] <= .25 <= b.metadata["xi_f"][1])
+    candidate = Candidate(spec.box_id, (), (.3, .25), {})
+    ev = arena.evaluate(candidate, False)
+    status, lb, _ = arena.certify_witness(candidate, ev)
+    assert status == VERIFIED and lb == pytest.approx(201.)
+    witness = FrozenIncumbentWitness(lb, ev.candidate_id, candidate, spec.scope_fingerprint)
+    opts = dict(instance_id=arena.instance.instance_id, seed=0)
+    for deadline in (0.5, 0.):
+        with pytest.raises(ValueError, match="verified lower bound"):
+            run_arm(arena, "M_frozen_inc", **opts, cpu_deadline_sec=deadline,
+                    initial_frozen_incumbent=replace(witness, value=1100.))
+    result = run_arm(arena, "M_frozen_inc", **opts, cpu_deadline_sec=0.,
+                     initial_frozen_incumbent=witness)
+    assert not result.feasible and not result.trace and not result.cuts
+
+
+def test_frozen_validation_charges_proof_even_for_directly_verified_evaluation(clock):
+    class Checked(Grid):
+        def evaluate(self, candidate, extract_cert=True):
+            assert candidate == FROZEN.candidate and not extract_cert
+            clock.now += .125
+            return super().evaluate(candidate, extract_cert)
+
+        def certify_witness(self, candidate, ev):
+            assert candidate == FROZEN.candidate and ev.status == VERIFIED
+            clock.now += .5
+            return VERIFIED, ev.objective, .5
+
+    run = run_arm(Checked(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=FROZEN)
+    assert run.extra["timed_out"] and run.ledger.proof_sec == .5
+    assert run.ledger.overrun_cpu_sec == .125 and run.ledger.n_evals == 0
+    assert not run.feasible and not run.cuts
+
+
 def test_blacklist_radius_distinguishes_nearby_and_separate_bases():
     small = run_arm(Grid(), "B3_blacklist", **OPTIONS, enable_blacklist_radius=0.01)
     large = run_arm(Grid(), "B3_blacklist", **OPTIONS, enable_blacklist_radius=1.1)
@@ -462,6 +549,29 @@ def test_certified_support_exhaustion_and_unverified_hints():
     assert not run.resource_rows
 
 
+@pytest.mark.parametrize("scope", ["", "foreign"])
+def test_foreign_certificate_cannot_exclude_null_or_restrict_lifts(scope):
+    class Replay(Grid):
+        upper = {"repair": 80}
+
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="local") for box in super().get_boxes()]
+
+        def evaluate(self, candidate, extract_cert=True):
+            ev = super().evaluate(candidate, extract_cert)
+            if ev.violation_cert:
+                ev.violation_cert = replace(ev.violation_cert, scope_fingerprint=scope,
+                                            compatible_supports=(), excluded_supports=((),))
+            return ev
+
+    arena = Replay()
+    run = run_arm(arena, "M_full", **OPTIONS)
+    assert run.ledger.n_rejected_foreign_rows == 2
+    assert not run.cuts and not run.resource_rows and not arena.proofs
+    assert {t["support"] for t in run.trace} == set(arena.scores["repair"])
+    assert run.returned_value == 12
+
+
 @pytest.mark.parametrize("arm", ["M_full", "M_frozen_inc", "M_no_res_fb"])
 def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
     class Cached(Grid):
@@ -478,6 +588,7 @@ def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
                                      1, VERIFIED, "cover", 0, scope_fingerprint="grid-1",
                                      excluded_supports=((), SIDE))
                 unsafe = replace(row, excluded_supports=(CENTER,))
+                ev.violation_cert.scope_fingerprint = "grid-1"
                 ev.violation_cert.resource_rows = (
                     replace(unsafe, scope_fingerprint="other"),
                     replace(unsafe, scope_fingerprint=""),

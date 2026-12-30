@@ -155,21 +155,25 @@ class _Box:
             return self.numerical
         return self.verified
 
-    def route(self, cert: ViolationCert) -> None:
+    def route(self, cert: ViolationCert) -> bool:
+        if not self.accepts(cert):
+            return False
         self.scores.update(cert.ranking_scores)
         if cert.status == CertStatus.VERIFIED:
             allowed = cert.compatible_supports
             if allowed is not None:
                 self.excluded.update(s for s in self.spec.supports if s and s not in allowed)
             self.exclude(cert.excluded_supports)
+        return True
 
     def exclude(self, supports: tuple[Support, ...]) -> None:
         self.excluded.update(supports)
         self.supports = [s for s in self.supports if s not in self.excluded]
 
-    def accepts(self, row: ResourceCutRow) -> bool:
+    def accepts(self, evidence: ResourceCutRow | ViolationCert) -> bool:
         scope = self.spec.scope_fingerprint
-        return row.box_id == self.spec.box_id and (not scope or row.scope_fingerprint == scope)
+        return (evidence.box_id == self.spec.box_id
+                and (not scope or evidence.scope_fingerprint == scope))
 
 
 def _trace_feasible(row: dict[str, Any]) -> bool:
@@ -351,6 +355,25 @@ class _Search:
         result.best_verified_candidate = candidate
         return True
 
+    def validate_frozen(self, witness: FrozenIncumbentWitness) -> None:
+        """Recheck the external threshold without promoting it as a search result."""
+        candidate = witness.candidate
+        spec = next((b.spec for b in self.boxes if b.spec.box_id == candidate.box_id), None)
+        if (spec is None or candidate.support not in spec.supports
+                or (spec.scope_fingerprint and witness.scope_fingerprint != spec.scope_fingerprint)):
+            raise ValueError("frozen witness does not match its proof scope")
+        ev = self.arena.evaluate(candidate, False)
+        if not ev.feasible:
+            raise ValueError("frozen witness is infeasible")
+        certify = getattr(self.arena, "certify_witness", None)
+        if callable(certify):
+            status, lower, _ = certify(candidate, ev)
+        else:
+            status, lower = ev.status, ev.objective
+        if (status != CertStatus.VERIFIED or not isinstance(lower, Real)
+                or not math.isfinite(lower) or witness.value > lower):
+            raise ValueError("frozen witness value lacks a verified lower bound")
+
     def certify(self, candidate: Candidate, ev: EvalResult) -> bool:
         incumbent = self.result.best_verified_value
         if (not ev.feasible or ev.status != CertStatus.NUMERICAL
@@ -499,7 +522,9 @@ class _Search:
             if self.policy.routing and cert is not None and not box.closed:
                 if cert.box_id != candidate.box_id or cert.support != support:
                     raise ValueError("certificate does not describe the evaluated candidate")
-                box.route(cert)
+                if not box.route(cert):
+                    self.result.ledger.n_rejected_foreign_rows += 1
+                    return
                 self.result.trace[-1]["excluded_supports"] = tuple(sorted(box.excluded))
                 if self.policy.feedback:
                     self.feedback(box, candidate, cert)
@@ -660,7 +685,8 @@ class _Search:
 
     def run(self) -> ArmRunResult:
         try:
-            self.budget.check()
+            if self.frozen is None:
+                self.budget.check()
             if self.arm != "P_feasible_first":
                 self.boxes = [
                     _Box(spec, [s for s in spec.supports if not s or self.arm != "B1_null_only"])
@@ -668,11 +694,15 @@ class _Search:
                 ]
                 if len({b.spec.box_id for b in self.boxes}) != len(self.boxes):
                     raise ValueError("box IDs must be unique")
-                if self.frozen and any(b.spec.scope_fingerprint for b in self.boxes):
-                    if not any(b.spec.box_id == self.frozen.candidate.box_id
-                               and b.spec.scope_fingerprint == self.frozen.scope_fingerprint
-                               for b in self.boxes):
-                        raise ValueError("frozen witness does not match its proof scope")
+                if self.frozen is not None:
+                    # Validate even at a zero deadline. Bill this indivisible
+                    # proof before any bound can use the supplied threshold.
+                    start = self.budget.elapsed()
+                    self.validate_frozen(self.frozen)
+                    ledger = self.result.ledger
+                    end = min(self.budget.elapsed(), ledger.cpu_deadline_sec)
+                    ledger.proof_sec += max(0., end - start)
+                    self.budget.check()
             if self.policy.bounds:
                 for box in self.boxes:
                     spec = box.spec
@@ -702,13 +732,14 @@ class _Search:
 def run_arm(
     arena: ArenaAdapter, arm_name: str, *, instance_id: str, seed: int,
     cpu_deadline_sec: float, initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
-    enable_blacklist_radius: float | None = None, k_ban: int = 2,
+    enable_blacklist_radius: float | None = None, k_ban: int = 2, reset_caches: bool = True,
 ) -> ArmRunResult:
     """Run one policy with separate bound, scheduler and conditional sampler RNGs.
 
     A supplied witness sets the fixed pruning threshold for M_frozen_inc only.
     It never counts as a returned design. Without it that arm disables
-    objective pruning. Numerical comparisons are logged only.
+    objective pruning. Numerical comparisons are logged only. By default,
+    clear instance-specific proof work before starting the arm's clock.
     """
     if arm_name not in ARM_NAMES:
         raise ValueError(f"unknown arm {arm_name!r}")
@@ -726,6 +757,9 @@ def run_arm(
         raise ValueError("k_ban must be a positive integer")
     if enable_blacklist_radius is not None and not 0 <= enable_blacklist_radius < math.inf:
         raise ValueError("the blacklist radius must be finite and nonnegative")
+    reset = getattr(arena, "reset_proof_cache", None)
+    if reset_caches and callable(reset):
+        reset()
     budget = _Budget(cpu_deadline_sec)
     return _Search(
         arena, arm_name, instance_id, seed, budget, initial_frozen_incumbent,
@@ -740,7 +774,7 @@ def run_all_arms(
     """Run all ten arms on the same immutable instance with fresh equal budgets."""
     return {
         arm: run_arm(arena, arm, instance_id=instance_id, seed=seed,
-                     cpu_deadline_sec=cpu_deadline_sec,
+                     cpu_deadline_sec=cpu_deadline_sec, reset_caches=True,
                      initial_frozen_incumbent=initial_frozen_incumbent)
         for arm in ARM_NAMES
     }

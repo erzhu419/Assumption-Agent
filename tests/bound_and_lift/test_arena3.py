@@ -232,6 +232,7 @@ def test_all_layouts_and_exact_passive_rows():
         c = a.candidate(p2, p3, pss=(0.,)*3)
         ev = a.evaluate(c)
         assert not ev.feasible and ev.violation_cert.status != CertStatus.VERIFIED
+        assert ev.violation_cert.scope_fingerprint == b.scope_fingerprint
         rows = a.prove_resource_rows(c, ev.violation_cert)
         assert len(rows) == 17
         assert all(r.status == CertStatus.VERIFIED and r.box_id == b.box_id for r in rows)
@@ -347,6 +348,57 @@ def test_lp_proposal_cannot_certify_its_own_objective(monkeypatch):
     assert loose.status is CertStatus.VERIFIED and loose.upper_bound > optimum.upper_bound
 
 
+@pytest.mark.parametrize(("scale", "expected_45"), [
+    (Fraction(np.int64(2**52 - 1639), np.int64(2**52)), -5758.50999999821),
+    # Separate tangent-square overflow probe, previously -7901780.348486021.
+    (Fraction(np.int64(4303557231), np.int64(2**32 + 1)), -5768.344322559764),
+])
+def test_nested_numpy_load_matches_float_cuts_and_copper_plate(scale, expected_45):
+    actual = native(instance=grid.GridInstance(scale))
+    reference = native(instance=grid.GridInstance(float(scale)))
+    assert type(actual.instance.load_scale) is float
+    assert actual.instance == reference.instance
+    for box, ref_box in zip(actual.get_boxes(), reference.get_boxes()):
+        assert box.scope_fingerprint == ref_box.scope_fingerprint
+        rows = actual._separate(box.box_id)
+        ref_rows = reference._separate(ref_box.box_id)
+        # Compare every outage, including RHS, coefficients and excluded supports.
+        assert [replace(r, proof_sec=0.) for r in rows] == [
+            replace(r, proof_sec=0.) for r in ref_rows]
+        bound = actual.compute_box_bound(box, rows, None)
+        assert bound == reference.compute_box_bound(ref_box, ref_rows, None)
+        if box.box_id == "P2=45,P3=45":
+            assert bound.status is CertStatus.VERIFIED
+            assert bound.upper_bound == pytest.approx(expected_45, abs=1e-8)
+
+
+def test_copper_plate_rebuilds_nested_numpy_inputs_before_tangent_arithmetic():
+    lo, hi = native()._bounds("P2=45,P3=45")
+    # This rational would round to 259.0 as binary64. Preserve the exact dual.
+    demand = Fraction(259 * 2**54 + 1, 2**54)
+    expected = grid._copper_plate(lo, hi, demand, 0)
+
+    def nested(x, dtype):
+        return Fraction(dtype(x.numerator), dtype(x.denominator))
+
+    actual = grid._copper_plate([nested(x, np.int32) for x in lo],
+                                [nested(x, np.int32) for x in hi],
+                                nested(demand, np.int64), np.int32(0))
+    assert actual == expected
+    assert actual.notes != grid._copper_plate(lo, hi, float(demand), 0).notes
+
+
+def test_grid_cover_compares_nested_numpy_row_values_exactly():
+    a = native()
+    box = a.get_boxes()[0]
+    row = a._separate(box.box_id)[0]
+    # Weaken the 9 MW RHS by 2**-58. The same 100 MW copies still cover it.
+    nested = replace(row, rhs=Fraction(np.int64(9 * 2**58 - 1), np.int64(2**58)),
+                     coeffs={k: Fraction(np.int32(v), np.int32(1))
+                             for k, v in row.coeffs.items()})
+    assert a.compute_box_bound(box, [nested], None) == a.compute_box_bound(box, [row], None)
+
+
 def test_noninteger_load_outward_rounding_and_feasible_unreinforced_layout():
     high = native(instance=grid.GridInstance(1.099999))
     c = high.candidate(25, 25)
@@ -373,8 +425,17 @@ def test_noninteger_load_outward_rounding_and_feasible_unreinforced_layout():
 def test_all_ten_arms():
     a = native()
     a.prewarm()
+    fixed_data = (grid._init_highs, grid._network_template, grid._cut_matrices)
+    misses = [f.cache_info().misses for f in fixed_data]
     runs = engine.run_all_arms(a, instance_id=a.instance.instance_id, seed=14, cpu_deadline_sec=1.0)
     assert tuple(runs) == ARM_NAMES
+    assert [f.cache_info().misses for f in fixed_data] == misses
+    # The same separation must be paid for in both arms. Ledger proof CPU
+    # alone includes time spent copying cached rows even on a cache hit.
+    full = runs["M_full"].resource_rows
+    frozen = runs["M_frozen_inc"].resource_rows
+    assert full[0].scope_fingerprint == frozen[0].scope_fingerprint
+    assert full[0].proof_sec > 0 and frozen[0].proof_sec > 0
     for arm, run in runs.items():
         ledger = run.ledger
         assert 0 < ledger.total_cpu_sec <= ledger.cpu_deadline_sec + 1e-12

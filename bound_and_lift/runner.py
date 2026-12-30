@@ -28,11 +28,11 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
-    "1a": (0.0, 1200.0), "1b": (-250.0, -100.0),
+    "1a": (0.0, 1200.0), "1b": (-320.0, -100.0),
     "2": (0.0, 350.0), "3": (-20000.0, -1000.0),
 }
 
@@ -148,6 +148,8 @@ def _read_json(path: Path) -> dict:
 def _durations(samples: list[float]) -> dict:
     import numpy as np
 
+    if not samples:
+        return {"mean_sec": 0., "p50_sec": 0., "p95_sec": 0., "max_sec": 0.}
     p50, p95 = np.percentile(samples, [50, 95])
     return {"mean_sec": fmean(samples), "p50_sec": float(p50), "p95_sec": float(p95),
             "max_sec": max(samples)}
@@ -166,9 +168,10 @@ def _timing(args) -> int:
     boxes = list(arena.get_boxes())
     setup["init_sec"] += time.process_time() - start
     rng = np.random.default_rng(args.seed)
-    plain, proofs = [], []
-    failures = unknowns = witnesses = verified_rows = 0
+    plain, proofs, certifications = [], [], []
+    failures = unknowns = witnesses = certified = verified_rows = 0
     prove = getattr(arena, "prove_resource_rows", None)
+    certify = getattr(arena, "certify_witness", None)
     for i in range(args.n_evals):
         if i % len(boxes) == 0:
             rng.shuffle(boxes)
@@ -198,6 +201,14 @@ def _timing(args) -> int:
             failures += 1
         elif ev.status == CertStatus.VERIFIED:
             witnesses += 1
+        elif ev.status == CertStatus.NUMERICAL and callable(certify):
+            start = time.process_time()
+            status, lower, _ = certify(candidate, ev)
+            certifications.append(time.process_time() - start)
+            # Include on-demand verification in the proof-enabled forecast.
+            proofs[-1] += certifications[-1]
+            if status == CertStatus.VERIFIED and lower is not None and math.isfinite(lower):
+                certified += 1
         verified_rows += sum(row.status == CertStatus.VERIFIED for row in rows)
 
     deadline = DEADLINES[args.arena]
@@ -212,7 +223,9 @@ def _timing(args) -> int:
         "n_evals": args.n_evals, **setup,
         "eval_no_proof": _durations(plain),
         "eval_with_proof": _durations(proofs), "n_failures": failures,
-        "n_unknowns": unknowns, "n_verified_witnesses": witnesses,
+        "n_unknowns": unknowns, "n_verified_witnesses": witnesses + certified,
+        "certify_witness_timing": {"n_attempted": len(certifications), "n_verified": certified,
+                                   **_durations(certifications)},
         "n_verified_rows": verified_rows, "cpu_deadline_sec": deadline,
         "projected_evals_at_deadline": int(deadline / fmean(proofs)),
         "domain_rival_probe": {"deadline": probe_sec, "feasible": rival.feasible,
@@ -262,6 +275,7 @@ def _config(task: _Task, model_version: str) -> dict:
     return {
         "schema_version": SCHEMA_VERSION, "arena": task.arena, "model_version": model_version,
         "split": task.split, "instance_id": task.instance_id, "seed": task.seed,
+        "instance_parameters": vars(task.instance).copy(),
         "arm": task.arm, "cpu_deadline_sec": float(task.deadline), "options": task.options,
     }
 
@@ -287,13 +301,39 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(map(_identifier, value))
 
 
-def _valid_candidate(value, required: bool) -> bool:
-    if not required:
+def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict) -> bool:
+    from .core import CertStatus
+
+    if score is None:
         return value is None
-    return (isinstance(value, dict) and _identifier(value["box_id"])
+    if not (isinstance(value, dict) and _identifier(value["box_id"])
             and _strings(value["support"]) and isinstance(value["x"], list)
             and all(map(_number, value["x"])) and isinstance(value["z"], dict)
-            and all(map(_number, value["z"].values())))
+            and all(map(_number, value["z"].values()))):
+        return False
+    box = boxes.get(value["box_id"])
+    support = tuple(value["support"])
+    if box is None or support not in box.supports:
+        return False
+    if box.upper_bound_status == CertStatus.VERIFIED and score > box.initial_upper_bound:
+        return False
+    if arena_id == "1a":
+        from .arenas.arena1a_rijke import PARAMS
+
+        size = 2
+        keys = {f"{p}_{j}" for j in support for p in PARAMS}
+    elif arena_id == "1b":
+        from .arenas.arena1b_wing import PARAMETERS
+
+        size = len(box.metadata["lo"])
+        keys = {f"{p}_{j}" for j in support for p in PARAMETERS}
+    elif arena_id == "2":
+        size = box.metadata["n"]
+        keys = set(support) | {"R" + k[1:] for k in support if k.startswith("C")}
+    else:  # Grid dispatch and five voltage setpoints.
+        size = 7
+        keys = set(support)
+    return len(value["x"]) == size and value["z"].keys() == keys
 
 
 def _complete_ledger(data: dict) -> bool:
@@ -310,11 +350,12 @@ def _complete_ledger(data: dict) -> bool:
         elif not _number(value) or value < 0:
             return False
     total = ledger["total_cpu_sec"]
+    successes = ledger["n_evals"] - ledger["n_failures"] - ledger["n_unknowns"]
     return (ledger["cpu_deadline_sec"] == data["cpu_deadline_sec"]
             and _number(total) and total == BudgetLedger(**charges).total_cpu_sec
             and total <= data["cpu_deadline_sec"]
             and ledger["n_evals"] == ledger["n_base_evals"] + ledger["n_lift_evals"]
-            and ledger["n_failures"] + ledger["n_unknowns"] <= ledger["n_evals"])
+            and successes >= 0 and data["feasible"] == (successes > 0))
 
 
 def _valid_cut(cut: dict, data: dict) -> bool:
@@ -395,19 +436,25 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
         return False
     feasible, status = data["feasible"], data["returned_status"]
     first, witness = data["first_feasible_cpu_sec"], data["best_verified_witness_id"]
+    returned = data["returned_value"] if feasible else None
     verified = data["best_verified_value"] is not None
+    boxes = {box.box_id: box for box in arena.get_boxes()} if feasible else {}
     if not (isinstance(feasible, bool) and _number(data["returned_value"])
             and all(data[k] is None or _number(data[k]) for k in
                     ("initial_upper_bound", "best_verified_value", "best_numerical_value"))
-            and _valid_candidate(data["returned_candidate"], feasible)
-            and _valid_candidate(data["best_verified_candidate"], verified)
+            and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes)
+            and _valid_candidate(data["best_verified_candidate"], data["best_verified_value"],
+                                 task.arena, boxes)
             and (_identifier(witness) if verified else witness is None)):
         return False
     if feasible:
         if not (_number(first) and 0 <= first <= task.deadline):
             return False
-        if not ((status == CertStatus.VERIFIED and verified)
-                or (status == CertStatus.NUMERICAL and data["best_numerical_value"] is not None)):
+        scores = {CertStatus.VERIFIED: data["best_verified_value"],
+                  CertStatus.NUMERICAL: data["best_numerical_value"]}
+        score = scores.get(status)
+        if (score is None or score < max(v for v in scores.values() if v is not None)
+                or not math.isclose(returned, score, rel_tol=1e-12, abs_tol=1e-9)):
             return False
     elif (status != CertStatus.UNKNOWN or first is not None or verified
           or data["best_numerical_value"] is not None

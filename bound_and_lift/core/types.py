@@ -73,6 +73,7 @@ class ViolationCert:
     status: CertStatus
     cert_sec: float
     notes: str = ""
+    scope_fingerprint: str = ""
 
 
 @dataclass

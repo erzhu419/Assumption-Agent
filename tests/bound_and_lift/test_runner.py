@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,7 +42,7 @@ def _read(path):
 
 
 def _fingerprint(row):
-    keys = ("schema_version", "arena", "model_version", "split", "instance_id",
+    keys = ("schema_version", "arena", "model_version", "split", "instance_id", "instance_parameters",
             "seed", "arm", "cpu_deadline_sec", "options")
     encoded = json.dumps({k: row[k] for k in keys}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
@@ -50,7 +50,7 @@ def _fingerprint(row):
 
 def test_timing_all_arenas(tmp_path):
     cases = {
-        "1a": (3, "W/kg", 180, []),
+        "1a": (30, "W/kg", 180, []),
         "1b": (2, "kg", 600, ["--continuous-union"]),
         "2": (3, "MHz", 180, []),
         "3": (2, "USD/h", 2400, ["--stock-controls-fixed", "--zero-existing-charge"]),
@@ -77,6 +77,17 @@ def test_timing_all_arenas(tmp_path):
             deadline / info["eval_with_proof"]["mean_sec"])
         assert 0 <= info["n_failures"] + info["n_unknowns"] + info["n_verified_witnesses"] <= n
         assert info["n_verified_rows"] >= 0
+        timing = info["certify_witness_timing"]
+        assert set(timing) == {"n_attempted", "n_verified", "mean_sec", "p50_sec",
+                               "p95_sec", "max_sec"}
+        if arena == "1a":
+            assert timing["n_attempted"] == n - info["n_failures"] - info["n_unknowns"]
+            assert 0 < timing["n_verified"] == info["n_verified_witnesses"] <= timing["n_attempted"]
+            assert 0 < timing["p50_sec"] <= timing["p95_sec"] <= timing["max_sec"]
+            certification_cpu = timing["mean_sec"] * timing["n_attempted"]
+            assert 0 < certification_cpu < info["eval_with_proof"]["mean_sec"] * n
+        else:
+            assert all(value == 0 for value in timing.values())
         if arena == "3":
             assert info["n_verified_rows"] > 0 and info["options"]["backend"] == "native"
         rival = info["domain_rival_probe"]
@@ -128,7 +139,7 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
         def sample_candidate(self, box, support, rng, ranking_hint):
             if box.box_id == "live" and support not in self.seen:
                 self.seen.add(support)
-                return Candidate("live", support, (1.,), {"size": 2.} if support else {})
+                return Candidate("live", support, (1.,) * 7, {"lift": 2.} if support else {})
 
         def evaluate(self, candidate, extract_cert):
             if candidate.is_null:
@@ -162,10 +173,10 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
         assert {"init_sec", "prewarm_sec"}.isdisjoint(row["ledger"])
         assert row["returned_status"] == "NUMERICAL" and row["returned_value"] == 7
         assert row["returned_candidate"] == {
-            "box_id": "live", "support": ["lift"], "x": [1.], "z": {"size": 2.}}
+            "box_id": "live", "support": ["lift"], "x": [1.] * 7, "z": {"lift": 2.}}
         assert row["best_verified_witness_id"] == "proof" and row["best_verified_value"] == 5
         assert row["best_verified_candidate"] == {
-            "box_id": "live", "support": [], "x": [1.], "z": {}}
+            "box_id": "live", "support": [], "x": [1.] * 7, "z": {}}
         assert row["ledger"]["n_cuts"] == row["ledger"]["n_shadow_cuts"] == 1
         assert row["cuts"][0]["upper_bound"] == row["cuts"][0]["incumbent_value"] == "-Infinity"
         assert type(row["oracle_audited_cuts"]) is type(row["unaudited_cuts"]) is int
@@ -322,7 +333,7 @@ def test_unbalanced_seed_means_and_paired_inference(tmp_path):
 
 
 @pytest.mark.parametrize("arena, floor, ceiling", [
-    ("1a", 0., 1200.), ("1b", -250., -100.), ("2", 0., 350.), ("3", -20000., -1000.),
+    ("1a", 0., 1200.), ("1b", -320., -100.), ("2", 0., 350.), ("3", -20000., -1000.),
 ])
 def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, ceiling):
     runs = tmp_path / "runs"
@@ -348,6 +359,44 @@ def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, 
     contrast = after["contrasts"]["M_full vs B1_null_only"]
     assert contrast["mean_diff"] == middle - floor + 1 and contrast["p_sign_one_sided"] == .5
     assert contrast["p_max_t"] is None and "n/a (degenerate/n<2)" in md
+    if arena == "1b":
+        row["returned_value"] = -(1.35 * 217.69 + 6.)
+        (runs / "b.json").write_text(json.dumps(row))
+        heavy, _ = _summary(tmp_path, arena)
+        assert 0 < heavy["arms"]["B1_null_only"]["mean_norm_u"] < .5
+
+
+def test_resume_checks_instance_parameters_scores_and_coordinates(tmp_path, monkeypatch):
+    from bound_and_lift.arenas.arena2_opamp import Arena2Adapter, Arena2Instance, make_candidate
+
+    def one_design(self, deadline_sec, rng):
+        c = make_candidate((5, 30, 150), edges=((1, 3, 1.6, 0), (2, 3, .8, 0)))
+        yield c, self.evaluate(c, False)
+
+    monkeypatch.setattr(Arena2Adapter, "run_feasible_first", one_design)
+    arm = "P_feasible_first"
+    task = runner._Task("2", "dev", Arena2Instance(), "opamp-dev-0-0", 0, 0, arm, 1., {},
+                        {"n_instances": 1, "arms": [arm], "seeds": [0]}, tmp_path / "run.json")
+    runner._run_one(task)
+    original = _read(task.path)
+    assert original["feasible"] and runner._resumable(task)
+    assert original["instance_parameters"] == {
+        "load_scale": 1., "gain_floor_db": 55., "load_corners_pf": [1., 2., 5.]}
+    assert original["config_fingerprint"] == _fingerprint(original)
+    changed = replace(task.instance, load_scale=math.nextafter(1., 2.))
+    assert not runner._resumable(replace(task, instance=changed))
+
+    for update in ({"returned_value": 1e10}, {"returned_value": original["returned_value"] + .1},
+                   {"returned_value": 1e10, "best_verified_value": 1e10},
+                   {"feasible": False}, {"returned_status": "NUMERICAL"}):
+        runner._write_json(task.path, {**original, **update})
+        assert not runner._resumable(task)
+    for field in ("returned_candidate", "best_verified_candidate"):
+        for update in ({"x": []}, {"x": [5, 30]}, {"x": [5, 30, True]}, {"z": {}},
+                       {"support": ["unlisted"]}, {"box_id": "missing"}):
+            candidate = {**original[field], **update}
+            runner._write_json(task.path, {**original, field: candidate})
+            assert not runner._resumable(task)
 
 
 def test_resume_rejects_changed_continuous_union(tmp_path):

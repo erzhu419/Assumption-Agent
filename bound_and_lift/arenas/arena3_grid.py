@@ -32,7 +32,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy.optimize import OptimizeWarning, linprog, minimize
 
-from bound_and_lift.core.interval import verified_conic_lower_bound
+from bound_and_lift.core.interval import _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow,
     Support, ViolationCert,
@@ -539,8 +539,15 @@ class GridInstance:
     instance_id: str = "grid-reference"
 
     def __post_init__(self):
-        if not .9 <= self.load_scale <= 1.1:
+        # Use one binary64 scale for the simulator, proof scopes and bounds.
+        # Rebuild nested NumPy fractions before any comparisons or arithmetic.
+        try:
+            scale = float(_exact(self.load_scale))
+        except OverflowError as exc:
+            raise ValueError("load scale must be in [0.90, 1.10]") from exc
+        if not .9 <= scale <= 1.1:
             raise ValueError("load scale must be in [0.90, 1.10]")
+        object.__setattr__(self, "load_scale", scale)
 
 
 def generate_instances(split: str, n: int, seed: int) -> list[GridInstance]:
@@ -572,6 +579,8 @@ def _copper_plate(lo, hi, demand, kit):
     (P - t)^2/100. The fixed last coordinate includes the constant exactly.
     HiGHS only proposes a multiplier. Box residuals cover nonstationarity.
     """
+    lo, hi = list(map(_exact, lo)), list(map(_exact, hi))
+    demand, kit = _exact(demand), _exact(kit)
     t = list(lo)
     t[0] = max(lo[0], min(hi[0], demand - sum(lo[1:])))
     c = [b + a/50 for b, a in zip(B, t)] + [kit - sum(a*a for a in t)/100]
@@ -646,7 +655,8 @@ class GridArena:
         self.constant_pq_dynamics = constant_pq_dynamics
         self.demand = (np.array(self.table.pd) + 1j*np.array(self.table.qd)) * instance.load_scale / BASE
         # Table entries are exact decimal MW. The sampled scale is binary64.
-        self._mw = tuple(Fraction(str(p)) * Fraction(instance.load_scale) for p in self.table.pd)
+        scale = _exact(instance.load_scale)
+        self._mw = tuple(Fraction(str(p)) * scale for p in self.table.pd)
         patterns = [()] if stock_controls_fixed else [
             tuple(k for k, enabled in zip(PSS, flags) if enabled)
             for flags in product((False, True), repeat=3)
@@ -658,10 +668,14 @@ class GridArena:
         self._legal = frozenset(self.supports)
         self._scopes = {}
         for box_id, (p2, p3) in _CLASSES.items():
-            scope = (self.model_version, self.backend, str(Fraction(instance.load_scale)),
+            scope = (self.model_version, self.backend, str(scale),
                      p2, p3, zero_existing_charge, stock_controls_fixed, box_id, self.supports)
             self._scopes[box_id] = sha256(dumps(scope, separators=(",", ":")).encode()).hexdigest()
         self._separation_cache: dict[str, tuple[ResourceCutRow, ...]] = {}
+
+    def reset_proof_cache(self) -> None:
+        """Discard dispatch-specific rows while retaining prewarmed grid data."""
+        self._separation_cache.clear()
 
     def prewarm(self) -> None:
         """Initialize HiGHS and all fixed grid data before timed search."""
@@ -780,13 +794,17 @@ class GridArena:
         if (box.scope_fingerprint == scope and box.supports == self.supports
                 and schedule == _CLASSES[box.box_id]
                 and box.metadata.get("model_version") == self.model_version):
-            rows = [r for r in resource_rows
-                    if r.box_id == box.box_id and r.scope_fingerprint == scope
-                    and r.status == CertStatus.VERIFIED and r.rhs > 0]
+            for row in resource_rows:
+                if (row.box_id != box.box_id or row.scope_fingerprint != scope
+                        or row.status != CertStatus.VERIFIED):
+                    continue
+                rhs = _exact(row.rhs)
+                if rhs > 0:
+                    rows.append(({k: _exact(v) for k, v in row.coeffs.items()}, rhs))
         # All sizes on an enabled PSS have the same price and the minimum
         # legal capacitor costs 5. Only crossing copies appear in these rows.
         kit = min((self._charge(s) for s in box.supports
-                   if all(sum(r.coeffs.get(k, 0) for k in s) >= r.rhs for r in rows)),
+                   if all(sum(coeffs.get(k, 0) for k in s) >= rhs for coeffs, rhs in rows)),
                   default=None)
         if kit is None:
             return BoxBound(-np.inf, CertStatus.VERIFIED, "empty passive N-1 cover")
@@ -819,8 +837,8 @@ class GridArena:
         start = process_time()
         scope = self._scopes[box_id]
         sets, crossing, capacity = _cut_matrices(self.table)
-        caps = self._bounds(box_id)[1]
-        net = list(self._mw)
+        caps = map(_exact, self._bounds(box_id)[1])
+        net = list(map(_exact, self._mw))
         for i, p in zip(GEN, caps):
             net[i] -= p
         # The binary load scale can give a denominator above 2**53. Keep
@@ -905,7 +923,8 @@ class GridArena:
                 if not errors:
                     mode = margin.first_limit or ("fold" if margin.fold_mu is not None else "damping")
             cert = ViolationCert(mode, candidate.box_id, candidate.support, tuple(bad), scores,
-                                 None, (), (), status, process_time() - tick)
+                                 None, (), (), status, process_time() - tick,
+                                 scope_fingerprint=self._scopes[candidate.box_id])
         extra = dict(model_version=self.model_version, cases=cases, errors=errors,
                      worst_outage=worst[0].network.outage if worst else None)
         identity = (self.model_version, self.instance.load_scale, candidate.box_id,
