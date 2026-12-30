@@ -518,7 +518,7 @@ def _validate_direct_edge_v44(edge, outcome, flags, data):
         tick = data["post_drift_applied_decision_tick"]
         if (edge.classification != "COMMON_PRIMARY_ONLY" or p is not None
                 or outcome.reason != "post_contact_numerical_divergence" or kind != outcome.reason
-                or type(tick) is not int or not max(first, end) <= tick < horizon):
+                or type(tick) is not int or type(q) is not int or not end + q <= tick < horizon):
             raise ValueError("invalid post-drift applied decision tick")
     if "clipped_ineffective_policy_diff_tick" in data:
         clipped = data["clipped_ineffective_policy_diff_tick"]

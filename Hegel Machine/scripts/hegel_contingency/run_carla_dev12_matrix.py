@@ -126,9 +126,10 @@ from hegel_contingency.ipc_protocol import (
 # The evaluator cannot import the Python 3.10 trigger implementation.
 WAIT_MODES = ("full_wait", "masked_wait", "policy_wait")
 ANCHOR_VERSIONS = ("legacy", "entry_v0", "causal_opportunity_v1", "causal_stopping_v1")
-_R8_OPT_INS = ("enable_v52_certified_recovery", "enable_v52_obligation_monitor")
-_V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback",
-                *_R8_OPT_INS)
+_R8_OPT_INS = fixtures._R8_OPT_INS
+_V52_OPT_INS = fixtures._V52_OPT_INS
+_TREE_AUTHORITY_FIELDS = fixtures._TREE_AUTHORITY_FIELDS
+_tree_decision_digest = fixtures._tree_decision_digest
 
 
 def _v52_opt_ins(arm, settings):
@@ -332,31 +333,7 @@ def _append_jsonl_row(stream, row, is_gz):
     stream.flush()
 
 
-_TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
-
-
 _control_diverged = telemetry.control_diverged
-
-
-def _tree_decision_digest(receipt):
-    """Bind the worker's opaque state and the public routing evidence in the offer."""
-    from hegel_contingency.receipts import canonical_digest
-
-    fields = ("executor_state_digest", "tree_sha256", "node_path", "mask", "owner_leaf",
-              "selected_contract_id", "route_status", "snapshot", "occluder_sign", "history_ready", "bound",
-              "emergency_active", "j_base", "phase", "support_digest", "discover_prior_probe",
-              "continuation_policy", "leaf_support_state", "raw_mask", "raw_route_status",
-              "authority_path", "leaf_uid", "guard_state", "trigger_activate", "trigger_reason",
-              "trigger_status") + _TREE_AUTHORITY_FIELDS
-    if any(key not in receipt for key in fields):
-        raise ValueError("missing tree decision evidence")
-    fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
-                                "physically_feasible", "revision_count", "revision_applied",
-                                "protective_handoff_mode", *_V52_OPT_INS) if k in receipt)
-    # Keep legacy offers byte-identical while binding alternative wait rules.
-    if receipt.get("wait_mode", "full_wait") != "full_wait":
-        fields += ("wait_mode",)
-    return canonical_digest({key: receipt[key] for key in fields})
 
 
 def _unsupported_request(receipt):
@@ -381,6 +358,7 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
     from hegel_contingency.receipts import ActuationFIFOV4, CommandReceipt, TickReceipt, canonical_digest
+    from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
 
     if not decisions:
         raise ValueError("empty episode")
@@ -392,14 +370,12 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
         replay.handle(dict(cmd="reset", mode="contingency", episode_id="causal_stopping_v1",
                            config=causal_config))
     trace, seen, last_ns = [], set(), -1
-    history_config = causal_config
-    if arm == "B0_emg":
-        # An empty first front window need not imply the legacy plain PID.
-        from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
-
-        pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
-        if (settings_digest or decisions[0]["receipt"].get("settings_digest")) == pins["settings_digest"][arm]:
-            history_config = pins["settings"][arm]
+    # Three roles share HEGEL_TREE. Resolve the reset by digest to recover
+    # both the PID brake calibration and the front-window rules for each.
+    pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
+    digest = settings_digest or decisions[0]["receipt"].get("settings_digest")
+    history_config = next((config for role, config in pins["settings"].items()
+                           if config["arm"] == arm and pins["settings_digest"][role] == digest), causal_config)
     history = fixtures._WorkerHistoryV44(arm, settings_digest, history_config)
     authority = None
     for tick in decisions:
@@ -1389,6 +1365,15 @@ def _timeout_evidence_v44(item, finish=None):
         start = (source.get("timeline", {}) if raw else source).get("observation_start_frame")
         end = item["checkpoint"]["last_confirmed_frame"]
         startup = item.get("attempt_class") == "STARTUP_BEFORE_EXPOSURE"
+        error = item.get("error")
+        failure_class = ("INFRA_TIMEOUT_CONTACT_BEARING" if item["checkpoint"]["observed_contacts"]
+                         else "INFRA_TIMEOUT_ZERO_CONTACT")
+        if (_infra_failure_class_v44(error) != "CARLA_RPC_TIMEOUT"
+                or startup and (item.get("startup_discard_reason") != "carla_infra_startup_failure"
+                                or _startup_discard_reason_v44(error) != "carla_infra_startup_failure")
+                or not startup and (item.get("infra_failure_class") != "CARLA_RPC_TIMEOUT"
+                                    or item.get("attempt_class") != failure_class)):
+            raise ValueError("v4/4 RPC timeout confirmation disagrees with retained failure")
         # drive() re-raises the timeout immediately after confirmation.
         if (len(confirmations) != 1 or type(start) is not int or type(end) is not int
                 or startup and (item["status"] != "DISCARDED" or end != 0)
@@ -1482,6 +1467,27 @@ def _sanitize_nonfinite_v44(value):
 def _collision_logs_v44(episode):
     return tuple(log for log in (getattr(episode, "log", None), *getattr(episode, "scene_logs", {}).values())
                  if log is not None)
+
+
+def _arm_late_revocation_v44(logs, revoke):
+    """All sensors of one FINISH share a single durable revocation."""
+    lock = RLock()
+    revoked = False
+
+    def on_late():
+        nonlocal revoked
+        with lock:
+            if revoked:
+                return
+            revoked = True
+            try:
+                revoke()
+            except Exception:
+                revoked = False
+                raise
+
+    for log in logs:
+        log.freeze(on_late=on_late)
 
 
 def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledger=None):
@@ -2032,6 +2038,12 @@ def _attempt_protocol_sources_v4(row):
     return sources
 
 
+def _reject_invalidated_attempts_v44(records):
+    for event in records:
+        if isinstance(event, Mapping) and event.get("event_type") == "INVALIDATE":
+            raise ValueError("MISSING_OR_ORPHAN_ATTEMPT: invalidated v4/4 attempt %s" % event.get("attempt_uid"))
+
+
 def read_attempt_manifest_v4(path):
     """Read the separate acquisition file, never deriving a manifest from input trajectories."""
     manifest = _attempt_manifest_path_v4(path)
@@ -2040,6 +2052,7 @@ def read_attempt_manifest_v4(path):
     with manifest.open("rb") as stream:
         records = [decode_msg(line) for line in stream]
     if records and isinstance(records[0], Mapping) and records[0].get("schema") == "attempt-manifest-v4/4":
+        _reject_invalidated_attempts_v44(records)
         checkpoint_path = _checkpoint_path_v44(path)
         if not checkpoint_path.is_file():
             raise ValueError("missing external v4/4 checkpoints")
@@ -2086,6 +2099,7 @@ def _verify_producer_uid_v44(uid, first, start, finish):
 
 def _manifest_pairs_v44(records):
     """The producer is sequential per shard. An interrupted pair blocks the entire chain."""
+    _reject_invalidated_attempts_v44(records)
     if len(records) % 2:
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT")
     last, closed, counts = {}, set(), Counter()
@@ -2139,23 +2153,22 @@ def _verify_attempt_worker_v44(row, worker_role):
     """Bind retained worker receipts even when the attempt never reached PASS ingestion."""
     run = row["run"]
     decisions = run["decisions"]
-    if not decisions:
-        return
-    # Physical-only tapes have no reset acknowledgement or command/1 receipts.
-    if ("prior_sha256" not in run and "settings_digest" not in run and "sources" not in row.get("seal", {})
-            and not any("offered_trace" in t or "trace_digest" in t["receipt"] or "arm" in t["receipt"]
-                        for t in decisions)):
-        return
+    # Pre-reset failures and physical-only tapes have no reset acknowledgement.
+    if "prior_sha256" not in run and "settings_digest" not in run:
+        if not decisions or ("sources" not in row.get("seal", {}) and not any(
+                "offered_trace" in t or "trace_digest" in t["receipt"] or "arm" in t["receipt"] for t in decisions)):
+            return
     arm = fixtures._worker_arm_v44(run)
     if arm != row["arm"]:
         raise ValueError("worker reset arm disagrees with attempt")
+    history_config = run.get("config")
     if worker_role is not None and worker_role != "HEGEL_TREE":
         from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
 
         pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
-        if (arm != pins["settings"][worker_role]["arm"]
-                or run["prior_sha256"] != pins["settings"][worker_role].get("prior_sha256")
-                or arm != "B0" and run.get("settings_digest") != pins["settings_digest"][worker_role]):
+        history_config = pins["settings"][worker_role]
+        if (arm != history_config["arm"] or run["prior_sha256"] != history_config.get("prior_sha256")
+                or run["settings_digest"] != pins["settings_digest"][worker_role]):
             raise ValueError("worker reset disagrees with registered attempt role")
     if row["status"] == "PASS":
         # PASS gets full replay in _arm_evidence. Keep standalone reconciliation
@@ -2163,7 +2176,7 @@ def _verify_attempt_worker_v44(row, worker_role):
         for tick in decisions:
             fixtures._verify_worker_identity_v44(run, tick["receipt"])
         return
-    history = fixtures._WorkerHistoryV44(arm, run.get("settings_digest"), run.get("config"))
+    history = fixtures._WorkerHistoryV44(arm, run["settings_digest"], history_config)
     seen, last_ns = set(), -1
     for tick in decisions:
         step = tick["observation"]
@@ -2340,19 +2353,27 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
     amended = row.get("protocol_version") == _V44
     if amended:
         chain = writer.finish(row)
-
-    def recheck_finish(*, published):
-        if writer._drain_complete() or row["unobserved_final_rpc_effect"]:
-            return None
-        writer._invalidate_callbacks(row, "callback arrived after freeze")
         ledger = entry.attempt_ledger
-        ledger.blocked.add((row["root_id"], row["regime"], row["arm"]))
-        invalid = ledger._event(row, "FINISH", chain)
-        if published:
-            # An append-only manifest cannot retract an already flushed PASS.
-            # A second FINISH for this UID blocks both resume and raw replay.
-            _append_durable_v44(entry.attempt_stream, invalid)
-        return invalid
+        manifest_path = _attempt_manifest_path_v4(entry.out_jsonl)
+
+    def unsafe_finish():
+        return not row["unobserved_final_rpc_effect"] and not writer._drain_complete()
+
+    def revoke(*, during_write=False):
+        # Both the ledger position and the open stream may have changed by
+        # the time a sensor dispatches. Target the original FINISH by digest.
+        writer._invalidate_callbacks(row, "callback arrived after freeze")
+        ledger.blocked.add(tuple(record["cell"]))
+        invalid = {k: record[k] for k in ("schema", "attempt_uid", "cell", *_PROTOCOL_FIELDS_V4)}
+        invalid.update(event_type="INVALIDATE", timestamp_utc=datetime.now(timezone.utc).isoformat(),
+                       invalidated_digest=record["sha256"], status="FAIL", unobserved_final_rpc_effect=True,
+                       attempt_class="UNOBSERVED_FINAL_RPC_EFFECT")
+        if during_write:
+            # Only the publisher owns the mutable trajectory. A callback
+            # after handoff needs no access to the original tape to revoke it.
+            invalid["row_digest"] = make_packet_digest(row)
+        with manifest_path.open("ab") as manifest:
+            _append_durable_v44(manifest, dict(invalid, sha256=canonical_digest(invalid)))
 
     episode = telemetry.build_episode_manifest(row)
     row.update({key: episode[key] for key in telemetry.JOIN_KEYS})
@@ -2364,19 +2385,26 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
                 entry.telemetry_dir, episode, row, baseline, entry.worker_python, retained=True)
     finally:
         if amended:
-            record = entry.attempt_ledger.record(row, chain, writer=writer)
+            record = ledger.record(row, chain, writer=writer)
+            if unsafe_finish():
+                writer._invalidate_callbacks(row, "callback arrived after freeze")
+                ledger.blocked.add(tuple(record["cell"]))
+                record = ledger._event(row, "FINISH", chain)
             try:
-                _append_durable_v44(entry.attempt_stream, recheck_finish(published=False) or record)
+                _append_durable_v44(entry.attempt_stream, record)
+                if unsafe_finish():
+                    revoke(during_write=True)
+                _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
             finally:
-                # A failed flush or fsync can leave a complete, replayable FINISH.
-                recheck_finish(published=True)
+                # Even a failed flush may have published a complete FINISH.
+                if unsafe_finish():
+                    revoke(during_write=True)
+                elif not row["unobserved_final_rpc_effect"]:
+                    # freeze() also delivers a dispatch racing this handoff.
+                    _arm_late_revocation_v44(getattr(writer, "logs", ()), revoke)
         else:
             _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
-        try:
             _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
-        finally:
-            if amended:
-                recheck_finish(published=True)
     if amended and writer.watermark_violation:
         raise ValueError("invalid collision callback watermark: " + row.get("error", "late callback after freeze"))
     return baseline
@@ -5658,8 +5686,9 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
     name = "%02d/%s/%s/%s" % cell
     pins = getattr(args, "v4_protocol_pins", None) or {}
     amended = pins.get("protocol_version") == _V44
-    seen, prior, probes = set(), [], []
+    seen, prior = set(), []
     if amended:
+        path = _calibration_path_v44(args.out_jsonl)
         if not hasattr(args, "calibration_history_v44"):
             args.calibration_history_v44 = _calibration_history_v44(args.out_jsonl, pins, manifest_digest)
         prior = args.calibration_history_v44.setdefault(cell, [])
@@ -5672,7 +5701,7 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
         return dict(body, sha256=canonical_digest(body))
 
     def publish(record):
-        with _calibration_path_v44(args.out_jsonl).open("ab") as stream:
+        with path.open("ab") as stream:
             _append_durable_v44(stream, record)
 
     for index in range(len(prior), _CALIBRATION_CAP):
@@ -5712,26 +5741,29 @@ def _canonical_largemap_t0(carla, client, world, args, root, regime, timing, ver
                     identity, "FINISH", status=status, observation=observation, ray_origin=run.get("largemap_ray_origin"),
                     collisions=run["collisions"], scene_contacts=run["scene_contacts"],
                     unobserved_final_rpc_effect=bool(run.get("unobserved_final_rpc_effect")))
-                probes.append((e, run, identity, finish))
+
+                def revoke(probe_run=run, probe_id=identity, record=finish):
+                    # Bind this probe even if another probe has since repeated
+                    # its observation or the caller has left the calibration loop.
+                    probe_run["unobserved_final_rpc_effect"] = True
+                    invalid = calibration_record(
+                        probe_id, "INVALIDATE", invalidated_digest=record["sha256"],
+                        status="FAILED", observation=None, unobserved_final_rpc_effect=True)
+                    prior.append(invalid)
+                    publish(invalid)
+
                 published = False
                 try:
                     publish(finish)
+                    prior.append(finish)
                     published = True
                 finally:
-                    if published:
-                        prior.append(finish)
-                    # A previous sensor can dispatch during a subsequent FINISH.
-                    # A failed flush can also leave the current FINISH on disk.
-                    for probe, probe_run, probe_id, record in probes:
-                        if (record is finish and not published
-                                or not record["unobserved_final_rpc_effect"] and not _calibration_drained_v44(probe)):
-                            probe_run["unobserved_final_rpc_effect"] = True
-                            status = "FAILED"
-                            invalid = calibration_record(
-                                probe_id, "INVALIDATE", invalidated_digest=record["sha256"],
-                                status=status, observation=None, unobserved_final_rpc_effect=True)
-                            prior.append(invalid)
-                            publish(invalid)
+                    if not published:
+                        revoke()
+                    elif not finish["unobserved_final_rpc_effect"]:
+                        _arm_late_revocation_v44(_collision_logs_v44(e), revoke)
+                    if any(record["phase"] == "INVALIDATE" for record in prior):
+                        status = "FAILED"
         if status == "FAILED":
             raise RuntimeError("incomplete collision callback drain during calibration")
         if amended:

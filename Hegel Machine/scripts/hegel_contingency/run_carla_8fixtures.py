@@ -108,10 +108,15 @@ class CollisionLog:
         self._frozen = self.late_after_freeze = False
         self._last_event_mono = 0.
 
-    def freeze(self):
-        """Seal the callback list without clearing evidence of a late dispatch."""
+    def freeze(self, *, on_late=None):
+        """Seal the list and hand off any late dispatch racing hook installation."""
         with self.condition:
             self._frozen = True
+            if on_late is not None:
+                self.on_late_contact = on_late
+            late = self.late_after_freeze
+        if late and on_late is not None:
+            on_late()
 
     def __call__(self, event):
         with self.condition:
@@ -495,6 +500,31 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     return verified
 
 
+_R8_OPT_INS = ("enable_v52_certified_recovery", "enable_v52_obligation_monitor")
+_V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback",
+                *_R8_OPT_INS)
+_TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
+
+
+def _tree_decision_digest(receipt):
+    """Bind the worker's opaque state and the public routing evidence in the offer."""
+    fields = ("executor_state_digest", "tree_sha256", "node_path", "mask", "owner_leaf",
+              "selected_contract_id", "route_status", "snapshot", "occluder_sign", "history_ready", "bound",
+              "emergency_active", "j_base", "phase", "support_digest", "discover_prior_probe",
+              "continuation_policy", "leaf_support_state", "raw_mask", "raw_route_status",
+              "authority_path", "leaf_uid", "guard_state", "trigger_activate", "trigger_reason",
+              "trigger_status") + _TREE_AUTHORITY_FIELDS
+    if any(key not in receipt for key in fields):
+        raise ValueError("missing tree decision evidence")
+    fields += tuple(k for k in ("command_guard_state", "monitor_record", "continuation_mode",
+                                "physically_feasible", "revision_count", "revision_applied",
+                                "protective_handoff_mode", *_V52_OPT_INS) if k in receipt)
+    # Keep legacy offers byte-identical while binding alternative wait rules.
+    if receipt.get("wait_mode", "full_wait") != "full_wait":
+        fields += ("wait_mode",)
+    return canonical_digest({key: receipt[key] for key in fields})
+
+
 def _worker_digest_v44(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
@@ -503,7 +533,7 @@ def _worker_arm_v44(run):
     arm = run.get("config", {}).get("arm", run.get("arm"))
     if (not arm or run.get("arm", arm) != arm or "prior_sha256" not in run
             or run["prior_sha256"] is not None and not _worker_digest_v44(run["prior_sha256"])
-            or arm != "B0" and not _worker_digest_v44(run.get("settings_digest"))):
+            or not _worker_digest_v44(run.get("settings_digest"))):
         raise ValueError("missing or inconsistent worker reset identity")
     return arm
 
@@ -512,8 +542,18 @@ def _verify_worker_identity_v44(run, reply):
     arm = _worker_arm_v44(run)
     if (not isinstance(reply, Mapping) or reply.get("arm") != arm
             or "prior_sha256" not in reply or reply["prior_sha256"] != run["prior_sha256"]
-            or arm != "B0" and reply.get("settings_digest") != run["settings_digest"]):
+            or (arm != "B0" or "settings_digest" in reply) and reply.get("settings_digest") != run["settings_digest"]):
         raise ValueError("worker arm, prior or settings_digest disagrees with reset")
+    if arm == "HEGEL_TREE":
+        if reply.get("decision_state_digest") != _tree_decision_digest(reply):
+            raise ValueError("worker tree routing fields disagree with decision_state_digest")
+        # The reset and wire replies call the support file's SHA-256 support_digest.
+        # leaf_support_digest separately commits the parsed support document.
+        if (any(k not in run or reply[k] != run[k] for k in ("tree_sha256", "support_digest",
+                                                            *_TREE_AUTHORITY_FIELDS))
+                or any(source.get("leaf_support_sha256", run["support_digest"]) != run["support_digest"]
+                       for source in (run, run.get("config", {}), reply))):
+            raise ValueError("worker tree authority disagrees with reset")
 
 
 def _pid_errors_v44(step, a_lat_max):
@@ -537,7 +577,8 @@ def _pid_errors_v44(step, a_lat_max):
             if x >= lookahead:
                 break
     y += 0.  # Track S uses the unshifted pursuit target, including its signed zero.
-    return target - v, min(1., max(-1., math.atan2(2 * 2.8 * y, x * x + y * y) / .65))
+    steer = min(1., max(-1., math.atan2(2 * 2.8 * y, x * x + y * y) / .65))
+    return target - v, steer, target == ego["speed_limit_mps"]
 
 
 class _WorkerHistoryV44:
@@ -552,6 +593,7 @@ class _WorkerHistoryV44:
             self.extended = None if config is None else config.get("monitor_version") == "predictive_v1"
         self.require_fresh = arm in ("B0_emg", "HEGEL_TREE") or (config or {}).get("require_full_history", False)
         self.a_lat_max = (config or {}).get("a_lat_max", 2.5)
+        self.ego_brake = None if config is None else config.get("ego_brake_mps2", 8.)
         self.pid = dict(speed_integral=0., prev_speed_error=0., steer_integral=0., prev_steer_error=0.,
                         tick_count=0, last_applied=dict(throttle=0., steer=0., brake=0., gear=0,
                                                        hand_brake=False, reverse=False, manual_gear_shift=False))
@@ -584,14 +626,25 @@ class _WorkerHistoryV44:
         if not _worker_digest_v44(final.get("controller_memory_digest")):
             raise ValueError("invalid worker controller memory digest")
         base, applied = final["u_base"], final["u_applied"]
-        speed, steer = _pid_errors_v44(step, self.a_lat_max)
+        speed, steer, at_limit = _pid_errors_v44(step, self.a_lat_max)
         speed_i, steer_i = self.pid["speed_integral"], self.pid["steer_integral"]
+        tick = self.pid["tick_count"]
+        # Post-feedback memory overwrites both previous errors. Check the
+        # proposal that consumed them before advancing either integrator.
+        dv = (speed - self.pid["prev_speed_error"]) / DT if tick else 0.
+        accel = .95 * speed + .10 * speed_i + .02 * dv
+        if at_limit:
+            accel = max(-1.6, accel)
+        # Unregistered legacy traces can lack the braking calibration.
+        if (base["throttle"] != min(1., max(0., accel / 3.))
+                or self.ego_brake is not None and base["brake"] != min(1., max(0., -accel / self.ego_brake))
+                or base["gear"] or base["hand_brake"] or base["reverse"] or base["manual_gear_shift"]):
+            raise ValueError("worker base proposal disagrees with controller memory at %d" % tick)
         # TrackSPlanner.apply_feedback freezes overridden or saturated channels independently.
         if (abs(base["throttle"] - applied["throttle"]) < 1e-6
                 and abs(base["brake"] - applied["brake"]) < 1e-6
                 and max(applied["throttle"], applied["brake"]) < 1. and not applied["hand_brake"]):
             speed_i = min(5., max(-5., speed_i + DT * speed))
-        tick = self.pid["tick_count"]
         integrate = abs(base["steer"] - applied["steer"]) < 1e-6 and abs(applied["steer"]) < 1.
         # Match causal_recovery_audit's libm allowance. atan2 divided by .65 can
         # differ by two ULPs. Python 3.8 lacks nextafter. Require the exact
@@ -605,9 +658,9 @@ class _WorkerHistoryV44:
                 if bits < 0:
                     continue
                 error = math.copysign(struct.unpack(">d", struct.pack(">Q", bits))[0], steer)
-                derivative = (error - self.pid["prev_steer_error"]) / DT if tick else 0.
-                if min(1., max(-1., error + .04 * steer_i + .005 * derivative)) != base["steer"]:
-                    continue
+            derivative = (error - self.pid["prev_steer_error"]) / DT if tick else 0.
+            if min(1., max(-1., error + .04 * steer_i + .005 * derivative)) != base["steer"]:
+                continue
             pid = dict(speed_integral=speed_i, prev_speed_error=speed, prev_steer_error=error,
                        steer_integral=min(1., max(-1., steer_i + DT * error)) if integrate else steer_i,
                        tick_count=tick + 1, last_applied=applied)
@@ -667,12 +720,12 @@ def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     actual = command(episode.ego)
     episode.worker_request_pending = True
     final = episode.worker.request(dict(cmd="feedback", applied=actual))
-    episode.worker_request_pending = False
     check(isinstance(final, Mapping), "missing worker feedback")
     if getattr(episode, "instrument_all_scene_actors", False):
         _verify_drive_trace_v44(episode.run, step, offer, final)
         episode._worker_history_v44.feedback(step, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
+    episode.worker_request_pending = False
     episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
                                          policy_ns=latency, offered_trace=offer.get("trace_digest"),
                                          receipt=final))

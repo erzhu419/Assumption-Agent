@@ -539,8 +539,11 @@ def _check_attempt_v44(matrix, item, pins):
     for field, channel in (("collisions", "ego"), ("raw_scene_callbacks", "scene")):
         if type(item[field]) is not int or item[field] != sum(e[1] == channel for e in contacts):
             raise ValueError("v4/4 attempt contact count mismatch")
-    if (type(item["scene_contacts"]) is not int or not 0 <= item["scene_contacts"] <= item["raw_scene_callbacks"]
-            or bool(item["scene_contacts"]) != bool(item["raw_scene_callbacks"])):
+    # Several external actor IDs can share one role, but distinct clocks or
+    # role pairs cannot have been grouped into the same sensor event.
+    distinct_scene = len({(e[0], e[2], e[3]) for e in contacts if e[1] == "scene"})
+    if (type(item["scene_contacts"]) is not int
+            or not distinct_scene <= item["scene_contacts"] <= item["raw_scene_callbacks"]):
         raise ValueError("v4/4 grouped scene contact count mismatch")
     label = item["attempt_class"]
     if item["status"] == "PASS":
@@ -749,6 +752,11 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
                 same_frame = by_frame.setdefault(recovered["last_confirmed_frame"], recovered)
                 if any(same_frame[k] != recovered[k] for k in physical):
                     raise ValueError("contradictory v4/4 PASS recovery at the same frame")
+            references = success.get("referenced_prefix_digests", {})
+            for frame, checkpoint in by_frame.items():
+                if (str(frame) in references and references[str(frame)]["applied_commands_prefix_digest"]
+                        != checkpoint["applied_commands_digest"]):
+                    raise ValueError("contradictory v4/4 PASS pre-divergence commands at the same frame")
             accepted[cell] = success
         _verify_pre_divergence_references_v44(matrix, inventory, accepted)
         _verify_attempt_order_v44(matrix, inventory)
@@ -1330,12 +1338,18 @@ class _PhysicalTraceV44(NamedTuple):
     observation_feedback: tuple
     diagnostic_only: bool
 
-    def bind_non_gear_prefixes(self, arm, horizon, tick, *, prefix_verified=True):
-        """Bind commands before and at the first difference and observations through it."""
+    def bind_non_gear_prefixes(self, arm, horizon, tick, *, prefix_verified=True, numerical_end=None):
+        """Bind the first response and the gear-inclusive prefix before any numerical drift."""
         prefixes = arm.setdefault("compact_non_gear_prefixes", {})
         if str(horizon) not in prefixes:
             prefixes[str(horizon)] = (arm["applied_without_gear_digest"] if horizon == len(self.controls)
                                       else _applied_without_gear_digest_v44(self.controls[:horizon]))
+        if prefix_verified:
+            for end in (numerical_end, tick):
+                if end is not None:
+                    applied = arm.setdefault("compact_applied_prefixes", {})
+                    if str(end) not in applied:
+                        applied[str(end)] = make_packet_digest([u for _, u in self.controls[:end]])
         if tick is not None:
             index = str(tick)
             if index not in prefixes:
@@ -1343,9 +1357,6 @@ class _PhysicalTraceV44(NamedTuple):
             arm.setdefault("compact_non_gear_ticks", {})[index] = make_packet_digest(self.controls[tick][1][:-1])
             if not prefix_verified:
                 return
-            applied = arm.setdefault("compact_applied_prefixes", {})
-            if index not in applied:
-                applied[index] = make_packet_digest([u for _, u in self.controls[:tick]])
             observations = arm.setdefault("compact_observation_prefixes", {})
             if index not in observations:
                 observations[index] = observation_feedback_digest_v44(self.observation_feedback, tick=tick)
@@ -1754,9 +1765,11 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
     s = q = drift = cmd_drift = contact = error = clipped_tick = post_drift_tick = None
     missing_impulse = False
     try:
-        a, b = (evidence if isinstance(evidence, _PhysicalTraceV44) else _physical_trace_v44(row, evidence)
-                for row, evidence in ((ref_row, ref_evidence), (cand_row, cand_evidence)))
+        a = (ref_evidence if isinstance(ref_evidence, _PhysicalTraceV44)
+             else _physical_trace_v44(ref_row, ref_evidence))
         q = a.fifo.delay
+        b = (cand_evidence if isinstance(cand_evidence, _PhysicalTraceV44)
+             else _physical_trace_v44(cand_row, cand_evidence))
         missing_impulse = _missing_impulse_v44((a, b))
         a.fifo.require_symmetric(b.fifo)
         if a.scenario != b.scenario:
