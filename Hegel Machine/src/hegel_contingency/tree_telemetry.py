@@ -400,6 +400,22 @@ def reference_motion(run):
     return _ReferenceMotion(run.get("decisions", ()), ceil(seconds * HZ - 1e-9), completed)
 
 
+def _task_motion(row):
+    run, metrics = row["run"], row["metrics"]
+    decisions, timeline = run.get("decisions", ()), run.get("timeline", {})
+    if "task_terminal_tick" in metrics or "task_terminal_tick" in timeline:
+        # /4 may keep driving to measure late contacts after the task ended.
+        task = metrics.get("task_terminal_tick", timeline.get("task_terminal_tick"))
+        if (type(task) is not int or not 1 <= task <= len(decisions)
+                or any(source.get("task_terminal_tick", task) != task
+                       or source.get("task_burden_ticks", task) != task
+                       or source.get("evidence_terminal_tick", len(decisions)) != len(decisions)
+                       for source in (metrics, timeline))):
+            raise ValueError("invalid task burden horizon")
+        row = dict(row, run=dict(run, decisions=decisions[:task]))
+    return reference_motion_from_final_row(row)
+
+
 def validate_duplicate_completion_fields(row) -> None:
     """Reject stale or non-Boolean copies of finalized completion outcomes."""
     if (not isinstance(row, Mapping) or not isinstance(row.get("run"), Mapping)
@@ -555,7 +571,7 @@ def compute_legacy_profile_burden(
 def paired_observed_horizon_burden_diagnostics(base_row, trial_row, *, horizon_ticks=87,
                                                include_legacy_components=True) -> dict:
     """Keep matched observations distinct from the fixed-window admission score."""
-    base, trial = map(reference_motion_from_final_row, (base_row, trial_row))
+    base, trial = map(_task_motion, (base_row, trial_row))
     speeds = [source["criticality_profile"]["ego_speed_mps"]
               for row in (base_row, trial_row) for source in (row["run"], row.get("root", {}))
               if "criticality_profile" in source]

@@ -28,9 +28,10 @@ from .contact_adjudication import ContactProfile, deserialize_harm_atoms, extrac
 from .contracts import _digest
 from .firewall import assert_no_forbidden_eval_path
 from .ipc_protocol import decode_msg, make_packet_digest
-from .receipts import ActuationFIFOV4
+from .receipts import ActuationFIFOV4, PhysicalIdentityWitnessV44, compute_physical_evidence_digest_v44
 from .tree_promotion import (
-    OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, DevEpisodeOutcome, PromotionStatus, RetentionReport,
+    OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_VERSION,
+    OVERLAY_PROTOCOL_V4_4_DIGEST, DevEpisodeOutcome, PromotionStatus, RetentionReport,
     compute_overlay_retention_report, qualify_standalone_overlay,
 )
 
@@ -490,9 +491,209 @@ class InvalidAttemptHistoryV4(ValueError):
         self.attempt_inventory_digest = canonical_digest(inventory)
 
 
+MAX_INFRA_RETRIES_V44 = 2
+
+
+def _check_attempt_v44(matrix, item, pins):
+    """Check the retained two-sided producer receipt without consulting raw trajectories."""
+    uid = item["attempt_uid"]
+    checkpoint = item["checkpoint"]
+    if (not isinstance(checkpoint, Mapping) or not matrix._verified_checkpoint_v44(checkpoint)
+            or checkpoint["attempt_uid"] != uid):
+        raise ValueError("missing or invalid v4/4 checkpoint")
+    frame = checkpoint["last_confirmed_frame"]
+    watermarks = checkpoint["callback_watermarks"]
+    if any(watermarks[k] != frame for k in ("ego_collisions_drained_frame", "scene_contacts_drained_frame")):
+        raise ValueError("incomplete callback drainage")
+    fields = ("attempt_uid", "root_id", "regime", "attempt_index", "previous_attempt_uid", "parent_attempt_uid")
+    for event, record in (("START", item["start"]), ("FINISH", item["finish"])):
+        if (record["schema"] != "attempt-manifest-v4/4" or record["event_type"] != event
+                or not record.get("timestamp_utc")
+                or record["sha256"] != canonical_digest({k: v for k, v in record.items() if k != "sha256"})
+                or record["arm"] not in (item["arm"], item["arm"] if item["arm"] in COMPARATORS else TREE)
+                or record["cell"] != [item["root_id"], item["regime"], record["arm"]]
+                or any(record[k] != item[k] for k in fields)
+                or any(record[k] != v or item[k] != v for k, v in pins.items())):
+            raise ValueError("invalid v4/4 START or FINISH")
+    finish = item["finish"]
+    if (any(finish[k] != item[k] for k in ("status", "attempt_class", "row_digest", "unobserved_final_rpc_effect"))
+            or finish["checkpoint_digest"] != checkpoint["sha256"]
+            or any(item["start"][k] != finish[k] for k in ("arm", "total_attempts_recorded", "telemetry_dir"))):
+        raise ValueError("v4/4 FINISH disagrees with attempt")
+    _digest(item["row_digest"])
+    if item["unobserved_final_rpc_effect"] is not False:
+        raise ValueError("UNOBSERVED_FINAL_RPC_EFFECT")
+    contacts = checkpoint["observed_contacts"]
+    for field, channel in (("collisions", "ego"), ("raw_scene_callbacks", "scene")):
+        if type(item[field]) is not int or item[field] != sum(e[1] == channel for e in contacts):
+            raise ValueError("v4/4 attempt contact count mismatch")
+    if (type(item["scene_contacts"]) is not int or not 0 <= item["scene_contacts"] <= item["raw_scene_callbacks"]
+            or bool(item["scene_contacts"]) != bool(item["raw_scene_callbacks"])):
+        raise ValueError("v4/4 grouped scene contact count mismatch")
+    label = item["attempt_class"]
+    if item["status"] == "PASS":
+        if label != "PASS" or frame <= 0:
+            raise ValueError("invalid v4/4 PASS")
+    elif item["status"] == "DISCARDED":
+        if label != "STARTUP_BEFORE_EXPOSURE" or frame or contacts:
+            raise ValueError("exposed startup discard")
+    elif item["status"] == "FAIL":
+        kind = matrix._infra_failure_class_v44(item["error"])
+        expected = "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"
+        if not kind or item["infra_failure_class"] != kind or label != expected:
+            raise ValueError("CONTROLLER_OR_MODEL_EXCEPTION")
+    else:
+        raise ValueError("unknown v4/4 attempt status")
+
+
+def verify_attempt_contacts_v44(arm, attempt):
+    """Bind absolute compact scene clocks and relative ego events to the durable checkpoint."""
+    checkpoint = attempt["checkpoint"]
+    events = checkpoint["observed_contacts"]
+    if checkpoint["last_confirmed_frame"] != arm["ticks"]:
+        raise ValueError("changed v4/4 attempt horizon")
+    ego = sorted([tick, "ego", "ego", role] for tick, role, _, _ in arm["contact_profile"].raw_events)
+    scene = Counter((frame - arm["observation_start_frame"], "scene", actor, other)
+                    for frame, actor, other in arm.get("scene_contact_events", ()))
+    callbacks = Counter(tuple(e) for e in events if e[1] == "scene")
+    if (ego != [e for e in events if e[1] == "ego"]
+            or scene.keys() != callbacks.keys() or scene - callbacks):
+        raise ValueError("changed v4/4 compact callback chronology")
+
+
+def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None):
+    """Every logical cell must have its first complete PASS and all recovered prefixes."""
+    matrix = _scripts().matrix
+    pins = dict(protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION, protocol_digest=OVERLAY_PROTOCOL_V4_4_DIGEST,
+                registration_digest=None)
+    if protocol_pins is not None:
+        if any(protocol_pins[k] != pins[k] for k in ("protocol_version", "protocol_digest")):
+            raise ValueError("invalid v4/4 attempt pins")
+        pins["registration_digest"] = protocol_pins["registration_digest"]
+        if pins["registration_digest"] is not None:
+            _digest(pins["registration_digest"])
+    expected, accepted = set(expected_cells), {}
+    if not isinstance(inventory, list) or not inventory or not expected:
+        raise ValueError("MISSING_OR_ORPHAN_ATTEMPT")
+    chains, previous_uid = defaultdict(list), ""
+    try:
+        for item in inventory:
+            cell = item["root_id"], item["regime"], item["arm"]
+            uid = item["attempt_uid"]
+            if (cell not in expected or type(cell[0]) is not int or type(uid) is not str
+                    or uid <= previous_uid or uid.strip() != uid or not uid.isprintable()
+                    or type(item["attempt_index"]) is not int
+                    or follower_cohort is not None and item["follower_cohort"] != follower_cohort):
+                raise ValueError("invalid v4/4 cell, cohort or attempt identity")
+            previous_uid = uid
+            _check_attempt_v44(matrix, item, pins)
+            chains[cell].append(item)
+        for cell, chain in chains.items():
+            chain.sort(key=lambda item: item["attempt_index"])
+            if len(chain) > MAX_INFRA_RETRIES_V44 + 1:
+                raise ValueError("v4/4 infrastructure retry limit exceeded")
+            previous = None
+            restarts = {}
+            for index, item in enumerate(chain, 1):
+                if (item["attempt_index"] != index or item["parent_attempt_uid"] != previous
+                        or item["previous_attempt_uid"] != previous
+                        or (item["status"] == "PASS") != (index == len(chain))):
+                    raise ValueError("broken v4/4 attempt chain or missing first complete PASS")
+                previous = item["attempt_uid"]
+                if item["status"] == "FAIL":
+                    restarts[previous] = item["checkpoint"]
+            success = chain[-1]
+            prefixes = success["recovered_prefixes"]
+            if set(prefixes) != restarts.keys():
+                raise ValueError("missing v4/4 recovery prefix")
+            for failed_uid, checkpoint in restarts.items():
+                recovered = prefixes[failed_uid]
+                if (not matrix._verified_checkpoint_v44(recovered)
+                        or recovered["attempt_uid"] != success["attempt_uid"]
+                        or recovered["last_confirmed_frame"] > success["checkpoint"]["last_confirmed_frame"]
+                        or any(checkpoint[k] != recovered[k] for k in (
+                            "last_confirmed_frame", "applied_commands_digest", "actor_states_digest",
+                            "callback_watermarks", "observed_contacts"))
+                        or recovered["observed_contacts"] != [hit for hit in success["checkpoint"]["observed_contacts"]
+                                                              if hit[0] <= recovered["last_confirmed_frame"]]):
+                    raise ValueError("failed v4/4 physical or contact prefix recovery")
+            accepted[cell] = success
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError("MISSING_OR_ORPHAN_ATTEMPT") from exc
+    if accepted.keys() != expected:
+        raise ValueError("missing v4/4 PASS")
+    return accepted
+
+
+def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest, transform_pass,
+                                    validate_attempt, pins):
+    matrix = _scripts().matrix
+    inventory, accepted, recoveries = [], {}, {}
+    try:
+        producer = matrix._AttemptManifestV4(attempt_manifest)
+        for raw in raw_rows:
+            name, row = (raw["arm"], raw) if isinstance(raw, Mapping) else raw
+            run = row.get("run") or {}
+            uid, status = row["attempt_uid"], row["status"]
+            cell = row["root_id"], row["regime"], name
+            pins = _validate_protocol_declarations_v4(row, **pins)
+            if (run.get("attempt_uid", uid) != uid or row.get("timing", "exogenous") != "exogenous"
+                    or row["arm"] not in (name, name if name in COMPARATORS else TREE)
+                    or any(source.get(k) for source in (row, run) for k in (
+                        "physx_t0_retries", "discarded_retry_attempts", "discarded_retry_metadata"))
+                    or pins["protocol_version"] != OVERLAY_PROTOCOL_V4_4_VERSION):
+                raise ValueError("v4/4 attempt identity or pin mismatch")
+            if validate_attempt is not None:
+                validate_attempt(name, row)
+            digest = make_packet_digest(row)
+            start, finish = producer.verify(row, digest)
+            checkpoint = row["checkpoint"]
+            item = dict(root_id=cell[0], regime=cell[1], arm=name, attempt_uid=uid, status=status,
+                        attempt_index=row["attempt_index"], previous_attempt_uid=row["previous_attempt_uid"],
+                        parent_attempt_uid=row["parent_attempt_uid"], attempt_class=row["attempt_class"],
+                        unobserved_final_rpc_effect=row["unobserved_final_rpc_effect"],
+                        follower_cohort=row.get("follower_cohort", run.get("follower_cohort")),
+                        collisions=_attempt_count_v4(row, run, "collisions"),
+                        scene_contacts=_attempt_count_v4(row, run, "scene_contacts"),
+                        raw_scene_callbacks=sum(hit.get("raw_event_count", 1) for hit in run["scene_contacts"]),
+                        row_digest=digest, checkpoint=checkpoint, start=start, finish=finish, **pins)
+            inventory.append(item)
+            if status == "FAIL":
+                item.update(error=row.get("error", ""), infra_failure_class=row.get("infra_failure_class"))
+            if status == "PASS" and item["scene_contacts"]:
+                item["rear_first_scene_contact_frame"] = matrix._first_rear_scene_contact(run)
+            frame = checkpoint["last_confirmed_frame"]
+            # producer.verify has independently rehashed the raw commands and snapshots.
+            if frame != len(run["decisions"]) or row.get("ticks", frame) != frame:
+                raise ValueError("missing or inconsistent raw v4/4 checkpoint")
+            if status == "PASS":
+                if cell in accepted:
+                    raise ValueError("duplicate_PASS")
+                item["recovered_prefixes"] = {}
+                if row["attempt_index"] > 1:
+                    # Keep raw replay material only for cells with predecessors.
+                    recoveries[cell] = (run, item)
+                accepted[cell] = row if transform_pass is None else transform_pass(name, row)
+        producer.finish()
+        for item in inventory:
+            if item["status"] == "FAIL":
+                cell = item["root_id"], item["regime"], item["arm"]
+                run, success = recoveries[cell]
+                success["recovered_prefixes"][item["attempt_uid"]] = matrix._attempt_checkpoint_v44(
+                    run, item["checkpoint"]["last_confirmed_frame"], attempt_uid=success["attempt_uid"])
+        inventory.sort(key=lambda item: item["attempt_uid"])
+        validate_attempt_inventory_v44(inventory, expected_cells, protocol_pins=pins)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
+        raise InvalidAttemptHistoryV4(str(exc), inventory) from exc
+    return accepted, inventory, canonical_digest(inventory)
+
+
 def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None,
                                   protocol_version=None):
     """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
+    if (protocol_pins or {}).get("protocol_version", protocol_version) == OVERLAY_PROTOCOL_V4_4_VERSION:
+        return validate_attempt_inventory_v44(inventory, expected_cells, follower_cohort=follower_cohort,
+                                               protocol_pins=protocol_pins)
     fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
               "scene_contacts", "row_digest", "discarded_retry_attempts", "attempt_index",
               "previous_attempt_uid", "follower_cohort"}
@@ -611,7 +812,8 @@ def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_d
     from .tree_promotion import OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_2_DIGEST, OVERLAY_PROTOCOL_V4_3_DIGEST
 
     protocols = {OVERLAY_PROTOCOL_V4_2_VERSION: OVERLAY_PROTOCOL_V4_2_DIGEST,
-                 OVERLAY_PROTOCOL_V4_3_VERSION: OVERLAY_PROTOCOL_V4_3_DIGEST}
+                 OVERLAY_PROTOCOL_V4_3_VERSION: OVERLAY_PROTOCOL_V4_3_DIGEST,
+                 OVERLAY_PROTOCOL_V4_4_VERSION: OVERLAY_PROTOCOL_V4_4_DIGEST}
     pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
                 registration_digest=registration_digest)
     matrix = _scripts().matrix
@@ -621,7 +823,7 @@ def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_d
             if key in source:
                 value = source[key]
                 if (key == "registration_digest" and value is None and expected is None
-                        and pins["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION):
+                        and pins["protocol_version"] in (OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_VERSION)):
                     continue
                 if type(value) is not str or expected is not None and expected != value:
                     raise ValueError("mismatched v4 attempt " + key)
@@ -633,16 +835,24 @@ def _validate_protocol_declarations_v4(row, *, protocol_version=None, protocol_d
         pins["protocol_digest"] = protocols[version]
     elif digest == OVERLAY_PROTOCOL_V4_3_DIGEST:
         pins["protocol_version"] = OVERLAY_PROTOCOL_V4_3_VERSION
+    elif digest == OVERLAY_PROTOCOL_V4_4_DIGEST:
+        pins["protocol_version"] = OVERLAY_PROTOCOL_V4_4_VERSION
     elif digest is not None and digest not in protocols.values():
         raise ValueError("invalid v4 attempt protocol_digest")
     if pins["registration_digest"] is not None:
         _digest(pins["registration_digest"])
+    elif pins["protocol_version"] == OVERLAY_PROTOCOL_V4_4_VERSION and any(
+            source.get("partition") in matrix._V4_STAGES for source in (row, row.get("run") or {}, row.get("root", {}))):
+        raise ValueError("missing v4/4 stage registration_digest")
     elif pins["protocol_version"] == OVERLAY_PROTOCOL_V4_3_VERSION and any(
             source.get("partition") in matrix._V4_STAGES for source in (row, row.get("run") or {}, row.get("root", {}))):
         raise ValueError("missing v4/3 stage registration_digest")
     if matrix._registered_attempt_v43(pins) and any(
             source.get(k) != expected for source in sources for k, expected in pins.items()):
         raise ValueError("missing v4/3 attempt protocol or registration stamp")
+    if pins["protocol_version"] == OVERLAY_PROTOCOL_V4_4_VERSION and any(
+            k not in source or source[k] != expected for source in sources for k, expected in pins.items()):
+        raise ValueError("missing v4/4 attempt protocol or registration stamp")
     return pins
 
 
@@ -660,6 +870,16 @@ def reconcile_attempt_history_v4(raw_rows, expected_cells, *, attempt_manifest=N
     declared, retained = {}, {}
     pins = dict(protocol_version=protocol_version, protocol_digest=protocol_digest,
                 registration_digest=registration_digest)
+    if protocol_version is None and isinstance(attempt_manifest, (tuple, list)) and attempt_manifest:
+        first = attempt_manifest[0]
+        if isinstance(first, (tuple, list)) and first:
+            first = first[0]
+        if isinstance(first, Mapping) and first.get("schema") == "attempt-manifest-v4/4":
+            protocol_version = pins["protocol_version"] = OVERLAY_PROTOCOL_V4_4_VERSION
+    if protocol_version == OVERLAY_PROTOCOL_V4_4_VERSION or protocol_digest == OVERLAY_PROTOCOL_V4_4_DIGEST:
+        return _reconcile_attempt_history_v44(raw_rows, expected_cells, attempt_manifest=attempt_manifest,
+                                              transform_pass=transform_pass, validate_attempt=validate_attempt,
+                                              pins=pins)
     inventory_pins = None
     error = None
     try:
@@ -754,6 +974,8 @@ def count_evidence_classes_v4(edges):
             edge = DirectEdgeEvidenceV4.from_dict(edge)
         if type(edge) is not DirectEdgeEvidenceV4:
             raise ValueError("missing v4 direct edge evidence")
+        if edge.strict_receipt.get("schema") == "direct-edge-v4/4":
+            counts.setdefault("IMPACT_INTERVAL_AMBIGUITY", 0)
         counts[edge.classification] += 1
     return counts
 
@@ -840,6 +1062,315 @@ def _clocked_row_v4(row, *, fifo=None):
 def reconstruct_direct_edge_v4(ref_row, cand_row):
     """Recompute direct prefix evidence on the arms' relative observation clocks."""
     return _reconstruct_validated_edge_v4(ref_row, cand_row, _clocked_row_v4(ref_row), _clocked_row_v4(cand_row))
+
+
+class _PhysicalTraceV44(NamedTuple):
+    profile: ContactProfile
+    missing_gear: int | None
+    fifo: ActuationFIFOV4
+    scenario: str
+    states: tuple
+    controls: tuple
+    contacts: tuple
+    censoring: dict
+    missing_actor: bool
+    physical_evidence_digest: str
+
+
+def _physical_trace_v44(row, observed=None):
+    """Normalize one complete trajectory once for all direct comparisons of this arm."""
+    from .contact_adjudication import contact_censoring_metadata, normalized_physical_contacts_v44
+
+    if isinstance(observed, _PhysicalTraceV44):
+        return observed
+    run, metrics = row["run"], row["metrics"]
+    roles = {actor: role for role, actor in run["actors"].items() if actor is not None}
+    if "ego" not in roles.values() or len(roles) != sum(i is not None for i in run["actors"].values()):
+        raise ValueError("missing or ambiguous physical actor identities")
+    if observed is None:
+        observed = _clocked_row_v4(dict(row, run=dict(run, actors={r: i for i, r in roles.items()})))
+    fifo = observed.fifo or ActuationFIFOV4.from_row(row)
+    scenario = _scenario_identity_v4(row)
+    if scenario is None:
+        raise ValueError("missing physical scenario identity")
+    timeline = run["timeline"]
+    start = timeline["observation_start_frame"]
+    ticks = len(run["decisions"])
+    task = metrics.get("task_terminal_tick", timeline.get("task_terminal_tick", ticks))
+    evidence = metrics.get("evidence_terminal_tick", timeline.get("evidence_terminal_tick", ticks))
+    if (type(task) is not int or type(evidence) is not int or not 0 < task <= evidence == ticks
+            or timeline.get("task_terminal_tick", task) != task
+            or timeline.get("evidence_terminal_tick", evidence) != evidence):
+        raise ValueError("invalid physical evidence clock")
+
+    def number(value):
+        if type(value) not in (float, int):
+            raise ValueError("expected measured physical quantity")
+        return float(value) or 0.0
+
+    states = []
+    coordinates = ("x", "y", "z", "vx", "vy", "vz", "yaw", "pitch", "roll")
+    for snapshot in run["snapshots"]:
+        frame = snapshot["frame"]
+        if type(frame) is not int:
+            raise ValueError("invalid physical snapshot frame")
+        if frame < start:
+            continue
+        if frame != start + len(states):
+            raise ValueError("noncontiguous physical snapshots")
+        samples = {}
+        for sample in snapshot["actors"]:
+            actor = sample["actor_id"]
+            if (type(actor) is not int or actor not in roles or actor in samples
+                    or sample.get("frame", frame) != frame):
+                raise ValueError("unbound or repeated physical sample")
+            samples[actor] = tuple(number(sample[k]) for k in coordinates)
+        missing = set(run.get("missing_actor_ids", ())) if frame == start + ticks else set()
+        if samples.keys() != roles.keys() - missing or not missing <= roles.keys():
+            raise ValueError("missing physical actor sample")
+        states.append((frame - start, tuple(sorted((roles[i], state) for i, state in samples.items()))))
+    if len(states) != ticks + 1:
+        raise ValueError("missing physical state at observation or applied terminal")
+    controls = []
+    for tick, step in enumerate(run["decisions"]):
+        u = step["receipt"]["u_applied"]
+        controls.append((tick, (number(u["throttle"]), number(u["brake"]), number(u["steer"]),
+                                u.get("reverse", False), u.get("hand_brake", False),
+                                u.get("manual_gear_shift", False), u.get("gear"))))
+    contacts = normalized_physical_contacts_v44(run, observed.profile)
+    censoring = contact_censoring_metadata(observed.profile, last_applied_frame=ticks)
+    legal_full = metrics.get("legal_full", metrics["legal"])
+    pre = metrics.get("legal_pre_contact", legal_full if observed.profile.first_tick is None or legal_full else None)
+    if type(pre) is not bool or type(legal_full) is not bool or legal_full != metrics["legal"]:
+        raise ValueError("inconsistent physical legality flags")
+    identity = canonical_digest(dict(
+        schema="physical-evidence-v4/4", scenario=scenario, fifo=asdict(fifo),
+        applied_controls=controls, role_states=states, ego_contacts=contacts[0], scene_contacts=contacts[1],
+        ticks=ticks, task_terminal_tick=task, evidence_terminal_tick=evidence,
+        completed=metrics["completed"], timeout=metrics["timeout"], legal_full=legal_full,
+        legal_pre_contact=pre, censoring=censoring))
+    return _PhysicalTraceV44(observed.profile, observed.missing_gear, fifo, scenario, tuple(states),
+                             tuple(controls), contacts, censoring, bool(run.get("missing_actor_ids")), identity)
+
+
+def _identity_reason_v44(left, right, *, missing_gear, censored, missing_impulse):
+    if missing_gear:
+        return "missing_applied_gear"
+    if missing_impulse:
+        return "missing_contact_impulse"
+    if censored:
+        return "right_censored"
+    return None if left == right else "physical_evidence_mismatch"
+
+
+def build_physical_identity_witness_v44(ref_row, cand_row, ref_obs=None, cand_obs=None):
+    """Identity authorizes joint harm cancellation only, never direct causal credit."""
+    traces = []
+    for row, obs in ((ref_row, ref_obs), (cand_row, cand_obs)):
+        try:
+            # Public callers may have edited a row after computing its /3 ContactProfile.
+            trace = _physical_trace_v44(row, obs if isinstance(obs, _PhysicalTraceV44) else None)
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError, OverflowError):
+            trace = None
+        traces.append(trace)
+    digests = [t.physical_evidence_digest if t else None for t in traces]
+    ids = [r.get("attempt_uid") for r in (ref_row, cand_row)]
+    if not all(traces) or not all(ids) or any(t.missing_actor for t in traces):
+        reason = "missing_physical_evidence"
+    else:
+        reason = _identity_reason_v44(
+            *digests, missing_gear=any(t.missing_gear is not None for t in traces),
+            censored=any(t.censoring["right_censored"] for t in traces),
+            missing_impulse=any(event[3] is None for t in traces for channel in t.contacts for event in channel))
+    return PhysicalIdentityWitnessV44(*digests, *ids, reason).to_dict()
+
+
+def verify_physical_identity_witness_v44(witness, ref_arm, cand_arm, edge):
+    """Rebind the signed witness to both compact arm commitments and normalized contact clocks."""
+    from .receipts import DirectEdgeEvidenceV4
+
+    if isinstance(edge, Mapping):
+        edge = DirectEdgeEvidenceV4.from_dict(edge)
+    data = edge.strict_receipt
+    if data.get("schema") != "direct-edge-v4/4":
+        raise ValueError("missing v4/4 emergency comparison")
+    arms = (ref_arm, cand_arm)
+    digests = [a["physical_evidence_digest"] for a in arms]
+    for digest in digests:
+        _digest(digest)
+    ids = [a["attempt_uid"] for a in arms]
+    endpoints = []
+    for arm in arms:
+        profile = arm["contact_profile"]
+        if isinstance(profile, Mapping):
+            profile = ContactProfile.from_dict(profile)
+        if profile.raw_events is None:
+            raise ValueError("missing physical callback record")
+        ego = [(tick, role, impulse) for tick, role, _, impulse in profile.raw_events]
+        scene = [(f - arm["observation_start_frame"], actor, other)
+                 for f, actor, other in arm.get("scene_contact_events", ())]
+        endpoints.append((sorted(ego, key=lambda e: (*e[:2], -1. if e[2] is None else e[2])), sorted(scene)))
+    reason = _identity_reason_v44(
+        *digests, missing_gear=data["missing_gear_tick"] is not None,
+        censored=any(a["censoring"]["right_censored"] for a in arms),
+        missing_impulse=data["missing_contact_impulse"])
+    if any(x[2] is None for ego, _ in endpoints for x in ego) and not data["missing_contact_impulse"]:
+        raise ValueError("omitted physical impulse mismatch")
+    if any(a.get("missing_actor_ids") for a in arms):
+        reason = "missing_physical_evidence"
+    if digests[0] == digests[1] and (
+            endpoints[0] != endpoints[1] or any(ref_arm.get(k) != cand_arm.get(k) for k in (
+                "ticks", "task_terminal_tick", "evidence_terminal_tick", "completed", "timeout",
+                "legal_full", "legal_pre_contact", "censoring"))
+            or data["applied_decision_tick"] is not None or data["first_gear_divergence_tick"] is not None):
+        raise ValueError("physical digest contradicts compact endpoint evidence")
+    expected = PhysicalIdentityWitnessV44(*digests, *ids, reason).to_dict()
+    if not all(ids) or canonical_digest(expected) != canonical_digest(witness):
+        raise ValueError("unverified emergency/candidate identity witness")
+    return expected["verified"]
+
+
+def reconstruct_direct_edge_v44(ref_row, cand_row):
+    """Adjudicate the first effective state frame, including delayed actuation."""
+    from .contact_adjudication import extract_contact_profile
+    from .receipts import DirectEdgeEvidenceV4, EpisodeCouplingOutcome
+
+    def spawned(row):
+        run = row["run"]
+        actors = {r: i for r, i in run["actors"].items() if i is not None}
+        return dict(run, actors=actors)
+
+    incomplete = (KeyError, ValueError, TypeError, IndexError, AttributeError, OverflowError)
+    try:
+        ref, cand = (_clocked_row_v4(dict(row, run=spawned(row))) for row in (ref_row, cand_row))
+    except incomplete:
+        # A diagnostic comparison may receive an incomplete command log. It
+        # cannot attest to any prefix. Raw panel ingestion still rejects it.
+        try:
+            c = extract_contact_profile(spawned(ref_row)).first_tick
+        except incomplete:
+            c = None
+        outcome = EpisodeCouplingOutcome(False, False, None, 0, "missing_physical_evidence")
+        receipt = dict(asdict(outcome), schema="direct-edge-v4/4", divergence_kind=None,
+                       selection_tick=None, actuation_source_tick=None, fifo_delay=None,
+                       applied_decision_tick=None, effective_state_frame=None, contact_frame=c,
+                       ref_first_contact_tick=c, first_gear_divergence_tick=None, missing_gear_tick=None,
+                       missing_contact_impulse=True, prefix_verified=False,
+                       verified_post_primary_policy_divergence=False)
+        payload = dict(classification="UNRESOLVED", strict_receipt=receipt, prefix_end_applied_frame=0,
+                       first_mismatch_tick=None, common_primary_tick=None, common_primary_roles=(),
+                       primary_verified=False, suffix_verified=False, rescue_credit_allowed=False,
+                       retention_credit_allowed=False, exposure_verified=False)
+        return DirectEdgeEvidenceV4(**payload, evidence_digest=canonical_digest(payload))
+    return _reconstruct_validated_edge_v44(ref_row, cand_row, ref, cand)
+
+
+def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_evidence):
+    """A verified post-primary policy difference can support secondary attribution only."""
+    from .receipts import (ActuationMismatchV4, EpisodeCouplingOutcome, _GEAR_ONLY,
+                           _UNEXPLAINED, build_direct_edge_evidence_v44)
+    from .tree_telemetry import classify_trace_divergence_v4, control_diverged
+
+    ref, cand = ref_evidence.profile, cand_evidence.profile
+    left, right = (row["run"]["decisions"] for row in (ref_row, cand_row))
+    c = ref.first_tick
+    common = c if c == cand.first_tick and ref.primary_roles == cand.primary_roles else None
+    delta = classify_trace_divergence_v4(left, right, common_primary_tick=common)
+    p = delta["first_physical_divergence_tick"]
+    gear = delta["first_gear_divergence_tick"]
+    obs = delta["first_observation_divergence_tick"]
+    policy = delta["first_policy_divergence_tick"]
+    first, end = delta["first_mismatch_tick"], delta["prefix_end_applied_frame"]
+    kind = delta["classification"]
+    missing = min((e.missing_gear for e in (ref_evidence, cand_evidence)
+                   if e.missing_gear is not None), default=None)
+    s = q = drift = contact = error = None
+    missing_impulse = False
+    try:
+        a = _physical_trace_v44(ref_row, ref_evidence)
+        b = _physical_trace_v44(cand_row, cand_evidence)
+        q = a.fifo.delay
+        missing_impulse = any(ev[3] is None for t in (a, b) for log in t.contacts for ev in log)
+        a.fifo.require_symmetric(b.fifo)
+        if a.scenario != b.scenario:
+            error = "scenario_identity_mismatch"
+        # A command at decision p cannot have caused any state at frames <= p.
+        drift = next((x[0] for x, y in zip(a.states, b.states) if x != y), None)
+        contact = min((event[0] for x, y in zip(a.contacts, b.contacts)
+                       for event in (Counter(x) - Counter(y)) + (Counter(y) - Counter(x))), default=None)
+        actual = next((x[0] for x, y in zip(a.controls, b.controls) if x[1][:-1] != y[1][:-1]), None)
+        if actual != p:
+            p = actual
+            error = _UNEXPLAINED
+        # A full FIFO replay also checks applications after contact. Restricting
+        # replay to the first contact would lose the source of a later action.
+        ls = a.fifo.verify(left, physical=p)
+        rs = b.fifo.verify(right, physical=p)
+        if p is not None:
+            if (ls and rs and policy is not None and policy <= ls[0] == rs[0]
+                    and control_diverged(ls[1], rs[1])
+                    and control_diverged(left[ls[0]]["receipt"]["u_selected"],
+                                         right[rs[0]]["receipt"]["u_selected"])):
+                s = ls[0]
+            else:
+                error = _UNEXPLAINED
+    except ActuationMismatchV4 as exc:
+        error = exc.reason
+    except (KeyError, TypeError, ValueError, OverflowError, IndexError, AttributeError):
+        error = "missing_physical_evidence"
+
+    f = None if p is None else p + 1
+    first = min((t for t in (first, p, drift, contact, missing) if t is not None), default=None)
+    if missing is not None:
+        error = "missing_applied_gear"
+    elif gear is not None and (p is None or gear < p):
+        error = _GEAR_ONLY
+    elif p is not None:
+        if obs is not None and obs <= p:
+            error = "observation_mismatch"
+        elif drift is not None and drift < f:
+            error = "pre_divergence_physics_mismatch"
+        elif contact is not None and contact < f:
+            error = "pre_divergence_contact_mismatch"
+        elif c is not None and f > c and common is None:
+            error = "unmatched_primary"
+        elif kind != "policy_command_divergence" or s is None:
+            error = error or _UNEXPLAINED
+    elif first is None and (ref_row["safe"] != cand_row["safe"] or any(
+            ref_row["metrics"].get(k) != cand_row["metrics"].get(k) for k in (
+                "completed", "timeout", "geometric_completed", "follower_tracking_ok", "legal"))):
+        error = "outcome_mismatch"
+    elif first is not None and (common is None or first < common or contact is not None and contact <= common):
+        error = "unmatched_end" if first == end and len(left) != len(right) else "unmatched_prefix"
+
+    post = False
+    if error:
+        outcome = EpisodeCouplingOutcome(False, False, None, first if first is not None else 0, error)
+    elif p is not None and common is not None and f >= common:
+        post = f > common
+        reason = "post_primary_policy_divergence" if post else "impact_interval_ambiguity"
+        outcome = EpisodeCouplingOutcome(False, False, None, first, reason)
+    elif p is not None:
+        outcome = EpisodeCouplingOutcome(True, True, first, None, "applied_divergence", f)
+    elif first is None:
+        outcome = EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
+    elif len(left) != len(right) and first == end:
+        outcome = EpisodeCouplingOutcome(False, False, None, first, "unmatched_end")
+    else:
+        kind = "post_contact_numerical_divergence"
+        outcome = EpisodeCouplingOutcome(False, False, None, first, kind)
+    receipt = dict(asdict(outcome), schema="direct-edge-v4/4", divergence_kind=kind,
+                   selection_tick=s, actuation_source_tick=s, fifo_delay=q,
+                   applied_decision_tick=p, effective_state_frame=f, contact_frame=c,
+                   ref_first_contact_tick=c, first_gear_divergence_tick=gear, missing_gear_tick=missing,
+                   missing_contact_impulse=missing_impulse, prefix_verified=error is None,
+                   verified_post_primary_policy_divergence=post)
+    return build_direct_edge_evidence_v44(
+        strict_receipt=receipt, ref_contact=ref, cand_contact=cand,
+        ref_safe=ref_row["safe"], cand_safe=cand_row["safe"],
+        scenario_identity_match=error is None, observations_match=error is None,
+        earlier_scene_contact_mismatch=error is not None,
+        prefix_end_applied_frame=end, first_mismatch_tick=first)
 
 
 def _reconstruct_validated_edge_v4(ref_row, cand_row, ref_evidence, cand_evidence):

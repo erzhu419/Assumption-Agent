@@ -167,6 +167,39 @@ def _impulse_norm(event):
     return abs(float(norm))  # Canonicalize a supplied negative zero as well.
 
 
+def normalized_physical_contacts_v44(run, profile):
+    """Retain callback multiplicity and measured impulses, omitting simulator IDs."""
+    start = run["timeline"]["observation_start_frame"]
+    roles = {actor: role for role, actor in run["actors"].items() if actor is not None}
+    if profile.raw_events is None:
+        raise ValueError("missing raw collision chronology")
+    for hit in run["collisions"]:
+        other = roles.get(hit["other_actor_id"], "external")
+        if hit.get("actor_role", "ego") != "ego" or hit.get("other_role", other) != other:
+            raise ValueError("unbound ego callback role")
+    for channel in ("collisions", "scene_contacts"):
+        for hit in run[channel]:
+            if ("normal_impulse" in hit and "impulse_norm" in hit
+                    and _impulse_norm(hit) != _impulse_norm({"impulse_norm": hit["impulse_norm"]})):
+                raise ValueError("inconsistent callback impulse measurements")
+    ego = [(tick, "ego", role, impulse) for tick, role, _, impulse in profile.raw_events]
+    scene = []
+    for hit in run["scene_contacts"]:
+        actor_id = hit.get("actor_id", run["actors"].get(hit.get("actor_role")))
+        actor = roles[actor_id]
+        other = roles.get(hit["other_actor_id"], "external")
+        count = hit.get("raw_event_count", 1)
+        if (actor == "ego" or hit.get("actor_role", actor) != actor or hit.get("other_role", other) != other
+                or type(count) is not int or count < 1):
+            raise ValueError("invalid scene callback role or multiplicity")
+        scene.append((hit["frame"] - start, actor, other, _impulse_norm(hit), count))
+
+    def key(event):
+        return event[:3], -1. if event[3] is None else event[3], event[4:]
+
+    return tuple(sorted(ego, key=key)), tuple(sorted(scene, key=key))
+
+
 def validate_trajectory_frames(run, start, *, require_decision_frames=False):
     """Bound both sensors by the decision count, independent of the terminal timestamp."""
     timeline, decisions = run.get("timeline", {}), run.get("decisions", ())

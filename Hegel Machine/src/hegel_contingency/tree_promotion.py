@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from enum import Enum
 from math import fsum, inf, isfinite
@@ -1464,6 +1465,76 @@ OVERLAY_PROTOCOL_V4_3_SPEC = {
                       "common primary exposure and native containment without granting certification",
 }
 OVERLAY_PROTOCOL_V4_3_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_3_SPEC)
+
+
+# The acquisition record and its admissible interpretations change together.
+# Historical contracts and their digests remain independently replayable.
+OVERLAY_PROTOCOL_V4_4_VERSION = "overlay-protocol-v4/4"
+OVERLAY_PROTOCOL_V4_4_SPEC = {
+    **deepcopy(OVERLAY_PROTOCOL_V4_3_SPEC),
+    "version": OVERLAY_PROTOCOL_V4_4_VERSION,
+    "predecessor_digest": OVERLAY_PROTOCOL_V4_3_DIGEST,
+    "registration": "overlay-registration-v4/4",
+    "adjudicator_version": "overlay-adjudicator-v4/4",
+    "prospective_operating_point": {
+        "eps_n": .055, "eps_r": .050, "provenance": "DEV_INFORMED_PRE_HOLDOUT", "binding_for_v4_4": True,
+    },
+    "edges": (*OVERLAY_PROTOCOL_V4_3_SPEC["edges"], "IMPACT_INTERVAL_AMBIGUITY"),
+    "chronology": "relative applied frame f = selection tick + FIFO delay + 1",
+    "harm": "episode-local joint containment over the complete evidence horizon",
+    "attempts": "retain every START, checkpoint and FINISH, first complete equivalent PASS only",
+    "dev_diagnostic": "both signed compatibility rehearsals bind registration",
+    "certification": {**OVERLAY_PROTOCOL_V4_3_SPEC["certification"], "max_exposure_harm": .25},
+    "legality_semantics": {
+        "clock": "all applied poses relative to observation start, ego and scene contacts separate",
+        "footprint": "v4/3 oriented box at nearest 3D lane sample, historical 0.10 m tolerance",
+        "full_required": "N, R and every collision-free trajectory",
+        "invalid": "missing or inconsistent pose, contact or signed excess chronology",
+        "binding": "first illegal frame before or at first ego contact",
+        "post_contact_only": "strictly later with nonempty pre-contact maximum excess <= 0 m",
+        "departure_veto": "earlier candidate actuation difference and legal emergency or incremental harm",
+        "sensitivity": "report all historical full-horizon departures",
+    },
+    "joint_harm_containment": {
+        "witness": "signed exact role-normalized scenario, FIFO, applied controls, gear, states, "
+                   "ego and scene callbacks, terminal clocks, legality and uncensored follow-up",
+        "scope": "physical identity of emergency and candidate eliminates only duplicated harm uncertainty",
+        "lower": "uncensored strict native to emergency atoms, or secondary_role and earlier_secondary "
+                 "strictly after a verified common-primary FIFO policy effect",
+        "unresolved": "unverified candidate edge, disputed inherited atom or censored relevant follow-up",
+        "aggregate": "union episode excesses, unresolved before violated before contained",
+    },
+    "applied_contact_boundary": {
+        "prefix": "matched observations, physics, gear and contacts before attributable applied effect",
+        "shared_primary": {"f<c": "STRICT_CAUSAL", "f=c": "IMPACT_INTERVAL_AMBIGUITY",
+                           "f>c": "COMMON_PRIMARY_ONLY"},
+        "non_strict": "no rescue, retention or exposure credit, preserve independent strict comparisons",
+        "unexplained": "UNRESOLVED",
+    },
+    "attempt_recovery_policy": {
+        "schema": "attempt-manifest-v4/4", "max_infra_retries_per_cell": 2, "checkpoint_interval": 20,
+        "checkpoint": "durable at intervals, callbacks and finish, bind both drained watermarks",
+        "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks and no contacts",
+        "recoverable": ("INFRA_TIMEOUT_ZERO_CONTACT", "INFRA_TIMEOUT_CONTACT_BEARING"),
+        "prefix": "exact commands, role-aligned states and all observed ego and scene role-frame contacts",
+        "fail_closed": ("CONTROLLER_OR_MODEL_EXCEPTION", "MISSING_OR_ORPHAN_ATTEMPT",
+                        "UNOBSERVED_FINAL_RPC_EFFECT"),
+    },
+    "post_contact_observation": {
+        "task": "latch outcome and burden at first registered terminal tick A",
+        "evidence": "live ego callback drain at A, same closed loop through max(A, c + 40), reconcile at close",
+        "followup_applied_frames": 40, "censoring": "all arms, retain early route exit or actor loss",
+    },
+    "dev_registration_readiness": {
+        "panels": ("dev_criticality", "discover", "dev_stress"),
+        "required": "signed qualification, both compatibility gates, valid attempts, matched execution and policies",
+        "zero": ("unresolved_binding_edges", "incremental_harm_atoms", "extra_native_harm_atoms", "LostT1"),
+        "exposure": "family Clopper-Pearson one-sided 95% upper bound <= 0.25",
+        "geometry_manifest_sha256": "0f6190f64a06bd6f5682ecc5fc9b83ae33d7f52977e7fa22ebd8978db4c5979f",
+        "geometry_commitment_sha256": "6d0fd561465daa39d690a226f2b85524641f975af5fa6e2732f2fe7db98b7291",
+    },
+}
+OVERLAY_PROTOCOL_V4_4_DIGEST = canonical_digest(OVERLAY_PROTOCOL_V4_4_SPEC)
 
 
 def evaluate_inherited_harm_containment_v4(

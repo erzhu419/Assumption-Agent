@@ -369,7 +369,9 @@ class DirectEdgeEvidenceV4:
                  self.retention_credit_allowed, self.exposure_verified)
         if any(type(v) is not bool for v in flags):
             raise ValueError("expected explicit Boolean endpoint permissions")
-        if self.classification == "COMMON_PRIMARY_ONLY":
+        if receipt.get("schema") == "direct-edge-v4/4":
+            _validate_direct_edge_v44(self, outcome, flags)
+        elif self.classification == "COMMON_PRIMARY_ONLY":
             # No suffix or inheritance assertion is available on this edge.
             if (flags != (True, False, False, False, False) or outcome.diverged or outcome.reason == "no_divergence"
                     or c is None or not roles or end is None or end < c or mismatch is None or mismatch < c
@@ -486,4 +488,130 @@ def build_direct_edge_evidence_v4(
         common_primary_roles=tuple(sorted(ref.primary_roles)) if common else (),
         primary_verified=bool(strict or common), suffix_verified=strict,
         rescue_credit_allowed=credit, retention_credit_allowed=credit, exposure_verified=strict)
+    return DirectEdgeEvidenceV4(**payload, evidence_digest=canonical_digest(payload))
+
+
+def _validate_direct_edge_v44(edge, outcome, flags):
+    """Verify both the FIFO source and the permissions on a compact /4 receipt."""
+    data = edge.strict_receipt
+    s, q, p, f, c = (data[k] for k in ("selection_tick", "fifo_delay", "applied_decision_tick",
+                                     "effective_state_frame", "contact_frame"))
+    end, first = edge.prefix_end_applied_frame, edge.first_mismatch_tick
+    post = data["verified_post_primary_policy_divergence"]
+    kind = data["divergence_kind"]
+    boundary = edge.classification in ("IMPACT_INTERVAL_AMBIGUITY", "COMMON_PRIMARY_ONLY")
+    if (any(t is not None and (type(t) is not int or t < 0) for t in (
+            s, q, p, f, c, data["first_gear_divergence_tick"], data["missing_gear_tick"]))
+            or c != data["ref_first_contact_tick"] or s != data["actuation_source_tick"]
+            or f != (None if p is None else p + 1)
+            or s is not None and (q is None or p != s + q)
+            or type(post) is not bool or type(data["prefix_verified"]) is not bool
+            or type(data["missing_contact_impulse"]) is not bool
+            or edge.common_primary_tick != (c if boundary else None)
+            or bool(edge.common_primary_roles) != boundary):
+        raise ValueError("inconsistent v4/4 FIFO receipt")
+    if edge.classification == "UNRESOLVED":
+        if any(flags) or post or outcome.coupled_through_divergence or data["prefix_verified"]:
+            raise ValueError("unresolved v4/4 evidence cannot grant permissions")
+        return
+    gear = data["first_gear_divergence_tick"]
+    if (not data["prefix_verified"] or data["missing_gear_tick"] is not None
+            or end is None or q is None or gear is not None and (p is None or gear < p)
+            or p is not None and (s is None or end != p or kind != "policy_command_divergence"
+                                  or first is None or first > s)):
+        raise ValueError("unverified physical prefix on v4/4 edge")
+    if edge.classification == "STRICT_CAUSAL":
+        if (post or not outcome.coupled_through_divergence or outcome.diverged != (p is not None)
+                or outcome.first_divergence_applied_frame != f or first != outcome.first_divergence_tick
+                or outcome.reason != ("applied_divergence" if outcome.diverged else "no_divergence")
+                or not _strict_chronology_v4(outcome, data)
+                or flags != (True, True, flags[2], flags[2], True)
+                or flags[2] and not outcome.precedes_contact(c)):
+            raise ValueError("invalid strict v4/4 edge")
+        return
+    if (not boundary or c is None or flags != (True, False, False, False, False)
+            or outcome.coupled_through_divergence or first != outcome.coupling_failure_tick
+            or first is None):
+        raise ValueError("invalid v4/4 contact boundary evidence")
+    if edge.classification == "IMPACT_INTERVAL_AMBIGUITY":
+        valid = f == c and not post and outcome.reason == "impact_interval_ambiguity"
+    elif post:
+        valid = f is not None and f > c and outcome.reason == "post_primary_policy_divergence"
+    else:
+        valid = (p is None and end >= c and first >= c and outcome.reason in (
+            "post_contact_numerical_divergence", "unmatched_end"))
+    if not valid:
+        raise ValueError("invalid v4/4 impact or post-primary attribution")
+
+
+@dataclass(frozen=True)
+class PhysicalIdentityWitnessV44:
+    """The two attempt IDs bind this harm-only comparison to its signed episode."""
+
+    ref_physical_digest: str
+    cand_physical_digest: str
+    ref_attempt_uid: str
+    cand_attempt_uid: str
+    mismatch_reason: str | None
+
+    def to_dict(self):
+        body = dict(asdict(self), verified=self.mismatch_reason is None)
+        return dict(body, witness_digest=canonical_digest(body))
+
+
+def compute_physical_evidence_digest_v44(row):
+    from .overlay_screen import _physical_trace_v44
+
+    return _physical_trace_v44(row).physical_evidence_digest
+
+
+def build_physical_identity_witness_v44(ref_row, cand_row, ref_obs=None, cand_obs=None):
+    from .overlay_screen import build_physical_identity_witness_v44 as build
+
+    return build(ref_row, cand_row, ref_obs, cand_obs)
+
+
+def build_direct_edge_evidence_v44(
+    *, strict_receipt, ref_contact, cand_contact, ref_safe, cand_safe,
+    scenario_identity_match, observations_match, earlier_scene_contact_mismatch,
+    prefix_end_applied_frame, first_mismatch_tick,
+) -> DirectEdgeEvidenceV4:
+    """Rebuild /4 permissions from the same relative clocks at ingestion and replay."""
+    from .contact_adjudication import ContactProfile, contact_prefix_before, contact_signature
+
+    ref, cand = (ContactProfile.from_dict(x) if isinstance(x, Mapping) else x
+                 for x in (ref_contact, cand_contact))
+    data = dict(strict_receipt)
+    c, f = ref.first_tick, data["effective_state_frame"]
+    if (data.get("schema") != "direct-edge-v4/4" or data["contact_frame"] != c
+            or any(type(v) is not bool for v in (ref_safe, cand_safe))
+            or ref_safe and c is not None or cand_safe and cand.first_tick is not None):
+        raise ValueError("mismatched v4/4 contact endpoints")
+    same = c is not None and c == cand.first_tick and ref.primary_roles == cand.primary_roles
+    coupled = _coupling_from_metadata(data)
+    primary = False
+    classification = "UNRESOLVED"
+    if data["prefix_verified"]:
+        if (scenario_identity_match is not True or observations_match is not True
+                or earlier_scene_contact_mismatch is not False
+                or f is not None and contact_prefix_before(ref, f) != contact_prefix_before(cand, f)):
+            raise ValueError("unmatched v4/4 evidence prefix")
+        if same and f is not None and f >= c:
+            primary = True
+            classification = "IMPACT_INTERVAL_AMBIGUITY" if f == c else "COMMON_PRIMARY_ONLY"
+        elif same and f is None and coupled.reason in ("post_contact_numerical_divergence", "unmatched_end"):
+            primary = True
+            classification = "COMMON_PRIMARY_ONLY"
+        elif f is not None or (ref_safe == cand_safe and contact_signature(ref) == contact_signature(cand)):
+            classification = "STRICT_CAUSAL"
+        else:
+            raise ValueError("unexplained v4/4 endpoint difference")
+    strict = classification == "STRICT_CAUSAL"
+    credit = strict and coupled.precedes_contact(c) and cand_safe and cand.first_tick is None
+    payload = dict(classification=classification, strict_receipt=data,
+                   prefix_end_applied_frame=prefix_end_applied_frame, first_mismatch_tick=first_mismatch_tick,
+                   common_primary_tick=c if primary else None,
+                   common_primary_roles=tuple(sorted(ref.primary_roles)) if primary else (),
+                   primary_verified=strict or primary, suffix_verified=strict, rescue_credit_allowed=credit,
+                   retention_credit_allowed=credit, exposure_verified=strict)
     return DirectEdgeEvidenceV4(**payload, evidence_digest=canonical_digest(payload))

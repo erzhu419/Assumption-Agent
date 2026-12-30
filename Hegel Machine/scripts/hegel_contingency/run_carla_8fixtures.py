@@ -100,6 +100,7 @@ class CollisionLog:
         self.run_id = run_id
         self.events = []
         self.condition = Condition()
+        self.on_contact = None
 
     def __call__(self, event):
         with self.condition:
@@ -108,7 +109,12 @@ class CollisionLog:
                                     actor_id=getattr(event.actor, "id", None),
                                     other_actor_id=getattr(event.other_actor, "id", None),
                                     normal_impulse=xyz(event.normal_impulse)))
+            hit = self.events[-1]
             self.condition.notify_all()
+        # Do not hold a sensor lock while persisting a joint checkpoint.
+        callback = self.on_contact
+        if callback is not None:
+            callback(hit)
 
     def clear_pre_observation(self, observation_start_frame):
         """Remove only pre-observation road landings, preserving raw evidence on overlap."""
@@ -133,6 +139,13 @@ class CollisionLog:
     def snapshot(self):
         with self.condition:
             return list(self.events)
+
+
+def _live_ego_contact_checkpoint(e, start_frame):
+    """Wait for dispatched callbacks without stopping or consuming the sensor."""
+    e.log.drain()
+    frames = [hit["frame"] - start_frame for hit in e.log.snapshot() if hit["frame"] >= start_frame]
+    return min(frames, default=None), e.frame, len(frames)
 
 
 def clear_settle_contacts(episode):
@@ -754,25 +767,32 @@ class Episode:
             step, _ = self.observe()
         frame = self.frame
         start = time.monotonic_ns()
+        self.worker_request_pending = True
         offer = self.worker.request(step)
+        self.worker_request_pending = False
         latency = time.monotonic_ns() - start
         selected = offer["u_selected"]
         queue = getattr(self, "actuation_queue", None)
         if queue is not None:
             queue.append(selected)
             selected = queue.popleft()
+        self.applied_rpc_pending = True
         self.tick([(self.ego, self.api.VehicleControl(**selected))], target_velocities)
         actual = command(self.ego)
+        self.worker_request_pending = True
         final = self.worker.request(dict(cmd="feedback", applied=actual))
+        self.worker_request_pending = False
         check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
         self.run["decisions"].append(dict(frame=frame, applied_frame=self.frame, observation=step,
                                           policy_ns=latency, offered_trace=offer["trace_digest"],
                                           receipt=final))
+        self.applied_rpc_pending = False
         return final
 
     def close(self):
         # Attempt every cleanup even when a sensor or an individual actor has failed.
         failures = []
+        self.callback_drain_complete = False
 
         def attempt(fn):
             try:
@@ -811,6 +831,7 @@ class Episode:
                                          other_role=roles.get(other, "external") if valid else "external")
                 contacts[key]["raw_event_count"] += 1
         self.run["scene_contacts"] = list(contacts.values())
+        self.callback_drain_complete = not failures and overlap is None
         if self.tm is not None:
             attempt(lambda: self.actors["rear"].set_autopilot(False, self.tm.get_port()))
             attempt(lambda: self.tm.set_synchronous_mode(False))
@@ -827,11 +848,13 @@ class Episode:
         if "route_exit_frame" in self.run:
             # An already dispatched impact can finish during actor or worker teardown.
             # Recheck its clock before taking the final snapshot.
+            self.callback_drain_complete = False
             attempt(self.log.drain)
             try:
                 clear_settle_contacts(self)
             except RuntimeError as exc:
                 overlap = exc
+            self.callback_drain_complete = not failures and overlap is None
         self.run["collisions"] = self.log.snapshot()
         if overlap is not None:
             raise overlap

@@ -367,6 +367,7 @@ def _certify(
     harm_confidence: float, efficacy_confidence: float, exposure_confidence: float,
     max_exposure_harm: float | None, coupling_guaranteed_by_design: bool,
     native_rescues: Mapping[str, tuple[bool, bool]] | None = None,
+    exposure_failure_bound_v44: bool = False,
 ) -> CertificationVerdict:
     _digest(policy_digest)
     for confidence in (harm_confidence, efficacy_confidence, exposure_confidence):
@@ -408,7 +409,11 @@ def _certify(
         failed.append("no_coupled_exposure")
     if max_exposure_harm is None:
         max_exposure_harm = min(1., fsum(delta_by_regime.values()))
-    if exposure.ucb_harm > max_exposure_harm:
+    # The /4 exposure gate uses the exact family failure count. Preserve
+    # the historical factorized estimate alongside it as a sensitivity.
+    upper = (clopper_pearson_upper(exposure.n_coupling_failures, exposure.n_total, exposure_confidence)
+             if exposure_failure_bound_v44 else exposure.ucb_harm)
+    if upper > max_exposure_harm:
         failed.append("exposure_harm_ucb")
     b5 = sum(report.b5_rescues for report in reports.values())
     retained = sum(report.retained_b5_rescues for report in reports.values())
@@ -418,7 +423,7 @@ def _certify(
             failed.append("no_b5_rescues")
         elif retention < min_b5_retention:
             failed.append("b5_retention")
-    if exposure.n_coupling_failures:
+    if exposure.n_coupling_failures and not exposure_failure_bound_v44:
         failed.append("uncoupled_pairs")
     return CertificationVerdict(not failed, policy_digest, tuple(failed), reports, exposure, retention)
 
@@ -994,6 +999,8 @@ class IncrementalOverlayCertificationVerdictV4(CertificationVerdict):
     extra_native_harm_atoms: frozenset[HarmAtom]
     common_primary_only_edges: tuple[tuple[str, str], ...]
     unresolved_edges: tuple[tuple[str, str], ...]
+    impact_interval_edges: tuple[tuple[str, str], ...] | None = None
+    exposure_failure_families: tuple[str, ...] | None = None
 
     @property
     def status(self) -> str:
@@ -1007,6 +1014,13 @@ class IncrementalOverlayCertificationVerdictV4(CertificationVerdict):
             self.exposure_bound, self.b5_retention))
         for name in (*_ATOM_FIELDS, "extra_native_harm_atoms"):
             result[name] = serialize_harm_atoms(getattr(self, name))
+        if self.exposure_failure_families is not None:
+            count = len(self.exposure_failure_families)
+            upper = clopper_pearson_upper(count, self.exposure_bound.n_total, .95)
+            result.update(impact_interval_edges=[list(k) for k in self.impact_interval_edges],
+                          exposure_failure_families=list(self.exposure_failure_families),
+                          exposure_failure_ucb_95=upper, exposure_bound_compatible=upper <= .25,
+                          zero_exposure_failures=count == 0)
         return dict(result, status=self.status, protocol_digest=self.protocol_digest,
                     assignment_map_digest=self.assignment_map_digest,
                     direct_edge_digest=self.direct_edge_digest,
@@ -1071,9 +1085,15 @@ def verify_geometry_replay_v4(registration, *, selection_manifest=None):
         raise ValueError("geometry replay differs from committed raw cross-validation evidence")
 
 
-def _cert_containment_v4(native, inherited, inherited_lower, uncertain_edges):
+def _cert_containment_v4(native=None, inherited=None, inherited_lower=None, uncertain_edges=None, *, ledger_v44=None):
     """Apply identical conservative bounds to certification and the DEV rehearsal."""
     from .tree_promotion import evaluate_inherited_harm_containment_v4
+
+    if ledger_v44 is not None:
+        from .overlay_v4 import _joint_summary_v44, evaluate_episode_joint_containment_v44
+
+        return _joint_summary_v44(evaluate_episode_joint_containment_v44(key, cell)
+                                  for key, cell in ledger_v44.items())
 
     return evaluate_inherited_harm_containment_v4(
         h_upper_candidate=frozenset(native), h_lower_reference=frozenset(inherited_lower),
@@ -1094,7 +1114,7 @@ def certify_incremental_overlay_policy_v4(
     registration: Mapping | None = None,
     selection_lock=None, expected_lock_digest=None, replication_report=None, confirmation_report=None,
 ) -> IncrementalOverlayCertificationVerdictV4:
-    """Certify historical v4/1 pairs. Both prospective versions require matrix adjudication.
+    """Certify historical v4/1 pairs. Prospective versions require matrix adjudication.
 
     Paired summaries omit final trajectories and independently recorded attempts.
     Even valid signed ancestors cannot authorize the current panel. Use
@@ -1102,10 +1122,11 @@ def certify_incremental_overlay_policy_v4(
     """
     from .tree_promotion import (
         OVERLAY_PROTOCOL_V4_DIGEST, OVERLAY_PROTOCOL_V4_VERSION,
-        OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION,
+        OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_VERSION,
     )
 
-    prospective = protocol_version in (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION)
+    prospective = protocol_version in (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION,
+                                       OVERLAY_PROTOCOL_V4_4_VERSION)
     if not prospective and protocol_version != OVERLAY_PROTOCOL_V4_VERSION:
         raise ValueError("unknown v4 certification protocol")
     if type(seal) is not PolicySeal:
@@ -1150,6 +1171,7 @@ def compute_incremental_overlay_statistics_v4(
     expected_assignment_map: Mapping[str, tuple | Mapping] | None = None,
     harm_confidence: float = .995, efficacy_confidence: float = .975,
     exposure_confidence: float = .95, max_exposure_harm: float | None = None,
+    ledger_v44: Mapping | None = None,
 ) -> dict:
     """Compute paired statistics only, without approval or a release protocol.
 
@@ -1182,19 +1204,26 @@ def compute_incremental_overlay_statistics_v4(
         assignment_digest=canonical_digest(assignments) if assignments is not None else None,
         delta_by_regime=delta_by_regime, discovery_roots=discovery_roots,
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
-        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm)
+        exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm, ledger_v44=ledger_v44)
 
 
 def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignments, assignment_digest,
                           delta_by_regime, discovery_roots, harm_confidence, efficacy_confidence,
-                          exposure_confidence, max_exposure_harm):
+                          exposure_confidence, max_exposure_harm, ledger_v44=None):
     """Apply the same statistical gates to raw adjudication and signed compact replay."""
     from .tree_promotion import compute_overlay_retention_report
+
+    v44 = ledger_v44 is not None
+    if v44:
+        from . import overlay_v4
+
+        if set(expected) != ledger_v44.keys() or max_exposure_harm not in (None, .25):
+            raise ValueError("inconsistent v4/4 episode ledger or exposure limit")
 
     emergency_rows, rescues, families = [], {}, {}
     family_counts = Counter()
     evidence = {name: {} for name in _CERT_EDGES_V4}
-    common, unresolved = set(), set()
+    common, impact, unresolved = set(), set(), set()
     incremental, native, inherited, inherited_lower = set(), set(), set(), set()
     denominator, retained, emergency_wins = ({"E": set(), "E_R": set()} for _ in range(3))
     vetoes = set()
@@ -1217,6 +1246,25 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
         observed_harms = {"native_to_candidate": row.native_harm_atoms,
                           "emergency_to_candidate": row.incremental_harm_atoms,
                           "native_to_emergency": row.m_native_harm_atoms}
+        if v44:
+            cell = overlay_v4._live_cell_v44(ledger_v44[episode])
+            joint = overlay_v4.evaluate_episode_joint_containment_v44(episode, cell)
+            if (cell["family_uid"] != family or cell["regime"] != regime
+                    or row.native_harm_atoms != joint["native_atoms"]
+                    or row.m_native_harm_atoms != joint["inherited_atoms"]
+                    or row.incremental_harm_atoms != joint["incremental_atoms"]):
+                raise ValueError("paired harm observations disagree with the v4/4 ledger")
+            unresolved.update((label, episode) for label in overlay_v4._binding_edges_v44(cell, joint))
+            if overlay_v4._departure_v44(cell, joint)["binding_failure"]:
+                vetoes.add("legality")
+            for arm_name, arm in cell["arms"].items():
+                if overlay_v4._final_arm_issues(arm_name, arm, regime, overlay_v4._CANDIDATE_44, v44=True):
+                    vetoes.add("invalid_final_panel")
+                if overlay_v4._legality_decision_v44(arm, regime)["binding_failure"]:
+                    vetoes.add("legality")
+                if regime in ("N", "R") and (not arm["completed"]
+                                             or arm_name == overlay_v4._CANDIDATE_44 and not arm["safe"]):
+                    vetoes.add("benign_failure")
         for name, field_name in _CERT_EDGES_V4.items():
             pair = getattr(row, field_name)
             edge = direct_edges.get(name, {}).get(episode)
@@ -1224,6 +1272,10 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
                 edge = DirectEdgeEvidenceV4.from_dict(edge)
             if edge is not None and type(edge) is not DirectEdgeEvidenceV4:
                 raise ValueError("expected direct v4 edge evidence")
+            if v44 and edge != cell["edges"][name]:
+                raise ValueError("direct evidence disagrees with the v4/4 ledger")
+            if not v44 and edge and edge.strict_receipt.get("schema") == "direct-edge-v4/4":
+                raise ValueError("v4/4 comparisons require joint physical evidence")
             evidence[name][episode] = edge.evidence_digest if edge else None
             if (edge is None or pair is None or edge.classification == "UNRESOLVED"
                     or edge.coupling != pair.coupling
@@ -1233,9 +1285,11 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
                     or not pair.parent_safe and pair.rescue_eligible is None):
                 unresolved.add((name, episode))
                 continue
-            if edge.classification == "COMMON_PRIMARY_ONLY":
+            if edge.classification in ("COMMON_PRIMARY_ONLY", "IMPACT_INTERVAL_AMBIGUITY"):
                 if pair.parent_safe or pair.candidate_safe or edge.common_primary_tick != pair.ref_first_contact_tick:
                     unresolved.add((name, episode))
+                elif edge.classification == "IMPACT_INTERVAL_AMBIGUITY":
+                    impact.add((name, episode))
                 else:
                     common.add((name, episode))
                 continue
@@ -1290,7 +1344,8 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
         vetoes.add("missing_assignment_map")
     if unresolved:
         vetoes.add("unresolved_direct_edge")
-    containment = _cert_containment_v4(native, inherited, inherited_lower, {name for name, _ in common | unresolved})
+    containment = _cert_containment_v4(native, inherited, inherited_lower, {name for name, _ in common | unresolved},
+                                       ledger_v44=ledger_v44)
     if containment["status"] == "UNRESOLVED":
         vetoes.add("unresolved_harm_containment")
     elif containment["status"] != "CONTAINED":
@@ -1303,15 +1358,20 @@ def _paired_statistics_v4(digest, episodes, *, direct_edges, expected, assignmen
         discovery_roots=discovery_roots, min_b5_retention=.70, native_rescues=rescues,
         harm_confidence=harm_confidence, efficacy_confidence=efficacy_confidence,
         exposure_confidence=exposure_confidence, max_exposure_harm=max_exposure_harm,
-        coupling_guaranteed_by_design=False)
+        coupling_guaranteed_by_design=False, exposure_failure_bound_v44=v44)
     failed = stats.failed_gates + retention.failed_gates + tuple(sorted(vetoes))
+    diagnostics = {}
+    if v44:
+        failures = tuple(sorted({e.root_id for e in emergency_rows if not _direct_coupled(e.coupling)}))
+        diagnostics.update(impact_interval_edges=tuple(sorted(impact)), exposure_failure_families=failures)
     return dict(policy_digest=digest, failed_gates=failed, regime_reports=stats.regime_reports,
                 exposure_bound=stats.exposure_bound, b5_retention=stats.b5_retention,
                 assignment_map_digest=assignment_digest,
                 direct_edge_digest=canonical_digest(evidence), retention_report=retention,
                 incremental_harm_atoms=frozenset(incremental), native_harm_atoms=frozenset(native),
                 m_native_harm_atoms=frozenset(inherited), extra_native_harm_atoms=containment["extra_atoms"],
-                common_primary_only_edges=tuple(sorted(common)), unresolved_edges=tuple(sorted(unresolved)))
+                common_primary_only_edges=tuple(sorted(common)), unresolved_edges=tuple(sorted(unresolved)),
+                **diagnostics)
 
 
 def _matrix_pairs_v4(ledger, candidate, digest, roots):
@@ -1327,7 +1387,7 @@ def _matrix_pairs_v4(ledger, candidate, digest, roots):
 
 def _verify_compact_certification_v4(receipt, ledger, score):
     """Rebuild the complete nested verdict from the signed per-episode evidence."""
-    from .tree_promotion import OVERLAY_PROTOCOL_V4_3_SPEC
+    from .tree_promotion import OVERLAY_PROTOCOL_V4_3_SPEC, OVERLAY_PROTOCOL_V4_4_VERSION
 
     verdict = receipt.get("incremental_certification")
     if not isinstance(verdict, dict) or len(ledger) != _COHORT_CELLS:
@@ -1341,6 +1401,7 @@ def _verify_compact_certification_v4(receipt, ledger, score):
     # eight-field assignment is checked against the manifest at adjudication.
     stats = _paired_statistics_v4(
         digest, episodes, direct_edges=direct, expected=ledger.keys(), assignments=None,
+        ledger_v44=ledger if receipt.get("protocol_version") == OVERLAY_PROTOCOL_V4_4_VERSION else None,
         assignment_digest=assignment_digest, delta_by_regime=dict.fromkeys(REGIMES, .05),
         discovery_roots=(), max_exposure_harm=.25, **JOINT_95_CERT_ALLOCATION)
     e = stats["regime_reports"]["E"]
