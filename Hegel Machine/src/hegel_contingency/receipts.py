@@ -512,7 +512,7 @@ def _validate_direct_edge_v44(edge, outcome, flags, data):
     horizon = data.get("matched_horizon")
     if outcome.reason == "post_contact_numerical_divergence" and (
             type(horizon) is not int or horizon < 1 or first is None or first > horizon
-            or end is None or end > horizon):
+            or end is None or first > end or end > horizon):
         raise ValueError("invalid post-drift matched horizon")
     if "post_drift_applied_decision_tick" in data:
         tick = data["post_drift_applied_decision_tick"]

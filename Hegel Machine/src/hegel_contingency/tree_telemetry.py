@@ -137,22 +137,51 @@ def control_diverged_v4(applied, base) -> dict:
                 transmission_gear_diverged=a.get("gear") != b.get("gear"))
 
 
-def _feedback_matches_v4(left, right):
-    """Match PID state across the two memory encodings in UnifiedPolicyWorkerServer."""
-    if left.get("controller_memory_digest") == right.get("controller_memory_digest"):
-        return left.get("front_history_digest") == right.get("front_history_digest")
-    # B0 and non-predictive B0_emg log the PID digest directly. Other arms
-    # bind that same PID digest together with their own front history.
-    for plain, extended in ((left, right), (right, left)):
-        if (plain.get("arm") in ("B0", "B0_emg") and plain.get("controller_memory_digest")
-                and extended.get("front_history_digest") and extended.get("controller_memory_digest")
-                == canonical_digest(dict(planner=plain["controller_memory_digest"],
-                                         front_history_digest=extended["front_history_digest"]))):
-            return True
-    return False
+def append_front_observation_v44(history, step, *, require_fresh=True):
+    """Mirror the worker's two-second window of delivered front observations."""
+    ns = step["decision_ns"]
+    if not require_fresh or any(p["sensor"] == "front" and p["capture_ns"] == ns for p in step["packets"]):
+        history.append((ns, dict(visible_front_tracks=step["visible_front_tracks"], front_cues=step["front_cues"])))
+    while history and history[0][0] < ns - 2_000_000_000:
+        history.pop(0)
 
 
-def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_primary_tick=None) -> dict:
+_EMPTY_FRONT_V44 = canonical_digest([])
+
+
+def observation_feedback_v44(decisions):
+    """Yield the pre-actuation observation and post-feedback memory on a common clock."""
+    history = []
+    plain_pid = None
+    for step in decisions:
+        receipt = step.get("receipt", step)
+        observation = step.get("observation")
+        before = canonical_digest((observation, _first("observation_digest", receipt, step),
+                                   _first("feedback_state", receipt, step)))
+        memory = receipt.get("controller_memory_digest")
+        front = receipt.get("front_history_digest")
+        # B0 and non-predictive B0_emg omit front history from their PID
+        # seal. Reconstruct the extended encoding from this arm's own input
+        # so the same commitment works against every predictive peer.
+        if plain_pid is None:
+            # This is an episode-wide encoding, even if the predictive window later expires.
+            plain_pid = receipt.get("arm") in ("B0", "B0_emg") and front == _EMPTY_FRONT_V44
+        if plain_pid and front == _EMPTY_FRONT_V44 and memory and observation and "packets" in observation:
+            append_front_observation_v44(history, observation)
+            front = canonical_digest(history)
+            memory = canonical_digest(dict(planner=memory, front_history_digest=front))
+        yield before, (memory, front)
+
+
+def observation_feedback_digest_v44(sequence, *, tick=None):
+    """At an applied difference include its observation but exclude its resulting feedback."""
+    if tick is None:
+        return canonical_digest(sequence)
+    return canonical_digest((*sequence[:tick], (sequence[tick][0], None)))
+
+
+def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_primary_tick=None,
+                                 observation_sequences=None) -> dict:
     """Compare aligned 20 Hz decisions on their relative observation clocks.
 
     Decision d generates applied frame d+1. Observation differences precede
@@ -165,6 +194,9 @@ def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_prima
     if not paired and len(base_decisions) == len(cand_decisions):
         raise ValueError("empty decision traces")
     policy = physical = gear = observation = None
+    if observation_sequences is None:
+        observation_sequences = observation_feedback_v44(base_decisions), observation_feedback_v44(cand_decisions)
+    observations = zip(*observation_sequences)
     for tick, (a, b) in enumerate(zip(base_decisions, cand_decisions)):
         left, right = a.get("receipt", a), b.get("receipt", b)
         delta = control_diverged_v4(left, right)
@@ -175,12 +207,10 @@ def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_prima
         if gear is None and delta["transmission_gear_diverged"]:
             gear = tick
         same_applied = not (delta["physical_applied_diverged"] or delta["transmission_gear_diverged"])
-        if observation is None and (
-                a.get("observation") != b.get("observation")
-                or _first("observation_digest", left, a) != _first("observation_digest", right, b)
-                or _first("feedback_state", left, a) != _first("feedback_state", right, b)
-                or same_applied and not _feedback_matches_v4(left, right)):
-            observation = tick
+        if observation is None:
+            (pre_a, post_a), (pre_b, post_b) = next(observations)
+            if pre_a != pre_b or same_applied and post_a != post_b:
+                observation = tick
 
     end = paired if len(base_decisions) != len(cand_decisions) else None
     first = min((t for t in (observation, policy, physical, gear, end) if t is not None), default=None)

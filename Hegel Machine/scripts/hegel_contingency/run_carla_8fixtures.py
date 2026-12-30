@@ -15,12 +15,15 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import struct
 import sys
 from threading import Condition
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from hegel_contingency.canonical import canonical_digest
+from hegel_contingency.tree_telemetry import append_front_observation_v44
 from hegel_contingency.contact_adjudication import CONTROL_FIELDS, is_impulse_vector_v44
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, encode_msg, make_step, validate_feedback,
@@ -492,35 +495,172 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     return verified
 
 
-def _verify_drive_trace_v44(step, offer, final):
-    """Bind both unified-worker command/1 receipts to the step actually sent."""
-    step_digest = canonical_digest(step)
-    check(offer.get("observation_digest") == final.get("observation_digest") == step_digest,
-          "worker observation digest mismatch")
-    # Mirror CommandReceipt.create on the Python 3.8 CARLA side. Both receipts
-    # use the same decision and commands, with different applied control and memory.
+def _worker_digest_v44(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def _worker_arm_v44(run):
+    arm = run.get("config", {}).get("arm", run.get("arm"))
+    if (not arm or run.get("arm", arm) != arm or "prior_sha256" not in run
+            or run["prior_sha256"] is not None and not _worker_digest_v44(run["prior_sha256"])
+            or arm != "B0" and not _worker_digest_v44(run.get("settings_digest"))):
+        raise ValueError("missing or inconsistent worker reset identity")
+    return arm
+
+
+def _verify_worker_identity_v44(run, reply):
+    arm = _worker_arm_v44(run)
+    if (not isinstance(reply, Mapping) or reply.get("arm") != arm
+            or "prior_sha256" not in reply or reply["prior_sha256"] != run["prior_sha256"]
+            or arm != "B0" and reply.get("settings_digest") != run["settings_digest"]):
+        raise ValueError("worker arm, prior or settings_digest disagrees with reset")
+
+
+def _pid_errors_v44(step, a_lat_max):
+    """Mirror TrackSPlanner's observable PID inputs without importing its 3.10 dataclasses."""
+    ego = step["ego"]
+    v = ego["speed_mps"]
+    target = min(ego["speed_limit_mps"], math.sqrt(a_lat_max / max(abs(ego["curvature_inv_m"]), 1e-4)))
+    stop = ego["red_light_stop_dist_m"]
+    if stop is not None:
+        target = min(target, math.sqrt(2 * 3. * max(0., stop - 2.)))
+    for track in step["visible_front_tracks"]:
+        if abs(track.get("lateral_m", 0.)) <= 2.:
+            lead = track["speed_mps"]
+            desired = 2. + max(0., 1.25 * v + v * (v - lead) / (2 * math.sqrt(1.5 * 3.)))
+            target = min(target, max(0., lead + (track["gap_m"] - desired) / 1.25))
+    lookahead = max(4., .8 * v)
+    x, y = lookahead, -ego["lateral_offset_m"]
+    for px, py in step["route_waypoints_local"]:
+        if px > 0:
+            x, y = px, py
+            if x >= lookahead:
+                break
+    y += 0.  # Track S uses the unshifted pursuit target, including its signed zero.
+    return target - v, min(1., max(-1., math.atan2(2 * 2.8 * y, x * x + y * y) / .65))
+
+
+class _WorkerHistoryV44:
+    """Rebuild the frozen PID and rolling front history from committed wire data."""
+
+    def __init__(self, arm, settings_digest, config=None):
+        self.arm, self.settings = arm, settings_digest
+        self.front = []
+        self.extended = arm != "B0"
+        if arm == "B0_emg":
+            # The legacy non-predictive worker, unlike the frozen /4 arm, has no front history.
+            self.extended = None if config is None else config.get("monitor_version") == "predictive_v1"
+        self.require_fresh = arm in ("B0_emg", "HEGEL_TREE") or (config or {}).get("require_full_history", False)
+        self.a_lat_max = (config or {}).get("a_lat_max", 2.5)
+        self.pid = dict(speed_integral=0., prev_speed_error=0., steer_integral=0., prev_steer_error=0.,
+                        tick_count=0, last_applied=dict(throttle=0., steer=0., brake=0., gear=0,
+                                                       hand_brake=False, reverse=False, manual_gear_shift=False))
+
+    def _memory(self, pid, front):
+        if self.extended:
+            return canonical_digest(dict(planner=pid, front_history_digest=front))
+        return pid
+
+    def observe(self, step, reply, *, live_offer=False):
+        # The offer wraps the *previous* PID in the *current* front history.
+        if (not _worker_digest_v44(reply.get("decision_state_digest"))
+                or self.arm == "HEGEL_TREE" and not _worker_digest_v44(reply.get("executor_state_digest"))):
+            raise ValueError("invalid worker decision state digest")
+        if self.extended is None:
+            self.extended = reply["front_history_digest"] != canonical_digest([])
+        if self.extended:
+            append_front_observation_v44(self.front, step, require_fresh=self.require_fresh)
+        front = canonical_digest(self.front)
+        if reply["front_history_digest"] != front:
+            raise ValueError("worker front history differs from committed observations")
+        pid = canonical_digest(self.pid)
+        if live_offer and reply.get("controller_memory_digest") != self._memory(pid, front):
+            raise ValueError("worker offer does not continue previous controller memory")
+        if self.arm == "B0" and self.settings is not None and reply["decision_state_digest"] != canonical_digest(
+                dict(schema=SCHEMA_VERSION, settings=self.settings, memory_before=pid)):
+            raise ValueError("worker B0 decision does not continue previous controller memory")
+
+    def feedback(self, step, final):
+        if not _worker_digest_v44(final.get("controller_memory_digest")):
+            raise ValueError("invalid worker controller memory digest")
+        base, applied = final["u_base"], final["u_applied"]
+        speed, steer = _pid_errors_v44(step, self.a_lat_max)
+        speed_i, steer_i = self.pid["speed_integral"], self.pid["steer_integral"]
+        # TrackSPlanner.apply_feedback freezes overridden or saturated channels independently.
+        if (abs(base["throttle"] - applied["throttle"]) < 1e-6
+                and abs(base["brake"] - applied["brake"]) < 1e-6
+                and max(applied["throttle"], applied["brake"]) < 1. and not applied["hand_brake"]):
+            speed_i = min(5., max(-5., speed_i + DT * speed))
+        tick = self.pid["tick_count"]
+        integrate = abs(base["steer"] - applied["steer"]) < 1e-6 and abs(applied["steer"]) < 1.
+        # Match causal_recovery_audit's libm allowance. atan2 divided by .65 can
+        # differ by two ULPs. Python 3.8 lacks nextafter. Require the exact
+        # recorded base steering and full feedback hash for any adjacent value.
+        for offset in (0, -1, 1, -2, 2):
+            error = steer
+            if offset:
+                if not steer or abs(steer) == 1.:
+                    break
+                bits = struct.unpack(">Q", struct.pack(">d", abs(steer)))[0] + offset
+                if bits < 0:
+                    continue
+                error = math.copysign(struct.unpack(">d", struct.pack(">Q", bits))[0], steer)
+                derivative = (error - self.pid["prev_steer_error"]) / DT if tick else 0.
+                if min(1., max(-1., error + .04 * steer_i + .005 * derivative)) != base["steer"]:
+                    continue
+            pid = dict(speed_integral=speed_i, prev_speed_error=speed, prev_steer_error=error,
+                       steer_integral=min(1., max(-1., steer_i + DT * error)) if integrate else steer_i,
+                       tick_count=tick + 1, last_applied=applied)
+            if final["controller_memory_digest"] == self._memory(canonical_digest(pid), final["front_history_digest"]):
+                self.pid = pid
+                return
+        raise ValueError("worker feedback controller memory: causal state divergence at %d" % tick)
+
+
+def _verify_drive_trace_v44(run, step, offer, final=None):
+    """Authenticate the provisional command before actuation, then bind actual feedback."""
+    _verify_worker_identity_v44(run, offer)
     keys = ("observation_digest", "front_history_digest", "prior_sha256")
-    if final.get("arm") != "B0":
+    if offer["arm"] != "B0":
         keys += ("settings_digest",)
     shared = keys + ("arm", "decision_state_digest", "u_base", "u_proposed", "u_selected",
                      "arbitration_reason", "guard_state")
-    if "command_guard_state" in offer or "command_guard_state" in final:
+    if "command_guard_state" in offer or final is not None and "command_guard_state" in final:
         shared += ("command_guard_state",)
-    check(all(k in offer and k in final for k in shared) and "controller_memory_digest" in final,
-          "missing worker command binding")
-    check(encode_msg({k: offer[k] for k in shared}) == encode_msg({k: final[k] for k in shared})
-          and encode_msg(offer.get("u_applied")) == encode_msg(offer["u_selected"]),
+    check(offer.get("ok") is True and all(k in offer for k in shared)
+          and offer.get("controller_memory_digest"), "missing worker command binding")
+    check(offer["observation_digest"] == canonical_digest(step), "worker observation digest mismatch")
+    for field in ("u_base", "u_proposed", "u_selected", "u_applied"):
+        validate_feedback(dict(cmd="feedback", applied=offer.get(field)))
+    check(encode_msg(offer["u_applied"]) == encode_msg(offer["u_selected"]), "worker provisional control mismatch")
+    bindings = {k: offer[k] for k in keys}
+    path = dict(schema="command/1", u_base=offer["u_base"], u_proposed=offer["u_proposed"],
+                u_selected=offer["u_selected"], arbitration_reason=offer["arbitration_reason"],
+                guard_state=offer.get("command_guard_state", offer["guard_state"]))
+    check(isinstance(path["arbitration_reason"], str) and path["arbitration_reason"].strip()
+          and path["guard_state"] in ("ACTIVE", "GRAY", "OUT", "BYPASSED"), "invalid worker command reason")
+    decision = canonical_digest(dict(path, u_applied=offer["u_selected"], causal_state=dict(
+        bindings, decision_state_digest=offer["decision_state_digest"])))
+    check(offer.get("trace_digest") == decision, "worker offer trace mismatch")
+    if final is None:
+        return
+    _verify_worker_identity_v44(run, final)
+    check(final.get("ok") is True and "controller_memory_digest" in final and all(k in final for k in shared)
+          and encode_msg({k: offer[k] for k in shared}) == encode_msg({k: final[k] for k in shared}),
           "worker offer and feedback decision mismatch")
-    bindings = {k: final[k] for k in keys}
-    path = dict(schema="command/1", u_base=final["u_base"], u_proposed=final["u_proposed"],
-                u_selected=final["u_selected"], arbitration_reason=final["arbitration_reason"],
-                guard_state=final.get("command_guard_state", final["guard_state"]))
-    decision = canonical_digest(dict(path, u_applied=final["u_selected"], causal_state=dict(
-        bindings, decision_state_digest=final["decision_state_digest"])))
+    validate_feedback(dict(cmd="feedback", applied=final.get("u_applied")))
     feedback = canonical_digest(dict(path, u_applied=final["u_applied"], causal_state=dict(
         bindings, decision=decision, memory_after=final["controller_memory_digest"])))
-    check(offer.get("trace_digest") == decision and final.get("trace_digest") == feedback,
-          "worker feedback trace mismatch")
+    check(final.get("trace_digest") == feedback, "worker feedback trace mismatch")
+
+
+def _verify_retained_decision_v44(run, history, tick):
+    """A retained offer is represented by its digest and the shared fields in the final receipt."""
+    step, final = tick["observation"], tick["receipt"]
+    offer = dict(final, u_applied=final["u_selected"], trace_digest=tick["offered_trace"])
+    _verify_drive_trace_v44(run, step, offer, final)
+    history.observe(step, final)
+    history.feedback(step, final)
 
 
 def _record_drive_feedback(episode, prev_frame, step, offer, latency):
@@ -530,9 +670,8 @@ def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     episode.worker_request_pending = False
     check(isinstance(final, Mapping), "missing worker feedback")
     if getattr(episode, "instrument_all_scene_actors", False):
-        for field in ("u_base", "u_proposed", "u_selected", "u_applied"):
-            validate_feedback(dict(cmd="feedback", applied=final.get(field)))
-        _verify_drive_trace_v44(step, offer, final)
+        _verify_drive_trace_v44(episode.run, step, offer, final)
+        episode._worker_history_v44.feedback(step, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
     episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
                                          policy_ns=latency, offered_trace=offer.get("trace_digest"),
@@ -940,8 +1079,19 @@ class Episode:
         start = time.monotonic_ns()
         self.worker_request_pending = True
         offer = self.worker.request(step)
-        self.worker_request_pending = False
         latency = time.monotonic_ns() - start
+        if getattr(self, "instrument_all_scene_actors", False):
+            # Keep worker provenance through every pre-actuation check. Even a
+            # transport-like error here must not enter CARLA timeout recovery.
+            _verify_drive_trace_v44(self.run, step, offer)
+            if not hasattr(self, "_worker_history_v44"):
+                history = _WorkerHistoryV44(_worker_arm_v44(self.run), self.run.get("settings_digest"),
+                                            self.run.get("config"))
+                for tick in self.run["decisions"]:
+                    _verify_retained_decision_v44(self.run, history, tick)
+                self._worker_history_v44 = history
+            self._worker_history_v44.observe(step, offer, live_offer=True)
+        self.worker_request_pending = False
         selected = offer["u_selected"]
         queue = getattr(self, "actuation_queue", None)
         if queue is not None:
