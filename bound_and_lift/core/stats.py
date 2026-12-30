@@ -1,0 +1,296 @@
+"""Paired instance inference and the Phase-0 search and pricing identities."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from fractions import Fraction
+from math import ceil, comb, isclose, isfinite, sqrt
+from operator import index
+from statistics import fmean
+from typing import Any
+
+import numpy as np
+
+from .types import ARM_NAMES, ArmRunResult
+
+
+def _paired_columns(columns) -> np.ndarray:
+    data = np.asarray(list(columns), dtype=float)
+    if data.ndim != 2 or not data.size or not np.isfinite(data).all():
+        raise ValueError("expected nonempty, finite, equally sized instance vectors")
+    return data.T
+
+
+def _sign_test(diff: np.ndarray) -> dict[str, float]:
+    """Exact binomial tails for the alternative of positive differences, omitting ties."""
+    wins = int(np.count_nonzero(diff > 0))
+    n = int(np.count_nonzero(diff))
+
+    def tail(k: int) -> int:
+        return sum(comb(n, j) for j in range(k + 1))
+
+    return {
+        "one_sided": tail(n - wins) / 2**n,
+        "two_sided": min(1.0, 2 * tail(min(wins, n - wins)) / 2**n),
+    }
+
+
+def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
+    n_boot = index(n_boot)
+    if n_boot < 1 or not 0 < alpha < 1:
+        raise ValueError("require n_boot >= 1 and 0 < alpha < 1")
+    n, k = diff.shape
+    mean = diff.mean(axis=0)
+    constant = np.ptp(diff, axis=0) == 0
+    mean[constant] = diff[0, constant]
+    centered = diff - mean
+    se = centered.std(axis=0, ddof=1) / sqrt(n) if n > 1 else np.zeros(k)
+
+    # Resample entire instance rows so every contrast sees the same draw.
+    # Only the two maxima per draw need to survive the batch.
+    rng = np.random.default_rng(seed)
+    signed = np.zeros(n_boot)
+    absolute = np.zeros(n_boot)
+    if not constant.all():
+        for start in range(0, n_boot, 1024):
+            batch = slice(start, min(start + 1024, n_boot))
+            draws = centered[rng.integers(n, size=(batch.stop - start, n))]
+            boot_se = draws.std(axis=1, ddof=1) / sqrt(n)
+            scales = np.where(np.ptp(draws, axis=1) == 0, se, boot_se)
+            t = draws.mean(axis=1) / np.where(scales > 0, scales, 1.0)
+            signed[batch] = t.max(axis=1)
+            absolute[batch] = np.abs(t).max(axis=1)
+
+    rank = ceil((1 - alpha) * n_boot) - 1
+    critical = float(np.partition(absolute, rank)[rank])
+    results = []
+    for j in range(k):
+        estimate, error = float(mean[j]), float(se[j])
+        if error:
+            exceed = int(np.count_nonzero(signed >= estimate / error))
+        else:
+            exceed = 0 if estimate > 0 else n_boot
+        results.append({
+            "mean_diff": estimate,
+            "se": error,
+            "ci": (estimate - critical * error, estimate + critical * error),
+            "p_max_t": (exceed + 1) / (n_boot + 1),
+            "p_sign": _sign_test(diff[:, j]),
+        })
+    return critical, results
+
+
+def paired_max_t_bootstrap(
+    scores_by_arm: dict[str, Sequence[float]],
+    contrasts: list[tuple[str, str]],
+    n_boot: int = 10_000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Compare a minus b on paired instances after averaging seeds per instance.
+
+    Simultaneous two-sided intervals use the empirical quantile of max |t*|.
+    One-sided adjusted p-values use max t* with a plus-one Monte Carlo correction.
+    Each centered draw is studentized with its own SE. A constant draw uses
+    the observed SE. A constant input contrast has a point interval and gets
+    the minimum Monte Carlo p-value if positive, 1 otherwise.
+
+    The "contrasts" mapping is keyed by (a, b). Each entry includes mean_diff,
+    se, ci, p_max_t and p_sign with one_sided and two_sided tails.
+    """
+    if not contrasts:
+        raise ValueError("at least one contrast is required")
+    data = _paired_columns(scores_by_arm.values())
+    scores = dict(zip(scores_by_arm, data.T))
+    diff = np.column_stack([scores[a] - scores[b] for a, b in contrasts])
+    critical, results = _max_t(diff, n_boot, alpha, seed)
+    return {
+        "contrasts": dict(zip(contrasts, results)),
+        "critical_value": critical,
+        "n_instances": len(data),
+    }
+
+
+def factorial_interaction(
+    y_m, y_a1, y_a2, y_b2, n_boot=10_000, alpha=0.05, seed=0,
+) -> dict[str, Any]:
+    """Estimate M − A1 − A2 + B2 with a paired, single-contrast bootstrap-t CI."""
+    m, a1, a2, b2 = _paired_columns([y_m, y_a1, y_a2, y_b2]).T
+    interaction = m - a1 - a2 + b2
+    _, (result,) = _max_t(interaction[:, None], n_boot, alpha, seed)
+    result["interaction"] = result.pop("mean_diff")
+    return result
+
+
+def proposition_b_counts(H: int, S: int, m: int, b: int, d: int) -> dict[str, Any]:
+    """Exact search cell sizes, expected ranks and equal-success query ratios."""
+    H, S, m, b, d = map(index, (H, S, m, b, d))
+    if not (1 <= S <= H and 1 <= d <= b and m >= 0):
+        raise ValueError("require 1 <= S <= H, 1 <= d <= b and m >= 0")
+    Z, C = b**m, d**m
+    sizes = {
+        "M_full": S * C,
+        "A1_bound_only": S * Z,
+        "A2_cert_routing": H * C,
+        "B2_flat_joint": H * Z,
+    }
+    return {
+        "Z": Z,
+        "C": C,
+        "N": sizes,
+        "mean_leaf_tests": {a: Fraction(n + 1, 2) for a, n in sizes.items()},
+        "query_ratios": {a: Fraction(n, S * C) for a, n in sizes.items()},
+    }
+
+
+def stronger_top_mq_mass(posterior_probs, q, D) -> Fraction:
+    """Mass of the largest 1 + D + ... + D**(q-1) posterior probabilities.
+
+    Interpret decimal probabilities exactly and normalize roundoff in unit mass.
+    """
+    q, D = index(q), index(D)
+    probs = sorted((Fraction(str(p)) for p in posterior_probs), reverse=True)
+    total = sum(probs, Fraction())
+    if q < 0 or D < 1 or not probs or probs[-1] < 0 or not isclose(total, 1, rel_tol=1e-12):
+        raise ValueError("require q >= 0, D >= 1 and a probability distribution")
+    nodes = 0
+    for _ in range(q):
+        nodes = 1 + D * nodes
+        if nodes >= len(probs):
+            return Fraction(1)
+    return sum(probs[:nodes], Fraction()) / total
+
+
+def exact_survival_expected_tests(N, B) -> Fraction:
+    """Sum the exact first-hit survival probabilities with B exchangeable winners."""
+    N, B = index(N), index(B)
+    if not 1 <= B <= N:
+        raise ValueError("require 1 <= B <= N")
+    denominator = comb(N, B)
+    return sum(Fraction(comb(N - q, B), denominator) for q in range(N - B + 1))
+
+
+def proposition_c_survival_curve(
+    upper_bounds, oracle_values, L_grid, delta=None,
+) -> list[dict[str, Any]]:
+    """Count strict improvements and bound survivors at each L on finite classes.
+
+    Pass parallel vectors or two mappings keyed by class. The upper sandwich
+    count is available only for a supplied valid gap delta.
+    These strict exceedance counts exclude ties even though the engine keeps them.
+    """
+    if isinstance(upper_bounds, Mapping) and isinstance(oracle_values, Mapping):
+        if upper_bounds.keys() != oracle_values.keys():
+            raise ValueError("bound and oracle class IDs differ")
+        oracle_values = [oracle_values[key] for key in upper_bounds]
+        upper_bounds = list(upper_bounds.values())
+    bounds, values = _paired_columns([upper_bounds, oracle_values]).T
+    if (bounds < values).any():
+        raise ValueError("an upper bound is below its oracle value")
+    if delta is not None:
+        if not isfinite(delta) or delta < 0:
+            raise ValueError("delta must be finite and nonnegative")
+        ceilings = values + float(delta)
+        if (bounds > ceilings).any():
+            raise ValueError("delta must cover every relaxation gap")
+    curve = []
+    for level in L_grid:
+        if not isfinite(level):
+            raise ValueError("non-finite threshold")
+        curve.append({
+            "L": level,
+            "S": int(np.count_nonzero(bounds > level)),
+            "lower": int(np.count_nonzero(values > level)),
+            "upper": None if delta is None else int(np.count_nonzero(ceilings > level)),
+        })
+    return curve
+
+
+def _price_differences(V_m, F_m, V_p, F_p):
+    """Accept policy means or vectors of held-out measurements."""
+    def mean(x):
+        if isinstance(x, (int, Fraction)):
+            return x
+        return float(x) if np.isscalar(x) else fmean(x)
+
+    vm, fm, vp, fp = map(mean, (V_m, F_m, V_p, F_p))
+    if not all(map(isfinite, (vm, fm, vp, fp))) or min(fm, fp) < 0:
+        raise ValueError("require finite values and nonnegative failure counts")
+    return vm - vp, fm - fp
+
+
+def empirical_crossover_threshold(V_m, F_m, V_p, F_p) -> float | Fraction | None:
+    """Return the signed crossing, preserving Fractions, or None for equal failures."""
+    dv, df = _price_differences(V_m, F_m, V_p, F_p)
+    return dv / df if df else None
+
+
+def evaluate_heldout_price_predictions(
+    c_hat, test_V_m, test_F_m, test_V_p, test_F_p, price_grid, *, m_fails_more=True,
+) -> dict[str, Any]:
+    """Compare development predictions with held-out mean net utilities by price.
+
+    Set m_fails_more from the development sample. A crossing alone cannot
+    identify the direction of the switch. Score ties as a distinct prediction.
+    """
+    if c_hat is None or not isfinite(c_hat):
+        raise ValueError("a finite development crossing is required")
+    c_hat = float(c_hat)
+    dv, df = _price_differences(test_V_m, test_F_m, test_V_p, test_F_p)
+    # Compare to the crossing directly to preserve ties at e.g. (1 / 1.9).
+    test_crossing = dv / df if df else None
+
+    def winner(gap):
+        return "M" if gap > 0 else "P" if gap < 0 else "tie"
+
+    predictions = []
+    for price in price_grid:
+        if not isfinite(price) or price < 0:
+            raise ValueError("prices must be finite and nonnegative")
+        price = float(price)
+        predicted = winner(c_hat - price if m_fails_more else price - c_hat)
+        if test_crossing is None:
+            actual = winner(dv)
+        else:
+            actual = winner(test_crossing - price if df > 0 else price - test_crossing)
+        predictions.append({
+            "price": price,
+            "predicted": predicted,
+            "actual": actual,
+            "correct": predicted == actual,
+        })
+    if not predictions:
+        raise ValueError("at least one held-out price is required")
+    return {"predictions": predictions, "accuracy": fmean(p["correct"] for p in predictions)}
+
+
+def format_arm_summary_markdown(
+    results_by_instance: Mapping[str, Mapping[str, ArmRunResult | Sequence[ArmRunResult]]],
+) -> str:
+    """Tabulate native-unit means with equal instance weight after averaging seeds."""
+    lines = [
+        "| Arm | Instances | Returned J | Feasible | CPU (s) | Failures | Cuts | Shadow cuts |",
+        "|:---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for arm in ARM_NAMES:
+        instances = []
+        for results in results_by_instance.values():
+            if arm not in results:
+                continue
+            runs = results[arm]
+            if isinstance(runs, ArmRunResult):
+                runs = [runs]
+            if not runs:
+                raise ValueError("each reported instance must have at least one seed")
+            instances.append(np.mean([
+                (r.returned_value, r.feasible, r.ledger.total_cpu_sec, r.ledger.n_failures,
+                 r.ledger.n_cuts, r.ledger.n_shadow_cuts)
+                for r in runs
+            ], axis=0))
+        if instances:
+            value, feasible, cpu, failures, cuts, shadows = np.mean(instances, axis=0)
+            lines.append(
+                f"| `{arm}` | {len(instances)} | {value:.6g} | {feasible:.1%} | "
+                f"{cpu:.4f} | {failures:.2f} | {cuts:.2f} | {shadows:.2f} |"
+            )
+    return "\n".join(lines)
