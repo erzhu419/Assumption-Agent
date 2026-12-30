@@ -8,17 +8,17 @@ import math
 import time
 from ast import literal_eval
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from numbers import Real
-from typing import Any, Callable, Iterator, TypeVar
+from typing import Any, Callable, Iterable, Iterator, TypeVar
 
 import numpy as np
 
 from .interval import _exact
 from .types import (
     ARM_NAMES, ArenaAdapter, ArmRunResult, BoxBound, BoxSpec, BudgetLedger,
-    Candidate, CertStatus, CutLogEntry, EvalResult, FrozenIncumbentWitness,
+    Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult, FrozenIncumbentWitness,
     RefinementResult, ResourceCutRow, Support, ViolationCert, _exact_incumbent, _pruning_threshold,
 )
 
@@ -82,6 +82,7 @@ class _Budget:
         self.start = time.process_time()
         self.wall_start = time.perf_counter()
         self.ledger = BudgetLedger(seconds)
+        self.event_charges: dict[str, float] = {}
 
     def elapsed(self) -> float:
         return time.process_time() - self.start
@@ -131,6 +132,15 @@ class _Budget:
             charge = scale * getattr(inner, key)
             setattr(self.ledger, key, getattr(self.ledger, key) + charge)
 
+    def charge_event(self, event: DelegateEvent, start: float) -> None:
+        ledger = self.ledger
+        available = max(0., ledger.cpu_deadline_sec - max(start, ledger.total_cpu_sec))
+        for key in ("proof_sec", "cert_sec", "relaxation_sec"):
+            charge = min(available, max(0., getattr(event, key)))
+            setattr(ledger, key, getattr(ledger, key) + charge)
+            self.event_charges[key] = self.event_charges.get(key, 0.) + charge
+            available -= charge
+
     def finish(self) -> None:
         ledger = self.ledger
         elapsed = self.elapsed()
@@ -139,6 +149,12 @@ class _Budget:
         # All time outside the measured calls, including setup, candidate
         # sampling, scheduling and logging, is optimizer CPU.
         ledger.opt_overhead_sec = 0.0
+        # Coarse event reports can consume time needed by later measured evaluations.
+        for key, charge in self.event_charges.items():
+            excess = ledger.total_cpu_sec - ledger.cpu_deadline_sec
+            if excess <= 0:
+                break
+            setattr(ledger, key, getattr(ledger, key) - min(excess, charge))
         charged = ledger.total_cpu_sec
         available = min(elapsed, ledger.cpu_deadline_sec) - charged
         ledger.opt_overhead_sec = max(0.0, available)
@@ -258,6 +274,14 @@ class _ClassState:
             self.pending = {k: b for k, b in self.pending.items() if k in live}
 
 
+def _completed_stamp(elapsed: float, start: float, limit: float) -> float | None:
+    """Include work completed exactly at the deadline even after rebasing."""
+    if not isinstance(elapsed, Real) or not math.isfinite(elapsed) or elapsed < 0:
+        return None
+    stamp = limit if elapsed == limit - start else start + elapsed
+    return stamp if stamp <= limit else None
+
+
 def _trace_feasible(row: dict[str, Any]) -> bool:
     feasible = row.get("feasible", False)
     value = row.get("objective")
@@ -345,6 +369,7 @@ class _Search:
         self.radius = radius
         self.k_ban = k_ban
         self.boxes: list[_Box] = []
+        self.box_by_id: dict[str, _Box] = {}
         self.shadows: set[tuple[str, float, float]] = set()
         self.numerical_id: str | None = None
         # Bound solves and scheduling draws must not advance the sampler.
@@ -379,35 +404,58 @@ class _Search:
         box.update(bound)
 
     def log_cut(self, box: _Box, bound: BoxBound, threshold: float,
-                witness: str | None, shadow: bool) -> None:
+                witness: str | None, shadow: bool, *, support: Support | None = None,
+                proof_refs: tuple[str, ...] = ()) -> None:
         result = self.result
-        ledger = result.ledger
         spec = box.spec
         stamp = self.budget.check()
         notes = bound.notes
         if bound.status == CertStatus.VERIFIED and bound.upper_bound == -math.inf:
             notes = f"Certified infeasible. {notes}".rstrip()
-        result.cuts.append(CutLogEntry(
-            cut_id=f"{self.arm}:{len(result.cuts) + 1}",
+        cut = CutLogEntry(
+            cut_id=(f"{self.arm}:{len(result.cuts) + 1}" if support is None
+                    else f"{self.arm}:support:{len(result.support_cuts) + 1}"),
             model_version=self.arena.model_version, box_id=spec.box_id,
-            support=(), units=self.arena.units, upper_bound=bound.upper_bound,
+            support=support or (), units=self.arena.units, upper_bound=bound.upper_bound,
             incumbent_value=_threshold(threshold, allow_missing=witness is None),
             incumbent_witness_id=witness,
             rounding_enclosure=bound.rounding_enclosure,
             relaxation_residual=bound.relaxation_residual,
             status=CertStatus.NUMERICAL if shadow else CertStatus.VERIFIED,
             proof_method=bound.proof_method, shadow_only=shadow,
-            children=tuple(spec.metadata.get("children", ())),
+            children=tuple(spec.metadata.get("children", ())) if support is None else (),
             timestamp_cpu_sec=stamp, notes=notes,
-        ))
-        if shadow:
-            ledger.n_shadow_cuts += 1
+            scope_fingerprint=spec.scope_fingerprint, proof_refs=proof_refs,
+        )
+        if support is not None:
+            self.add_support_cut(cut)
+        else:
+            self.add_box_cut(cut)
+
+    def add_box_cut(self, cut: CutLogEntry) -> None:
+        result = self.result
+        result.cuts.append(cut)
+        if cut.shadow_only:
+            result.ledger.n_shadow_cuts += 1
             return
-        ledger.n_cuts += 1
-        if result.first_feasible_cpu_sec is None:
-            ledger.n_cuts_before_first_feasible += 1
-        box.closed = True
-        result.pruned_box_ids.append(spec.box_id)
+        result.ledger.n_cuts += 1
+        if cut.box_id in self.box_by_id:
+            self.box_by_id[cut.box_id].closed = True
+        if cut.box_id not in result.pruned_box_ids:
+            result.pruned_box_ids.append(cut.box_id)
+
+    def add_support_cut(self, cut: CutLogEntry) -> None:
+        self.result.support_cuts.append(cut)
+        self.result.ledger.n_support_cuts += int(not cut.shadow_only)
+        # Keep the original dictionary format for callers inspecting extra.
+        self.result.extra.setdefault("support_cuts", []).append({
+            "cut_id": cut.cut_id, "box_id": cut.box_id, "support": cut.support,
+            "scope_fingerprint": cut.scope_fingerprint, "upper_bound": cut.upper_bound,
+            "status": cut.status, "proof_method": cut.proof_method, "row_ids": cut.proof_refs,
+            "incumbent_value": None if cut.incumbent_value == -math.inf else cut.incumbent_value,
+            "incumbent_witness_id": cut.incumbent_witness_id,
+            "timestamp_cpu_sec": cut.timestamp_cpu_sec, "shadow_only": cut.shadow_only,
+        })
 
     def pruning_incumbent(self) -> tuple[float | None, str | None]:
         if self.policy.frozen:
@@ -450,13 +498,8 @@ class _Search:
         upper = bound.upper_bound
         if upper != -math.inf and (threshold is None or not upper < threshold):
             return False
-        self.result.extra.setdefault("support_cuts", []).append({
-            "box_id": box.spec.box_id, "support": support, "upper_bound": upper,
-            "status": bound.status, "proof_method": bound.proof_method, "row_ids": key[2],
-            "incumbent_value": threshold, "incumbent_witness_id": witness,
-            "timestamp_cpu_sec": self.budget.check(),
-        })
-        self.result.ledger.n_support_cuts += 1
+        self.log_cut(box, bound, -math.inf if threshold is None else threshold, witness, False,
+                     support=support, proof_refs=key[2])
         box.pruned_supports[support] = upper
         box.supports.remove(support)
         self.close_covered(box)
@@ -767,24 +810,35 @@ class _Search:
                 ), default=0.))
 
     def observe_refinement(self, box: _Box, support: Support, res: RefinementResult,
-                           stamp: float, *, eager: bool) -> None:
+                           stamp: float, *, eager: bool, call_start: float = 0.) -> None:
+        def validate(candidate: Candidate) -> None:
+            if candidate.box_id != box.spec.box_id or candidate.support != support:
+                raise ValueError("refinement changed the requested box or support")
+
         # A solver may include its best point and endpoint in the trace already.
         # Record the entire completed batch before any interruptible proof work.
         observations = list(res.observations)
-        if res.best_feasible_candidate is not None and res.best_feasible_eval is not None:
-            observations.append((res.best_feasible_candidate, res.best_feasible_eval))
-        observations.append((res.candidate, res.eval_result))
-        seen = {}
+        recorded_ids = {id(ev) for _, ev in observations}
+        for candidate, ev in ((res.best_feasible_candidate, res.best_feasible_eval),
+                              (res.candidate, res.eval_result)):
+            if candidate is None or ev is None:
+                continue
+            if id(ev) in recorded_ids:
+                validate(candidate)
+            else:
+                observations.append((candidate, ev))
+                recorded_ids.add(id(ev))
+        offsets = getattr(res, "observation_cpu_offsets", ())
+        if len(offsets) != len(res.observations):
+            offsets = ()
         feasible = []
         improved = False
-        for candidate, ev in observations:
-            if candidate.box_id != box.spec.box_id or candidate.support != support:
-                raise ValueError("refinement changed the requested box or support")
-            key = (ev.candidate_id, ev.status)
-            if key in seen:
-                continue
-            improved |= self.record(candidate, ev, stamp)
-            seen[key] = self.result.trace[-1]
+        for i, (candidate, ev) in enumerate(observations):
+            validate(candidate)
+            completed = min(stamp, call_start + max(0., offsets[i])) if i < len(offsets) else stamp
+            improved |= self.record(candidate, ev, completed)
+            if ev is res.eval_result:
+                endpoint_trace = self.result.trace[-1]
             if ev.feasible:
                 feasible.append((candidate, ev))
         if self.policy.bounds:
@@ -797,7 +851,7 @@ class _Search:
         if (self.arm == "B3_blacklist" and not support
                 and not endpoint.g_ok and endpoint.status != CertStatus.UNKNOWN):
             self.blacklist(box, res.candidate.x)
-        self.route_endpoint(box, res, seen[endpoint.candidate_id, endpoint.status], eager=eager)
+        self.route_endpoint(box, res, endpoint_trace, eager=eager)
 
     def visit(self, box: _Box, support: Support) -> bool:
         """Return false if screening or exhaustion left this opportunity unused."""
@@ -836,7 +890,8 @@ class _Search:
                     return True
             before = getattr(ledger, category)
             if refining:
-                remaining = ledger.cpu_deadline_sec - self.budget.check()
+                call_start = self.budget.check()
+                remaining = ledger.cpu_deadline_sec - call_start
                 quantum = min(remaining, max(0.5, ledger.cpu_deadline_sec / 12.0))
                 # None requests a fresh start from this support's own stream.
                 res, stamp = self.budget.call(
@@ -845,22 +900,38 @@ class _Search:
                     rng=rng, ranking_hint=hint, extract_cert=False,
                 )
                 if res is None:
-                    box.supports.remove(support)
+                    self.budget.check()
                     return False
                 box.active_constraints[support] = res.active_constraints
-                if res.exhausted:
+                if isinstance(res, RefinementResult) and res.exhausted:
                     box.supports.remove(support)
             else:
                 ev, stamp = self.budget.call(category, self.arena.evaluate, start,
                                              extract_cert=self.policy.routing)
+                call_start = stamp
                 res = RefinementResult(start, ev)
             # A skipped support avoids one local solve, including its internal evaluations.
             self.local_eval_count += 1
             self.local_eval_cpu_total += getattr(ledger, category) - before
-            self.observe_refinement(box, support, res, stamp, eager=not refining)
+            self.observe_refinement(box, support, res, stamp, call_start=call_start,
+                                    eager=not refining)
             if (box.closed or res.eval_result.g_ok or res.eval_result.status == CertStatus.UNKNOWN):
                 break
         return True
+
+    def merge_delegate_cuts(self, start: float, cuts: Iterable[CutLogEntry],
+                            support_cuts: Iterable[CutLogEntry]) -> None:
+        limit = self.result.ledger.cpu_deadline_sec
+        for cut in cuts:
+            stamp = _completed_stamp(cut.timestamp_cpu_sec, start, limit)
+            if stamp is not None:
+                self.add_box_cut(replace(cut, timestamp_cpu_sec=stamp))
+        for cut in support_cuts:
+            stamp = _completed_stamp(cut.timestamp_cpu_sec, start, limit)
+            if stamp is not None:
+                self.add_support_cut(replace(cut, timestamp_cpu_sec=stamp))
+                if not cut.shadow_only and cut.box_id in self.box_by_id:
+                    self.box_by_id[cut.box_id].exclude((cut.support,))
 
     def recover_prefix(self, output: ArmRunResult, start: float, end: float) -> None:
         """Retain only timestamped work when an atomic delegate is interrupted."""
@@ -873,11 +944,8 @@ class _Search:
 
         best = {}
         for item in output.trace:
-            elapsed = item.get("cpu_sec")
-            if not isinstance(elapsed, Real) or not math.isfinite(elapsed) or elapsed < 0:
-                continue
-            stamp = limit if elapsed == limit - start else start + elapsed
-            if stamp > limit:
+            stamp = _completed_stamp(item.get("cpu_sec"), start, limit)
+            if stamp is None:
                 continue
             result.trace.append({**item, "cpu_sec": stamp})
             candidate = item.get("candidate")
@@ -901,6 +969,7 @@ class _Search:
         for status, row in best.items():
             self.merge_feasible(status, row["objective"], row.get("candidate_id"),
                                 _prefix_candidate(row, output))
+        self.merge_delegate_cuts(start, output.cuts, _support_cuts(output))
 
     def accept_atomic(self, output: ArmRunResult, start: float, end: float) -> None:
         """Merge a complete delegate ledger and rebase its timestamps once."""
@@ -911,15 +980,20 @@ class _Search:
         if output.ledger.total_cpu_sec > end - start + math.ulp(end):
             raise ValueError("delegate claims more CPU than its measured runtime")
         self.budget.charge_partial(output.ledger, end - start)
+        # Count imported evidence once. Older summary-only delegates may lack logs.
+        derived = {"n_cuts_before_first_feasible"}
+        if output.cuts:
+            derived.update(("n_cuts", "n_shadow_cuts"))
+        if getattr(output, "support_cuts", ()) or output.extra.get("support_cuts"):
+            derived.add("n_support_cuts")
         for key, count in vars(output.ledger).items():
-            if key.startswith("n_"):
+            if key.startswith("n_") and key not in derived:
                 setattr(ledger, key, getattr(ledger, key) + count)
         if output.first_feasible_cpu_sec is not None:
             stamp = start + output.first_feasible_cpu_sec
             if result.first_feasible_cpu_sec is None or stamp < result.first_feasible_cpu_sec:
                 result.first_feasible_cpu_sec = stamp
-        for cut in output.cuts:
-            cut.timestamp_cpu_sec += start
+        self.merge_delegate_cuts(start, output.cuts, _support_cuts(output, end - start))
         for row in output.trace:
             if "cpu_sec" in row:
                 row["cpu_sec"] += start
@@ -933,12 +1007,14 @@ class _Search:
                     and row.get("status") == CertStatus.NUMERICAL and _trace_feasible(row)):
                 output.best_numerical_candidate = _trace_candidate(row)
         result.trace.extend(output.trace)
-        result.cuts.extend(output.cuts)
         result.resource_rows.extend(output.resource_rows)
-        result.pruned_box_ids.extend(output.pruned_box_ids)
+        for box_id in output.pruned_box_ids:
+            if box_id not in result.pruned_box_ids:
+                result.pruned_box_ids.append(box_id)
         result.counterfactual_pruned_box_ids.extend(output.counterfactual_pruned_box_ids)
         result.extra.update({k: v for k, v in output.extra.items()
-                             if not k.startswith("warm_start_") and k != "returned_status"})
+                             if not k.startswith("warm_start_")
+                             and k not in ("returned_status", "support_cuts")})
         returned_status = output.extra.get("returned_status")
         if output.feasible and returned_status in (CertStatus.VERIFIED, CertStatus.NUMERICAL):
             # An atomic summary may report only the observed winner and a
@@ -963,6 +1039,29 @@ class _Search:
             else:
                 self.merge_feasible(status, value, witness, candidate)
 
+    def apply_delegate_event(self, event: DelegateEvent, origin: float, start: float,
+                             end: float) -> None:
+        ledger = self.result.ledger
+        self.budget.charge_event(event, start)
+        if end > ledger.cpu_deadline_sec:
+            raise _Deadline
+        for row in event.resource_rows:
+            box = self.box_by_id.get(row.box_id)
+            if box is None:
+                ledger.n_rejected_foreign_rows += 1
+            else:
+                self.apply_rows(box, (row,))
+        for box_id, supports in event.excluded_supports.items():
+            if box_id in self.box_by_id:
+                self.box_by_id[box_id].exclude(supports)
+        value = event.witness_verified_value
+        if value is not None and math.isfinite(value):
+            if self.result.first_feasible_cpu_sec is None:
+                self.result.first_feasible_cpu_sec = end
+            self.merge_feasible(CertStatus.VERIFIED, value, event.witness_id or "",
+                                event.witness_candidate)
+        self.merge_delegate_cuts(origin, event.box_cuts, event.support_cuts)
+
     def delegate(self) -> None:
         budget = self.budget
         ledger = budget.ledger
@@ -975,9 +1074,7 @@ class _Search:
             if self.arm == "P_feasible_first":
                 output = self.arena.run_feasible_first(remaining, rng)
             elif self.arm == "D_static":
-                static = getattr(self.arena, "run_static_rival", None)
-                if not callable(static):
-                    raise ValueError("D_static requires the arena to implement run_static_rival")
+                static = getattr(self.arena, "run_static_rival")
                 output = static(remaining, rng, initial)
             else:
                 output = self.arena.run_domain_rival(remaining, rng, initial)
@@ -995,6 +1092,7 @@ class _Search:
                 self.accept_atomic(output, start, end)
             return
 
+        origin = start  # Cut offsets use the whole stream, unlike per-item CPU charges.
         stream = iter(output)
         while True:
             budget.check()
@@ -1004,6 +1102,10 @@ class _Search:
                 if end > ledger.cpu_deadline_sec:
                     raise _Deadline
                 return
+            if isinstance(item, DelegateEvent):
+                self.apply_delegate_event(item, origin, start, end)
+                start = budget.check()
+                continue
             candidate, ev = item
             category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
             cost = min(end, ledger.cpu_deadline_sec) - start
@@ -1046,7 +1148,8 @@ class _Search:
                     _Box(spec, [s for s in spec.supports if not s or self.arm != "B1_null_only"])
                     for spec in self.arena.get_boxes()
                 ]
-                if len({b.spec.box_id for b in self.boxes}) != len(self.boxes):
+                self.box_by_id = {b.spec.box_id: b for b in self.boxes}
+                if len(self.box_by_id) != len(self.boxes):
                     raise ValueError("box IDs must be unique")
                 if self.frozen is not None:
                     # Validate even at a zero deadline. Bill this indivisible
@@ -1078,6 +1181,12 @@ class _Search:
         except _Deadline:
             self.result.extra["timed_out"] = True
         result = self.result
+        # All cut and feasibility timestamps now share the arm's clock.
+        first = result.first_feasible_cpu_sec
+        result.ledger.n_cuts_before_first_feasible = sum(
+            not cut.shadow_only and (first is None or cut.timestamp_cpu_sec < first)
+            for cut in result.cuts
+        )
         if self.policy.feedback:
             result.extra["proof_gate_stats"] = {
                 "proof_calls": self.proof_calls,
@@ -1111,6 +1220,8 @@ def run_arm(
     """
     if arm_name not in ARM_NAMES:
         raise ValueError(f"unknown arm {arm_name!r}")
+    if arm_name == "D_static" and not callable(getattr(arena, "run_static_rival", None)):
+        raise ValueError("D_static requires the arena to implement run_static_rival")
     if scheduler_mode not in ("auto", "two_level", "sweep"):
         raise ValueError(f"unknown scheduler mode {scheduler_mode!r}")
     if scheduler_mode == "auto":
@@ -1143,44 +1254,91 @@ def run_all_arms(
     arena: ArenaAdapter, *, instance_id: str, seed: int, cpu_deadline_sec: float,
     initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
 ) -> dict[str, ArmRunResult]:
-    """Run all eleven arms on the same immutable instance with fresh equal budgets."""
+    """Run all supported arms on the same immutable instance with fresh equal budgets."""
     return {
         arm: run_arm(arena, arm, instance_id=instance_id, seed=seed,
                      cpu_deadline_sec=cpu_deadline_sec, reset_caches=True,
                      initial_frozen_incumbent=initial_frozen_incumbent)
         for arm in ARM_NAMES
+        if arm != "D_static" or callable(getattr(arena, "run_static_rival", None))
     }
+
+
+def _support_cuts(result: ArmRunResult, fallback_stamp: float = math.nan) -> Iterator[CutLogEntry]:
+    """Replay pre-typed evidence only when there is no authoritative log."""
+    typed = getattr(result, "support_cuts", ())
+    if typed:
+        yield from typed
+        return
+    for i, row in enumerate(result.extra.get("support_cuts", ()), 1):
+        if not isinstance(row, dict):
+            continue
+        threshold = row.get("incumbent_value")
+        yield CutLogEntry(
+            cut_id=row.get("cut_id", f"{result.arm}:support:{i}"),
+            model_version=row.get("model_version", ""), box_id=row["box_id"],
+            support=tuple(row["support"]), units=row.get("units", ""),
+            upper_bound=row["upper_bound"],
+            incumbent_value=-math.inf if threshold is None else threshold,
+            incumbent_witness_id=row.get("incumbent_witness_id"),
+            rounding_enclosure=None, relaxation_residual=None,
+            status=row.get("status", CertStatus.VERIFIED), proof_method=row.get("proof_method", ""),
+            shadow_only=row.get("shadow_only", False), children=(),
+            timestamp_cpu_sec=row.get("timestamp_cpu_sec", fallback_stamp),
+            scope_fingerprint=row.get("scope_fingerprint", ""),
+            proof_refs=tuple(row.get("row_ids", ())),
+        )
 
 
 def verify_cuts_against_oracle(
     run_result: ArmRunResult, oracle_box_values: dict[str, float],
+    oracle_support_values: dict[tuple[str, Support], float] | None = None,
 ) -> dict[str, Any]:
     """Audit real cuts against independent optima at the time of each decision.
 
-    Missing oracle values raise KeyError. Use -inf for a proven empty box.
+    Missing box optima raise KeyError. Missing support optima count as unaudited.
+    Use -inf for a proven empty box or support.
     An invalid relaxation need not have discarded an improving design.
     """
-    invalid, false = [], []
-    checked = 0
-    for cut in run_result.cuts:
-        if cut.shadow_only:
-            continue
-        optimum = oracle_box_values[cut.box_id]
+    def check(cut: CutLogEntry, optimum: float, invalid: list[str], false: list[str]) -> None:
         if isinstance(optimum, Fraction):
             optimum = _exact(optimum)
         if math.isnan(optimum):
             raise ValueError(f"unresolved oracle value for {cut.box_id}")
-        checked += 1
         if not cut.upper_bound >= optimum:
             invalid.append(cut.cut_id)
         threshold = _threshold(cut.incumbent_value, allow_missing=cut.incumbent_witness_id is None)
         if optimum > threshold:
             false.append(cut.cut_id)
+
+    invalid, false = [], []
+    invalid_support, false_support = [], []
+    checked = support_checked = unaudited = 0
+    for cut in run_result.cuts:
+        if not cut.shadow_only:
+            check(cut, oracle_box_values[cut.box_id], invalid, false)
+            checked += 1
+    for cut in _support_cuts(run_result):
+        if cut.shadow_only:
+            continue
+        key = (cut.box_id, tuple(cut.support))
+        if oracle_support_values is None or key not in oracle_support_values:
+            unaudited += 1
+            continue
+        check(cut, oracle_support_values[key], invalid_support, false_support)
+        support_checked += 1
+
+    invalid.extend(invalid_support)
+    false.extend(false_support)
     run_result.ledger.n_false_cut_flags = len(false)
     return {
         "n_checked": checked,
+        "n_support_checked": support_checked,
+        "n_unaudited_support_cuts": unaudited,
         "n_invalid_bounds": len(invalid),
         "n_false_cuts": len(false),
         "invalid_bounds": invalid,
         "false_cuts": false,
+        "invalid_support_bounds": invalid_support,
+        "false_support_cuts": false_support,
     }

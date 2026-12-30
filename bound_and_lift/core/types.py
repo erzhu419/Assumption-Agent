@@ -84,7 +84,7 @@ class ViolationCert:
 
 @dataclass
 class CutLogEntry:
-    """A box decision with its contemporaneous threshold and evidence.
+    """A box or support decision with its contemporaneous threshold and evidence.
 
     Verified -inf is an infeasibility proof, independent of any threshold.
     In that case -inf with no incumbent witness denotes no incumbent yet.
@@ -106,6 +106,8 @@ class CutLogEntry:
     children: tuple[str, ...]
     timestamp_cpu_sec: float
     notes: str = ""
+    scope_fingerprint: str = ""
+    proof_refs: tuple[str, ...] = ()
 
 
 @dataclass
@@ -217,6 +219,7 @@ class RefinementResult:
 
     The endpoint evaluation may already carry a violation certificate. Exhaustion
     ends restarts on this support and carries no proof of infeasibility.
+    Optional CPU offsets measure observation completion since the call began.
     """
 
     candidate: Candidate
@@ -230,6 +233,7 @@ class RefinementResult:
     cpu_sec: float = 0.0
     exhausted: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+    observation_cpu_offsets: tuple[float, ...] = ()
 
 
 @dataclass
@@ -285,15 +289,32 @@ class ArmRunResult:
     extra: dict[str, Any] = field(default_factory=dict)
     best_verified_candidate: Candidate | None = None
     returned_candidate: Candidate | None = None
+    support_cuts: list[CutLogEntry] = field(default_factory=list)
+
+
+@dataclass
+class DelegateEvent:
+    """Completed delegate work with incremental charges and cuts timed since delegation."""
+
+    proof_sec: float = 0.0
+    cert_sec: float = 0.0
+    relaxation_sec: float = 0.0
+    resource_rows: tuple[ResourceCutRow, ...] = ()
+    excluded_supports: dict[str, tuple[Support, ...]] = field(default_factory=dict)
+    witness_candidate: Candidate | None = None
+    witness_id: str | None = None
+    witness_verified_value: float | None = None
+    box_cuts: tuple[CutLogEntry, ...] = ()
+    support_cuts: tuple[CutLogEntry, ...] = ()
 
 
 class ArenaAdapter(Protocol):
     """One immutable instance. A fresh sampler stream is supplied to each arm.
 
     A rival may return its complete run with measured ledger, or yield evaluated
-    candidates as they finish for the runner to score and bill. The deadline
-    argument is the remaining CPU time in seconds. Atomic trace entries use
-    CPU time since delegation and should include the candidate for replay.
+    candidates and proof events as they finish for the runner to score and bill.
+    The deadline argument is the remaining CPU time in seconds. Atomic trace
+    entries use CPU time since delegation and should include the candidate for replay.
     """
 
     arena_id: str
@@ -325,11 +346,11 @@ class ArenaAdapter(Protocol):
 
     def run_feasible_first(
         self, deadline_sec: float, rng: Generator
-    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
+    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult] | DelegateEvent]: ...
 
     def run_domain_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float]
-    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
+    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult] | DelegateEvent]: ...
 
 
 @runtime_checkable
@@ -337,7 +358,7 @@ class RefinementAdapter(Protocol):
     """Shared local search with optional extraction via ViolationCertAdapter.
 
     With start=None, draw a fresh start from the supplied restart stream.
-    Return None only for an exhausted support with no observation to record.
+    Return None for an interrupted visit. Set exhausted=True to end restarts.
     """
 
     def refine(
@@ -383,7 +404,7 @@ class StaticRivalAdapter(Protocol):
 
     def run_static_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
-    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
+    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult] | DelegateEvent]: ...
 
 
 class WitnessCertifierAdapter(Protocol):

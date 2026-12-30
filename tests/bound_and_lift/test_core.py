@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from bound_and_lift.core import (
     ARM_NAMES, ArmRunResult, BoxBound, BoxSpec, BudgetLedger, Candidate, CertStatus,
-    EvalResult, ResourceCutRow, ViolationCert, engine, run_all_arms, run_arm,
+    CutLogEntry, EvalResult, ResourceCutRow, ViolationCert, engine, run_all_arms, run_arm,
     verify_cuts_against_oracle,
 )
 from bound_and_lift.core.interval import (
@@ -28,7 +28,7 @@ from bound_and_lift.core.stats import (
     paired_max_t_bootstrap, proposition_b_counts, proposition_c_survival_curve,
     stronger_top_mq_mass,
 )
-from bound_and_lift.core.types import FrozenIncumbentWitness, RefinementResult
+from bound_and_lift.core.types import DelegateEvent, FrozenIncumbentWitness, RefinementResult
 
 sys.path.pop(0)
 
@@ -272,6 +272,14 @@ def test_all_eleven_equal_budget_arms():
     assert summary.count("\n") == 12 and "| `M_full` | 1 | 12 | 100.0%" in summary
 
 
+def test_run_all_arms_skips_only_the_missing_static_rival(monkeypatch):
+    monkeypatch.delattr(Grid, "run_static_rival")
+    arena = Grid()
+    assert tuple(run_all_arms(arena, **OPTIONS)) == tuple(a for a in ARM_NAMES if a != "D_static")
+    with pytest.raises(ValueError, match="run_static_rival"):
+        run_arm(arena, "D_static", **OPTIONS)
+
+
 def test_public_arm_boundaries_reset_proof_work_once_unless_opted_out():
     class Cached(Grid):
         resets = 0
@@ -386,6 +394,39 @@ def test_oracle_distinguishes_invalid_bounds_from_actual_false_cuts():
         report = verify_cuts_against_oracle(run, {"dead": optimum, "empty": -math.inf})
         assert report["invalid_bounds"] == [dead.cut_id]
         assert report["n_false_cuts"] == run.ledger.n_false_cut_flags == false
+
+
+def test_oracle_catches_false_support_cut_only_with_its_own_optimum():
+    arena = Grid()
+    arena.upper = {"repair": 80}
+    arena.support_bound = lambda box, s, rows: (-math.inf, VERIFIED) if s == CENTER else None
+    run = run_arm(arena, "A1_bound_only", **OPTIONS)
+    assert run.returned_value == 10 and not run.cuts and run.ledger.n_support_cuts == 1
+    cut, = run.support_cuts
+    assert cut.box_id == "repair" and cut.support == CENTER and not cut.shadow_only
+    assert cut.upper_bound == -math.inf
+    oracle = {"repair": 12.}
+    report = verify_cuts_against_oracle(run, oracle, {("repair", CENTER): 12.})
+    assert report["n_checked"] == report["n_unaudited_support_cuts"] == 0
+    assert report["n_support_checked"] == report["n_invalid_bounds"] == 1
+    assert report["n_false_cuts"] == run.ledger.n_false_cut_flags == 1
+    assert report["invalid_support_bounds"] == report["false_support_cuts"] == [cut.cut_id]
+    assert report["false_cuts"] == [cut.cut_id]
+    for missing in (None, {("repair", SIDE): 10.}):
+        report = verify_cuts_against_oracle(run, oracle, missing)
+        assert report["n_unaudited_support_cuts"] == 1
+        assert report["n_support_checked"] == run.ledger.n_false_cut_flags == 0
+
+
+def test_oracle_replays_legacy_support_dicts_and_skips_shadows():
+    run = run_arm(Grid(), "B1_null_only", **OPTIONS)
+    del run.support_cuts  # Replay a result written before the typed field existed.
+    row = dict(box_id="repair", support=list(CENTER), upper_bound=-math.inf,
+               incumbent_value=None, incumbent_witness_id=None)
+    run.extra["support_cuts"] = [row, dict(row, shadow_only=True)]
+    report = verify_cuts_against_oracle(run, {}, {("repair", CENTER): 12.})
+    assert report["n_support_checked"] == report["n_invalid_bounds"] == 1
+    assert report["n_false_cuts"] == run.ledger.n_false_cut_flags == 1
 
 
 def test_h_failure_and_unknown_are_not_incumbents():
@@ -926,6 +967,103 @@ def test_static_rival_receives_verified_bounds_and_remaining_budget(clock):
         run_arm(arena, "D_static", **OPTIONS)
 
 
+def _delegate_cut(box_id, offset, *, support=(), shadow=False):
+    return CutLogEntry(
+        cut_id=f"delegate:{box_id}:{support}", model_version=Grid.model_version, box_id=box_id,
+        support=support, units=Grid.units, upper_bound=10 if support else -math.inf,
+        incumbent_value=11, incumbent_witness_id="lower", rounding_enclosure=None,
+        relaxation_residual=None, status=NUMERICAL if shadow else VERIFIED,
+        proof_method="screen", shadow_only=shadow, children=(), timestamp_cpu_sec=offset,
+        scope_fingerprint="grid-1",
+    )
+
+
+def test_streamed_delegate_merges_proofs_and_cuts_between_evaluations(clock):
+    class Static(Grid):
+        upper = {"repair": 80, "empty": 100}
+
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="grid-1") for box in super().get_boxes()]
+
+        def compute_box_bound(self, *args):
+            clock.now += 1 / 32
+            return super().compute_box_bound(*args)
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += 1 / 32
+            yield FROZEN.candidate, replace(self.evaluate(FROZEN.candidate), status=NUMERICAL)
+            row = ResourceCutRow("floor", "repair", 0, {}, 1, VERIFIED, "cover", 1 / 16,
+                                 scope_fingerprint="grid-1", excluded_supports=(WEAK,))
+            foreign = replace(row, row_id="other", scope_fingerprint="wrong",
+                              excluded_supports=(CENTER,))
+            clock.now += 1 / 8
+            yield DelegateEvent(
+                proof_sec=1 / 16, cert_sec=1 / 32, relaxation_sec=1 / 32,
+                resource_rows=(row, row, foreign), excluded_supports={"repair": (BLIND,)},
+                witness_candidate=FROZEN.candidate, witness_id="lower", witness_verified_value=11,
+                box_cuts=(_delegate_cut("empty", 1 / 64),
+                          _delegate_cut("repair", 1 / 16, shadow=True)),
+                support_cuts=(_delegate_cut("repair", 1 / 8, support=SIDE),),
+            )
+            clock.now += 1 / 32
+            failed = Candidate("repair", (), (0.,), {})
+            yield failed, self.evaluate(failed, False)
+
+    run = run_arm(Static(), "D_static", **OPTIONS)
+    ledger = run.ledger
+    assert ledger.n_evals == 2 and ledger.n_failures == 1
+    assert ledger.proof_sec == 1 / 16 and ledger.cert_sec == 1 / 32
+    assert ledger.relaxation_sec == 3 / 32
+    assert ledger.eval_base_sec == ledger.eval_lift_sec == 1 / 32
+    assert ledger.total_cpu_sec == 1 / 4 <= ledger.cpu_deadline_sec
+    assert ledger.n_resource_rows == ledger.n_rejected_foreign_rows == 1
+    assert [row.row_id for row in run.resource_rows] == ["floor"]
+    assert run.extra["frontier"] == {"repair": ((), CENTER)}
+    assert run.best_verified_value == 11 and run.best_verified_witness_id == "lower"
+    assert run.best_verified_candidate == FROZEN.candidate
+    assert run.returned_value == 12 and run.extra["returned_status"] == NUMERICAL
+    assert run.pruned_box_ids == ["empty"] and ledger.n_cuts == ledger.n_shadow_cuts == 1
+    assert run.cuts[0].timestamp_cpu_sec == 5 / 64 < run.first_feasible_cpu_sec
+    assert ledger.n_cuts_before_first_feasible == ledger.n_support_cuts == 1
+    cut, = run.support_cuts
+    assert cut.support == SIDE and cut.timestamp_cpu_sec == 3 / 16
+
+
+def test_streamed_witness_alone_promotes_and_charges_only_remaining_budget(clock):
+    class Static(Grid):
+        upper = {"repair": 80}
+
+        def compute_box_bound(self, *args):
+            clock.now += 1 / 8
+            return super().compute_box_bound(*args)
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += deadline_sec
+            yield DelegateEvent(proof_sec=1., witness_candidate=FROZEN.candidate,
+                                witness_verified_value=12, witness_id="center")
+
+    run = run_arm(Static(), "D_static", **OPTIONS)
+    assert run.feasible and run.returned_value == run.best_verified_value == 12
+    assert run.returned_candidate == FROZEN.candidate and run.ledger.n_evals == 0
+    assert run.first_feasible_cpu_sec == run.ledger.total_cpu_sec == run.ledger.cpu_deadline_sec
+    assert run.ledger.proof_sec == 3 / 8
+
+
+def test_overreported_event_time_preserves_later_measured_evaluations(clock):
+    class Stream(Grid):
+        def run_feasible_first(self, deadline_sec, rng):
+            clock.now += 1 / 64
+            yield DelegateEvent(proof_sec=.25, cert_sec=.25)
+            for item in super().run_feasible_first(deadline_sec, rng):
+                clock.now += 15 / 64
+                yield item
+
+    ledger = run_arm(Stream(), "P_feasible_first", **OPTIONS).ledger
+    assert ledger.total_cpu_sec == ledger.cpu_deadline_sec
+    assert ledger.eval_base_sec == ledger.eval_lift_sec == 15 / 64
+    assert ledger.proof_sec >= 0 and ledger.cert_sec >= 0
+
+
 @pytest.mark.parametrize("arm", ARM_NAMES)
 def test_warm_start_charged_once_before_bounds_and_search(arm, clock):
     class Warm(Grid):
@@ -1045,6 +1183,45 @@ def test_atomic_delegate_merges_warm_start_and_completed_observations(
     assert result.returned_candidate == (warm if ok and score < 12 else rival)
     assert result.returned_value == (max(12, score) if ok else score)
     assert result.extra["returned_status"] == (warm_status if ok and score < 12 else rival_status)
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_atomic_cuts_use_warm_feasibility_and_only_completed_timestamps(clock, interrupted):
+    class Atomic(Grid):
+        upper = {"repair": 80, "dead": 3, "empty": 100, "tie": 12}
+
+        def warm_start_candidate(self):
+            return FROZEN.candidate
+
+        def evaluate(self, candidate, extract_cert=True):
+            clock.now += 1 / 16
+            return super().evaluate(candidate, extract_cert)
+
+        def run_static_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += deadline_sec
+            cuts = [_delegate_cut("empty", 1 / 8),
+                    _delegate_cut("repair", deadline_sec, shadow=True)]
+            if interrupted:
+                clock.now += 1 / 32
+                cuts.append(_delegate_cut("tie", deadline_sec + 1 / 32))
+            ledger = BudgetLedger(deadline_sec, n_cuts=len(cuts) - 1, n_shadow_cuts=1,
+                                  n_cuts_before_first_feasible=len(cuts) - 1, n_support_cuts=1)
+            result = ArmRunResult(
+                "D_static", "", 0, None, None, None, None, self.no_solution_floor, False, ledger,
+                cuts=cuts, pruned_box_ids=[c.box_id for c in cuts if not c.shadow_only],
+                support_cuts=[_delegate_cut("repair", deadline_sec, support=SIDE)],
+            )
+            if interrupted:
+                raise engine._Deadline(result)
+            return result
+
+    run = run_arm(Atomic(), "D_static", **OPTIONS)
+    assert run.extra["timed_out"] is interrupted
+    assert run.first_feasible_cpu_sec == 1 / 16 and run.ledger.n_cuts_before_first_feasible == 0
+    assert [cut.timestamp_cpu_sec for cut in run.cuts] == [1 / 16, 3 / 16, 1 / 2]
+    assert run.pruned_box_ids == ["dead", "empty"]
+    assert run.ledger.n_cuts == 2 and run.ledger.n_shadow_cuts == 1
+    assert run.ledger.n_support_cuts == 1 and run.support_cuts[0].timestamp_cpu_sec == 1 / 2
 
 
 def test_atomic_observed_winner_and_conservative_bound_are_merged_separately(clock):
@@ -1178,6 +1355,65 @@ def test_paired_zero_variance_and_interaction():
     varying = factorial_interaction([9, 7, 9], [4, 3, 5], [5, 4, 3], [2, 2, 2])
     assert varying["inferential_valid"] is True and varying["interaction"] == 7 / 3
     assert varying["ci"][0] < varying["interaction"] < varying["ci"][1]
+
+
+def test_refinement_counts_repeated_failed_evaluations_in_order():
+    ids = [str(i % 25) for i in range(30)]
+
+    class Repeated(Grid):
+        upper = {"tie": 12}
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            point = Candidate(box.box_id, support, (0.,), {})
+            observations = tuple((point, EvalResult(key, 0, 0, 0, True, False, VERIFIED))
+                                 for key in ids)
+            return RefinementResult(*observations[-1], observations=observations, exhausted=True)
+
+    run = run_arm(Repeated(), "B1_null_only", **OPTIONS)
+    assert run.ledger.n_evals == run.ledger.n_failures == 30
+    assert [row["candidate_id"] for row in run.trace] == ids
+
+
+def test_interrupted_refinement_retries_and_keeps_support_at_deadline(clock):
+    class Interrupted(Grid):
+        upper = {"tie": 12}
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            self.draws.append(support)
+            clock.now += .25
+            return None
+
+    arena = Interrupted()
+    run = run_arm(arena, "B1_null_only", **OPTIONS)
+    assert arena.draws == [(), ()]
+    assert run.extra["timed_out"] and run.ledger.n_evals == 0
+    assert run.extra["frontier"] == {"tie": ((),)}
+
+
+def test_refinement_rebases_observation_offsets_within_the_call(clock):
+    class Timed(Grid):
+        upper = {"tie": 12}
+
+        def compute_box_bound(self, *args):
+            clock.now += 1 / 8
+            return super().compute_box_bound(*args)
+
+        def refine(self, box, support, start, deadline_sec, **kwargs):
+            clock.now += 1 / 4
+            point = Candidate(box.box_id, support, (0.,), {})
+            best = self.evaluate(point)
+            failed = replace(best, candidate_id="failed", g_ok=False)
+            endpoint = replace(point, x=(1.,))
+            last = self.evaluate(endpoint)
+            return RefinementResult(
+                endpoint, last, point, best, exhausted=True,
+                observations=((point, failed), (point, best), (endpoint, last)),
+                observation_cpu_offsets=(-1., 1 / 16, 1.),
+            )
+
+    run = run_arm(Timed(), "A1_bound_only", **OPTIONS)
+    assert [row["cpu_sec"] for row in run.trace] == [1 / 8, 3 / 16, 3 / 8]
+    assert run.first_feasible_cpu_sec == 3 / 16
 
 
 def test_refinement_records_batch_and_extracts_only_changed_failed_endpoints(clock):
@@ -1405,6 +1641,9 @@ def test_support_bounds_require_strict_verified_threshold(arm, witness, status, 
     class Screen(RestartGrid):
         scores = {"repair": {(): None, CENTER: 12, SIDE: 10, ("near",): 11, WEAK: 3, BLIND: 4}}
 
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="grid-1") for box in super().get_boxes()]
+
         def warm_start_candidate(self):
             return FROZEN.candidate
 
@@ -1424,6 +1663,7 @@ def test_support_bounds_require_strict_verified_threshold(arm, witness, status, 
     supports = set(arena.scores["repair"])
     assert run.ledger.relaxation_sec == .015625 * len(supports)  # Once across both restarts.
     assert run.ledger.n_support_cuts == len(expected)
+    assert {cut.scope_fingerprint for cut in run.support_cuts} == {"grid-1"}
     assert {cut["support"] for cut in run.extra["support_cuts"]} == expected
     assert {t["support"] for t in run.trace[1:]} == supports - expected
     assert not run.cuts and not run.pruned_box_ids  # Exhaustion alone cannot close a box.
@@ -1442,6 +1682,7 @@ def test_new_resource_rows_invalidate_cached_support_bounds():
     run = run_arm(RowScreen(), "M_full", **OPTIONS)
     assert scopes == [(), ("floor",)]
     assert run.ledger.n_support_cuts == run.ledger.n_base_evals == 1
+    assert run.support_cuts[0].proof_refs == ("floor",)
     assert not run.cuts
 
 
