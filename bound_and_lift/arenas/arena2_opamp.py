@@ -26,7 +26,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy import optimize, signal
 
-from bound_and_lift.core.engine import _keyed_rng
+from bound_and_lift.core.engine import _keyed_rng, _StaticRouting
 from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
@@ -1063,6 +1063,21 @@ class Arena2Adapter:
         *, instance_id: str | None = None, seed: int | None = None,
     ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
         """Charge box-only proofs up front, then stream trials on ranked supports."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed)
+
+    def run_static_routed_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
+    ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
+        """Reorder the screened supports using live violations between simplex searches."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed, routed=True)
+
+    def _run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None, seed: int | None, routed: bool = False,
+    ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
         t0 = time.process_time()
         end = t0 + deadline_sec
         # Leave room for an indivisible vertex enumeration and RC proof.
@@ -1180,12 +1195,17 @@ class Arena2Adapter:
         base_id = self.arena_id if instance_id is None else instance_id
         base_seed = int(rng.integers(0, 2**31)) if seed is None else seed
         restarts = Counter()
+        routing = _StaticRouting(self.extract_violation_cert) if routed else None
         while plans:
+            visits = {
+                box.box_id: routing.ordered(box.box_id, live) if routing is not None else iter(live)
+                for box, live, _, _ in plans
+            }
             for j in range(max(len(live) for _, live, _, _ in plans)):
                 for box, live, _, _ in plans:
                     if box.box_id in pruned_boxes or j >= len(live):
                         continue
-                    support = live[j]
+                    support = next(visits[box.box_id])
                     if support:
                         key = (box.box_id, support)
                         keyed = _keyed_rng(base_id, base_seed, box.box_id, support, restarts[key])
@@ -1196,6 +1216,8 @@ class Arena2Adapter:
                     try:
                         for candidate, ev in size_support(box, support, start):
                             yield candidate, ev
+                            if routing is not None and not ev.feasible:
+                                yield routing.observe(candidate, ev, box.scope_fingerprint)
                             yield from prune_after(ev)
                             if box.box_id in pruned_boxes:
                                 break

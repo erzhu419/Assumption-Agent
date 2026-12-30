@@ -1,4 +1,4 @@
-"""Equal single-process CPU budgets for the Phase-0 arms."""
+"""Equal single-process CPU budgets for the search and comparison arms."""
 
 from __future__ import annotations
 
@@ -32,12 +32,24 @@ def _rng(seed: int, role: str) -> np.random.Generator:
     return np.random.default_rng(np.random.SeedSequence([seed, _ROLE_IDS[role]]))
 
 
+def _stream(key: tuple[Any, ...]) -> np.random.Generator:
+    digest = hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).digest()
+    return np.random.default_rng(int.from_bytes(digest[:16], "big"))
+
+
 def _keyed_rng(instance_id: str, seed: int, box_id: str, support: Support,
                restart_idx: int) -> np.random.Generator:
     """Draw the same restart independently of scheduling and other supports."""
-    key = (instance_id, int(seed), box_id, list(support), int(restart_idx))
-    digest = hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).digest()
-    return np.random.default_rng(int.from_bytes(digest[:16], "big"))
+    return _stream((instance_id, int(seed), box_id, list(support), int(restart_idx)))
+
+
+def _class_roster_rng(instance_id: str, seed: int) -> np.random.Generator:
+    return _stream((instance_id, int(seed), "class_roster"))
+
+
+def _class_order_rng(instance_id: str, seed: int, class_id: str,
+                     pass_idx: int) -> np.random.Generator:
+    return _stream((instance_id, int(seed), "class_order", class_id, int(pass_idx)))
 
 
 def _threshold(value: float, *, allow_missing: bool = False) -> float:
@@ -67,6 +79,16 @@ _POLICIES = {
     "P_feasible_first": _Policy(),
     "D_domain_rival": _Policy(bounds=True),
     "D_static": _Policy(bounds=True),
+    "A0_scheduler_only": _Policy(),
+    "A0_cuts_only": _Policy(feedback=True),
+    "A1_bound_cuts": _Policy(bounds=True, feedback=True),
+    "A2_routing_cuts": _Policy(routing=True, feedback=True),
+    "D_static_routed": _Policy(bounds=True),
+}
+
+_STATIC_METHODS = {
+    "D_static": "run_static_rival",
+    "D_static_routed": "run_static_routed_rival",
 }
 
 
@@ -169,6 +191,42 @@ class _Budget:
 
 
 @dataclass
+class _StaticRouting:
+    """Rank only the static rival's survivors. Proofs stay with the rival."""
+
+    extract: Callable[[Candidate, EvalResult], ViolationCert | None]
+    scores: dict[str, dict[str, float]] = field(default_factory=dict)
+
+    def observe(self, candidate: Candidate, ev: EvalResult, scope: str) -> DelegateEvent:
+        start = time.process_time()
+        cert = self.extract(candidate, ev)
+        elapsed = time.process_time() - start
+        if (cert is not None and cert.box_id == candidate.box_id
+                and cert.support == candidate.support and cert.scope_fingerprint == scope):
+            self.scores.setdefault(candidate.box_id, {}).update(cert.ranking_scores)
+        return DelegateEvent(cert_sec=elapsed)
+
+    def choose(self, box_id: str, supports: Iterable[Support], default: Support) -> Support:
+        """Keep null slots and favor the original static draw on a tie."""
+        scores = self.scores.get(box_id)
+        if not default or not scores:
+            return default
+        return max((s for s in supports if s),
+                   key=lambda s: (sum(scores.get(k, 0.) for k in s), s == default))
+
+    def ordered(self, box_id: str, order: list[Support]) -> Iterator[Support]:
+        """Re-rank after each visit without changing the original tie order."""
+        pending = dict.fromkeys(s for s in order if s)
+        for slot in order:
+            if not slot:
+                yield slot
+                continue
+            support = self.choose(box_id, pending, next(iter(pending)))
+            del pending[support]
+            yield support
+
+
+@dataclass
 class _Box:
     spec: BoxSpec
     supports: list[Support]
@@ -197,11 +255,12 @@ class _Box:
             return self.numerical
         return self.verified
 
-    def route(self, cert: ViolationCert) -> tuple[Support, ...] | None:
+    def route(self, cert: ViolationCert, *, update_scores: bool = True) -> tuple[Support, ...] | None:
         """Return new exclusions, or None for a foreign certificate."""
         if not self.accepts(cert):
             return None
-        self.scores.update(cert.ranking_scores)
+        if update_scores:
+            self.scores.update(cert.ranking_scores)
         if cert.status != CertStatus.VERIFIED:
             return ()
         excluded = set(cert.excluded_supports)
@@ -235,6 +294,8 @@ class _ClassState:
     feas_progress: float = 0.0
     pending: dict[tuple[str, Support], _Box] = field(default_factory=dict)
     ranked_turn: bool = True
+    class_id: str = ""
+    pass_idx: int = 0
 
     @property
     def live(self) -> bool:
@@ -254,33 +315,30 @@ class _ClassState:
             score += 1.0 - 1.0 / (1.0 + gap_rate)
         return score
 
-    def next_pair(self, rng: np.random.Generator) -> tuple[_Box, Support]:
+    def next_pair(self, instance_id: str, seed: int) -> tuple[_Box, Support]:
         """Alternate learned rankings with a random permutation without replacement."""
-        while True:
-            if not self.pending:
-                pairs = [(b, s) for b in self.boxes if not b.closed for s in b.supports]
-                rng.shuffle(pairs)
-                self.pending = {(b.spec.box_id, s): b for b, s in pairs}
-                self.ranked_turn = True
-            # All null diagnostics precede ranked lifts in the initial pass.
-            null = next(((b.spec.box_id, ()) for b in self.boxes
-                         if (b.spec.box_id, ()) in self.pending), None)
-            if null is not None:
-                key = null
-            else:
-                key = next(reversed(self.pending))
-                if self.ranked_turn and any(b.scores for b in self.boxes):
-                    key = max(self.pending, key=lambda k: sum(
-                        self.pending[k].scores.get(j, 0.) for j in k[1]
-                    ))
-                self.ranked_turn = not self.ranked_turn
-            box = self.pending.pop(key)
-            if not box.closed and key[1] in box.supports:
-                return box, key[1]
-            # One resource row can invalidate thousands of queued supports.
-            # Drop the whole stale batch before ranking the survivors again.
-            live = {(b.spec.box_id, s) for b in self.boxes if not b.closed for s in b.supports}
-            self.pending = {k: b for k, b in self.pending.items() if k in live}
+        # Stale entries must consume neither a turn nor a draw.
+        live = {(b.spec.box_id, s) for b in self.boxes if not b.closed for s in b.supports}
+        self.pending = {k: b for k, b in self.pending.items() if k in live}
+        if not self.pending:
+            # Always permute the complete immutable catalogue before applying cuts.
+            pairs = [(b, s) for b in self.boxes for s in b.spec.supports]
+            _class_order_rng(instance_id, seed, self.class_id, self.pass_idx).shuffle(pairs)
+            self.pass_idx += 1
+            self.pending = {(b.spec.box_id, s): b for b, s in pairs if (b.spec.box_id, s) in live}
+            self.ranked_turn = True
+        null = next(((b.spec.box_id, ()) for b in self.boxes
+                     if (b.spec.box_id, ()) in self.pending), None)
+        if null is not None:
+            key = null
+        else:
+            key = next(reversed(self.pending))
+            if self.ranked_turn and any(b.scores for b in self.boxes):
+                key = max(self.pending, key=lambda k: sum(
+                    self.pending[k].scores.get(j, 0.) for j in k[1]
+                ))
+            self.ranked_turn = not self.ranked_turn
+        return self.pending.pop(key), key[1]
 
 
 def _completed_stamp(elapsed: float, start: float, limit: float) -> float | None:
@@ -379,6 +437,10 @@ class _Search:
         self.k_ban = k_ban
         self.boxes: list[_Box] = []
         self.box_by_id: dict[str, _Box] = {}
+        self._visited_seen: set[tuple[str, Support]] = set()
+        self._visited_list: list[list[Any]] = []
+        self.pre_ff_support_cpu: dict[tuple[str, Support], float] = {}
+        self._pre_ff_cpu_complete = True
         self.logged_support_cuts: set[tuple[str, Support]] = set()
         self.shadows: set[tuple[str, float, float]] = set()
         self.numerical_id: str | None = None
@@ -454,7 +516,7 @@ class _Search:
         if upper_bound == -math.inf:
             notes = f"Certified infeasible. {notes}".rstrip()
         # Delegates can supply their own independently numbered :support: cuts.
-        kind = "exclusion" if self.arm in ("D_static", "D_domain_rival") else "support"
+        kind = "exclusion" if self.arm in (*_STATIC_METHODS, "D_domain_rival") else "support"
         for support in supports:
             self.add_support_cut(CutLogEntry(
                 cut_id=f"{self.arm}:{kind}:{len(self.result.support_cuts) + 1}",
@@ -627,8 +689,19 @@ class _Search:
             return False
         return self.promote_proof(lower, ev.candidate_id, candidate)
 
-    def record(self, candidate: Candidate, ev: EvalResult, stamp: float) -> bool:
+    def track_visit(self, box_id: str, support: Support, cpu: float | None = None) -> None:
+        """Keep first-visit order and aggregate only measured evaluation CPU."""
+        key = (box_id, support)
+        if key not in self._visited_seen:
+            self._visited_seen.add(key)
+            self._visited_list.append([box_id, list(support)])
+        if cpu is not None and self.result.first_feasible_cpu_sec is None:
+            self.pre_ff_support_cpu[key] = self.pre_ff_support_cpu.get(key, 0.) + max(0., cpu)
+
+    def record(self, candidate: Candidate, ev: EvalResult, stamp: float,
+               *, eval_cpu: float | None = None) -> bool:
         """Record a completed observation and report whether either best changed."""
+        self.track_visit(candidate.box_id, candidate.support, eval_cpu)
         result = self.result
         ledger = result.ledger
         ledger.n_evals += 1
@@ -683,7 +756,7 @@ class _Search:
         return True
 
     def route_certificate(self, box: _Box, cert: ViolationCert, stamp: float) -> bool:
-        excluded = box.route(cert)
+        excluded = box.route(cert, update_scores=self.policy.routing)
         if excluded is None:
             self.result.ledger.n_rejected_foreign_rows += 1
             return False
@@ -743,7 +816,7 @@ class _Search:
             self.route_certificate(box, cert, stamp)
             new_rows = self.apply_rows(box, rows, stamp)
             changed |= new_rows
-        if changed:
+        if changed and self.policy.bounds:
             self.solve_bound(box)
             self.compare(box)
         if attempted:
@@ -755,7 +828,8 @@ class _Search:
     def route_endpoint(self, box: _Box, res: RefinementResult, trace: dict[str, Any],
                        stamp: float, *, eager: bool) -> None:
         candidate, ev = res.candidate, res.eval_result
-        if not self.policy.routing or box.closed or ev.feasible or ev.status == CertStatus.UNKNOWN:
+        if (not (self.policy.routing or self.policy.feedback) or box.closed
+                or ev.feasible or ev.status == CertStatus.UNKNOWN):
             return
         sig = ((candidate.box_id, candidate.support, tuple(res.failure_signature))
                if res.failure_signature is not None
@@ -768,9 +842,11 @@ class _Search:
                     "cert_sec", extract, candidate, ev, res.derivative_cache,
                 )
             elif not eager:
-                category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
-                diagnostic, stamp = self.budget.call(category, self.arena.evaluate, candidate,
-                                                      extract_cert=True)
+                key = (candidate.box_id, candidate.support)
+                diagnostic, stamp, cpu = self.evaluate_support(
+                    key, self.arena.evaluate, candidate, extract_cert=True,
+                )
+                self.track_visit(*key, cpu)
                 cert = diagnostic.violation_cert
         self.seen_cert_sigs.add(sig)
         if cert is None:
@@ -822,12 +898,14 @@ class _Search:
     def search_classes(self) -> None:
         groups: dict[str, _ClassState] = {}
         for box in self.boxes:
-            if not box.closed and box.supports:
-                groups.setdefault(box.spec.class_id, _ClassState()).boxes.append(box)
-        classes = list(groups.values())
-        self.order_rng.shuffle(classes)
+            class_id = box.spec.class_id
+            groups.setdefault(class_id, _ClassState(class_id=class_id)).boxes.append(box)
+        classes = [groups[key] for key in sorted(groups)]
+        _class_roster_rng(self.result.instance_id, self.result.seed).shuffle(classes)
+        classes = [group for group in classes if group.live]
         if self.policy.bounds:
             classes.sort(key=lambda group: group.upper, reverse=True)
+        self.result.extra["initial_class_order"] = [group.class_id for group in classes]
         warmup = deque(classes)
         rotation = deque(classes)
         cyclic_cpu = ucb_cpu = 0.0
@@ -854,7 +932,7 @@ class _Search:
             first = len(result.trace)
             while group.live:
                 self.budget.check()
-                if self.visit(*group.next_pair(self.order_rng)) != "screened":
+                if self.visit(*group.next_pair(result.instance_id, result.seed)) != "screened":
                     break
             elapsed = max(self.budget.elapsed() - start, 1e-6)
             group.cpu += elapsed
@@ -876,7 +954,7 @@ class _Search:
                 ), default=0.))
 
     def observe_refinement(self, box: _Box, support: Support, res: RefinementResult,
-                           stamp: float, *, eager: bool, call_start: float = 0.) -> None:
+                           stamp: float, *, eager: bool, call_start: float, eval_cpu: float) -> None:
         def validate(candidate: Candidate) -> None:
             if candidate.box_id != box.spec.box_id or candidate.support != support:
                 raise ValueError("refinement changed the requested box or support")
@@ -897,6 +975,14 @@ class _Search:
         offsets = getattr(res, "observation_cpu_offsets", ())
         if len(offsets) != len(res.observations):
             offsets = ()
+        # A successful observation can occur partway through a solver batch.
+        # Count the prefix through that observation once, before any proof work.
+        if offsets and self.result.first_feasible_cpu_sec is None:
+            for (_, ev), offset in zip(res.observations, offsets):
+                if ev.feasible:
+                    eval_cpu = min(eval_cpu, max(0., offset))
+                    break
+        self.track_visit(box.spec.box_id, support, eval_cpu)
         feasible = []
         improved = False
         for i, (candidate, ev) in enumerate(observations):
@@ -919,6 +1005,24 @@ class _Search:
             self.blacklist(box, res.candidate.x)
         self.route_endpoint(box, res, endpoint_trace, stamp, eager=eager)
 
+    def evaluate_support(self, key: tuple[str, Support], func: Callable[..., _T],
+                         *args, **kwargs) -> tuple[_T, float, float]:
+        """Use the ledger's disjoint evaluation charge, including interrupted calls."""
+        category = "eval_lift_sec" if key[1] else "eval_base_sec"
+        ledger = self.result.ledger
+        before = getattr(ledger, category)
+        try:
+            value, stamp = self.budget.call(category, func, *args, **kwargs)
+        except _Deadline:
+            cost = getattr(ledger, category) - before
+            if cost > 0:
+                self.track_visit(*key, cost)
+            raise
+        cost = getattr(ledger, category) - before
+        if value is None:
+            self.track_visit(*key, cost)
+        return value, stamp, cost
+
     def visit(self, box: _Box, support: Support) -> Literal["screened", "interrupted", "used"]:
         """Only screening or sampler exhaustion permits an immediate retry."""
         if self.prune_support(box, support):
@@ -928,7 +1032,6 @@ class _Search:
         # Preserve the legacy blacklist's consecutive null retries. Refiners
         # get one quantum at a time, with bans tracked across restarts.
         attempts = self.k_ban if legacy and self.arm == "B3_blacklist" and not support else 1
-        category = "eval_lift_sec" if support else "eval_base_sec"
         key = (box.spec.box_id, support)
         ledger = self.result.ledger
         for _ in range(attempts):
@@ -938,7 +1041,7 @@ class _Search:
                 self.result.instance_id, self.result.seed, box.spec.box_id, support, restart
             )
             self.restart_counts[key] = restart + 1
-            hint = box.scores.copy() or None
+            hint = (box.scores.copy() or None) if self.policy.routing else None
             start = None
             # With an explicit radius, inspect the proposed start before
             # spending a quantum on a previously blacklisted neighborhood.
@@ -954,14 +1057,13 @@ class _Search:
                     math.dist(start.x, x) <= self.radius for x in box.banned_centers
                 ):
                     return "used"
-            before = getattr(ledger, category)
             if refining:
                 call_start = self.budget.check()
                 remaining = ledger.cpu_deadline_sec - call_start
                 quantum = min(remaining, max(0.5, ledger.cpu_deadline_sec / 12.0))
                 # None requests a fresh start from this support's own stream.
-                res, stamp = self.budget.call(
-                    category, self.refine, box.spec, support, start, quantum,
+                res, stamp, cost = self.evaluate_support(
+                    key, self.refine, box.spec, support, start, quantum,
                     active_constraints=box.active_constraints.get(support, ()),
                     rng=rng, ranking_hint=hint, extract_cert=False,
                 )
@@ -971,15 +1073,17 @@ class _Search:
                 if isinstance(res, RefinementResult) and res.exhausted:
                     box.supports.remove(support)
             else:
-                ev, stamp = self.budget.call(category, self.arena.evaluate, start,
-                                             extract_cert=self.policy.routing)
+                ev, stamp, cost = self.evaluate_support(
+                    key, self.arena.evaluate, start,
+                    extract_cert=self.policy.routing or self.policy.feedback,
+                )
                 call_start = stamp
                 res = RefinementResult(start, ev)
             # A skipped support avoids one local solve, including its internal evaluations.
             self.local_eval_count += 1
-            self.local_eval_cpu_total += getattr(ledger, category) - before
+            self.local_eval_cpu_total += cost
             self.observe_refinement(box, support, res, stamp, call_start=call_start,
-                                    eager=not refining)
+                                    eager=not refining, eval_cpu=cost)
             if (box.closed or res.eval_result.g_ok or res.eval_result.status == CertStatus.UNKNOWN):
                 break
         return "used"
@@ -998,6 +1102,16 @@ class _Search:
                 if not cut.shadow_only and cut.box_id in self.box_by_id:
                     self.box_by_id[cut.box_id].exclude((cut.support,))
 
+    def track_atomic_observation(self, row: dict[str, Any]) -> None:
+        # Legacy delegate timestamps include overhead and cannot identify evaluation CPU.
+        candidate = row.get("candidate")
+        if isinstance(candidate, Candidate):
+            self.track_visit(candidate.box_id, candidate.support)
+        else:
+            data = candidate if isinstance(candidate, dict) else row
+            if data.get("box_id") and "support" in data:
+                self.track_visit(data["box_id"], tuple(data["support"]))
+
     def recover_prefix(self, output: ArmRunResult, start: float, end: float) -> None:
         """Retain only timestamped work when an atomic delegate is interrupted."""
         result = self.result
@@ -1006,12 +1120,16 @@ class _Search:
         if "frontier" in output.extra:
             result.extra["frontier"] = output.extra["frontier"]
         self.budget.charge_partial(output.ledger, min(limit, end) - start)
+        if result.first_feasible_cpu_sec is None:
+            # There is no way to split a late aggregate charge at the deadline.
+            self._pre_ff_cpu_complete = False
 
         best = {}
         for item in output.trace:
             stamp = _completed_stamp(item.get("cpu_sec"), start, limit)
             if stamp is None:
                 continue
+            self.track_atomic_observation(item)
             result.trace.append({**item, "cpu_sec": stamp})
             candidate = item.get("candidate")
             data = candidate if isinstance(candidate, dict) else item
@@ -1054,12 +1172,21 @@ class _Search:
         for key, count in vars(output.ledger).items():
             if key.startswith("n_") and key not in derived:
                 setattr(ledger, key, getattr(ledger, key) + count)
+        for box_id, support in output.extra.get("visited_supports", ()):
+            self.track_visit(box_id, tuple(support))
+        if (result.first_feasible_cpu_sec is None and output.ledger.n_evals
+                and "pre_ff_support_cpu" not in output.extra):
+            # A legacy summary's missing per-support timings do not mean zero CPU.
+            self._pre_ff_cpu_complete = False
+        for box_id, support, cpu in output.extra.get("pre_ff_support_cpu", ()):
+            self.track_visit(box_id, tuple(support), cpu)
         if output.first_feasible_cpu_sec is not None:
             stamp = start + output.first_feasible_cpu_sec
             if result.first_feasible_cpu_sec is None or stamp < result.first_feasible_cpu_sec:
                 result.first_feasible_cpu_sec = stamp
         self.merge_delegate_cuts(start, output.cuts, _support_cuts(output, end - start))
         for row in output.trace:
+            self.track_atomic_observation(row)
             if "cpu_sec" in row:
                 row["cpu_sec"] += start
             if (output.best_verified_candidate is None and output.best_verified_value is not None
@@ -1072,6 +1199,10 @@ class _Search:
                     and row.get("status") == CertStatus.NUMERICAL and _trace_feasible(row)):
                 output.best_numerical_candidate = _trace_candidate(row)
         result.trace.extend(output.trace)
+        for candidate in (output.best_verified_candidate, output.best_numerical_candidate,
+                          output.returned_candidate):
+            if candidate is not None:
+                self.track_visit(candidate.box_id, candidate.support)
         result.resource_rows.extend(output.resource_rows)
         for box_id in output.pruned_box_ids:
             if box_id not in result.pruned_box_ids:
@@ -1148,6 +1279,7 @@ class _Search:
                         and event.witness_scope_fingerprint != box.spec.scope_fingerprint)):
                 ledger.n_rejected_foreign_rows += 1
             else:
+                self.track_visit(candidate.box_id, candidate.support)
                 if self.result.first_feasible_cpu_sec is None:
                     self.result.first_feasible_cpu_sec = end
                 self.merge_feasible(CertStatus.VERIFIED, value, event.witness_id, candidate)
@@ -1169,9 +1301,9 @@ class _Search:
         ledger = budget.ledger
         initial = {b.spec.box_id: b.verified.upper_bound for b in self.boxes}
         rng = _rng(self.result.seed, "rival")
-        if self.arm == "D_static":
+        if self.arm in _STATIC_METHODS:
             # Charge signature inspection before the origin of the delegate's cut timestamps.
-            static = getattr(self.arena, "run_static_rival")
+            static = getattr(self.arena, _STATIC_METHODS[self.arm])
             params = inspect.signature(static).parameters
             kwargs = {"instance_id": self.result.instance_id, "seed": self.result.seed}
             if not any(p.kind == p.VAR_KEYWORD for p in params.values()):
@@ -1185,7 +1317,7 @@ class _Search:
         try:
             if self.arm == "P_feasible_first":
                 output = self.arena.run_feasible_first(remaining, rng)
-            elif self.arm == "D_static":
+            elif self.arm in _STATIC_METHODS:
                 output = static(remaining, rng, initial, **kwargs)
             else:
                 output = self.arena.run_domain_rival(remaining, rng, initial)
@@ -1222,11 +1354,13 @@ class _Search:
             cost = min(end, ledger.cpu_deadline_sec) - start
             if ev.cpu_sec > 0:
                 cost = min(cost, ev.cpu_sec)
-            setattr(ledger, category, getattr(ledger, category) + cost)
+            before = getattr(ledger, category)
+            setattr(ledger, category, before + cost)
             if end > ledger.cpu_deadline_sec:
+                self.track_visit(candidate.box_id, candidate.support, cost)
                 raise _Deadline
             budget.split_cert_cost(ev, category, cost)
-            self.record(candidate, ev, end)
+            self.record(candidate, ev, end, eval_cpu=getattr(ledger, category) - before)
             start = budget.check()
 
     def warm_start(self) -> None:
@@ -1241,9 +1375,10 @@ class _Search:
         matches = [spec for spec in specs if spec.box_id == candidate.box_id]
         if len(matches) != 1 or candidate.support not in matches[0].supports:
             raise ValueError("warm start requires a legal box and support")
-        category = "eval_base_sec" if candidate.is_null else "eval_lift_sec"
-        ev, stamp = self.budget.call(category, self.arena.evaluate, candidate, extract_cert=False)
-        self.record(candidate, ev, stamp)
+        ev, stamp, cost = self.evaluate_support(
+            (candidate.box_id, candidate.support), self.arena.evaluate, candidate, extract_cert=False,
+        )
+        self.record(candidate, ev, stamp, eval_cpu=cost)
         self.result.extra.update(warm_start_evaluated=True, warm_start_feasible=ev.feasible)
         if self.policy.bounds:
             self.certify(candidate, ev)
@@ -1281,7 +1416,7 @@ class _Search:
                     # already proved infeasible, even without a warm start.
                     if self.arm != "D_domain_rival" or self.result.extra.get("warm_start_evaluated"):
                         self.compare(box)
-            if self.arm in ("P_feasible_first", "D_domain_rival", "D_static"):
+            if self.arm in ("P_feasible_first", "D_domain_rival", *_STATIC_METHODS):
                 self.delegate()
             elif self.scheduler_mode == "two_level" and self.arm != "B2_flat_joint":
                 self.search_classes()
@@ -1311,6 +1446,11 @@ class _Search:
             b.spec.box_id: tuple(b.supports) for b in self.boxes if not b.closed and b.supports
         })
         result.extra.setdefault("returned_status", CertStatus.UNKNOWN)
+        result.extra["visited_supports"] = self._visited_list
+        if self._pre_ff_cpu_complete:
+            result.extra["pre_ff_support_cpu"] = [
+                [box_id, list(support), cpu] for (box_id, support), cpu in self.pre_ff_support_cpu.items()
+            ]
         self.budget.finish()
         return result
 
@@ -1332,8 +1472,9 @@ def run_arm(
     """
     if arm_name not in ARM_NAMES:
         raise ValueError(f"unknown arm {arm_name!r}")
-    if arm_name == "D_static" and not callable(getattr(arena, "run_static_rival", None)):
-        raise ValueError("D_static requires the arena to implement run_static_rival")
+    method = _STATIC_METHODS.get(arm_name)
+    if method and not callable(getattr(arena, method, None)):
+        raise ValueError(f"{arm_name} requires the arena to implement {method}")
     if scheduler_mode not in ("auto", "two_level", "sweep"):
         raise ValueError(f"unknown scheduler mode {scheduler_mode!r}")
     if scheduler_mode == "auto":
@@ -1372,7 +1513,7 @@ def run_all_arms(
                      cpu_deadline_sec=cpu_deadline_sec, reset_caches=True,
                      initial_frozen_incumbent=initial_frozen_incumbent)
         for arm in ARM_NAMES
-        if arm != "D_static" or callable(getattr(arena, "run_static_rival", None))
+        if arm not in _STATIC_METHODS or callable(getattr(arena, _STATIC_METHODS[arm], None))
     }
 
 

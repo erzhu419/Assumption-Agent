@@ -324,7 +324,22 @@ def test_summary_rejects_tampered_record_and_stale_fingerprint(tmp_path, grid_ru
         runner._read_runs(tmp_path, "3")
 
 
-def test_summary_rejects_mixed_schema_5_and_6(tmp_path, grid_runs):
+def test_summary_accepts_legacy_schemas_and_rejects_mixtures(tmp_path, grid_runs):
+    for path in grid_runs:
+        row = _read(path)
+        assert row["schema_version"] == 7
+        row["schema_version"] = 6
+        for field in ("visited_supports", "pre_ff_support_cpu", "initial_class_order",
+                      "pre_dispatch_avoidable"):
+            row.pop(field, None)
+        _write_with_fingerprint(path, row)
+        if path == grid_runs[0]:
+            with pytest.raises(ValueError, match="mixed schema_version 6 and 7"):
+                runner._read_runs(tmp_path, "3")
+    report, _ = _summary(tmp_path, "3")
+    assert report["schema_version"] == 6 and report["matrix"]["complete"]
+    assert report["factorial_2x2x2_value"] is report["factorial_2x2x2_feas"] is None
+    assert report["rank_overlap_diagnostics"]["rho_trap"] is None
     for path in grid_runs:
         row = _read(path)
         assert row["schema_version"] == 6
@@ -349,7 +364,7 @@ def test_summary_rejects_mixed_schema_5_and_6(tmp_path, grid_runs):
 def test_summary_rejects_rehashed_invalid_results(tmp_path, grid_runs, field):
     path, _ = grid_runs
     row = _read(path)
-    assert row["schema_version"] == 6 and row["feasible"] is False
+    assert row["schema_version"] == 7 and row["feasible"] is False
     if field == "returned_value":
         row[field] = 99999
     elif field == "ledger":
@@ -382,7 +397,7 @@ def _run_cut_fixture(tmp_path, monkeypatch, *, empty_boxes=()):
                         tmp_path / "runs" / "fixture.json")
     runner._run_one(task)
     record = _read(task.path)
-    assert record["schema_version"] == 6 and runner._resumable(task)
+    assert record["schema_version"] == 7 and runner._resumable(task)
     runner._read_runs(tmp_path, task.arena)
     return task, record
 
@@ -480,7 +495,7 @@ def test_spawn_resume_and_summarize(tmp_path):
             "prewarm_sec", "returned_candidate", "returned_status", "best_verified_candidate",
             "oracle_audited_cuts", "unaudited_cuts",
         }
-        assert data["schema_version"] == runner.SCHEMA_VERSION == 6
+        assert data["schema_version"] == runner.SCHEMA_VERSION == 7
         assert data["config_fingerprint"] == _fingerprint(data)
         assert data["record_sha256"] == _record_sha256(data)
         assert data["prewarm_sec"] >= 0
@@ -550,6 +565,93 @@ def test_opamp_dev_seed_namespace():
 
     rng = np.random.default_rng([0, *b"arena2_opamp", *b"dev"])
     assert runner._opamp_instances("dev", 2, 0) == [generate_instance(rng) for _ in range(2)]
+
+
+@pytest.mark.parametrize("arena", runner.DEADLINES)
+def test_phase1_draws_are_salted_and_replayable(arena):
+    draws = []
+    for split in ("dev", "eval", "phase1_dev", "phase1_eval"):
+        instance, = runner._instances(arena, split, 1)
+        assert runner._instances(arena, split, 2)[0] == instance
+        draws.append({k: v for k, v in vars(instance).items() if k != "instance_id"})
+        if split.startswith("phase1"):
+            assert runner._split_salt(split) == f"{split}_v1"
+            assert f"{split}_v1" in runner._instance_id(instance, split, 0)
+    assert len({runner._canonical_sha256(draw) for draw in draws}) == len(draws)
+
+
+def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch):
+    from bound_and_lift.core.types import RefinementResult, ViolationCert
+
+    clock = 0.
+
+    class MaskedArena:
+        model_version, units, no_solution_floor = "two-box", "MHz", 0.
+
+        def __init__(self, instance):
+            self.mask_started = False
+
+        def get_boxes(self):
+            return [BoxSpec(b, b, 10., CertStatus.VERIFIED, ((), ("lift",))) for b in ("a", "b")]
+
+        def refine(self, box, support, *args, **kwargs):
+            nonlocal clock
+            assert not self.mask_started
+            clock += .125
+            c = Candidate(box.box_id, support, (0.,), {})
+            ev = EvalResult("fail", 0., 0., 0., True, False, CertStatus.NUMERICAL)
+            return RefinementResult(c, ev, exhausted=True)
+
+        def extract_violation_cert(self, candidate, ev, cache):
+            return ViolationCert("test", candidate.box_id, candidate.support, (), {}, None,
+                                 (), (), CertStatus.NUMERICAL, 0.)
+
+        def prove_resource_rows(self, candidate, cert):
+            if candidate.box_id == "a" and candidate.is_null:
+                return [ResourceCutRow("row", "a", 0., {}, 1., CertStatus.VERIFIED, "test", 0.,
+                                       excluded_supports=(("lift",),))]
+            return []
+
+        def static_cut_mask(self, box):
+            nonlocal clock
+            self.mask_started = True
+            clock += 10.  # Independent accounting after search, longer than the budget.
+            if box.box_id == "b":
+                yield ("lift",)
+
+    instance = SimpleNamespace(instance_id="masked")
+    monkeypatch.setattr(runner, "_adapter", lambda _: (MaskedArena, lambda *args: [instance]))
+    monkeypatch.setattr(runner.time, "process_time", lambda: clock)
+    arms = ("A0_scheduler_only", "A2_cert_routing", "A2_routing_cuts")
+    assert runner.main(["run", "--arena", "2", "--split", "phase1_dev", "--n-instances", "1",
+                        "--arms", ",".join(arms), "--cpu-deadline", "1", "--seeds", "0,1",
+                        "--out-dir", str(tmp_path)]) == 0
+    report, md = _summary(tmp_path, "2")
+    rank = report["rank_overlap_diagnostics"]
+    assert rank["n_instances"] == 1 and rank["n_matched_seeds"] == 2
+    assert rank["rho_trap"] == .25 and "rho_trap" in md
+    assert "Avoidable CPU before feasible" in md
+    for arm in arms:
+        count = 3 if arm == "A2_routing_cuts" else 4
+        assert report["arms"][arm]["total_cpu_sec"] == .125 * count
+        mask = rank["pre_dispatch_avoidable"][arm]
+        assert mask["avoidable_visits"] == mask["avoidable_visits_before_ff"] == 1
+        assert mask["avoidable_visit_fraction"] == mask["avoidable_visit_fraction_before_ff"] == 1 / count
+        assert mask["avoidable_cpu_before_ff"] == .125
+
+    path = tmp_path / "runs" / "masked__s0__A2_cert_routing.json"
+    original = _read(path)
+    assert sorted(original["initial_class_order"]) == ["a", "b"]
+    visits, cpu = original["visited_supports"], original["pre_ff_support_cpu"]
+    assert len(visits) == 4 and cpu == [pair + [.125] for pair in visits]
+    for changes in ({"visited_supports": visits + visits[:1]},
+                    {"pre_ff_support_cpu": [["a", [], 2.]]},
+                    {"pre_ff_support_cpu": [["a", [], True]]},
+                    {"pre_dispatch_avoidable": {**original["pre_dispatch_avoidable"],
+                                                "avoidable_cpu_before_ff": 1.}}):
+        _write_with_digest(path, {**original, **changes})
+        with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+            runner._read_runs(tmp_path, "2")
 
 
 def test_unbalanced_seed_means_and_paired_inference(tmp_path):
@@ -734,7 +836,8 @@ def test_archived_wing_arms_and_legacy_summary(tmp_path):
     args = ["run", "--arena", "1b", "--split", "dev", "--n-instances", "1",
             "--cpu-deadline", "0", "--out-dir", str(tmp_path)]
     assert runner.main(args) == 0
-    legacy = [a for a in ARM_NAMES if a != "D_static"]
+    legacy = [a for a in ARM_NAMES if a not in ("D_static", "D_static_routed")]
+    assert runner._arms("phase1", "1b") == [a for a in runner._arms("phase1") if a in legacy]
     paths = list((tmp_path / "runs").glob("*.json"))
     assert {_read(p)["arm"] for p in paths} == set(legacy)
     assert runner.main([*args, "--arms", "all", "--resume"]) == 0
@@ -768,7 +871,7 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
             "--arms", "all", "--cpu-deadline", "0", "--workers", "1", "--out-dir", str(tmp_path)]
     assert runner.main(args) == 0
     paths = {_read(p)["arm"]: p for p in (tmp_path / "runs").glob("*.json")}
-    assert len(ARM_NAMES) == 11 and "D_static" in ARM_NAMES
+    assert len(ARM_NAMES) == 16 and {"D_static", "D_static_routed"} <= set(ARM_NAMES)
     assert set(paths) == set(ARM_NAMES)
     paths["M_full"].write_text("{")
     rows = {arm: _read(path) for arm, path in paths.items() if arm != "M_full"}
@@ -781,6 +884,11 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
     rows["M_no_res_fb"]["options"] = {"stale": True}  # Leave the requested fingerprint in place.
     rows["M_frozen_inc"]["unaudited_cuts"] = False
     rows["P_feasible_first"]["cuts"] = [{}]
+    rows["A0_scheduler_only"]["visited_supports"] = [["box", [False]]]
+    rows["A0_cuts_only"]["pre_ff_support_cpu"] = [["box", [], -1]]
+    rows["A1_bound_cuts"]["initial_class_order"] = [False]
+    rows["A2_routing_cuts"]["visited_supports"] = "invalid"
+    rows["D_static_routed"]["pre_dispatch_avoidable"] = {"avoidable_visits": True}
     for arm, row in rows.items():
         _write_with_digest(paths[arm], row)
     seen = []
@@ -803,6 +911,9 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
     report, md = _summary(tmp_path, "1a")
     assert list(report["arms"]) == list(ARM_NAMES)
     assert "M_full vs D_static" in report["contrasts"] and "M_full vs D_static" in md
+    for contrast in ("A2_cert_routing vs D_static_routed", "D_static_routed vs D_static",
+                     "M_full vs D_static_routed"):
+        assert contrast in report["contrasts"] and contrast in md
     assert "No run found a feasible design" in md
     for name in ("I", "I_route"):
         assert report[name]["inferential_valid"] is False

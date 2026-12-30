@@ -33,6 +33,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy.optimize import OptimizeWarning, linprog, minimize
 
+from bound_and_lift.core.engine import _StaticRouting
 from bound_and_lift.core.interval import _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, DelegateEvent, EvalResult, RefinementResult,
@@ -1211,6 +1212,18 @@ class GridArena:
     def run_static_rival(self, deadline_sec: float, rng: Generator,
                          initial_bounds: dict[str, float]) -> Iterable[Observation | DelegateEvent]:
         """Report each timed separation before local search. All arms share prewarmed topology."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds)
+
+    def run_static_routed_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+    ) -> Iterable[Observation | DelegateEvent]:
+        """Rank non-null restart supports while retaining all exchange opportunities."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds, routed=True)
+
+    def _run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, routed: bool = False,
+    ) -> Iterable[Observation | DelegateEvent]:
         end = process_time() + deadline_sec - _CPU_MARGIN
         live = {}
         for box in self.get_boxes():
@@ -1230,11 +1243,16 @@ class GridArena:
                                 box_scopes={box_id: self._scopes[box_id]})
         # Use the charged design only as an exchange center, never as a trial.
         center = None if self.cold_start else self._start()
-        yield from self._run_rival(end, rng, initial_bounds, live, center)
+        routing = _StaticRouting(self.extract_violation_cert) if routed else None
+        for c, ev in self._run_rival(end, rng, initial_bounds, live, center, routing):
+            yield c, ev
+            if routing is not None and not ev.feasible:
+                yield routing.observe(c, ev, self._scopes[c.box_id])
 
     def _run_rival(self, end: float, rng: Generator, initial_bounds: dict[str, float],
                    live: dict[str, tuple[Support, ...]],
-                   center: Candidate | None = None) -> Iterable[Observation]:
+                   center: Candidate | None = None,
+                   routing: _StaticRouting | None = None) -> Iterable[Observation]:
         boxes = sorted((b for b in self.get_boxes() if b.box_id in live),
                        key=lambda b: initial_bounds.get(b.box_id, b.initial_upper_bound), reverse=True)
         best, restart = self.no_solution_floor, 0
@@ -1245,7 +1263,10 @@ class GridArena:
             if c is None or c == center or c == warm or c.support not in live.get(c.box_id, ()):
                 box = boxes[restart % len(boxes)]
                 supports = live[box.box_id]
-                c = self.sample_candidate(box, supports[rng.integers(len(supports))], rng)
+                support = supports[rng.integers(len(supports))]
+                if routing is not None:
+                    support = routing.choose(box.box_id, supports, support)
+                c = self.sample_candidate(box, support, rng)
                 restart += 1
             exchange = not exchange
             if center is None:

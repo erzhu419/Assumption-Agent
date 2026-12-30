@@ -215,17 +215,29 @@ class Grid:
     def run_static_rival(self, deadline_sec, rng, initial_bounds):
         return self.run_domain_rival(deadline_sec, rng, initial_bounds)
 
+    def run_static_routed_rival(self, deadline_sec, rng, initial_bounds, *, instance_id, seed):
+        assert (instance_id, seed) == (OPTIONS["instance_id"], OPTIONS["seed"])
+        return self.run_domain_rival(deadline_sec, rng, initial_bounds)
+
     def oracle_best_for_box(self, box):
         # Enumerate independently of the search, its bounds, certificates, and sampler.
         return max((v - x for v in self.scores[box.box_id].values()
                     if v is not None for x in (0, 1)), default=-math.inf)
 
 
-def test_all_eleven_equal_budget_arms():
+def test_all_sixteen_equal_budget_arms():
     arena = Grid()
     runs = run_all_arms(arena, **OPTIONS, initial_frozen_incumbent=replace(FROZEN, value=0.0))
     oracle = {b.box_id: arena.oracle_best_for_box(b) for b in arena.get_boxes()}
-    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
+    support_oracle = {(box, s): -math.inf if value is None else value
+                      for box, scores in arena.scores.items() for s, value in scores.items()}
+    assert tuple(runs) == ARM_NAMES and len(runs) == 16
+    assert ARM_NAMES[:11] == (
+        "B1_null_only", "B2_flat_joint", "B3_blacklist", "A1_bound_only", "A2_cert_routing",
+        "M_full", "M_no_res_fb", "M_frozen_inc", "P_feasible_first", "D_domain_rival", "D_static",
+    )
+    assert ARM_NAMES[11:] == ("A0_scheduler_only", "A0_cuts_only", "A1_bound_cuts",
+                              "A2_routing_cuts", "D_static_routed")
     for name, result in runs.items():
         assert result.arm == name and result.instance_id == "grid" and result.seed == 12
         ledger = result.ledger
@@ -235,8 +247,10 @@ def test_all_eleven_equal_budget_arms():
         assert result.feasible and result.extra["returned_status"] == VERIFIED
         assert result.returned_candidate == result.best_verified_candidate
         assert arena.evaluate(result.returned_candidate).objective == result.returned_value
-        audit = verify_cuts_against_oracle(result, oracle)
+        audit = verify_cuts_against_oracle(result, oracle, support_oracle)
         assert audit["n_checked"] == ledger.n_cuts
+        assert audit["n_support_checked"] == ledger.n_support_cuts
+        assert audit["n_unaudited_support_cuts"] == 0
         assert audit["n_false_cuts"] == audit["n_invalid_bounds"] == 0
         assert ledger.n_false_cut_flags == 0
 
@@ -269,15 +283,18 @@ def test_all_eleven_equal_budget_arms():
     assert runs["D_domain_rival"].ledger.relaxation_sec > 0
 
     summary = format_arm_summary_markdown({"grid": runs})
-    assert summary.count("\n") == 12 and "| `M_full` | 1 | 12 | 100.0%" in summary
+    assert summary.count("\n") == 17 and "| `M_full` | 1 | 12 | 100.0%" in summary
 
 
-def test_run_all_arms_skips_only_the_missing_static_rival(monkeypatch):
-    monkeypatch.delattr(Grid, "run_static_rival")
+@pytest.mark.parametrize("arm,method", [
+    ("D_static", "run_static_rival"), ("D_static_routed", "run_static_routed_rival"),
+])
+def test_run_all_arms_skips_only_the_missing_static_rival(monkeypatch, arm, method):
+    monkeypatch.delattr(Grid, method)
     arena = Grid()
-    assert tuple(run_all_arms(arena, **OPTIONS)) == tuple(a for a in ARM_NAMES if a != "D_static")
-    with pytest.raises(ValueError, match="run_static_rival"):
-        run_arm(arena, "D_static", **OPTIONS)
+    assert tuple(run_all_arms(arena, **OPTIONS)) == tuple(a for a in ARM_NAMES if a != arm)
+    with pytest.raises(ValueError, match=method):
+        run_arm(arena, arm, **OPTIONS)
 
 
 def test_public_arm_boundaries_reset_proof_work_once_unless_opted_out():
@@ -297,17 +314,17 @@ def test_public_arm_boundaries_reset_proof_work_once_unless_opted_out():
     assert arena.resets == len(ARM_NAMES) + 1 and arena.proofs
 
 
-@pytest.mark.parametrize("arm", ARM_NAMES[:8])
+@pytest.mark.parametrize("arm", ARM_NAMES[:8] + ARM_NAMES[11:15])
 def test_ablation_switches_and_sampler_stream(arm):
     arena = Grid()
     result = run_arm(arena, arm, **OPTIONS)
     bound = arm.startswith(("M_", "A1_"))
     route = arm.startswith(("M_", "A2_"))
-    feedback = arm in {"M_full", "M_frozen_inc"}
+    feedback = arm in {"M_full", "M_frozen_inc", "A0_cuts_only", "A1_bound_cuts", "A2_routing_cuts"}
     assert bool(arena.bound_calls) == bound
     assert bool(arena.proofs) == bool(result.resource_rows) == feedback
     assert (result.ledger.proof_sec > 0) == feedback
-    assert bool(result.ledger.cert_sec) == route
+    assert bool(result.ledger.cert_sec) == (route or feedback)
     sampler = np.random.default_rng(np.random.SeedSequence([OPTIONS["seed"], 3]))
     assert arena.draws == list(sampler.random(len(arena.draws)))
     repairs = [s for key, s, _ in arena.hints if key == "repair" and s]
@@ -315,7 +332,10 @@ def test_ablation_switches_and_sampler_stream(arm):
         assert repairs[:2] == [CENTER, SIDE]
         assert set(repairs) == {CENTER, SIDE}
         assert any(hint and hint["center"] == 10 for _, _, hint in arena.hints)
-    elif arm in {"B2_flat_joint", "A1_bound_only"}:
+    elif feedback:
+        assert set(repairs) == {CENTER, SIDE}
+        assert all(hint is None for _, _, hint in arena.hints)
+    elif arm in {"B2_flat_joint", "A1_bound_only", "A0_scheduler_only"}:
         assert set(repairs) == {CENTER, WEAK, BLIND, SIDE}
         assert all(hint is None for _, _, hint in arena.hints)
     if not bound:
@@ -861,7 +881,7 @@ def test_on_demand_proof_uses_the_proof_threshold_and_measured_cpu(arm, clock):
     assert run.returned_value == run.best_numerical_value == 16
     assert run.extra["returned_status"] == NUMERICAL
     assert run.returned_candidate == run.best_numerical_candidate == Candidate("first", (), (0.0,), {})
-    if arm in {"A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc"}:
+    if arm in {"A1_bound_only", "A1_bound_cuts", "M_full", "M_no_res_fb", "M_frozen_inc"}:
         assert arena.proofs == ["first", "second"]
         assert run.ledger.proof_sec == run.ledger.total_cpu_sec == 0.125
         assert run.best_verified_value == 14 and run.best_verified_candidate.box_id == "second"
@@ -1111,6 +1131,8 @@ def test_streamed_delegate_merges_proofs_and_cuts_between_evaluations(clock):
     run = run_arm(Static(), "D_static", **OPTIONS)
     ledger = run.ledger
     assert ledger.n_evals == 2 and ledger.n_failures == 1
+    assert run.extra["visited_supports"] == [["repair", ["center"]], ["repair", []]]
+    assert run.extra["pre_ff_support_cpu"] == [["repair", ["center"], 1 / 32]]
     assert ledger.proof_sec == 1 / 16 and ledger.cert_sec == 1 / 32
     assert ledger.relaxation_sec == 3 / 32
     assert ledger.eval_base_sec == ledger.eval_lift_sec == 1 / 32
@@ -1278,6 +1300,8 @@ def test_warm_start_charged_once_before_bounds_and_search(arm, clock):
     assert ledger.n_evals == ledger.n_lift_evals == len(result.trace) == 1
     assert ledger.eval_lift_sec == 1 / 16 and ledger.total_cpu_sec == 3 / 32
     assert result.first_feasible_cpu_sec == result.trace[0]["cpu_sec"] == 3 / 32
+    assert result.extra["visited_supports"] == [["repair", ["center"]]]
+    assert result.extra["pre_ff_support_cpu"] == [["repair", ["center"], 1 / 16]]
     assert result.extra["warm_start_evaluated"] and result.extra["warm_start_feasible"]
     assert result.returned_candidate == result.best_verified_candidate == FROZEN.candidate
 
@@ -1351,6 +1375,12 @@ def test_atomic_delegate_merges_warm_start_and_completed_observations(
     assert ledger.proof_sec == proof
     assert ledger.total_cpu_sec == (0.5 if late else 3 / 16 + proof)
     assert [row["candidate_id"] for row in result.trace] == ["warm", "rival"]
+    assert result.extra["visited_supports"] == [["repair", ["center"]], ["repair", []]]
+    if ok:
+        assert result.extra["pre_ff_support_cpu"] == [["repair", ["center"], 1 / 16]]
+    else:
+        # The legacy delegate reports an aggregate ledger only.
+        assert "pre_ff_support_cpu" not in result.extra
     assert [row["cpu_sec"] for row in result.trace] == [1 / 16, 3 / 16 + proof]
     assert result.first_feasible_cpu_sec == (1 / 16 if ok else 3 / 16 + proof)
     assert result.best_verified_value == verified and result.best_numerical_value == numerical
@@ -1585,6 +1615,8 @@ def test_interrupted_refinement_yields_to_next_class(clock):
     run = run_arm(arena, "A1_bound_only", **{**OPTIONS, "cpu_deadline_sec": 12.0})
     assert arena.draws[:2] == ["slow", "fast"] and arena.draws.count("slow") == 11
     assert run.ledger.n_evals == 1 and run.first_feasible_cpu_sec == 2.0
+    assert run.extra["visited_supports"] == [["slow", []], ["fast", []]]
+    assert run.extra["pre_ff_support_cpu"] == [["slow", [], 1.], ["fast", [], 1.]]
     assert run.best_verified_value == run.returned_value == 12.0
     assert run.extra["timed_out"] and run.extra["frontier"] == {"slow": ((),)}
 
@@ -1613,6 +1645,8 @@ def test_refinement_rebases_observation_offsets_within_the_call(clock):
     run = run_arm(Timed(), "A1_bound_only", **OPTIONS)
     assert [row["cpu_sec"] for row in run.trace] == [1 / 8, 3 / 16, 3 / 8]
     assert run.first_feasible_cpu_sec == 3 / 16
+    assert run.extra["visited_supports"] == [["tie", []]]
+    assert run.extra["pre_ff_support_cpu"] == [["tie", [], 1 / 16]]
 
 
 def test_refinement_records_batch_and_extracts_only_changed_failed_endpoints(clock):
@@ -1690,6 +1724,7 @@ def test_fallback_certificate_split_and_complete_proof_cache(clock):
     assert arena.proofs == ["repair"] and arena.draws == [(), (), ()]
     assert run.ledger.n_evals == 3 and run.ledger.n_resource_rows == 1
     assert run.ledger.eval_base_sec == 6 / 64
+    assert run.extra["pre_ff_support_cpu"] == [["repair", [], 6 / 64]]
     assert run.ledger.cert_sec == 2 / 64  # One fallback and one embedded extraction.
     assert run.ledger.proof_sec == 1 / 64
     assert run.extra["proof_gate_stats"]["useful_proofs"] == 1

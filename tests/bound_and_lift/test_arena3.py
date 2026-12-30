@@ -731,7 +731,7 @@ def test_all_eleven_arms():
     fixed_data = (grid._init_highs, grid._network_template, grid._cut_matrices)
     misses = [f.cache_info().misses for f in fixed_data]
     runs = engine.run_all_arms(a, instance_id=a.instance.instance_id, seed=14, cpu_deadline_sec=1.0)
-    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
+    assert tuple(runs) == ARM_NAMES and len(runs) == 16 and "D_static" in runs and "D_static_routed" in runs
     warm = a.evaluate(a._start(), False)
     assert [f.cache_info().misses for f in fixed_data] == misses
     # The same separation must be paid for in both arms. Ledger proof CPU
@@ -751,7 +751,7 @@ def test_all_eleven_arms():
         # labels are assumed for these boxes.
         assert not run.pruned_box_ids and all(c.shadow_only for c in run.cuts)
         assert ledger.n_false_cut_flags == ledger.n_cuts == 0
-        if arm in ("M_full", "M_frozen_inc", "D_static"):
+        if arm in ("A0_cuts_only", "A1_bound_cuts", "A2_routing_cuts", "M_full", "M_frozen_inc", "D_static", "D_static_routed"):
             assert ledger.n_resource_rows > 0 and ledger.proof_sec > 0
         else:
             assert ledger.n_resource_rows == 0

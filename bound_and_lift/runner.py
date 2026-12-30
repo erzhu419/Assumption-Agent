@@ -1,4 +1,4 @@
-"""Phase-0 CPU sweeps. Run with python3 -m bound_and_lift.runner --help.
+"""Bound-and-Lift CPU sweeps. Run with python3 -m bound_and_lift.runner --help.
 
 Keep module imports stdlib-only. Spawn re-imports this module before running
 the worker initializer, and importing even core.types would initialize NumPy.
@@ -28,7 +28,7 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
@@ -85,7 +85,8 @@ def _prepare_arena(arena_id: str, constructor, instance, options: dict):
 
 
 def _split_salt(split: str) -> str:
-    return "eval_v2" if split == "eval" else split
+    return {"eval": "eval_v2", "phase1_dev": "phase1_dev_v1",
+            "phase1_eval": "phase1_eval_v1"}.get(split, split)
 
 
 def _opamp_instances(split: str, n: int, seed: int):
@@ -254,9 +255,22 @@ def _instance_id(instance, split: str, index: int) -> str:
     return getattr(instance, "instance_id", f"opamp-{_split_salt(split)}-{INSTANCE_SEED}-{index}")
 
 
+def _instances(arena: str, split: str, n: int):
+    """Replay the same salted physical stream during generation and validation."""
+    _, generate = _adapter(arena)
+    if split not in ("phase1_dev", "phase1_eval"):
+        return generate(split, n, INSTANCE_SEED)
+    salt = _split_salt(split)
+    if arena == "1a":
+        # Rijke only accepts its original named streams. Salt the seed instead.
+        seed = int.from_bytes(f"{salt}-{INSTANCE_SEED}".encode(), "big")
+        return [replace(draw, instance_id=f"rijke-{salt}-{INSTANCE_SEED}-{i}")
+                for i, draw in enumerate(generate("dev", n, seed))]
+    return generate(salt, n, INSTANCE_SEED)
+
+
 def _tasks(args):
-    _, generate = _adapter(args.arena)
-    instances = generate(args.split, args.n_instances, INSTANCE_SEED)
+    instances = _instances(args.arena, args.split, args.n_instances)
     options = _options(args)
     design = {"n_instances": args.n_instances, "seeds": args.seeds, "arms": args.arms}
     combinations = product(enumerate(instances), args.seeds, args.arms)
@@ -316,6 +330,8 @@ _EXTRA_DIAGNOSTICS = {
     "warm_start_feasible": lambda v: type(v) is bool,
     "proofs_skipped_by_gate": _count,
 }
+_VISIT_FIELDS = ("visited_supports", "pre_ff_support_cpu", "initial_class_order")
+_AVOIDABLE_FIELDS = ("avoidable_visits", "avoidable_visits_before_ff", "avoidable_cpu_before_ff")
 
 
 def _identifier(value) -> bool:
@@ -324,6 +340,52 @@ def _identifier(value) -> bool:
 
 def _strings(value) -> bool:
     return isinstance(value, list) and all(map(_identifier, value))
+
+
+def _valid_visits(data: dict, boxes: dict) -> bool:
+    """Check compact logs as unique, box-scoped support keys."""
+    order = data.get("initial_class_order", [])
+    if not (_strings(order) and len(set(order)) == len(order)
+            and set(order) <= {b.class_id for b in boxes.values()}):
+        return False
+    catalogues = {}
+    keys = {}
+    for field, width in (("visited_supports", 2), ("pre_ff_support_cpu", 3)):
+        entries = data.get(field, [])
+        if not isinstance(entries, list):
+            return False
+        seen = set()
+        for item in entries:
+            if not (isinstance(item, list) and len(item) == width
+                    and _identifier(item[0]) and item[0] in boxes and _strings(item[1])
+                    and (width == 2 or (_number(item[2]) and item[2] >= 0))):
+                return False
+            box, support = item[0], tuple(item[1])
+            if box not in catalogues:
+                catalogues[box] = set(boxes[box].supports)
+            if support not in catalogues[box] or (box, support) in seen:
+                return False
+            seen.add((box, support))
+        keys[field] = seen
+    before, visited = keys["pre_ff_support_cpu"], keys["visited_supports"]
+    if "visited_supports" in data and not before <= visited:
+        return False
+    total = math.fsum(item[2] for item in data.get("pre_ff_support_cpu", []))
+    limit = data["first_feasible_cpu_sec"] if data["feasible"] else data["cpu_deadline_sec"]
+    if total > limit and not math.isclose(total, limit, rel_tol=1e-12, abs_tol=1e-9):
+        return False
+    if "pre_dispatch_avoidable" not in data:
+        return True
+    if "visited_supports" not in data or "pre_ff_support_cpu" not in data:
+        return False
+    metrics = data["pre_dispatch_avoidable"]
+    return (isinstance(metrics, dict) and metrics.keys() == set(_AVOIDABLE_FIELDS)
+            and _count(metrics.get("avoidable_visits"))
+            and _count(metrics.get("avoidable_visits_before_ff"))
+            and metrics["avoidable_visits_before_ff"] <= metrics["avoidable_visits"] <= len(visited)
+            and metrics["avoidable_visits_before_ff"] <= len(before)
+            and _number(metrics.get("avoidable_cpu_before_ff"))
+            and 0 <= metrics["avoidable_cpu_before_ff"] <= total)
 
 
 def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict) -> bool:
@@ -544,8 +606,10 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
     feasible, witness = data["feasible"], data["best_verified_witness_id"]
     returned = data["returned_value"] if feasible else None
     verified = data["best_verified_value"] is not None
-    boxes = {box.box_id: box for box in arena.get_boxes()} if feasible else {}
-    if not ((data["initial_upper_bound"] is None or _number(data["initial_upper_bound"]))
+    need_boxes = feasible or any(data.get(k) for k in _VISIT_FIELDS)
+    boxes = {box.box_id: box for box in arena.get_boxes()} if need_boxes else {}
+    if not (_valid_visits(data, boxes)
+            and (data["initial_upper_bound"] is None or _number(data["initial_upper_bound"]))
             and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes)
             and _valid_candidate(data["best_verified_candidate"], data["best_verified_value"],
                                  task.arena, boxes)
@@ -554,11 +618,12 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
     return _complete_ledger(data) and _complete_evidence(data)
 
 
-def _valid_result(data: dict, task: _Task) -> bool:
+def _valid_result(data: dict, task: _Task, *, version: int = SCHEMA_VERSION) -> bool:
     """Check the stored configuration and all evidence against the same task as resume."""
     constructor, _ = _adapter(task.arena)
     arena = constructor(task.instance, **task.options)
     expected = _config(task, arena.model_version)
+    expected["schema_version"] = version
     if _canonical_sha256(expected) != data["config_fingerprint"]:
         raise ValueError("config_fingerprint disagrees with the task, including model_version "
                          "and instance_parameters")
@@ -609,6 +674,16 @@ def _audit_cuts(arena, boxes, result) -> dict | None:
     return verify_cuts_against_oracle(result, values, oracle_support_values=support_values)
 
 
+def _pre_dispatch_avoidable(mask, boxes, visits, before) -> dict:
+    """Intersect both visit logs with the same independent mask for each box."""
+    needed = {box for box, _ in visits}
+    masks = {b.box_id: set(mask(b)) for b in boxes if b.box_id in needed}
+    avoidable = {(b, tuple(s)) for b, s in visits if tuple(s) in masks[b]}
+    cpu = [dt for b, s, dt in before if (b, tuple(s)) in avoidable]
+    return {"avoidable_visits": len(avoidable), "avoidable_visits_before_ff": len(cpu),
+            "avoidable_cpu_before_ff": math.fsum(cpu)}
+
+
 def _run_one(task: _Task) -> None:
     from .core import run_arm
 
@@ -636,7 +711,7 @@ def _run_one(task: _Task) -> None:
         "best_verified_witness_id": result.best_verified_witness_id,
         "best_numerical_value": result.best_numerical_value, "feasible": result.feasible,
         "first_feasible_cpu_sec": result.first_feasible_cpu_sec,
-        **{k: result.extra[k] for k in _EXTRA_DIAGNOSTICS if k in result.extra},
+        **{k: result.extra[k] for k in (*_EXTRA_DIAGNOSTICS, *_VISIT_FIELDS) if k in result.extra},
         "ledger": {**asdict(result.ledger), "total_cpu_sec": result.ledger.total_cpu_sec},
         "pruned_box_ids": result.pruned_box_ids,
         "counterfactual_pruned_box_ids": result.counterfactual_pruned_box_ids,
@@ -646,6 +721,10 @@ def _run_one(task: _Task) -> None:
         "oracle_audited_cuts": audited,
         "unaudited_cuts": sum(not c.shadow_only for c in result.cuts) - audited,
     }
+    mask = getattr(arena, "static_cut_mask", None)
+    if callable(mask) and "visited_supports" in record and "pre_ff_support_cpu" in record:
+        record["pre_dispatch_avoidable"] = _pre_dispatch_avoidable(
+            mask, boxes, record["visited_supports"], record["pre_ff_support_cpu"])
     for key, count in _support_coverage(record).items():
         record[key] = record["n_" + key] = count
     record["record_sha256"] = _record_sha256(record)
@@ -735,7 +814,7 @@ def _read_runs(directory: Path, arena: str):
         try:
             row = _read_record(path)
             version = row["schema_version"]
-            if type(version) is not int or version not in (4, 5, SCHEMA_VERSION):
+            if type(version) is not int or version not in (4, 5, 6, SCHEMA_VERSION):
                 raise ValueError(f"unsupported schema_version {version!r}")
             if metadata is not None and version != metadata["schema_version"]:
                 raise ValueError(f"mixed schema_version {metadata['schema_version']} and {version}")
@@ -773,12 +852,11 @@ def _read_runs(directory: Path, arena: str):
                 if not (_identifier(split) and _count(n) and i < n):
                     raise ValueError("invalid split or instance index for design")
                 if i >= len(instances):
-                    _, generate = _adapter(arena)
-                    instances = generate(split, n, INSTANCE_SEED)
+                    instances = _instances(arena, split, n)
                 instance = instances[i]
                 task = _Task(arena, split, instance, _instance_id(instance, split, i), i,
                              seed, arm, deadline, row["options"], design, path)
-                if not _valid_result(row, task):
+                if not _valid_result(row, task, version=version):
                     raise ValueError("incomplete or inconsistent run result")
             elif not _valid_outcome(row):
                 raise ValueError("inconsistent returned_value or feasibility")
@@ -805,6 +883,22 @@ def _read_runs(directory: Path, arena: str):
                 run["oracle_audited_cuts"] = audited
                 run["unaudited_cuts"] = row.get("unaudited_cuts", row["ledger"]["n_cuts"] - audited)
             run.update({k: row[k] for k in _EXTRA_DIAGNOSTICS if k in row})
+            # Keep only the two sets needed for the matched observed overlap.
+            if version >= 7:
+                if arm == "A2_cert_routing" and "visited_supports" in row:
+                    run["visited"] = {(b, tuple(s)) for b, s in row["visited_supports"]}
+                if arm == "A2_routing_cuts":
+                    run["excluded"] = {(c["box_id"], tuple(c["support"]))
+                                       for c in row["support_cuts"] if not c["shadow_only"]}
+                if "pre_dispatch_avoidable" in row:
+                    metrics = row["pre_dispatch_avoidable"]
+                    run["pre_dispatch_avoidable"] = {
+                        **metrics,
+                        "avoidable_visit_fraction": (
+                            metrics["avoidable_visits"] / max(1, len(row["visited_supports"]))),
+                        "avoidable_visit_fraction_before_ff": (
+                            metrics["avoidable_visits_before_ff"] / max(1, len(row["pre_ff_support_cpu"]))),
+                    }
             run["prewarm_sec"] = row.get("prewarm_sec")
             groups[key, arm][seed] = run
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
@@ -876,7 +970,7 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
     return metrics
 
 
-def _paired(groups, arms):
+def _paired(groups, arms, *, metric="returned_value"):
     """Use the same seeds within each instance for every arm in a contrast family."""
     values = {a: [] for a in arms}
     failures = {a: [] for a in arms}
@@ -889,9 +983,40 @@ def _paired(groups, arms):
         counts["n_instances"] += 1
         counts["n_matched_seeds"] += len(common)
         for arm, runs in cells.items():
-            values[arm].append(fmean(runs[s]["returned_value"] for s in common))
+            values[arm].append(fmean(runs[s][metric] for s in common))
             failures[arm].append(fmean(runs[s]["ledger"]["n_failures"] for s in common))
     return values, failures, counts
+
+
+def _rank_overlap_diagnostics(groups) -> dict:
+    """Average visit fractions within each instance before averaging instances."""
+    overlaps = []
+    n_pairs = 0
+    avoidable = defaultdict(list)
+    for (key, arm), runs in groups.items():
+        if arm == "A2_cert_routing":
+            cuts = groups.get((key, "A2_routing_cuts"), {})
+            ratios = []
+            for seed, run in runs.items():
+                if "visited" in run and "excluded" in cuts.get(seed, {}):
+                    visits = run["visited"]
+                    ratios.append(len(visits & cuts[seed]["excluded"]) / max(1, len(visits)))
+            if ratios:
+                overlaps.append(fmean(ratios))
+                n_pairs += len(ratios)
+        samples = [r["pre_dispatch_avoidable"] for r in runs.values() if "pre_dispatch_avoidable" in r]
+        if samples:
+            avoidable[arm].append(samples)
+    summaries = {}
+    for arm, instances in avoidable.items():
+        summaries[arm] = {
+            "n_instances": len(instances), "n_runs": sum(map(len, instances)),
+            **{k: fmean(fmean(row[k] for row in runs) for runs in instances)
+               for k in (*_AVOIDABLE_FIELDS, "avoidable_visit_fraction",
+                         "avoidable_visit_fraction_before_ff")},
+        }
+    return {"n_instances": len(overlaps), "n_matched_seeds": n_pairs,
+            "rho_trap": fmean(overlaps) if overlaps else None, "pre_dispatch_avoidable": summaries}
 
 
 def _inference(stats: dict) -> dict:
@@ -904,8 +1029,9 @@ def _inference(stats: dict) -> dict:
 def _summarize(args) -> int:
     from .core import ARM_NAMES
     from .core.stats import (
-        empirical_crossover_threshold, factorial_interaction, paired_max_t_bootstrap,
+        empirical_crossover_threshold, factorial_2x2x2, factorial_interaction, paired_max_t_bootstrap,
     )
+    from .core.types import PHASE1_ARM_NAMES
 
     report, groups = _read_runs(args.in_dir, args.arena)
     by_arm = defaultdict(list)
@@ -920,15 +1046,34 @@ def _summarize(args) -> int:
     params = {"n_boot": 10_000, "seed": 0}
     report["contrasts"] = {}
     report["bootstrap"] = None
-    if full in by_arm and len(by_arm) > 1:
-        scores, _, counts = _paired(groups, report["arms"])
+    contrasts = [(full, a) for a in report["arms"] if a != full] if full in by_arm else []
+    for a, b in (("A2_cert_routing", "D_static_routed"), ("D_static_routed", "D_static")):
+        if a in by_arm and b in by_arm:
+            contrasts.append((a, b))
+    if contrasts:
+        scores, _, counts = _paired(groups, dict.fromkeys(a for pair in contrasts for a in pair))
         report["bootstrap"] = {**params, **counts, "critical_value": None}
         if counts["n_instances"]:
-            contrasts = [(full, a) for a in scores if a != full]
             result = paired_max_t_bootstrap(scores, contrasts, **params)
             report["bootstrap"]["critical_value"] = result["critical_value"]
             report["contrasts"] = {f"{a} vs {b}": _inference(stats)
                                    for (a, b), stats in result["contrasts"].items()}
+
+    cube = PHASE1_ARM_NAMES[:8]
+    report["factorial_2x2x2_value"] = report["factorial_2x2x2_feas"] = None
+    if set(cube) <= by_arm.keys():
+        values, _, counts = _paired(groups, cube)
+        if counts["n_instances"]:
+            # A partial flat baseline must not shrink the matched factorial sample.
+            if "B2_flat_joint" in by_arm:
+                extended, _, matched = _paired(groups, (*cube, "B2_flat_joint"))
+                if matched == counts:
+                    values = extended
+            feasibility, _, _ = _paired(groups, values, metric="feasible")
+            for name, data in (("value", values), ("feas", feasibility)):
+                result = factorial_2x2x2(data, **params)
+                report[f"factorial_2x2x2_{name}"] = {**params, **counts, **result}
+    report["rank_overlap_diagnostics"] = _rank_overlap_diagnostics(groups)
 
     for name, treatment in (("I", full), ("I_route", "M_no_res_fb")):
         arms = (treatment, "A1_bound_only", "A2_cert_routing", "B2_flat_joint")
@@ -955,9 +1100,55 @@ def _fmt(value) -> str:
 
 def _interval(stats: dict) -> str:
     if not stats["inferential_valid"]:
-        return stats["inference_note"]
+        return stats.get("inference_note", "n/a (degenerate/n<2)")
     lo, hi = stats["ci"]
     return f"[{lo:.6g}, {hi:.6g}]"
+
+
+def _phase1_markdown(report: dict) -> list[str]:
+    lines = []
+    for metric, title in (("value", f"returned value ({report['units']})"), ("feas", "feasibility")):
+        result = report.get(f"factorial_2x2x2_{metric}")
+        if result is None:
+            continue
+        lines.extend([
+            "", f"## 2×2×2 factorial effects on {title}", "",
+            f"Paired over {result['n_instances']} instances and {result['n_matched_seeds']} "
+            f"instance-seed pairs. The {result['n_boot']:,} max-t resamples cover all effects "
+            "in this table. `B_given_R1C0` measures the bundled bound-policy effect of "
+            "initial class sorting and the post-feasibility bonus.", "",
+            "| Effect | Contrast | Difference | SE | 95% CI | Adjusted p | Two-sided sign p |",
+            "|:---|:---|---:|---:|:---|---:|---:|",
+        ])
+        for group, label in (("conditional_effects", "Conditional"), ("main_effects", "Main"),
+                             ("interactions", "Interaction")):
+            for name, row in result[group].items():
+                lines.append(f"| {label} | `{name}` | {_fmt(row['mean_diff'])} | {_fmt(row['se'])} | "
+                             f"{_interval(row)} | {_fmt(row['p_max_t'])} | {_fmt(row['p_sign_two_sided'])} |")
+    rank = report.get("rank_overlap_diagnostics")
+    if rank and (rank["n_matched_seeds"] or rank["pre_dispatch_avoidable"]):
+        lines.extend(["", "## Rank overlap diagnostics", ""])
+        if rank["n_matched_seeds"]:
+            lines.append(f"Observed `rho_trap` = {_fmt(rank['rho_trap'])} across "
+                         f"{rank['n_matched_seeds']} matched instance-seed pairs. "
+                         "This is the mean fraction of unique `A2_cert_routing` visits excluded by "
+                         "`A2_routing_cuts` in the same box.")
+        if rank["pre_dispatch_avoidable"]:
+            lines.extend([
+                "", "Independent pre-dispatch masks give the following means across instances. "
+                "Visits count unique box and support pairs. The first-feasible window ends at "
+                "the deadline for unsuccessful runs.", "",
+                "| Arm | Runs | Avoidable visits | Fraction | Before feasible | Fraction before "
+                "feasible | Avoidable CPU before feasible (s) |",
+                "|:---|---:|---:|---:|---:|---:|---:|",
+            ])
+            for arm, row in rank["pre_dispatch_avoidable"].items():
+                lines.append(f"| `{arm}` | {row['n_runs']} | {_fmt(row['avoidable_visits'])} | "
+                             f"{_fmt(row['avoidable_visit_fraction'])} | "
+                             f"{_fmt(row['avoidable_visits_before_ff'])} | "
+                             f"{_fmt(row['avoidable_visit_fraction_before_ff'])} | "
+                             f"{_fmt(row['avoidable_cpu_before_ff'])} |")
+    return lines
 
 
 def _markdown(report: dict) -> str:
@@ -1007,7 +1198,8 @@ def _markdown(report: dict) -> str:
               "Relaxation | Base | Lift | Certificate | Proof | Overhead | Total | Overrun "
               "| Prewarm (outside budget)", (*_CPU_FIELDS, "prewarm_sec"))
     lines.extend(["", f"## Paired contrasts ({units})", "",
-                  "Each comparison uses shared seeds within each matched instance."])
+                  "All contrasts in this table use the same instance-seed pairs across "
+                  "the participating arms."])
     if report["contrasts"]:
         boot = report["bootstrap"]
         lines.extend([
@@ -1022,7 +1214,8 @@ def _markdown(report: dict) -> str:
             lines.append(f"| `{pair}` | {row['mean_diff']:.6g} | {row['se']:.6g} | "
                          f"{_interval(row)} | {p} |")
     else:
-        lines.append("No matched comparison with `M_full` is available.")
+        lines.append("No matched contrast is available.")
+    lines.extend(_phase1_markdown(report))
     lines.extend(["", "## Interactions and Proposition C", ""])
     for name in ("I", "I_route"):
         item = report[name]
@@ -1057,11 +1250,12 @@ def _seeds(value: str) -> list[int]:
 
 
 def _arms(value: str, arena: str | None = None) -> list[str]:
-    from .core import ARM_NAMES
+    from .core.types import ARM_NAMES, PHASE1_ARM_NAMES
 
-    # The archived wing adapter predates the static rival.
-    available = [a for a in ARM_NAMES if arena != "1b" or a != "D_static"]
-    if value == "all":
+    # The archived wing adapter predates both static rivals.
+    names = PHASE1_ARM_NAMES if value == "phase1" else ARM_NAMES
+    available = [a for a in names if arena != "1b" or a not in ("D_static", "D_static_routed")]
+    if value in ("all", "phase1"):
         return available
     arms = [a.strip() for a in value.split(",")]
     if len(set(arms)) != len(arms) or not set(arms).issubset(available):
@@ -1071,7 +1265,7 @@ def _arms(value: str, arena: str | None = None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     _single_thread()  # Also inherited by spawn before it unpickles any arena instance.
-    parser = argparse.ArgumentParser(description="Bound-and-Lift Phase-0 CPU sweeps")
+    parser = argparse.ArgumentParser(description="Bound-and-Lift CPU sweeps")
     commands = parser.add_subparsers(required=True)
     timing = commands.add_parser("timing", help="measure evaluation and proof CPU on one dev draw")
     run = commands.add_parser("run", help="run an equal-budget sweep or shard")
@@ -1092,11 +1286,11 @@ def main(argv: list[str] | None = None) -> int:
     timing.add_argument("--out", type=Path, required=True)
 
     run.set_defaults(action=_run)
-    run.add_argument("--split", choices=("dev", "eval"), required=True)
+    run.add_argument("--split", choices=("dev", "eval", "phase1_dev", "phase1_eval"), required=True)
     run.add_argument("--n-instances", type=_positive, required=True)
     run.add_argument("--seeds", type=_seeds, default="0", help="comma-separated search seeds")
     run.add_argument("--arms", default="all",
-                     help="all or comma-separated arm names (1b excludes D_static)")
+                     help="all, phase1 or comma-separated arm names (1b excludes both static rivals)")
     run.add_argument("--cpu-deadline", type=float, help="CPU seconds per arm (default by arena)")
     run.add_argument("--workers", type=_positive, default=1)
     run.add_argument("--out-dir", type=Path, required=True)

@@ -33,6 +33,25 @@ ARM_NAMES = (
     "P_feasible_first",
     "D_domain_rival",
     "D_static",
+    "A0_scheduler_only",
+    "A0_cuts_only",
+    "A1_bound_cuts",
+    "A2_routing_cuts",
+    "D_static_routed",
+)
+
+PHASE1_ARM_NAMES = (
+    "A0_scheduler_only",
+    "A1_bound_only",
+    "A0_cuts_only",
+    "A1_bound_cuts",
+    "A2_cert_routing",
+    "A2_routing_cuts",
+    "M_no_res_fb",
+    "M_full",
+    "B2_flat_joint",
+    "D_static",
+    "D_static_routed",
 )
 
 Support = tuple[str, ...]
@@ -409,6 +428,15 @@ class StaticRivalAdapter(Protocol):
     """Optional static rival using failure-independent preprocessing."""
 
     def run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+    ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult] | DelegateEvent]: ...
+
+
+@runtime_checkable
+class RoutedStaticRivalAdapter(Protocol):
+    """Static preprocessing with live violation scores for ordering survivors."""
+
+    def run_static_routed_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
     ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult] | DelegateEvent]: ...
 

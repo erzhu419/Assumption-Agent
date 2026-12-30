@@ -26,6 +26,7 @@ from scipy import linalg, optimize
 from scipy.integrate import solve_ivp
 
 from bound_and_lift.core import interval as iv
+from bound_and_lift.core.engine import _StaticRouting
 from bound_and_lift.core.interval import S, Z, frac, root
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
@@ -957,6 +958,18 @@ class RijkeArena:
     def run_static_rival(self, deadline_sec: float, rng: Generator,
                          initial_bounds: dict[str, float]) -> Iterator[Observation | DelegateEvent]:
         """Screen supports before device exchange, independently of observed failures."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds)
+
+    def run_static_routed_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+    ) -> Iterator[Observation | DelegateEvent]:
+        """Use live violation scores to order the same screened device exchanges."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds, routed=True)
+
+    def _run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, routed: bool = False,
+    ) -> Iterator[Observation | DelegateEvent]:
         t0 = time.process_time()
         stop = t0 + deadline_sec
         self.reset_proof_cache()
@@ -1036,8 +1049,11 @@ class RijkeArena:
                 return
 
         verified = -math.inf
-        for c, ev in self._exchange(stop, rng, initial_bounds, skipped):
+        routing = _StaticRouting(self.extract_violation_cert) if routed else None
+        for c, ev in self._exchange(stop, rng, initial_bounds, skipped, routing):
             yield c, ev
+            if routing is not None and not ev.feasible:
+                yield routing.observe(c, ev, self._scopes[c.box_id])
             # Reserve time for the indivisible interval Lyapunov solve.
             if not ev.feasible or ev.objective <= verified or time.process_time() + .05 >= stop:
                 continue
@@ -1056,7 +1072,8 @@ class RijkeArena:
                     yield from screen(box_id, verified, ev.candidate_id)
 
     def _exchange(self, stop: float, rng: Generator, initial_bounds: dict[str, float],
-                  skipped: set[tuple[str, Support]] | None = None
+                  skipped: set[tuple[str, Support]] | None = None,
+                  routing: _StaticRouting | None = None,
                   ) -> Iterator[Observation]:
         boxes = sorted(self._boxes.values(), key=lambda b: initial_bounds[b.box_id], reverse=True)
         first = True
@@ -1070,7 +1087,8 @@ class RijkeArena:
                     order = [s for s in order if (box.box_id, s) not in skipped]
                 rng.shuffle(order)
                 order.sort(key=len)
-                for index, support in enumerate(order):
+                visits = routing.ordered(box.box_id, order) if routing is not None else order
+                for index, support in enumerate(visits):
                     now = time.process_time()
                     if now >= stop:
                         return

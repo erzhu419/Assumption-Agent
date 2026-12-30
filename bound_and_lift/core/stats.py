@@ -1,4 +1,4 @@
-"""Paired instance inference and the Phase-0 search and pricing identities."""
+"""Paired instance inference, factorial effects, and search and pricing identities."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from .types import ARM_NAMES, ArmRunResult
+from .types import ARM_NAMES, PHASE1_ARM_NAMES, ArmRunResult
 
 
 def _paired_columns(columns) -> np.ndarray:
@@ -130,6 +130,64 @@ def factorial_interaction(
     _, (result,) = _max_t(interaction[:, None], n_boot, alpha, seed)
     result["interaction"] = result["mean_diff"]
     return result
+
+
+def factorial_2x2x2(
+    scores_by_arm: Mapping[str, Sequence[float]],
+    n_boot: int = 10_000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Estimate bounds, routing and cuts effects on seed-averaged, paired instances.
+
+    The paired bootstrap uses one simultaneous family, including the scheduler
+    comparison when supplied. B measures the bundled bound policy, including
+    initial class sorting and the post-feasibility bonus. Two-way interactions
+    hold the third factor at zero. Main effects average over all four settings
+    of the other two factors.
+    """
+    arms = PHASE1_ARM_NAMES[:8]
+    missing = [arm for arm in arms if arm not in scores_by_arm]
+    if missing:
+        raise ValueError(f"missing factorial arms: {', '.join(missing)}")
+    if "B2_flat_joint" in scores_by_arm:
+        arms += ("B2_flat_joint",)
+    data = _paired_columns(scores_by_arm[arm] for arm in arms)
+    a0, a1, a0_c, a1_c, a2, a2_c, m_nr, m = data.T[:8]
+
+    conditional = {
+        "R_given_B0C0": a2 - a0,
+        "B_given_R0C0": a1 - a0,
+        "C_given_B0R0": a0_c - a0,
+        "C_given_B0R1": a2_c - a2,
+        "B_given_R1C0": m_nr - a2,
+        "C_given_B1R1": m - m_nr,
+    }
+    if "B2_flat_joint" in scores_by_arm:
+        conditional["Scheduler_A0_minus_B2"] = a0 - data[:, -1]
+    main = {
+        "R_main": ((a2 - a0) + (a2_c - a0_c) + (m_nr - a1) + (m - a1_c)) / 4,
+        "B_main": ((a1 - a0) + (a1_c - a0_c) + (m_nr - a2) + (m - a2_c)) / 4,
+        "C_main": ((a0_c - a0) + (a1_c - a1) + (a2_c - a2) + (m - m_nr)) / 4,
+    }
+    bc = a1_c - a1 - a0_c + a0
+    interactions = {
+        "I_BR": m_nr - a1 - a2 + a0,
+        "I_RC": a2_c - a2 - a0_c + a0,
+        "I_BC": bc,
+        "I_BRC": (m - m_nr - a2_c + a2) - bc,
+    }
+    contrasts = {**conditional, **main, **interactions}
+    diff = np.column_stack(tuple(contrasts.values()))
+    critical, rows = _max_t(diff, n_boot, alpha, seed)
+    results = dict(zip(contrasts, rows))
+    return {
+        "n_instances": len(data),
+        "critical_value": critical,
+        "conditional_effects": {key: results[key] for key in conditional},
+        "main_effects": {key: results[key] for key in main},
+        "interactions": {key: results[key] for key in interactions},
+    }
 
 
 def proposition_b_counts(H: int, S: int, m: int, b: int, d: int) -> dict[str, Any]:

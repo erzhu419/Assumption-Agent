@@ -342,14 +342,14 @@ def test_ten_arm_smoke():
     arena = WingArena(WingInstance(V_req=145))
     arena.prewarm()
     deadline = 3.0
-    # Arena 1B wide-box screen is archived and predates D_static.
-    legacy_arms = tuple(a for a in ARM_NAMES if a != "D_static")
+    # Arena 1B wide-box screen is archived and predates D_static and D_static_routed.
+    legacy_arms = tuple(a for a in ARM_NAMES if a not in ("D_static", "D_static_routed"))
     runs = {
         arm: run_arm(arena, arm, instance_id="wing-smoke", seed=1234,
                      cpu_deadline_sec=deadline, reset_caches=True)
         for arm in legacy_arms
     }
-    assert tuple(runs) == legacy_arms and len(runs) == 10
+    assert tuple(runs) == legacy_arms and len(runs) == 14
     bounds = {b.box_id: arena.compute_box_bound(b, (), np.random.default_rng(1)).upper_bound
               for b in arena.get_boxes()}
     for arm, result in runs.items():

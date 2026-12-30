@@ -907,7 +907,7 @@ def test_ten_arm_finite_oracle_smoke():
     assert all(math.isfinite(v) for v in oracle.values())
     runs = run_all_arms(RijkeArena(REFERENCE, regions), instance_id="finite",
                         seed=42, cpu_deadline_sec=3.0)
-    assert tuple(runs) == ARM_NAMES and len(runs) == 11 and "D_static" in runs
+    assert tuple(runs) == ARM_NAMES and len(runs) == 16 and "D_static" in runs and "D_static_routed" in runs
     for name, result in runs.items():
         ledger = result.ledger
         assert math.isfinite(result.returned_value)
@@ -925,12 +925,14 @@ def test_ten_arm_finite_oracle_smoke():
         assert audit["n_support_checked"] == ledger.n_support_cuts
         assert audit["n_invalid_bounds"] == audit["n_false_cuts"] == 0
         assert ledger.n_false_cut_flags == 0
-        if name in ("A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc", "D_static"):
+        if name in ("A1_bound_only", "A1_bound_cuts", "M_full", "M_no_res_fb", "M_frozen_inc", "D_static", "D_static_routed"):
             assert ledger.proof_sec > 0 and result.best_verified_value is not None
             assert result.best_verified_value <= result.returned_value
+        elif name in ("A0_cuts_only", "A2_routing_cuts"):
+            assert ledger.proof_sec > 0 and result.best_verified_value is None
         else:
             assert ledger.proof_sec == 0 and result.best_verified_value is None
-        if name not in ("M_full", "M_frozen_inc", "D_static"):
+        if name not in ("A0_cuts_only", "A1_bound_cuts", "A2_routing_cuts", "M_full", "M_frozen_inc", "D_static", "D_static_routed"):
             assert ledger.n_resource_rows == 0
     full = runs["M_full"]
     assert full.ledger.n_cuts > 0 and full.ledger.n_resource_rows > 0
