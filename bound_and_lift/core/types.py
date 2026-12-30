@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
+from fractions import Fraction
 from math import fsum, isfinite
+from numbers import Real
 from typing import Any, Iterable, Protocol, Sequence
 
 from numpy.random import Generator
+
+from .interval import _down, _exact
 
 
 class CertStatus(str, Enum):
@@ -145,14 +150,38 @@ class Candidate:
         return not self.support
 
 
+def _exact_incumbent(value: object) -> Fraction:
+    """Reject nonnumeric inputs before _exact can interpret them as rationals."""
+    message = "a frozen witness requires a finite real value"
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        raise ValueError(message)
+    try:
+        return _exact(value)
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        raise ValueError(message) from exc
+
+
+def _pruning_threshold(exact: Fraction) -> float:
+    threshold = _down(exact)
+    if not isfinite(threshold):
+        raise ValueError("a frozen witness requires a finite pruning threshold")
+    return threshold
+
+
 @dataclass(frozen=True)
 class FrozenIncumbentWitness:
-    """An externally verified lower bound and the design that attained it."""
+    """Keep the exact claim for certification and round down the public threshold."""
 
     value: float
     witness_id: str
     candidate: Candidate
     scope_fingerprint: str
+    _exact_value: Fraction = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        exact = _exact_incumbent(self.value)
+        object.__setattr__(self, "_exact_value", exact)
+        object.__setattr__(self, "value", _pruning_threshold(exact))
 
 
 @dataclass

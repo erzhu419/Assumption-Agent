@@ -6,15 +6,17 @@ import math
 import time
 from ast import literal_eval
 from dataclasses import dataclass, field
+from fractions import Fraction
 from numbers import Real
 from typing import Any, Callable, Iterator, TypeVar
 
 import numpy as np
 
+from .interval import _exact
 from .types import (
     ARM_NAMES, ArenaAdapter, ArmRunResult, BoxBound, BoxSpec, BudgetLedger,
     Candidate, CertStatus, CutLogEntry, EvalResult, FrozenIncumbentWitness,
-    ResourceCutRow, Support, ViolationCert,
+    ResourceCutRow, Support, ViolationCert, _exact_incumbent, _pruning_threshold,
 )
 
 _T = TypeVar("_T")
@@ -24,6 +26,13 @@ _CPU_CATEGORIES = ("relaxation_sec", "eval_base_sec", "eval_lift_sec", "cert_sec
 
 def _rng(seed: int, role: str) -> np.random.Generator:
     return np.random.default_rng(np.random.SeedSequence([seed, _ROLE_IDS[role]]))
+
+
+def _threshold(value: float, *, allow_missing: bool = False) -> float:
+    """Reuse canonical floats during search. Only an absent incumbent permits -inf."""
+    if type(value) is float and (math.isfinite(value) or (allow_missing and value == -math.inf)):
+        return value
+    return _pruning_threshold(_exact_incumbent(value))
 
 
 @dataclass(frozen=True)
@@ -296,7 +305,8 @@ class _Search:
             cut_id=f"{self.arm}:{len(result.cuts) + 1}",
             model_version=self.arena.model_version, box_id=spec.box_id,
             support=(), units=self.arena.units, upper_bound=bound.upper_bound,
-            incumbent_value=threshold, incumbent_witness_id=witness,
+            incumbent_value=_threshold(threshold, allow_missing=witness is None),
+            incumbent_witness_id=witness,
             rounding_enclosure=bound.rounding_enclosure,
             relaxation_residual=bound.relaxation_residual,
             status=CertStatus.NUMERICAL if shadow else CertStatus.VERIFIED,
@@ -318,10 +328,12 @@ class _Search:
             return
         result = self.result
         live = result.best_verified_value
+        if live is not None:
+            live = _threshold(live)
         threshold = live
         witness = result.best_verified_witness_id
         if self.policy.frozen:
-            threshold = self.frozen.value if self.frozen else None
+            threshold = _threshold(self.frozen.value) if self.frozen else None
             witness = self.frozen.witness_id if self.frozen else None
         upper = box.verified.upper_bound
         # An empty relaxation is an independent proof of infeasibility.
@@ -370,8 +382,10 @@ class _Search:
             status, lower, _ = certify(candidate, ev)
         else:
             status, lower = ev.status, ev.objective
-        if (status != CertStatus.VERIFIED or not isinstance(lower, Real)
-                or not math.isfinite(lower) or witness.value > lower):
+        # Check both the threshold in use and the claim before downward rounding.
+        value = _exact_incumbent(witness.value)
+        claim = getattr(witness, "_exact_value", value)
+        if status != CertStatus.VERIFIED or max(claim, value) > _exact_incumbent(lower):
             raise ValueError("frozen witness value lacks a verified lower bound")
 
     def certify(self, candidate: Candidate, ev: EvalResult) -> bool:
@@ -750,9 +764,9 @@ def run_arm(
         if (not isinstance(witness, FrozenIncumbentWitness)
                 or not isinstance(witness.candidate, Candidate)):
             raise ValueError("a frozen threshold requires a FrozenIncumbentWitness")
-        if (not isinstance(witness.value, Real) or not math.isfinite(witness.value)
-                or not isinstance(witness.witness_id, str) or not witness.witness_id.strip()):
-            raise ValueError("a frozen witness requires a finite value and a nonempty witness_id")
+        _threshold(witness.value)
+        if not isinstance(witness.witness_id, str) or not witness.witness_id.strip():
+            raise ValueError("a frozen witness requires a nonempty witness_id")
     if not isinstance(k_ban, int) or k_ban < 1:
         raise ValueError("k_ban must be a positive integer")
     if enable_blacklist_radius is not None and not 0 <= enable_blacklist_radius < math.inf:
@@ -794,12 +808,15 @@ def verify_cuts_against_oracle(
         if cut.shadow_only:
             continue
         optimum = oracle_box_values[cut.box_id]
+        if isinstance(optimum, Fraction):
+            optimum = _exact(optimum)
         if math.isnan(optimum):
             raise ValueError(f"unresolved oracle value for {cut.box_id}")
         checked += 1
         if not cut.upper_bound >= optimum:
             invalid.append(cut.cut_id)
-        if optimum > cut.incumbent_value:
+        threshold = _threshold(cut.incumbent_value, allow_missing=cut.incumbent_witness_id is None)
+        if optimum > threshold:
             false.append(cut.cut_id)
     run_result.ledger.n_false_cut_flags = len(false)
     return {

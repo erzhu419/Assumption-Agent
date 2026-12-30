@@ -438,7 +438,7 @@ def test_frozen_threshold_keeps_ties_and_reports_the_live_alternative():
     assert disabled.extra["frozen_threshold_mode"] == "objective_pruning_disabled"
     assert disabled.pruned_box_ids == ["empty"]
     assert disabled.counterfactual_pruned_box_ids == ["dead"]
-    for invalid in (12.0, replace(FROZEN, value=math.inf), replace(FROZEN, witness_id=" ")):
+    for invalid in (12.0, replace(FROZEN, witness_id=" ")):
         with pytest.raises(ValueError, match="frozen"):
             run_arm(Grid(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=invalid)
 
@@ -448,6 +448,12 @@ def test_frozen_threshold_keeps_ties_and_reports_the_live_alternative():
 
     with pytest.raises(ValueError, match="scope"):
         run_arm(Scoped(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=FROZEN)
+
+
+def test_frozen_witness_rejects_invalid_values_at_construction():
+    for value in (True, np.bool_(False), math.inf, -math.inf, math.nan, "12", None, 1j):
+        with pytest.raises(ValueError, match="finite"):
+            replace(FROZEN, value=value)
 
 
 def test_frozen_witness_requires_feasibility_and_a_verified_lower_bound():
@@ -466,8 +472,12 @@ def test_frozen_witness_requires_feasibility_and_a_verified_lower_bound():
             return self.proof
 
     infeasible = Candidate("repair", (), (0.,), {})
+    # Both rationals round to 12.0 in nearest mode. Neither claim is certified.
+    below = Fraction(np.int64(12 * 2**56 - 1), np.int64(2**56))
     for arena, witness in (
         (Grid(), replace(FROZEN, value=13)),
+        (Grid(), replace(FROZEN, value=12 + Fraction(1, 2**56))),
+        (Certifier((VERIFIED, below, 0)), FROZEN),
         (Grid(), replace(FROZEN, candidate=infeasible)),
         (Grid(), replace(FROZEN, candidate=replace(FROZEN.candidate, box_id="missing"))),
         (Numerical(), FROZEN),
@@ -480,7 +490,8 @@ def test_frozen_witness_requires_feasibility_and_a_verified_lower_bound():
         assert not arena.bound_calls
 
 
-def test_frozen_witness_rechecks_real_rijke_design_even_with_no_search_budget():
+@pytest.fixture
+def rijke_frozen_witness():
     from bound_and_lift.arenas.arena1a_rijke import RijkeArena, RijkeInstance
 
     arena = RijkeArena(RijkeInstance(.00045, .5))
@@ -491,7 +502,11 @@ def test_frozen_witness_rechecks_real_rijke_design_even_with_no_search_budget():
     ev = arena.evaluate(candidate, False)
     status, lb, _ = arena.certify_witness(candidate, ev)
     assert status == VERIFIED and lb == pytest.approx(201.)
-    witness = FrozenIncumbentWitness(lb, ev.candidate_id, candidate, spec.scope_fingerprint)
+    return arena, FrozenIncumbentWitness(lb, ev.candidate_id, candidate, spec.scope_fingerprint)
+
+
+def test_frozen_witness_rechecks_real_rijke_design_even_with_no_search_budget(rijke_frozen_witness):
+    arena, witness = rijke_frozen_witness
     opts = dict(instance_id=arena.instance.instance_id, seed=0)
     for deadline in (0.5, 0.):
         with pytest.raises(ValueError, match="verified lower bound"):
@@ -500,6 +515,50 @@ def test_frozen_witness_rechecks_real_rijke_design_even_with_no_search_budget():
     result = run_arm(arena, "M_frozen_inc", **opts, cpu_deadline_sec=0.,
                      initial_frozen_incumbent=witness)
     assert not result.feasible and not result.trace and not result.cuts
+
+
+@pytest.mark.filterwarnings("error")
+def test_frozen_numpy_fraction_matches_python_fraction_in_rijke(
+    rijke_frozen_witness, clock, monkeypatch,
+):
+    arena, witness = rijke_frozen_witness
+    evaluate = arena.evaluate
+
+    def timed_evaluate(candidate, extract_cert=True):
+        # Give each run the same 93 search evaluations, excluding witness replay.
+        if extract_cert:
+            clock.now += 1
+        return evaluate(candidate, extract_cert)
+
+    monkeypatch.setattr(arena, "evaluate", timed_evaluate)
+    exact = Fraction(670801, 3354)
+    traces = []
+    for value in (Fraction(np.int64(670801), np.int64(3354)), exact):
+        frozen = replace(witness, value=value)
+        result = run_arm(arena, "M_frozen_inc", instance_id=arena.instance.instance_id,
+                         seed=0, cpu_deadline_sec=93, initial_frozen_incumbent=frozen)
+        assert type(frozen.value) is float
+        assert frozen.value <= exact < math.nextafter(frozen.value, math.inf)
+        assert result.ledger.n_cuts == 0 and result.ledger.n_evals == 93
+        assert not any(c.status == VERIFIED for c in result.cuts)
+        traces.append(result.trace)
+    assert traces[0] == traces[1]
+
+
+@pytest.mark.filterwarnings("error")
+def test_frozen_cut_threshold_rounds_down_and_oracle_handles_legacy_fractions():
+    witness = replace(FROZEN, value=Fraction(np.int64(119), np.int64(10)))
+    run = run_arm(Grid(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=witness)
+    cut = next(c for c in run.cuts if c.box_id == "dead")
+    assert type(cut.incumbent_value) is float
+    assert cut.incumbent_value == witness.value == math.nextafter(11.9, -math.inf)
+
+    # Replay the old false cut of a Rijke point with a verified score just below 234.5.
+    run.cuts = [replace(cut, upper_bound=math.nextafter(234.5, math.inf),
+                        incumbent_value=Fraction(np.int64(670801), np.int64(3354)))]
+    audit = verify_cuts_against_oracle(run, {cut.box_id: math.nextafter(234.5, -math.inf)})
+    assert audit["invalid_bounds"] == [] and audit["false_cuts"] == [cut.cut_id]
+    assert run.ledger.n_false_cut_flags == 1
 
 
 def test_frozen_validation_charges_proof_even_for_directly_verified_evaluation(clock):

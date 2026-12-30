@@ -48,6 +48,17 @@ def _fingerprint(row):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _record_sha256(row):
+    payload = {k: v for k, v in row.items() if k != "record_sha256"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _write_with_digest(path, row):
+    # Exercise the config and schema checks even when the record checksum matches.
+    runner._write_json(path, {**row, "record_sha256": _record_sha256(row)})
+
+
 def test_timing_all_arenas(tmp_path):
     cases = {
         "1a": (30, "W/kg", 180, []),
@@ -193,8 +204,8 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle):
     cut_missing_status, missing_score = _read(first), _read(second)
     cut_missing_status["cuts"][0]["status"] = None
     missing_score["best_numerical_value"] = None
-    first.write_text(json.dumps(cut_missing_status))
-    second.write_text(json.dumps(missing_score))
+    _write_with_digest(first, cut_missing_status)
+    _write_with_digest(second, missing_score)
     assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
     assert len(warmed) == 6
 
@@ -225,6 +236,7 @@ def test_spawn_resume_and_summarize(tmp_path):
             "oracle_audited_cuts", "unaudited_cuts",
         }
         assert data["config_fingerprint"] == _fingerprint(data)
+        assert data["record_sha256"] == _record_sha256(data)
         assert data["prewarm_sec"] >= 0
         assert data["arena"] == "1a" and data["split"] == "dev" and data["units"] == "W/kg"
         assert data["instance_index"] == data["seed"] == 0 and data["arm"] in arms
@@ -366,36 +378,84 @@ def test_fixed_normalization_independent_of_competitors(tmp_path, arena, floor, 
         assert 0 < heavy["arms"]["B1_null_only"]["mean_norm_u"] < .5
 
 
-def test_resume_checks_instance_parameters_scores_and_coordinates(tmp_path, monkeypatch):
-    from bound_and_lift.arenas.arena2_opamp import Arena2Adapter, Arena2Instance, make_candidate
+def _run_opamp_design(tmp_path, monkeypatch, instance, candidate):
+    from bound_and_lift.arenas.arena2_opamp import Arena2Adapter
 
     def one_design(self, deadline_sec, rng):
-        c = make_candidate((5, 30, 150), edges=((1, 3, 1.6, 0), (2, 3, .8, 0)))
-        yield c, self.evaluate(c, False)
+        yield candidate, self.evaluate(candidate, False)
 
     monkeypatch.setattr(Arena2Adapter, "run_feasible_first", one_design)
     arm = "P_feasible_first"
-    task = runner._Task("2", "dev", Arena2Instance(), "opamp-dev-0-0", 0, 0, arm, 1., {},
+    task = runner._Task("2", "dev", instance, "opamp-dev-0-0", 0, 0, arm, 1., {},
                         {"n_instances": 1, "arms": [arm], "seeds": [0]}, tmp_path / "run.json")
     runner._run_one(task)
     original = _read(task.path)
     assert original["feasible"] and runner._resumable(task)
+    return task, original
+
+
+def _single_stage_run(tmp_path, monkeypatch):
+    from bound_and_lift.arenas.arena2_opamp import make_candidate
+
+    instance, = runner._opamp_instances("dev", 1, runner.INSTANCE_SEED)
+    return _run_opamp_design(tmp_path, monkeypatch, instance, make_candidate((150.0,)))
+
+
+def _three_stage_run(tmp_path, monkeypatch):
+    from bound_and_lift.arenas.arena2_opamp import Arena2Instance, make_candidate
+
+    candidate = make_candidate((5, 30, 150), edges=((1, 3, 1.6, 0), (2, 3, .8, 0)))
+    task, record = _run_opamp_design(tmp_path, monkeypatch, Arena2Instance(), candidate)
+    assert round(record["returned_value"], 6) == 7.474455
+    return task, record
+
+
+@pytest.mark.parametrize("field", ["returned_candidate", "best_verified_candidate"])
+def test_resume_rejects_changed_opamp_coordinates(tmp_path, monkeypatch, field):
+    from bound_and_lift.arenas.arena2_opamp import Arena2Adapter, make_candidate
+
+    task, record = _single_stage_run(tmp_path, monkeypatch)
+    assert record[field]["x"] == [150.0]
+    record[field]["x"] = [0]
+    assert not Arena2Adapter(task.instance).evaluate(make_candidate((0,)), False).feasible
+    runner._write_json(task.path, record)
+    assert not runner._resumable(task)
+
+
+@pytest.mark.parametrize("run_design", [_single_stage_run, _three_stage_run])
+def test_resume_rejects_inflated_opamp_scores(tmp_path, monkeypatch, run_design):
+    from bound_and_lift.arenas.arena2_opamp import Arena2Adapter
+
+    task, record = run_design(tmp_path, monkeypatch)
+    record["returned_value"] += 100.0
+    record["best_verified_value"] += 100.0
+    box_id = record["returned_candidate"]["box_id"]
+    box = next(b for b in Arena2Adapter(task.instance).get_boxes() if b.box_id == box_id)
+    assert record["returned_value"] == record["best_verified_value"] < box.initial_upper_bound
+    runner._write_json(task.path, record)
+    assert not runner._resumable(task)
+
+
+def test_resume_checks_instance_parameters_scores_and_coordinates(tmp_path, monkeypatch):
+    task, original = _three_stage_run(tmp_path, monkeypatch)
     assert original["instance_parameters"] == {
         "load_scale": 1., "gain_floor_db": 55., "load_corners_pf": [1., 2., 5.]}
     assert original["config_fingerprint"] == _fingerprint(original)
     changed = replace(task.instance, load_scale=math.nextafter(1., 2.))
     assert not runner._resumable(replace(task, instance=changed))
+    runner._write_json(task.path, {k: v for k, v in original.items() if k != "record_sha256"})
+    assert not runner._resumable(task)
 
     for update in ({"returned_value": 1e10}, {"returned_value": original["returned_value"] + .1},
                    {"returned_value": 1e10, "best_verified_value": 1e10},
                    {"feasible": False}, {"returned_status": "NUMERICAL"}):
-        runner._write_json(task.path, {**original, **update})
+        _write_with_digest(task.path, {**original, **update})
         assert not runner._resumable(task)
     for field in ("returned_candidate", "best_verified_candidate"):
         for update in ({"x": []}, {"x": [5, 30]}, {"x": [5, 30, True]}, {"z": {}},
                        {"support": ["unlisted"]}, {"box_id": "missing"}):
             candidate = {**original[field], **update}
-            runner._write_json(task.path, {**original, field: candidate})
+            _write_with_digest(task.path, {**original, field: candidate})
             assert not runner._resumable(task)
 
 
@@ -430,7 +490,7 @@ def test_resume_retries_invalid_results_and_records_failures(tmp_path, monkeypat
     rows["M_frozen_inc"]["unaudited_cuts"] = False
     rows["P_feasible_first"]["cuts"] = [{}]
     for arm, row in rows.items():
-        paths[arm].write_text(json.dumps(row))
+        _write_with_digest(paths[arm], row)
     seen = []
     real_run = runner._run_one
 

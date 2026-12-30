@@ -28,7 +28,7 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
@@ -280,9 +280,13 @@ def _config(task: _Task, model_version: str) -> dict:
     }
 
 
-def _config_fingerprint(config: dict) -> str:
-    encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+def _canonical_sha256(payload: dict) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _record_sha256(record: dict) -> str:
+    return _canonical_sha256({k: v for k, v in record.items() if k != "record_sha256"})
 
 
 def _number(value) -> bool:
@@ -466,12 +470,14 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
 def _resumable(task: _Task) -> bool:
     try:
         data = _read_json(task.path)
+        if not isinstance(data, dict) or data["record_sha256"] != _record_sha256(data):
+            return False
         constructor, _ = _adapter(task.arena)
         arena = constructor(task.instance, **task.options)
         expected = _config(task, arena.model_version)
         stored = {key: data[key] for key in expected}
-        return (_config_fingerprint(expected) == data["config_fingerprint"]
-                == _config_fingerprint(stored) and _complete_result(data, task, arena))
+        return (_canonical_sha256(expected) == data["config_fingerprint"]
+                == _canonical_sha256(stored) and _complete_result(data, task, arena))
     except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError, OverflowError):
         return False
 
@@ -505,8 +511,8 @@ def _run_one(task: _Task) -> None:
         audit = verify_cuts_against_oracle(result, values)
     audited = audit["n_checked"] if audit is not None else 0
     config = _config(task, arena.model_version)
-    _write_json(task.path, {
-        **config, "config_fingerprint": _config_fingerprint(config), **setup,
+    record = {
+        **config, "config_fingerprint": _canonical_sha256(config), **setup,
         "units": arena.units, "instance_index": task.instance_index, "design": task.design,
         "initial_upper_bound": upper, "no_solution_floor": arena.no_solution_floor,
         "returned_value": result.returned_value, "returned_status": result.extra["returned_status"],
@@ -524,7 +530,9 @@ def _run_one(task: _Task) -> None:
         "cuts": [_cut_record(c) for c in result.cuts],
         "resource_rows": [asdict(row) for row in result.resource_rows], "oracle_audit": audit,
         "oracle_audited_cuts": audited, "unaudited_cuts": len(real_cuts) - audited,
-    })
+    }
+    record["record_sha256"] = _record_sha256(record)
+    _write_json(task.path, record)
 
 
 def _progress(done: int, total: int) -> None:
