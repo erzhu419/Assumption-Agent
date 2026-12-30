@@ -43,7 +43,7 @@ def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
         "V4": "8da8fc898eb26e4f7f40a6b1eeb87e9ce1124a0f6d389fb284977c8180d3e478",
         "V4_2": "4121526e0cd4d0a99e62d20bf7bd1a2f09a6dc889fb9f5ee6c962659f5a04e7e",
         "V4_3": "52db1e6aeb75e2d8fc0e23a65a455c863a00b1398abed2d9bac0cb8174322a3d",
-        "V4_4": "348b3b3561b19aa5b7e7dcf365857d209ef2f4cf18083b99247f179af29ffd44",
+        "V4_4": "9e80c7bb823d07f79ce6a489e485a45741dff25306a41e01751a6e66a81f2ac5",
     }
     for version, digest in expected.items():
         name = "OVERLAY_PROTOCOL_" + version
@@ -80,7 +80,23 @@ def _snapshots_v44(*args):
     frames = _historical_snapshots(*args)
     for snapshot in frames:
         for state in snapshot["actors"]:
-            state.update(angular_velocity=[0., 0., 0.], command=dict(throttle=.2, steer=0., brake=0., gear=1))
+            state.update(angular_velocity=[0., 0., 0.], command=dict(
+                throttle=.2, steer=0., brake=0., gear=1, hand_brake=False, reverse=False, manual_gear_shift=False))
+    return frames
+
+
+def _walker_snapshots_v44(run, cache):
+    # Actor 2 shares historical templates with vehicles in other mechanisms.
+    # Copy only the affected state and preserve sharing across pedestrian cells.
+    pedestrian = run["actors"]["pedestrian"]
+    frames = []
+    for frame in run["snapshots"]:
+        key = id(frame), pedestrian
+        if key not in cache:
+            walker = dict(speed=0., direction=[0., 1., 0.], jump=False)
+            cache[key] = dict(frame, actors=[dict(s, command=walker) if s["actor_id"] == pedestrian else s
+                                             for s in frame["actors"]])
+        frames.append(cache[key])
     return frames
 
 
@@ -115,10 +131,10 @@ def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure
                               lateral_offset_m=y, relative_heading_rad=0., yaw_rad=0., ego_box_yaw_rad=0.,
                               ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_half_width_m=1., ego_half_length_m=2.)
     for hit in run["collisions"]:
-        hit.update(actor_id=1, impulse_norm=125.)
+        hit.update(actor_id=1, normal_impulse=[125., 0., 0.], impulse_norm=125.)
     if scene:
         run["scene_contacts"] = [dict(frame=start+37, actor_id=2, other_actor_id=4,
-                                      impulse_norm=14., raw_event_count=1)]
+                                      normal_impulse=[14., 0., 0.], impulse_norm=14., raw_event_count=1)]
     historical._delay(row, delay)
     for s in changes:
         run["decisions"][s]["receipt"]["u_selected"]["brake"] = .4
@@ -185,8 +201,7 @@ def test_t17_03_same_frame_legality_contact_ambiguity_fails_closed():
 
 
 def _witness(left, right):
-    return screen.build_physical_identity_witness_v44(
-        left, right, screen._clocked_row_v4(left), screen._clocked_row_v4(right))
+    return screen.build_physical_identity_witness_v44(left, right)
 
 
 def _comparison_rows(case, *, family="family", root_id=1):
@@ -382,9 +397,9 @@ def _retry(*, failures=1, contacts=True, mutation=None):
             failed.pop("infra_failure_class")
         rows.append(failed)
     if mutation == "impulse":
-        rows[0]["run"]["collisions"][-1]["impulse_norm"] = 1.
+        rows[0]["run"]["collisions"][-1].update(impulse_norm=1., normal_impulse=[1., 0., 0.])
         rows[0].pop("checkpoint")
-        passed["run"]["collisions"][-1]["impulse_norm"] = 9999.
+        passed["run"]["collisions"][-1].update(impulse_norm=9999., normal_impulse=[9999., 0., 0.])
     if mutation == "secondary":
         passed["run"]["collisions"][-1]["frame"] += 1
     if mutation == "scene":
@@ -457,7 +472,7 @@ def test_t17_08_incomplete_worker_death_and_orphan_start_fail():
 def test_t17_09_followup_windows_39_40_41_and_terminal_frame_contact_boundaries():
     start, a = 831, 157
     for after in (0, 39, 40, 41):
-        row = historical._row(start, [(a, 2)], ticks=a+after)
+        row = _row(M, [(a, 2)], ticks=a+after, start=start)
         profile = extract_contact_profile(row["run"])
         result = contact_censoring_metadata(profile, last_applied_frame=start+a+after, observation_start_frame=start)
         assert result == dict(right_censored=after < 40, observed_post_contact_frames=after,
@@ -715,6 +730,7 @@ def _acquire(workers, doc, partition, reg=None):
     """Reuse frozen worker offers and generate distinct prospective /4 episode records."""
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
         episodes = historical._worker_episodes(workers, doc, partition, registration=reg or dict(protocol_version=VERSION))
+    walker_frames = {}
     for key, panel in episodes.items():
         for name, row in panel.items():
             run, metrics = row["run"], row["metrics"]
@@ -728,8 +744,10 @@ def _acquire(workers, doc, partition, reg=None):
                                timeout=False, horizon_seconds=157*.05)
             metrics.update(progress_m=57., min_rear_gap_m=21.5 if row["regime"] in matrix.REAR_DELAYS else None,
                            peak_decel_mps2=0., peak_jerk_mps3=0.)
+            if "pedestrian" in run["actors"]:
+                run["snapshots"] = _walker_snapshots_v44(run, walker_frames)
             for hit in run["collisions"]:
-                hit.update(actor_id=run["actors"]["ego"], impulse_norm=90.)
+                hit.update(actor_id=run["actors"]["ego"], normal_impulse=[90., 0., 0.], impulse_norm=90.)
             _finalize(row)
     return episodes, [_attempts((panel[n] for panel in episodes.values()), shared_tapes=True)
                       for n in next(iter(episodes.values()))]
@@ -891,19 +909,19 @@ def test_r1_p0_04_complete_actor_state_and_individual_impulse_vectors():
     left, right = (_row(name, [(65, 2), (91, 4)], scene=True) for name in (M, V))
     for row in (left, right):
         run = row["run"]
-        run["collisions"][-1]["normal_impulse"] = [125., 0., 0.]
-        run["scene_contacts"][0].update(impulse_norm=1., raw_event_count=2, raw_impulses=[[1.], [2.]])
+        run["scene_contacts"][0].update(impulse_norm=1., normal_impulse=[1., 0., 0.], raw_event_count=2,
+                                        raw_impulses=[[1., 0., 0.], [2., 0., 0.]])
     assert _witness(left, right)["verified"]
-    for field, value in (("angular_velocity", [0., 0., .1]), ("command", dict(brake=.2)),
+    state = right["run"]["snapshots"][44]["actors"][1]
+    for field, value in (("angular_velocity", [0., 0., .1]), ("command", dict(state["command"], steer=.2)),
                          ("extent", [2., 1., .9]), ("box_offset", [0., 0., .4])):
-        state = right["run"]["snapshots"][44]["actors"][1]
         with patch.dict(state, {field: value}):
             assert not _witness(left, right)["verified"]
             assert matrix._attempt_checkpoint_v44(left["run"])["actor_states_digest"] != (
                 matrix._attempt_checkpoint_v44(right["run"])["actor_states_digest"])
     with patch.dict(right["run"]["collisions"][-1], normal_impulse=[0., 125., 0.]):
         assert not _witness(left, right)["verified"]
-    right["run"]["scene_contacts"][0]["raw_impulses"][1] = [99.]
+    right["run"]["scene_contacts"][0]["raw_impulses"][1] = [99., 0., 0.]
     assert not _witness(left, right)["verified"]
     with pytest.raises(ValueError, match="prefix recovery"):
         _retry(mutation="impulse")
@@ -1124,3 +1142,274 @@ def test_r1_p1_08_largemap_calibration_has_separate_durable_attempts_and_resume_
     assert len({r["calibration_uid"] for r in records}) == 3
     assert all(r["event_type"] == "CALIBRATION" and r["timestamp_utc"] for r in records)
     assert not matrix._attempt_manifest_path_v4(args.out_jsonl).exists()
+
+
+@pytest.mark.parametrize("omission,reason", [
+    ("secondary", "normal_impulse"), ("scene", "normal_impulse"),
+    ("grouped", "three measured components"), ("command", "vehicle command"),
+])
+def test_r2_p0_01_incomplete_evidence_rejected_at_checkpoint_identity_replay_and_recovery(omission, reason):
+    left, right = (_row(name, [(115, 2), (149, 4)], scene=True) for name in (M, V))
+    for row in (left, right):
+        row["run"]["scene_contacts"][0].update(raw_event_count=2, raw_impulses=[[14., 0., 0.], [125., 0., 0.]])
+    traces = [screen._physical_trace_v44(row) for row in (left, right)]
+    assert _witness(left, right)["verified"]
+    manifest = _attempts([left])
+    ledger = matrix._AttemptLedgerV44()
+    ledger.prefixes[1, "E", right["arm"]] = [left["checkpoint"]]
+    ledger.verify_recovery(right)
+    for row in (left, right):
+        run = row["run"]
+        if omission == "secondary":
+            del run["collisions"][-1]["normal_impulse"]  # Retain only the 125 norm at tick 149.
+        elif omission == "scene":
+            del run["scene_contacts"][0]["normal_impulse"]
+        elif omission == "grouped":
+            run["scene_contacts"][0]["raw_impulses"][1] = [125.]
+        else:
+            run["snapshots"][44]["actors"][1]["command"] = {"bogus": None}
+        with pytest.raises(ValueError, match=reason):
+            matrix._attempt_checkpoint_v44(run)
+    assert not _witness(left, right)["verified"]
+    assert not screen.build_physical_identity_witness_v44(left, right, *traces)["verified"]
+    assert screen.reconstruct_direct_edge_v44(left, right).classification == "UNRESOLVED"
+    with pytest.raises(ValueError, match=reason):
+        ledger.verify_recovery(right)
+
+    # Recommit the altered row so raw replay reaches the measurement checks.
+    finish = manifest[1]
+    chain = finish.pop("checkpoints")
+    finish["row_digest"] = matrix.make_packet_digest(left)
+    del finish["sha256"]
+    finish.update(sha256=canonical_digest(finish), checkpoints=chain)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match=reason):
+        screen.reconcile_attempt_history_v4([left], {(1, "E", M)}, attempt_manifest=manifest, protocol_version=VERSION)
+
+
+def test_r2_p0_01_vector_shape_in_grouped_and_sealed_callbacks():
+    run = _row(B, [(1, 2)], ticks=38, scene=True)["run"]
+    scene = run["scene_contacts"][0]
+    scene.update(raw_event_count=2, raw_impulses=[[14., 0., 0.], [125., 0., 0.]])
+    cp = matrix._attempt_checkpoint_v44(run)
+    for bad in ([], [125.], [125., 0.], [125., 0., 0., 0.], [125., False, 0.], [125., 0., float("inf")]):
+        scene["raw_impulses"][1] = bad
+        with pytest.raises(ValueError):
+            matrix.physical_callbacks_v44(run)
+    for pending in (False, True):
+        edited = deepcopy(cp)
+        hit = edited["observed_contacts"][-1]
+        hit[4] = [125.]
+        if pending:
+            hit[0] = 39
+            edited["pending_contacts"] = [edited["observed_contacts"].pop()]
+        del edited["sha256"]
+        edited["sha256"] = canonical_digest(edited)
+        assert not matrix._verified_checkpoint_v44(edited, allow_pending=True)
+
+
+def test_r2_p0_01_live_vehicle_and_walker_commands_are_exact_and_typed():
+    run = _row(B, ticks=1)["run"]
+    run["actors"]["pedestrian"] = run["actors"].pop("lead")
+    run["scene_sensor_roles"] = ["pedestrian", "van"]
+    vehicle_frames = run["snapshots"]
+    run["snapshots"] = _walker_snapshots_v44(run, {})
+    assert set(vehicle_frames[0]["actors"][1]["command"]) == set(matrix.fixtures.CONTROL_FIELDS)
+    ego, walker, van = run["snapshots"][0]["actors"]
+    matrix._attempt_checkpoint_v44(run)
+    logs = [matrix.fixtures.CollisionLog(role) for role in ("ego", "pedestrian", "van")]
+    for log in logs:
+        log.drain = lambda: None
+    episode = SimpleNamespace(log=logs[0], scene_logs=dict(zip(run["scene_sensor_roles"], logs[1:])))
+    for actor, changes in (
+            (ego, [dict(gear=True), dict(throttle=float("nan")), dict(reverse=1), dict(brake="0")]),
+            (van, [dict(hand_brake=None), dict(manual_gear_shift=0), dict(steer=float("inf"))]),
+            (walker, [dict(speed=False), dict(direction=[0., 1.]), dict(direction=[0., 1., float("nan")]),
+                      dict(direction=[0., 1., True]), dict(jump=0)])):
+        control = actor["command"]
+        missing = dict(control)
+        missing.pop(next(iter(missing)))
+        for bad in [missing, dict(control, bogus=None), {"bogus": None}, *(dict(control, **c) for c in changes)]:
+            with patch.dict(actor, command=bad), pytest.raises(ValueError, match="command"):
+                matrix._CheckpointWriterV44(None, run).attach(episode)
+
+
+def test_r2_p0_01_archive_flags_cannot_enable_scalar_recovery_or_identity():
+    row = _row(M, [(1, 2)], ticks=42)
+    run = row["run"]
+    del run["collisions"][0]["normal_impulse"]
+    run.update(diagnostic_only=True, archived_scene_sensor_coverage=["rear"])
+    with pytest.raises(ValueError):
+        matrix.physical_callbacks_v44(run, archived_diagnostic=True)
+    run["protocol_version"] = row["protocol_version"] = historical.V43
+    with pytest.raises(ValueError, match="diagnostic"):
+        screen._physical_trace_v44(row)
+    diagnostic = screen._physical_trace_v44(row, archived_diagnostic=True)
+    assert diagnostic.diagnostic_only and diagnostic.contacts[0][0][-1] == (125.,)
+    assert not screen.build_physical_identity_witness_v44(row, row, diagnostic, diagnostic)["verified"]
+    with pytest.raises(ValueError, match="archived"):
+        matrix._attempt_checkpoint_v44(run)
+
+
+@pytest.mark.parametrize("delivery", ["before", "during", "after"])
+def test_r2_p1_01_tick_zero_van_pedestrian_drain_and_durable_finish(tmp_path, delivery):
+    row, episode = _row(B, ticks=21), _fake_episode()
+    episode.run = run = row["run"]
+    row["root"]["mechanism"] = row["mechanism"] = "occ_ped_dart"
+    run["actors"]["pedestrian"] = run["actors"].pop("lead")
+    run["snapshots"] = _walker_snapshots_v44(run, {})
+    run["scene_sensor_roles"] = ["pedestrian", "van"]
+    episode.scene_logs = {role: matrix.fixtures.CollisionLog(role) for role in run["scene_sensor_roles"]}
+    episode.sensor = Mock()
+    episode.scene_sensors = {role: Mock() for role in episode.scene_logs}
+    logs = (episode.log, *episode.scene_logs.values())
+    for log in logs:
+        log.drain = Mock()
+    van = episode.scene_logs["van"]
+    event = _contact_event(1000, 4, 2, 125.)
+    expected = [[0, "scene", "van", "pedestrian", [125., 0., 0.]]]
+    path = tmp_path / "live.jsonl"
+    ledger = matrix._AttemptLedgerV44()
+    with (matrix._attempt_manifest_path_v4(path).open("wb") as manifest,
+          matrix._checkpoint_path_v44(path).open("wb") as checkpoints, path.open("wb") as stream):
+        entry = SimpleNamespace(out_jsonl=path, attempt_ledger=ledger, attempt_stream=manifest, telemetry_dir=None)
+        matrix._append_durable_v44(manifest, ledger.start(row))
+        writer = matrix._CheckpointWriterV44(checkpoints, run)
+        if delivery == "before":
+            van(event)
+        if delivery == "during":
+            van.drain.side_effect = lambda: van(event)
+        writer.attach(episode)
+        van.drain.side_effect = None
+        assert all(log.drain.call_count == 1 for log in logs)
+        assert writer.chain[0]["observed_contacts"] == ([] if delivery == "after" else expected)
+        if delivery == "during":
+            # The log can notify the writer after the locked snapshot included the hit.
+            van.on_contact(van.snapshot()[0])
+        if delivery == "after":
+            van(event)
+            assert writer.watermark_violation and run["unobserved_final_rpc_effect"] is True
+        writer.confirm(20)
+        writer.confirm(21)
+        episode.close()
+        _finalize(row)
+        with pytest.raises(ValueError, match="watermark") if delivery == "after" else nullcontext():
+            matrix._publish_attempt_v4(entry, stream, row, None, writer=writer)
+        start, finish = matrix.read_attempt_manifest_v4(path)
+        assert [start["event_type"], finish["event_type"]] == ["START", "FINISH"]
+        saved, = matrix.iter_jsonl(path)
+        assert finish["row_digest"] == matrix.make_packet_digest(saved)
+        assert matrix.physical_callbacks_v44(saved["run"]) == expected
+        if delivery == "after":
+            assert saved["status"] == finish["status"] == "FAIL"
+            assert finish["attempt_class"] == "UNOBSERVED_FINAL_RPC_EFFECT"
+            assert saved["unobserved_final_rpc_effect"] is finish["unobserved_final_rpc_effect"] is True
+            assert (1, "E", B) in ledger.blocked
+        else:
+            assert finish["status"] == "PASS" and finish["unobserved_final_rpc_effect"] is False
+            assert [cp["last_confirmed_frame"] for cp in finish["checkpoints"]] == [0, 20, 21]
+        with pytest.raises(screen.InvalidAttemptHistoryV4) if delivery == "after" else nullcontext():
+            screen.reconcile_attempt_history_v4(
+                [saved], {(1, "E", B)}, attempt_manifest=[start, finish],
+                protocol_version=VERSION, protocol_digest=promotion.OVERLAY_PROTOCOL_V4_4_DIGEST)
+
+
+def _startup_attempt_v44(passed, exc):
+    row = deepcopy(passed)
+    row.pop("metrics")
+    row.update(attempt_uid="0-startup", attempt_index=1)
+    run = row["run"]
+    run.update(attempt_uid=row["attempt_uid"], decisions=[], snapshots=run["snapshots"][:1])
+    retry = matrix._failed_attempt_v44(row, exc, None, matrix._CheckpointWriterV44(None, run))
+    return row, retry
+
+
+@pytest.mark.parametrize("exc,reason", [
+    (matrix._PhysXT0Mismatch("t=0 observation differed from frozen initial state"), "physx_t0_mismatch"),
+    (matrix._PhysXT0Mismatch("actor floor-drop during settle: lead"), "actor_floor_drop"),
+    (matrix.fixtures.ActorFloorDrop("actor floor-drop during settle: van"), "actor_floor_drop"),
+    (TimeoutError("CARLA RPC timed out"), "carla_infra_startup_failure"),
+])
+def test_r2_p1_02_startup_cause_is_bound_to_finish_and_inventory(exc, reason):
+    passed = _row(B, ticks=2)
+    discarded, retry = _startup_attempt_v44(passed, exc)
+    assert retry and discarded["status"] == "DISCARDED"
+    rows = [discarded, passed]
+    records = _attempts(rows)
+    _, inventory, _ = screen.reconcile_attempt_history_v4(
+        rows, {(1, "E", B)}, attempt_manifest=records, protocol_version=VERSION)
+    for evidence in (discarded, records[1], inventory[0], inventory[0]["finish"]):
+        assert evidence["startup_discard_reason"] == reason
+        assert evidence["error"] == f"{type(exc).__name__}: {exc}"
+    for field in ("startup_discard_reason", "error"):
+        changed = deepcopy(inventory)
+        finish = changed[0]["finish"]
+        del finish[field], finish["sha256"]
+        finish["sha256"] = canonical_digest(finish)
+        with pytest.raises(ValueError, match="startup discard"):
+            screen.validate_attempt_inventory_v44(changed, {(1, "E", B)})
+
+
+def test_r2_p1_02_relabelled_worker_timeout_rejected_at_publication_resume_and_replay(tmp_path):
+    path = tmp_path / "attempts.jsonl"
+    pins = v4._attempt_pins(dict(protocol_version=VERSION))
+    cells = {(1, "E", B)}
+    passed = _row(B, ticks=2)
+    passed["seal"] = dict(native_backend="mock")
+    passed["run"].update(include_lane_geometry=True, native_backend="mock")
+    valid, _ = _startup_attempt_v44(passed, TimeoutError("CARLA RPC timeout"))
+    records = _attempts([valid, passed])
+
+    def resume(first, events):
+        path.write_text(matrix.encode_msg(first) + matrix.encode_msg(passed))
+        manifest = [dict(e) for e in events]
+        chain = [cp for e in manifest for cp in e.pop("checkpoints", ())]
+        matrix._checkpoint_path_v44(path).write_text("".join(map(matrix.encode_msg, chain)))
+        matrix._attempt_manifest_path_v4(path).write_text("".join(map(matrix.encode_msg, manifest)))
+        return matrix._completed(path, True, {B: passed["seal"]}, cohort=COHORT, protocol_version=VERSION,
+                                 protocol_pins=pins, attempt_ledger=matrix._AttemptLedgerV44())
+
+    assert resume(valid, records)[0] == {(1, "E", "exogenous", B)}
+    _, inventory, _ = screen.reconcile_attempt_history_v4([valid, passed], cells, attempt_manifest=records, **pins)
+    worker, retry = _startup_attempt_v44(passed, TimeoutError("policy worker timed out"))
+    assert not retry and worker["status"] == "FAIL" and worker["attempt_class"] == "CONTROLLER_OR_MODEL_EXCEPTION"
+    assert worker["error"] == "TimeoutError: policy worker timed out"
+    worker.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE")
+    for error, reason in ((worker["error"], None), (worker["error"], "carla_infra_startup_failure"),
+                          ("RuntimeError: controller CARLA RPC timeout", "carla_infra_startup_failure"),
+                          ("RuntimeError: model connection lost", "carla_infra_startup_failure"),
+                          ("RuntimeError: unknown", "physx_t0_mismatch"),
+                          (valid["error"], None), (valid["error"], "actor_floor_drop"),
+                          (valid["error"], "other"), (None, "carla_infra_startup_failure")):
+        row = dict(worker)
+        del row["error"]
+        if error is not None:
+            row["error"] = error
+        if reason is not None:
+            row["startup_discard_reason"] = reason
+        ledger = matrix._AttemptLedgerV44()
+        ledger.start(row)
+        entry = SimpleNamespace(v4_protocol_pins=pins, telemetry_dir=None, out_jsonl=path,
+                                attempt_ledger=ledger, attempt_stream=None)
+        writer = matrix._CheckpointWriterV44(None, row["run"])
+        with patch.object(matrix, "_append_durable_v44"), pytest.raises(ValueError, match="startup discard"):
+            matrix._publish_attempt_v4(entry, Mock(), row, None, writer=writer)
+
+        # Forge matching event and row seals so replay must reclassify the error independently.
+        forged = deepcopy(records)
+        finish = forged[1]
+        chain = finish.pop("checkpoints")
+        for key in ("error", "startup_discard_reason"):
+            del finish[key]
+            if key in row:
+                finish[key] = row[key]
+        finish["row_digest"] = matrix.make_packet_digest(row)
+        del finish["sha256"]
+        finish.update(sha256=canonical_digest(finish), checkpoints=chain)
+        with pytest.raises(ValueError, match="startup discard"):
+            resume(row, forged)
+        with pytest.raises(screen.InvalidAttemptHistoryV4, match="startup discard") as invalid:
+            screen.reconcile_attempt_history_v4([row, passed], cells, attempt_manifest=forged, **pins)
+        item = invalid.value.attempt_inventory[0]
+        assert item["error"] == error and item["startup_discard_reason"] == reason
+        with pytest.raises(ValueError, match="startup discard"):
+            screen.validate_attempt_inventory_v4([item, inventory[1]], cells, protocol_pins=pins)

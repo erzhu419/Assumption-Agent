@@ -1501,8 +1501,14 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
     "joint_harm_containment": {
         "witness": "signed exact role-normalized scenario, FIFO, applied controls, gear, states, "
                    "ego and scene callbacks, terminal clocks, legality and uncensored follow-up",
-        "physical_evidence": "all non-ego roles instrumented, every callback impulse, role-aligned poses, "
-                             "linear and angular velocities, box parameters and actor commands",
+        "physical_evidence": "all non-ego roles instrumented, three finite normal_impulse components per ego "
+                             "and scene callback including each raw_impulses entry, role-aligned poses, "
+                             "linear and angular velocities, box parameters and complete typed actor commands",
+        "actor_commands": {
+            "vehicle": "normalized float throttle, brake, steer, boolean hand_brake, reverse, manual_gear_shift, "
+                       "integer gear",
+            "pedestrian": "finite float speed, three finite float direction components, boolean jump",
+        },
         "scope": "physical identity of emergency and candidate eliminates only duplicated harm uncertainty",
         "lower": "uncensored strict native to emergency atoms, or secondary_role and earlier_secondary "
                  "strictly after a verified common-primary FIFO policy effect",
@@ -1519,12 +1525,16 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
     },
     "attempt_recovery_policy": {
         "schema": "attempt-manifest-v4/4", "max_infra_retries_per_cell": 2, "checkpoint_interval": 20,
-        "checkpoint": "ordered at 0, each interval, each contact tick and final tick, "
-                      "bind both drained watermarks and seal checkpoint_chain_digest in FINISH",
-        "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks, no contacts and no uncertain RPC effect",
+        "checkpoint": "drain all sensors before tick 0, seal at 0, each interval, each contact tick and final tick, "
+                      "bind both drained watermarks and checkpoint_chain_digest in FINISH, "
+                      "a callback behind a sealed watermark forces an invalid FINISH",
+        "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks, no contacts and no uncertain RPC effect, "
+                   "matching startup_discard_reason and raw error in row, FINISH and attempt inventory",
+        "startup_discard_reasons": ("physx_t0_mismatch", "actor_floor_drop", "carla_infra_startup_failure"),
         "calibration": "separate durable calibration UID and timestamp per setup, at most three attempts",
         "recoverable": ("INFRA_TIMEOUT_ZERO_CONTACT", "INFRA_TIMEOUT_CONTACT_BEARING"),
-        "prefix": "exact commands, role-aligned states and all individual role-frame callback impulses",
+        "prefix": "exact typed actor and applied commands, role-aligned states and all individual "
+                  "three-component role-frame callback impulses",
         "fail_closed": ("CONTROLLER_OR_MODEL_EXCEPTION", "MISSING_OR_ORPHAN_ATTEMPT",
                         "UNOBSERVED_FINAL_RPC_EFFECT"),
     },

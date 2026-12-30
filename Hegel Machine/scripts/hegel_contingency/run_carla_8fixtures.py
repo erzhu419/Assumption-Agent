@@ -19,6 +19,7 @@ from threading import Condition
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from hegel_contingency.contact_adjudication import CONTROL_FIELDS, is_impulse_vector_v44
 from hegel_contingency.ipc_protocol import (
     SCHEMA_VERSION, WorkerProcessClient, encode_msg, make_step,
 )
@@ -30,8 +31,6 @@ SEED = 419
 SEDAN = "vehicle.tesla.model3"
 VAN = "vehicle.mercedes.sprinter"
 PERSON = "walker.pedestrian.0001"
-CONTROL_FIELDS = ("throttle", "steer", "brake", "hand_brake", "reverse",
-                  "manual_gear_shift", "gear")
 
 
 def check(condition, message):
@@ -871,11 +870,14 @@ class Episode:
                                          other_role=roles.get(other, "external") if valid else "external")
                 contacts[key]["raw_event_count"] += 1
                 if self.instrument_all_scene_actors:
-                    vector = event.get("normal_impulse", [event.get("impulse_norm")])
+                    vector = event.get("normal_impulse")
+                    if not is_impulse_vector_v44(vector):
+                        failures.append("invalid scene contact impulse")
+                        continue
                     contacts[key].setdefault("raw_impulses", []).append(list(vector))
         if self.instrument_all_scene_actors:
             for hit in contacts.values():
-                hit["raw_impulses"].sort()
+                hit.get("raw_impulses", []).sort()
         self.run["scene_contacts"] = list(contacts.values())
         self.callback_drain_complete = not failures and overlap is None
         if self.tm is not None:

@@ -11,6 +11,10 @@ from .ipc_protocol import encode_msg, make_packet_digest
 
 
 _WINDOWS_MS = (100, 250, 500, 1000, 2000)
+# The evaluator cannot import the worker's slots-based Command dataclass.
+CONTROL_FIELDS = ("throttle", "steer", "brake", "hand_brake", "reverse", "manual_gear_shift", "gear")
+_VEHICLE_FIELDS = frozenset(CONTROL_FIELDS)
+_WALKER_FIELDS = frozenset(("speed", "direction", "jump"))
 
 
 def _windows(first, by_role):
@@ -151,12 +155,16 @@ def contact_prefix_before(profile: Optional[ContactProfile], applied_frame: int)
     return onsets, occupied
 
 
+def is_impulse_vector_v44(vector):
+    return (isinstance(vector, (list, tuple)) and len(vector) == 3
+            and all(type(x) in (int, float) and isfinite(x) for x in vector))
+
+
 def _impulse_norm(event):
     """Keep missing severity distinct from a measured zero impulse."""
     if "normal_impulse" in event:
         vector = event["normal_impulse"]
-        if (not isinstance(vector, (list, tuple)) or len(vector) != 3
-                or any(type(x) not in (int, float) or not isfinite(x) for x in vector)):
+        if not is_impulse_vector_v44(vector):
             raise ValueError("invalid contact impulse")
         norm = hypot(*vector)
     elif "impulse_norm" in event:
@@ -180,14 +188,42 @@ def _vector_v44(vector):
     return [_number_v44(x) for x in vector]
 
 
-def _callback_impulses_v44(hit, count, archived):
+def _validate_actor_command_v44(role, command):
+    if not isinstance(command, Mapping):
+        raise ValueError("missing measured actor command")
+    if role == "pedestrian":
+        direction = command.get("direction")
+        if (command.keys() != _WALKER_FIELDS or type(command["jump"]) is not bool
+                or type(command["speed"]) is not float or not isfinite(command["speed"])
+                or not isinstance(direction, (list, tuple)) or len(direction) != 3
+                or any(type(x) is not float or not isfinite(x) for x in direction)):
+            raise ValueError("invalid measured walker command")
+    elif (command.keys() != _VEHICLE_FIELDS or type(command["gear"]) is not int
+          or any(type(command[k]) is not bool for k in ("hand_brake", "reverse", "manual_gear_shift"))
+          or any(type(command[k]) is not float or not low <= command[k] <= 1.
+                 for k, low in (("throttle", 0.), ("brake", 0.), ("steer", -1.)))):
+        raise ValueError("invalid measured vehicle command")
+
+
+def _check_evidence_mode_v44(run, archived_diagnostic):
+    if archived_diagnostic is True:
+        if (run.get("diagnostic_only") is not True or run.get("archived_scene_sensor_coverage") != ["rear"]
+                or run.get("protocol_version") != "overlay-protocol-v4/3"):
+            raise ValueError("expected explicitly archived v4/3 observations")
+    elif archived_diagnostic is not False or run.get("diagnostic_only") or "archived_scene_sensor_coverage" in run:
+        raise ValueError("archived evidence requires explicit diagnostic replay")
+
+
+def _callback_impulses_v44(hit, count, archived_diagnostic):
+    if not archived_diagnostic and "normal_impulse" not in hit:
+        raise ValueError("missing three-component normal_impulse")
     norm = _impulse_norm(hit)
     if "impulse_norm" in hit and norm != _impulse_norm({"impulse_norm": hit["impulse_norm"]}):
         raise ValueError("inconsistent callback impulse measurements")
     first = (_vector_v44(hit["normal_impulse"]) if "normal_impulse" in hit
              else [] if norm is None else [norm])
     if "raw_impulses" not in hit:
-        if not archived and (count != 1 or not first):
+        if not archived_diagnostic and count != 1:
             raise ValueError("missing individual callback impulses")
         # An old grouped scene record attests to its first impulse only.
         return [first] + [[] for _ in range(count - 1)]
@@ -196,7 +232,7 @@ def _callback_impulses_v44(hit, count, archived):
         raise ValueError("callback impulse count mismatch")
     impulses = []
     for vector in raw:
-        if isinstance(vector, (list, tuple)) and len(vector) == 1:
+        if archived_diagnostic and isinstance(vector, (list, tuple)) and len(vector) == 1:
             impulses.append([_impulse_norm(dict(impulse_norm=vector[0]))])
         else:
             impulses.append(_vector_v44(vector))
@@ -205,12 +241,13 @@ def _callback_impulses_v44(hit, count, archived):
     return impulses
 
 
-def physical_callbacks_v44(run, *, archived=False):
+def physical_callbacks_v44(run, *, archived_diagnostic=False):
     """One record per sensor callback, sorted by relative tick and directed roles.
 
     Both directions of a bilateral impact retain their own impulse and sensor.
     The same representation handles live logs and grouped final scene records.
     """
+    _check_evidence_mode_v44(run, archived_diagnostic)
     start = run.get("timeline", {}).get("observation_start_frame")
     actors = run.get("actors", {})
     roles = {i: r for r, i in actors.items() if type(i) is int}
@@ -228,17 +265,21 @@ def physical_callbacks_v44(run, *, archived=False):
                     or (actor == "ego") != (channel == "ego") or type(count) is not int
                     or count < 1 or channel == "ego" and count != 1):
                 raise ValueError("invalid callback clock, roles or count")
-            for impulse in _callback_impulses_v44(hit, count, archived):
+            for impulse in _callback_impulses_v44(hit, count, archived_diagnostic):
                 events.append([frame - start, channel, actor, other, impulse])
     return sorted(events)
 
 
-def normalized_physical_contacts_v44(run, profile, *, callbacks=None):
+def normalized_physical_contacts_v44(run, profile, *, callbacks=None, archived_diagnostic=False):
     """Return the immutable role-aligned ego and scene timelines."""
     if profile.raw_events is None:
         raise ValueError("missing raw collision chronology")
     if callbacks is None:
-        callbacks = physical_callbacks_v44(run)
+        callbacks = physical_callbacks_v44(run, archived_diagnostic=archived_diagnostic)
+    else:
+        _check_evidence_mode_v44(run, archived_diagnostic)
+        if not archived_diagnostic and any(not is_impulse_vector_v44(hit[4]) for hit in callbacks):
+            raise ValueError("incomplete physical callback impulse")
     return tuple(tuple((t, actor, other, tuple(vector) or None) for t, source, actor, other, vector in callbacks
                        if source == channel) for channel in ("ego", "scene"))
 
@@ -250,10 +291,11 @@ class PhysicalPrefixV44:
     writer may advance as observations arrive. Replay starts with a fresh instance.
     """
 
-    def __init__(self, run, *, archived=False, retain_trace=False, live=False):
+    def __init__(self, run, *, archived_diagnostic=False, retain_trace=False, live=False):
+        _check_evidence_mode_v44(run, archived_diagnostic)
         self.run = run
         self.start = run.get("timeline", {}).get("observation_start_frame")
-        self.archived = archived
+        self.archived = archived_diagnostic
         self.live = live
         self.commands, self.actors = sha256(), sha256()
         self.states, self.controls = ([], []) if retain_trace else (None, None)
@@ -263,23 +305,22 @@ class PhysicalPrefixV44:
         self.roles = {i: r for r, i in actors.items() if type(i) is int and _role(r)}
         if len(self.roles) != len(actors) or not startup and (type(self.start) is not int or "ego" not in actors):
             raise ValueError("missing or ambiguous physical actor identities")
-        if archived:
-            if (run.get("diagnostic_only") is not True or run.get("archived_scene_sensor_coverage") != ["rear"]
-                    or run.get("protocol_version") != "overlay-protocol-v4/3"):
-                raise ValueError("expected explicitly archived v4/3 observations")
-        else:
+        if not self.archived:
             coverage = run.get("scene_sensor_roles", [] if startup else None)
             if (not isinstance(coverage, list) or not all(_role(role) for role in coverage)
                     or set(coverage) != set(actors) - {"ego"} or len(coverage) != len(set(coverage))):
                 raise ValueError("incomplete v4/4 scene sensor coverage")
-        if startup:
-            return
         self.offset = 0
-        for snapshot in run["snapshots"]:
+        for snapshot in run.get("snapshots", ()):
             if type(snapshot["frame"]) is not int:
                 raise ValueError("invalid physical snapshot clock")
-            if snapshot["frame"] >= self.start:
+            if not startup and snapshot["frame"] >= self.start:
                 break
+            # Settle samples stay outside the observation digest, but any
+            # recorded commands must still be typed, including on startup failure.
+            if not self.archived:
+                for state in snapshot["actors"]:
+                    _validate_actor_command_v44(self.roles[state["actor_id"]], state.get("command"))
             self.offset += 1
 
     def _state(self, tick, snapshot):
@@ -294,8 +335,8 @@ class PhysicalPrefixV44:
             for key in ("angular_velocity", "extent", "box_offset"):
                 measured.append(None if self.archived and key not in state else _vector_v44(state[key]))
             command = state.get("command")
-            if not self.archived and (not isinstance(command, Mapping) or not command):
-                raise ValueError("missing measured actor command")
+            if not self.archived:
+                _validate_actor_command_v44(self.roles[actor], command)
             samples[actor] = (self.roles[actor], measured, command)
         missing = set(snapshot.get("missing_actor_ids", ()))
         terminal_missing = set(self.run.get("missing_actor_ids", ())) if tick == len(self.run["decisions"]) else set()
@@ -394,6 +435,9 @@ def extract_contact_profile(run: Mapping) -> ContactProfile:
     if not all(isinstance(seq, (list, tuple)) for seq in (events, decisions, scene)):
         raise ValueError("expected collision and decision sequences")
     validate_trajectory_frames(run, start)
+    if run.get("protocol_version") == "overlay-protocol-v4/4":
+        # Check both channels before reducing an ego callback to its severity.
+        physical_callbacks_v44(run)
 
     by_role = {}
     raw = []

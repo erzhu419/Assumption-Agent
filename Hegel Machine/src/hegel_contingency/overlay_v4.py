@@ -1522,7 +1522,7 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
     edges = {k: reconstruct(panel[a][0], panel[b][0], panel[a][1], panel[b][1]) for k, (a, b) in pairs.items()}
     cell = dict(family_uid=family, regime=regime, edges=edges, burden=None, arms={n: panel[n][2] for n in roster})
     if spec is _SPEC_4:
-        cell["emergency_candidate_identity_witness"] = screen.build_physical_identity_witness_v44(
+        cell["emergency_candidate_identity_witness"] = screen._identity_witness_from_traces_v44(
             panel[_M][0], panel[candidate][0], panel[_M][1], panel[candidate][1])
         key = f"{panel[_B][0]['root_id']}/{regime}/exogenous"
         joint = evaluate_episode_joint_containment_v44(key, cell)
@@ -2144,7 +2144,7 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
             coverage = dict(archived_scene_sensor_coverage=["rear"], diagnostic_only=True)
             tape = dict(raw, metrics=dict(raw["metrics"], **facts),
                         run=dict(raw["run"], protocol_version=source_protocol, **coverage))
-            trace = screen._physical_trace_v44(tape, observation)
+            trace = screen._physical_trace_v44(tape, observation, archived_diagnostic=True)
             reconstructed[n] = tape, trace, dict(
                 endpoint, **facts, **coverage, physical_evidence_digest=trace.physical_evidence_digest,
                 applied_commands_digest=trace.applied_commands_digest, actor_states_digest=trace.actor_states_digest,

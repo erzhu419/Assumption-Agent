@@ -111,7 +111,7 @@ from hegel_contingency import tree_schema
 from hegel_contingency import tree_telemetry as telemetry
 from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.contact_adjudication import (
-    PhysicalPrefixV44, physical_callbacks_v44,
+    PhysicalPrefixV44, is_impulse_vector_v44, physical_callbacks_v44,
     compare_contact_profiles, contact_censoring_metadata, extract_contact_profile, validate_trajectory_frames,
 )
 from hegel_contingency.firewall import (
@@ -1229,19 +1229,62 @@ def _append_durable_v44(stream, data):
     os.fsync(stream.fileno())
 
 
+def _controller_error_v44(error):
+    text = error.lower()
+    return any(marker in text for marker in ("controller", "worker", "model", "policy"))
+
+
 def _infra_failure_class_v44(error):
     """Only recognizable simulator/transport errors may trigger prefix recovery."""
-    if not isinstance(error, str):
+    if not isinstance(error, str) or _controller_error_v44(error):
         return None
-    text = error.lower()
-    if re.search(r"\b(?:controller|worker|model)\b", text):
+    name, sep, message = error.partition(": ")
+    if sep and name.isidentifier() and name not in (
+            "RuntimeError", "TimeoutError", "ConnectionError", "ConnectionResetError",
+            "ConnectionAbortedError", "BrokenPipeError", "OSError"):
         return None
-    if (re.search(r"(?:carla|rpc).*tim(?:ed?[- ]?out|eout)", text)
-            or re.search(r"time-?out .*waiting for the simulator", text)):
+    text = (message if sep and name.isidentifier() else error).lower()
+    timeouts = ("timeout", "time-out", "time out", "timedout", "timed-out", "timed out")
+    if (any(word in text.partition(source)[2] for source in ("carla", "rpc") for word in timeouts)
+            or any("waiting for the simulator" in text.partition(word)[2] for word in ("timeout ", "time-out "))):
         return "CARLA_RPC_TIMEOUT"
-    if re.search(r"connection (?:lost|reset by peer|closed by peer)|lost connection to (?:carla|the simulator)", text):
+    if any(phrase in text for phrase in ("connection lost", "connection reset by peer", "connection closed by peer",
+                                         "lost connection to carla", "lost connection to the simulator")):
         return "CONNECTION_LOST"
     return None
+
+
+def _startup_discard_reason_v44(error):
+    """Reconstruct the startup cause from the retained exception independently of its labels."""
+    if not isinstance(error, str) or _controller_error_v44(error):
+        return None
+    name, _, message = error.partition(": ")
+    if name == "_PhysXT0Mismatch" and message.strip():
+        # _setup wraps settle failures for historical T0 handling.
+        if message.startswith(("actor floor-drop during settle:", "actor dropped through largemap floor",
+                               "ego floor-drop at tick 0:", "ego failed to settle")):
+            return "actor_floor_drop"
+        return "physx_t0_mismatch"
+    if name in ("ActorFloorDrop", "EgoSettleTimeout") and message.strip():
+        return "actor_floor_drop"
+    if _infra_failure_class_v44(error):
+        return "carla_infra_startup_failure"
+    return None
+
+
+def _validate_startup_discard_v44(item, finish=None):
+    error = item.get("error")
+    reason = _startup_discard_reason_v44(error)
+    if (not reason or item.get("startup_discard_reason") != reason
+            or finish is not None and (finish.get("error") != error or finish.get("startup_discard_reason") != reason)):
+        raise ValueError("invalid v4/4 startup discard reason or error")
+    checkpoint = item.get("checkpoint")
+    run = item.get("run")
+    if (item.get("attempt_class") != "STARTUP_BEFORE_EXPOSURE" or item.get("unobserved_final_rpc_effect") is not False
+            or not checkpoint or checkpoint["last_confirmed_frame"] or checkpoint["observed_contacts"]
+            or run is not None and (run["decisions"] or run["collisions"] or run["scene_contacts"]
+                                    or run.get("unobserved_final_rpc_effect"))):
+        raise ValueError("exposed startup discard")
 
 
 def _failed_attempt_v44(row, exc, episode, writer):
@@ -1256,8 +1299,9 @@ def _failed_attempt_v44(row, exc, episode, writer):
     start = run.get("timeline", {}).get("observation_start_frame")
     if start is not None:
         end = start + len(run["decisions"])
-        unknown |= any(hit["frame"] > end for channel in ("collisions", "scene_contacts") for hit in run[channel])
-        unknown |= bool(run["snapshots"] and run["snapshots"][-1]["frame"] != end)
+        unknown = unknown or any(hit["frame"] > end for channel in ("collisions", "scene_contacts")
+                                 for hit in run[channel])
+        unknown = unknown or bool(run["snapshots"] and run["snapshots"][-1]["frame"] != end)
     try:
         row["checkpoint"] = _attempt_checkpoint_v44(run)
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -1268,9 +1312,10 @@ def _failed_attempt_v44(row, exc, episode, writer):
         row["attempt_class"] = "UNOBSERVED_FINAL_RPC_EFFECT"
         return False
     contacts = bool(run["collisions"] or run["scene_contacts"])
-    if (not worker and not contacts and not run["decisions"]
+    reason = _startup_discard_reason_v44(row["error"])
+    if (not worker and not contacts and not run["decisions"] and reason
             and (isinstance(exc, (_PhysXT0Mismatch, fixtures.ActorFloorDrop)) or infra)):
-        row.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE")
+        row.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE", startup_discard_reason=reason)
     elif not worker and infra and start is not None and run["decisions"]:
         row.update(infra_failure_class=infra, attempt_class=(
             "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"))
@@ -1292,9 +1337,13 @@ def _attempt_checkpoint_v44(run, last_confirmed_frame=None, *, attempt_uid=None,
         raise ValueError("archived tapes cannot authorize recovery")
     if prefix is None:
         prefix = PhysicalPrefixV44(run)
+    elif type(prefix) is not PhysicalPrefixV44 or prefix.run is not run or prefix.archived:
+        raise ValueError("unexpected physical checkpoint prefix")
     commands, states = prefix.advance(end)
     if callbacks is None:
         callbacks = physical_callbacks_v44(run)
+    if any(not is_impulse_vector_v44(hit[4]) for log in (callbacks, pending) for hit in log):
+        raise ValueError("incomplete physical checkpoint impulse")
     result = dict(attempt_uid=attempt_uid or run["attempt_uid"], last_confirmed_frame=end,
                   applied_commands_digest=commands, actor_states_digest=states,
                   callback_watermarks=dict(ego_collisions_drained_frame=end, scene_contacts_drained_frame=end),
@@ -1333,9 +1382,7 @@ def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
             if (not isinstance(event, list) or len(event) != 5 or type(event[0]) is not int or event[0] < 0
                     or (event[0] <= end) != confirmed or not all(type(v) is str and v for v in event[1:4])
                     or event[1] not in ("ego", "scene") or (event[1] == "ego") != (event[2] == "ego")
-                    or not isinstance(event[4], list) or len(event[4]) not in (1, 3)
-                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in event[4])
-                    or len(event[4]) == 1 and event[4][0] < 0):
+                    or not isinstance(event[4], list) or not is_impulse_vector_v44(event[4])):
                 return False
         if events != sorted(events):
             return False
@@ -1374,19 +1421,24 @@ class _CheckpointWriterV44:
     def __init__(self, stream, run):
         self.stream, self.run = stream, run
         self.lock = RLock()
-        self.confirmed = self.drained = 0
+        self.confirmed, self.drained = 0, -1
+        self.watermark_violation = False
         self.pending = self.failed = self.closed = False
         self.chain = []
 
     def attach(self, e):
-        if set(e.scene_logs) != set(self.run["scene_sensor_roles"]):
-            raise ValueError("incomplete v4/4 live scene sensor logs")
-        self.episode = e
-        self.logs = [e.log, *e.scene_logs.values()]
-        self.prefix = PhysicalPrefixV44(self.run, live=True)
         with self.lock:
+            if set(e.scene_logs) != set(self.run["scene_sensor_roles"]):
+                raise ValueError("incomplete v4/4 live scene sensor logs")
+            self.episode = e
+            self.logs = [e.log, *e.scene_logs.values()]
+            self.prefix = PhysicalPrefixV44(self.run, live=True)
             for log in self.logs:
                 log.on_contact = self.on_contact
+            # The world is paused at the final spinup frame. CollisionLog records
+            # each event before notifying us, so the drain can run under this lock.
+            for log in self.logs:
+                log.drain()
             self._seal(0, self._callbacks())
 
     def _callbacks(self):
@@ -1409,13 +1461,22 @@ class _CheckpointWriterV44:
         self.drained = tick
         self.pending = bool(beyond)
 
+    def _watermark_ok(self, contacts):
+        # A notification queued behind the lock may already be in the sealed
+        # snapshot. Compare all callbacks, including identical repeated hits.
+        if [h for h in contacts if h[0] <= self.drained] != self.chain[-1]["observed_contacts"]:
+            self.watermark_violation = True
+            self.run["unobserved_final_rpc_effect"] = True
+        return not self.watermark_violation
+
     def on_contact(self, hit):
         with self.lock:
-            if self.closed:
+            if self.closed or not self.chain:
                 return
             try:
                 callbacks = self._callbacks()
-                if hit["frame"] > self.run["timeline"]["observation_start_frame"] + self.drained:
+                if (self._watermark_ok(callbacks)
+                        and hit["frame"] > self.run["timeline"]["observation_start_frame"] + self.drained):
                     # Do not claim that a partially observed tick has been drained.
                     self._seal(self.drained, callbacks)
             except Exception:
@@ -1432,6 +1493,8 @@ class _CheckpointWriterV44:
                 log.drain()
             with self.lock:
                 contacts = self._callbacks()
+                if not self._watermark_ok(contacts):
+                    return
                 self._seal_contacts(contacts, tick)
                 if tick % 20 == 0 and self.drained < tick:
                     self._seal(tick, contacts)
@@ -1461,8 +1524,15 @@ class _CheckpointWriterV44:
         else:
             end = len(run["decisions"])
             contacts = physical_callbacks_v44(run)
-            self._seal_contacts(contacts, end)
-            self._seal(end, contacts)
+            if self._watermark_ok(contacts):
+                self._seal_contacts(contacts, end)
+                self._seal(end, contacts)
+            else:
+                # Retain the last genuine checkpoint and the contradictory raw
+                # events. FINISH must block recovery even if the task succeeded.
+                row.update(status="FAIL", safe=False, attempt_class="UNOBSERVED_FINAL_RPC_EFFECT",
+                           unobserved_final_rpc_effect=True)
+                row.setdefault("error", "collision callback behind certified watermark")
         row["checkpoint"] = self.chain[-1]
         return self.chain
 
@@ -1473,6 +1543,9 @@ def _attempt_event_v44(row, event, total, directory, checkpoints=()):
                 cell=[row["root_id"], row["regime"], row["arm"]], parent_attempt_uid=row["parent_attempt_uid"])
     body.update({k: row[k] for k in (*_ATTEMPT_FIELDS_V4, *_PROTOCOL_FIELDS_V4) if k != "status"})
     if event == "FINISH":
+        if row["status"] == "DISCARDED":
+            _validate_startup_discard_v44(row)
+            body.update(startup_discard_reason=row["startup_discard_reason"], error=row["error"])
         body.update(status=row["status"], attempt_class=row["attempt_class"],
                     unobserved_final_rpc_effect=row["unobserved_final_rpc_effect"],
                     checkpoint_chain_digest=canonical_digest([cp["sha256"] for cp in checkpoints]),
@@ -1508,17 +1581,17 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
         cell = row["root_id"], row["regime"], row["arm"]
         if self.active != (cell, row["attempt_uid"]):
             raise ValueError("attempt FINISH without matching START")
-        self.active = None
-        self.last[cell] = row["attempt_index"], row["attempt_uid"]
         if row["status"] == "PASS":
             row.setdefault("attempt_class", "PASS")
             row.setdefault("unobserved_final_rpc_effect", False)
-        self.remember(row)
         finish = _attempt_event_v44(row, "FINISH", self.total, self.telemetry_dir, checkpoints)
         if not row["unobserved_final_rpc_effect"]:
             _validate_checkpoint_chain_v44(finish, checkpoints)
             if checkpoints[-1] != row["checkpoint"] or row["checkpoint"]["last_confirmed_frame"] != len(row["run"]["decisions"]):
                 raise ValueError("mismatched final acquisition checkpoint")
+        self.active = None
+        self.last[cell] = row["attempt_index"], row["attempt_uid"]
+        self.remember(row)
         return finish
 
     def remember(self, row):
@@ -1780,6 +1853,9 @@ def _bind_attempt_protocol_v4(row, pins, *, stamp=False):
 def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
     """Flush the producer record before the trajectory. A partial write blocks resume."""
     _bind_attempt_protocol_v4(row, getattr(entry, "v4_protocol_pins", None), stamp=True)
+    amended = row.get("protocol_version") == _V44
+    if amended:
+        chain = writer.finish(row)
     episode = telemetry.build_episode_manifest(row)
     row.update({key: episode[key] for key in telemetry.JOIN_KEYS})
     try:
@@ -1789,13 +1865,14 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
             row["telemetry_digest"] = _write_telemetry(
                 entry.telemetry_dir, episode, row, baseline, entry.worker_python, retained=True)
     finally:
-        if row.get("protocol_version") == _V44:
-            chain = writer.finish(row)
+        if amended:
             record = entry.attempt_ledger.record(row, chain)
             _append_durable_v44(entry.attempt_stream, record)
         else:
             _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
         _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
+    if amended and writer.watermark_violation:
+        raise ValueError("collision callback behind certified watermark")
     return baseline
 
 
@@ -4422,9 +4499,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                     if row["status"] == "PASS":
                         attempt_ledger.verify_recovery(row)
                     elif row["status"] == "DISCARDED":
-                        if (row["attempt_class"] != "STARTUP_BEFORE_EXPOSURE" or row["run"]["decisions"]
-                                or row["run"]["collisions"] or row["run"]["scene_contacts"]):
-                            raise ValueError("invalid startup discard in v4/4 shard")
+                        _validate_startup_discard_v44(row, records[position])
                     else:
                         failure = _infra_failure_class_v44(row.get("error"))
                         expected = ("INFRA_TIMEOUT_CONTACT_BEARING" if row["checkpoint"]["observed_contacts"]
@@ -5348,7 +5423,7 @@ def _terminal_actor_clock_ok(arm, profile, regime):
     present, missing = set(arm["terminal_actor_ids"]), set(arm["missing_actor_ids"])
     if (len(expected) < 3 + int(regime in REAR_DELAYS)
             or type(arm.get("ego_actor_id")) is not int or arm["ego_actor_id"] not in present
-            or present & missing or present | missing != expected
+            or present & missing or present.union(missing) != expected
             or any((actor in expected) != (role != "external") for _, role, actor, _ in profile.raw_events)
             or bool(missing) != (reason == "missing_actor")
             or not missing.issubset(event[2] for event in profile.raw_events)):
