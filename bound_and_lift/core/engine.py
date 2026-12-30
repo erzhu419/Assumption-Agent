@@ -190,6 +190,14 @@ class _Budget:
             setattr(ledger, key, getattr(ledger, key) - excess)
 
 
+def _score_support(arena: ArenaAdapter | None, box: BoxSpec | None, support: Support,
+                   scores: dict[str, float]) -> float:
+    score = getattr(arena, "score_support", None)
+    if scores and box is not None and callable(score):
+        return score(box, support, scores)
+    return sum(scores.get(k, 0.) for k in support)
+
+
 @dataclass
 class _StaticRouting:
     """Rank only the static rival's survivors. Proofs stay with the rival."""
@@ -206,13 +214,14 @@ class _StaticRouting:
             self.scores.setdefault(candidate.box_id, {}).update(cert.ranking_scores)
         return DelegateEvent(cert_sec=elapsed)
 
-    def choose(self, box_id: str, supports: Iterable[Support], default: Support) -> Support:
+    def choose(self, box_id: str, supports: Iterable[Support], default: Support, *,
+               arena: ArenaAdapter | None = None, box_spec: BoxSpec | None = None) -> Support:
         """Keep null slots and favor the original static draw on a tie."""
         scores = self.scores.get(box_id)
         if not default or not scores:
             return default
         return max((s for s in supports if s),
-                   key=lambda s: (sum(scores.get(k, 0.) for k in s), s == default))
+                   key=lambda s: (_score_support(arena, box_spec, s, scores), s == default))
 
     def ordered(self, box_id: str, order: list[Support]) -> Iterator[Support]:
         """Re-rank after each visit without changing the original tie order."""
@@ -315,7 +324,8 @@ class _ClassState:
             score += 1.0 - 1.0 / (1.0 + gap_rate)
         return score
 
-    def next_pair(self, instance_id: str, seed: int) -> tuple[_Box, Support]:
+    def next_pair(self, instance_id: str, seed: int,
+                  arena: ArenaAdapter | None = None) -> tuple[_Box, Support]:
         """Alternate learned rankings with a random permutation without replacement."""
         # Stale entries must consume neither a turn nor a draw.
         live = {(b.spec.box_id, s) for b in self.boxes if not b.closed for s in b.supports}
@@ -334,8 +344,8 @@ class _ClassState:
         else:
             key = next(reversed(self.pending))
             if self.ranked_turn and any(b.scores for b in self.boxes):
-                key = max(self.pending, key=lambda k: sum(
-                    self.pending[k].scores.get(j, 0.) for j in k[1]
+                key = max(self.pending, key=lambda k: _score_support(
+                    arena, self.pending[k].spec, k[1], self.pending[k].scores
                 ))
             self.ranked_turn = not self.ranked_turn
         return self.pending.pop(key), key[1]
@@ -932,7 +942,7 @@ class _Search:
             first = len(result.trace)
             while group.live:
                 self.budget.check()
-                if self.visit(*group.next_pair(result.instance_id, result.seed)) != "screened":
+                if self.visit(*group.next_pair(result.instance_id, result.seed, self.arena)) != "screened":
                     break
             elapsed = max(self.budget.elapsed() - start, 1e-6)
             group.cpu += elapsed

@@ -19,7 +19,7 @@ import warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, fields, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import product
 from pathlib import Path
 from statistics import fmean, pstdev
@@ -27,13 +27,18 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 
-DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
+DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400,
+             "3_14s": 90, "3_30_1": 120, "3_30_2": 120}
+# Continuous dispatch coordinates followed by one setpoint per generator.
+_PHASE1_GRID_SIZE = {"3_14s": 2 + 5, "3_30_1": 4 + 6, "3_30_2": 4 + 6}
 SCHEMA_VERSION = 7
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
     "1a": (0.0, 1200.0), "1b": (-320.0, -100.0),
     "2": (0.0, 350.0), "3": (-20000.0, -1000.0),
+    "3_14s": (-20000.0, -1000.0),
+    "3_30_1": (-2000.0, -400.0), "3_30_2": (-2000.0, -400.0),
 }
 
 
@@ -110,6 +115,9 @@ def _adapter(arena: str):
     if arena == "3":
         from .arenas.arena3_grid import GridArena, generate_instances
         return GridArena, generate_instances
+    if arena in _PHASE1_GRID_SIZE:
+        from .arenas.arena3_multitopology import Arena3MultiTopology, generate_instances
+        return Arena3MultiTopology, partial(generate_instances, arena=arena)
     raise ValueError(f"Unknown arena {arena!r}")
 
 
@@ -119,6 +127,9 @@ def _options(args) -> dict:
     if args.arena == "3":
         return {"backend": args.backend, "stock_controls_fixed": args.stock_controls_fixed,
                 "zero_existing_charge": args.zero_existing_charge, "cold_start": args.cold_start}
+    if args.arena in _PHASE1_GRID_SIZE:
+        return {"cold_start": getattr(args, "cold_start", False),
+                "coverage_ranking": getattr(args, "coverage_ranking", False)}
     return {}
 
 
@@ -417,8 +428,8 @@ def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict) -> 
     elif arena_id == "2":
         size = box.metadata["n"]
         keys = set(support) | {"R" + k[1:] for k in support if k.startswith("C")}
-    else:  # Grid dispatch and five voltage setpoints.
-        size = 7
+    else:  # Grid dispatch and voltage setpoints.
+        size = _PHASE1_GRID_SIZE.get(arena_id, 7)
         keys = set(support)
     return len(value["x"]) == size and value["z"].keys() == keys
 
@@ -1279,7 +1290,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--stock-controls-fixed", action="store_true", help="3 only")
         command.add_argument("--zero-existing-charge", action="store_true", help="3 only")
         command.add_argument("--cold-start", action="store_true",
-                             help="3 only: disable shared warm start")
+                             help="grid arenas only: disable shared warm start")
+        command.add_argument("--coverage-ranking", action="store_true",
+                             help="Phase 1 grids only: rank supports by outage coverage")
     timing.set_defaults(action=_timing)
     timing.add_argument("--n-evals", type=_positive, default=30)
     timing.add_argument("--seed", type=int, default=0)
