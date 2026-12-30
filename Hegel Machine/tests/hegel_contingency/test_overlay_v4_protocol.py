@@ -2842,21 +2842,28 @@ def test_v42_registration_rejects_resealed_obsolete_and_inconsistent_geometry(st
 
 @pytest.mark.parametrize("command,n", [("build-2c", 15), ("build-2a", 12)])
 def test_revised_stage1b_registration_binds_sparse_original_slots(
-        archived_stage1b, qualified, tmp_path, command, n, monkeypatch):
-    flags = _extract_town13(archived_stage1b, tmp_path, rejected_only=n == 12)
-    doc, _, replay = _replacement_roundtrip(archived_stage1b, tmp_path, command, *flags)
-    options = dict(qualified[0], external_geometry_replay_receipt=v4.canonical_geometry_receipt_v4(replay))
-    pin = v4.selection_v4.geometry_evidence_bundle_v4(options["external_geometry_replay_receipt"])
-    monkeypatch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
-    reg = v4.build_overlay_registration_v4(doc, stage="1B", **options)
-    assert v4.validate_overlay_registration_v4(reg)["stage_mode"] == doc["stage_mode"]
-    roots = v4._stage_roots(reg, "selection_v4", doc)
-    omitted = set() if n == 15 else {s*4 + offset for s in (4, 12, 14) for offset in range(4)}
-    assert {int(uid) for uid in roots} == set(range(60)) - omitted
-    assert len(v4._expected(roots, "selection_v4", reg["roster"])) == 80*n
-    assert v4._stage1_status([], [], {"parent_headroom_families": ["one"]}) == "INCONCLUSIVE_PARENT_HEADROOM"
-    assert v4._stage1_status([], [], {"parent_headroom_families": ["one", "two"],
-                                    "verified_dual_reference_rescue_families": ["one"]}) == "STOP_NO_WINNER"
+        stage1b, tmp_path_factory, qualified, tmp_path, command, n, monkeypatch):
+    # Tear down archived_stage1b's synthetic global selection_v4 patches before
+    # later tests replay the real committed Turn-16 Stage 1B manifest.
+    archive_gen = archived_stage1b.__wrapped__(stage1b, tmp_path_factory)
+    try:
+        stage = next(archive_gen)
+        flags = _extract_town13(stage, tmp_path, rejected_only=n == 12)
+        doc, _, replay = _replacement_roundtrip(stage, tmp_path, command, *flags)
+        options = dict(qualified[0], external_geometry_replay_receipt=v4.canonical_geometry_receipt_v4(replay))
+        pin = v4.selection_v4.geometry_evidence_bundle_v4(options["external_geometry_replay_receipt"])
+        monkeypatch.setattr(v4.selection_v4, "_committed_geometry_evidence_v4", lambda _: pin)
+        reg = v4.build_overlay_registration_v4(doc, stage="1B", **options)
+        assert v4.validate_overlay_registration_v4(reg)["stage_mode"] == doc["stage_mode"]
+        roots = v4._stage_roots(reg, "selection_v4", doc)
+        omitted = set() if n == 15 else {s*4 + offset for s in (4, 12, 14) for offset in range(4)}
+        assert {int(uid) for uid in roots} == set(range(60)) - omitted
+        assert len(v4._expected(roots, "selection_v4", reg["roster"])) == 80*n
+        assert v4._stage1_status([], [], {"parent_headroom_families": ["one"]}) == "INCONCLUSIVE_PARENT_HEADROOM"
+        assert v4._stage1_status([], [], {"parent_headroom_families": ["one", "two"],
+                                        "verified_dual_reference_rescue_families": ["one"]}) == "STOP_NO_WINNER"
+    finally:
+        archive_gen.close()
 
 
 def test_stress_family_swap_even_with_unchanged_design_pin(direct_registration, direct_certify_v42):
