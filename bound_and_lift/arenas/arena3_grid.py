@@ -1,0 +1,937 @@
+"""IEEE 14-bus preventive AC dispatch, line-only N-1 and stability co-design.
+
+Native data are UW/MATPOWER case14 on 100 MVA, 60 Hz. Its branch ratings
+are unspecified. Use the ANDES IEEE14 RAW ratings and winding classification
+(7-8 is a unity-tap transformer here). The optional ANDES case has its own
+loads, switched shunt initial positions, taps and limits. See
+https://github.com/MATPOWER/matpower/blob/master/data/case14.m and
+https://github.com/CURENT/andes/tree/master/andes/cases/ieee14.
+
+Bus numbers are one-based. Outages index LINES from zero, with 16 reserved
+for the added circuit. Candidate.x = (P6, P8, V1, V2, V3, V6, V8). Each
+support names installed devices, z contains their sizes. Fixed stock PSS
+are implicit even on the null path. Only the passive cuts and cost bounds
+are proofs. All equilibrium, continuation and modal tests are numerical.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from fractions import Fraction
+from hashlib import sha256
+from itertools import product
+from math import isfinite, lcm, nextafter, pi, sin
+from pathlib import Path
+from time import perf_counter, process_time
+from typing import Iterable, Sequence
+
+import numpy as np
+from numpy.random import Generator
+from scipy.optimize import linprog, minimize
+
+from bound_and_lift.core.interval import verified_conic_lower_bound
+from bound_and_lift.core.types import (
+    BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, ResourceCutRow,
+    Support, ViolationCert,
+)
+
+BASE = 100
+GEN_BUSES = (1, 2, 3, 6, 8)
+GEN = np.array(GEN_BUSES) - 1
+H = (4., 6.5, 5., 5., 5.)
+B = (16, 24, 30, 32, 36)
+PQ_BUSES = (4, 5, 9, 10, 11, 12, 13, 14)
+# from, to, series r and x, total charging b
+LINES = (
+    (1, 2, .01938, .05917, .0528), (1, 5, .05403, .22304, .0492),
+    (2, 3, .04699, .19797, .0438), (2, 4, .05811, .17632, .034),
+    (2, 5, .05695, .17388, .0346), (3, 4, .06701, .17103, .0128),
+    (4, 5, .01335, .04211, 0), (6, 11, .09498, .1989, 0),
+    (6, 12, .12291, .25581, 0), (6, 13, .06615, .13027, 0),
+    (7, 9, 0, .11001, 0), (9, 10, .03181, .0845, 0),
+    (9, 14, .12711, .27038, 0), (10, 11, .08205, .19207, 0),
+    (12, 13, .22092, .19988, 0), (13, 14, .17093, .34802, 0),
+)
+OUTAGES = tuple(range(len(LINES)))
+PSS = ("pss1", "pss2", "pss3")
+CAP = {i: f"cap{i}" for i in PQ_BUSES}
+COPY = tuple(f"line{i}-{j}" for i, j, *_ in LINES)
+STOCK = (1., 1., 1.)
+RATINGS = (100,) * 16 + (20, 20, 50, 50)
+ANDES_HASHES = (
+    "de871c963e50c38d980552f138d54320a2d342a1cc8b31eb01f0fb5f0ce6c9e7",
+    "4a59b2e203a312cb6ce44b282de26963974b387064c009a71f13f17fd941d106",
+)
+
+
+def dc_ac_maxima_counterexample() -> tuple[float, float]:
+    """Active transfer limits in pu, X=1 and angle limited to 30 degrees."""
+    return pi / 6, 1.04**2 * sin(pi / 6)
+
+
+def parallel_line_counterexample() -> tuple[float, float]:
+    """One-line end MVA in pu and required active power per parallel circuit."""
+    return 2 * sin(pi / 12), .5 / 2
+
+
+def _matched_case() -> tuple[str, str] | None:
+    try:
+        import andes
+        raw, dyr = (andes.get_case(f"ieee14/ieee14.{ext}") for ext in ("raw", "dyr"))
+        if tuple(sha256(Path(p).read_bytes()).hexdigest() for p in (raw, dyr)) == ANDES_HASHES:
+            return raw, dyr
+    except (ImportError, AttributeError, OSError):
+        pass
+    return None
+
+
+@dataclass(frozen=True)
+class _Table:
+    pd: tuple[float, ...]
+    qd: tuple[float, ...]
+    shunts: tuple[tuple[int, int], ...]
+    transformers: tuple[tuple[int, int, float, float], ...]
+    pmin: tuple[float, ...]
+    pmax: tuple[float, ...]
+    qmin: tuple[float, ...]
+    qmax: tuple[float, ...]
+
+
+_NATIVE = _Table(
+    (0, 21.7, 94.2, 47.8, 7.6, 11.2, 0, 0, 29.5, 9, 3.5, 6.1, 13.5, 14.9),
+    (0, 12.7, 19, -3.9, 1.6, 7.5, 0, 0, 16.6, 5.8, 1.8, 1.6, 5.8, 5),
+    ((9, 19),),
+    ((4, 7, .20912, .978), (4, 9, .55618, .969),
+     (5, 6, .25202, .932), (7, 8, .17615, 1.)),
+    (0,) * 5, (332.4, 140, 100, 100, 100), (0, -40, 0, -6, -6), (10, 50, 40, 24, 24),
+)
+_RAW = _Table(
+    (0, 21.7, 50, 47.8, 7.6, 15, 0, 0, 29.5, 9, 3.5, 6.1, 13.5, 20),
+    (0, 12.7, 25, 10, 1.6, 7.5, 0, 0, 16.6, 5.8, 1.8, 1.6, 5.8, 7),
+    ((9, 19), (14, 15)),
+    ((4, 7, .20912, .99677), (4, 9, .55618, .99677),
+     (6, 5, .25202, .99677), (8, 7, .17615, .99677)),
+    (50, 10, 10, 10, 10), (200, 50, 50, 50, 50),
+    (-50, -40, -10, -6, -6), (100, 15, 15, 10, 10),
+)
+
+
+@dataclass(frozen=True)
+class _Network:
+    ybus: np.ndarray
+    ends: np.ndarray
+    stamps: np.ndarray
+    ratings: np.ndarray
+    outage: int | None
+    parallel: int | None
+    shunt: tuple[int, float] | None
+
+    def flows(self, v):
+        terminals = v[self.ends]
+        currents = (self.stamps @ terminals[:, :, None]).squeeze(-1)
+        return BASE * terminals * currents.conj()
+
+
+def _network(table, parallel, shunt, outage):
+    # Keep the two circuits distinct for both-end constraints and outages.
+    edges = [(*line, 1.) for line in LINES]
+    edges.extend((i, j, 0., x, 0., t) for i, j, x, t in table.transformers)
+    ratings = RATINGS
+    if parallel is not None:
+        edges.append(edges[parallel])
+        ratings = (*ratings, ratings[parallel])
+    i, j, r, x, b, t = np.array(edges).T
+    ends = np.column_stack((i, j)).astype(int) - 1
+    y = 1 / (r + 1j*x)
+    half = y + .5j*b
+    stamps = np.array([[half / t**2, -y / t], [-y / t, half]]).transpose(2, 0, 1)
+    if outage is not None:
+        if outage not in OUTAGES and not (outage == 16 and parallel is not None):
+            raise ValueError("invalid line outage")
+        stamps[outage if outage < 16 else -1] = 0
+    ybus = np.zeros((14, 14), complex)
+    np.add.at(ybus, (ends[:, :, None], ends[:, None, :]), stamps)
+    for bus, size in table.shunts + ((shunt,) if shunt else ()):
+        ybus[bus-1, bus-1] += 1j * size / BASE
+    reached = np.arange(14) == 0
+    for _ in range(13):
+        reached |= (ybus[reached] != 0).any(axis=0)
+        if reached.all():
+            break
+    else:
+        raise ArithmeticError("islanded network")
+    return _Network(ybus, ends, stamps, np.array(ratings), outage, parallel, shunt)
+
+
+@dataclass
+class PowerFlow:
+    network: _Network
+    voltage: np.ndarray
+    pg: np.ndarray
+    qg: np.ndarray
+    flows: np.ndarray
+    mismatch: float
+    vset: np.ndarray
+    limits: np.ndarray  # -1 at Qmin, +1 at Qmax, 0 regulating
+    mu: float
+    switches: tuple[tuple[float, int, int], ...]
+
+
+@dataclass
+class LoadingMargin:
+    point: PowerFlow
+    first_limit: str | None = None
+    fold_mu: float | None = None
+
+    @property
+    def secure(self):
+        return self.first_limit is None and self.fold_mu is None and self.point.mu >= .05
+
+
+_MU = np.eye(29)[-1]
+
+
+class _PowerEquations:
+    """Polar Newton system. Bus 1 fixes angle even when its Q hits a stop.
+
+    State = 13 angles, 14 magnitudes, distributed generation increment,
+    mu. The last equation fixes mu or defines a pseudo-arclength plane.
+    """
+
+    def __init__(self, table, network, demand, vset, pg, participation):
+        self.net = network
+        self.demand = demand
+        self.vset = vset
+        self.p0 = pg / BASE
+        self.participation = participation
+        self.qlo = np.array(table.qmin) / BASE
+        self.qhi = np.array(table.qmax) / BASE
+        self.limits = np.zeros(5, dtype=int)
+        self.events = []
+
+    def equations(self, state):
+        vm = state[13:27]
+        if not (.3 < vm.min() and vm.max() < 1.7):
+            raise ArithmeticError("Newton left high-voltage region")
+        v = vm * np.exp(1j * np.r_[0., state[:13]])
+        power = v * (self.net.ybus @ v).conj()
+        gen = power + (1 + state[-1]) * self.demand
+        pg = self.p0 + self.participation * state[-2]
+        qg = gen[GEN].imag
+        pv = self.limits == 0
+        residual = np.concatenate((gen.real, gen.imag))
+        residual[GEN] -= pg
+        residual[14 + GEN] = np.where(
+            pv, vm[GEN] - self.vset,
+            qg - np.where(self.limits > 0, self.qhi, self.qlo),
+        )
+        # dS/dtheta and dS/d|V| include the sending-bus factor.
+        cross = v[:, None] * (self.net.ybus * v).conj()
+        diag = np.diag(power)
+        da = 1j * (diag - cross)
+        dv = (diag + cross) / vm
+        jac = np.zeros((29, 29))
+        jac[:14, :13], jac[14:28, :13] = da.real[:, 1:], da.imag[:, 1:]
+        jac[:14, 13:27], jac[14:28, 13:27] = dv.real, dv.imag
+        jac[GEN, -2] = -self.participation
+        jac[:14, -1], jac[14:28, -1] = self.demand.real, self.demand.imag
+        reg = GEN[pv]
+        jac[14 + reg] = 0
+        jac[14 + reg, 13 + reg] = 1
+        return residual, jac, v, pg, qg
+
+    def correct(self, guess, normal):
+        state = guess.copy()
+        for _ in range(16):
+            residual, jac, v, pg, qg = self.equations(state)
+            jac[-1] = normal
+            rhs = np.append(residual, normal @ (state - guess))
+            mismatch = float(np.max(abs(rhs)))
+            if mismatch < 2e-11:
+                point = PowerFlow(self.net, v, BASE * pg, BASE * qg, self.net.flows(v),
+                                  mismatch, self.vset, self.limits.copy(), float(state[-1]),
+                                  tuple(self.events))
+                return state, point, jac
+            state -= np.linalg.solve(jac, rhs)
+        raise ArithmeticError("Newton did not converge")
+
+    def switch(self, point):
+        """Return a violated Q or voltage complementarity condition."""
+        dv = abs(point.voltage[GEN]) - self.vset
+        q = point.qg / BASE
+        gaps = np.where(self.limits == 0, np.maximum(q - self.qhi, self.qlo - q),
+                        self.limits * dv)
+        i = int(gaps.argmax())
+        if gaps[i] > 1e-9:
+            return i, (0 if self.limits[i] else (1 if q[i] > self.qhi[i] else -1))
+        return None
+
+    def apply(self, mu, change):
+        i, side = change
+        self.limits[i] = side
+        self.events.append((mu, GEN_BUSES[i], side))
+
+    def solve(self):
+        state = np.zeros(29)
+        state[13:27] = 1.
+        state[13 + GEN] = self.vset
+        for _ in range(16):
+            state, point, _ = self.correct(state, _MU)
+            change = self.switch(point)
+            if change is None:
+                return point
+            self.apply(0., change)
+        raise ArithmeticError("unresolved PV/PQ switches")
+
+
+def _slacks(table, pf):
+    v = abs(pf.voltage)
+    return np.concatenate((v - .90, 1.10 - v, (pf.pg - table.pmin) / BASE,
+                           (table.pmax - pf.pg) / BASE,
+                           (pf.network.ratings - abs(pf.flows).max(axis=1)) / BASE))
+
+
+def _limit(table, pf):
+    gaps = _slacks(table, pf)
+    if gaps.min() >= -1e-9:
+        return None
+    i = int(gaps.argmin())
+    if i < 28:
+        return f"V{'min' if i < 14 else 'max'} bus {i % 14 + 1}"
+    if i < 38:
+        return f"P{'min' if i < 33 else 'max'} bus {GEN_BUSES[(i-28) % 5]}"
+    return f"MVA branch {i-38}"
+
+
+def _tangent(jac):
+    direction = np.linalg.solve(jac, _MU)
+    return direction / np.linalg.norm(direction)
+
+
+def _continue(table, demand, pf):
+    limit = _limit(table, pf)
+    if limit:
+        return LoadingMargin(pf, limit)
+    # Pro-rata participation in *remaining* MW headroom (including losses)
+    # shrinks all positive headrooms by the same factor. Units already at
+    # Pmax have zero participation. The remaining units saturate together.
+    room = np.maximum(table.pmax - pf.pg, 0.)
+    if room.sum() <= 1e-9:
+        return LoadingMargin(pf, "generation exhausted")
+    eq = _PowerEquations(table, pf.network, demand, pf.vset, pf.pg, room / room.sum())
+    eq.limits[:] = pf.limits
+    eq.events.extend(pf.switches)
+    state = np.r_[np.angle(pf.voltage[1:]), abs(pf.voltage), 0., 0.]
+    normal = _MU
+    for _ in range(64):
+        jac = eq.equations(state)[1]
+        jac[-1] = normal
+        tangent = _tangent(jac)
+        if tangent[-1] <= 0:
+            return LoadingMargin(pf, "limit-induced reversal")
+        step = min(.06, .025 / tangent[-1])
+        # Bisect on arc length for switches, operational stops and changes
+        # of sign of d(mu)/ds. A failed corrector is never proof of a fold.
+        lo, hi = 0., step
+        while True:
+            trial, end, jac = eq.correct(state + step * tangent, tangent)
+            change = eq.switch(end)
+            limit = _limit(table, end)
+            fold = _tangent(jac)[-1] <= 0
+            if end.mu >= .05 and not fold:
+                target = trial.copy()
+                target[-1] = .05
+                _, final, _ = eq.correct(target, _MU)
+                if not eq.switch(final) and not _limit(table, final):
+                    return LoadingMargin(final)
+            if change or limit or fold or end.mu >= .05:
+                hi = step
+                if hi - lo < 1e-7:
+                    break
+            else:
+                if step == hi:
+                    break
+                lo = step
+            step = (lo + hi) / 2
+        if change:
+            eq.apply(end.mu, change)
+            trial, end, _ = eq.correct(trial, _MU)
+        elif limit:
+            return LoadingMargin(end, limit)
+        elif fold:
+            return LoadingMargin(end, fold_mu=end.mu)
+        state, pf, normal = trial, end, tangent
+    raise ArithmeticError("continuation step budget exhausted")
+
+
+@dataclass
+class DAEPencil:
+    fx: np.ndarray
+    fy: np.ndarray
+    gx: np.ndarray
+    gy: np.ndarray
+    mass: np.ndarray
+
+    def reduced(self):
+        if np.linalg.cond(self.gy) > 1e10:
+            raise ArithmeticError("ill-conditioned algebraic Jacobian")
+        return (self.fx - self.fy @ np.linalg.solve(self.gy, self.gx)) / self.mass[:, None]
+
+
+def _native_pencil(pf, demand, multipliers, constant_pq):
+    """One-axis generators behind transient reactance, reinitialized at PF.
+
+    Pm = Pe, Efd = E' + (Xd-X') Id, Vref = |Vg| + Efd/Ka. The AVR is
+    biased at the actual terminal voltage after Q switching. The Q limits
+    are steady-state constraints. Rotor angles and network phasors are in
+    the first rotor's frame (one rotational symmetry, all five speeds).
+    Native assumptions: D=7 pu, Xd=1.8, X'=0.6, T'd=6.5 s, Ka=50,
+    Ta=.03 s. Speed PSS = 20 * m * 5s/(1+5s) * (1+.23s)/(1+.025s).
+    """
+    xd, xp = 1.8, .6
+    v = pf.voltage
+    current = ((pf.pg + 1j * pf.qg) / (BASE * v[GEN])).conj()
+    emf = v[GEN] + 1j * xp * current
+    rotation = (emf[0] / abs(emf[0])).conjugate()
+    v, emf, current = v * rotation, emf * rotation, current * rotation
+    unit = emf / abs(emf)
+
+    # Differentiate on the identity basis of [x, Re V, Im V]. Algebraic
+    # variables are all 28 network coordinates, including generator buses.
+    eye = np.eye(25 + 28)
+    delta = np.vstack((np.zeros(53), eye[:4]))
+    speed, eq, field = eye[4:9], eye[9:14], eye[14:19]
+    wash, lag = eye[19:22], eye[22:25]
+    dv = eye[25:39] + 1j * eye[39:]
+    de = unit[:, None] * eq + 1j * emf[:, None] * delta
+    di = (de - dv[GEN]) / (1j * xp)
+    did = -((di - 1j * current[:, None] * delta) * unit.conj()[:, None]).imag
+    dpe = (dv[GEN] * current.conj()[:, None] + v[GEN, None] * di.conj()).real
+    dvm = ((v[GEN].conj() / abs(v[GEN]))[:, None] * dv[GEN]).real
+    highpass = speed[:3] - wash
+    ratio = .23 / .025
+    pss = 20 * np.asarray(multipliers)[:, None] * (ratio * highpass + (1 - ratio) * lag)
+    avr = -50 * dvm - field
+    avr[:3] += 50 * pss
+    f = np.vstack((2*pi*60 * (speed[1:] - speed[0]), -dpe - 7*speed,
+                   field - eq - (xd-xp)*did, avr, highpass, highpass - lag))
+    mass = np.r_[np.ones(4), 2*np.array(H), np.full(5, 6.5), np.full(5, .03),
+                 np.full(3, 5.), np.full(3, .025)]
+
+    # KCL. Default load is an impedance matched at this equilibrium.
+    # For the constant-PQ audit differentiate conj(S / V) instead.
+    kcl = pf.network.ybus @ dv
+    if constant_pq:
+        kcl -= ((demand / v**2)[:, None] * dv).conj()
+    else:
+        kcl += (demand.conj() / abs(v)**2)[:, None] * dv
+    kcl[GEN] -= di
+    g = np.vstack((kcl.real, kcl.imag))
+    return DAEPencil(f[:, :25], f[:, 25:], g[:, :25], g[:, 25:], mass)
+
+
+def _andes_modes(paths, pf, scale, multipliers, constant_pq):
+    """Initialize the matched GENROU, governor, exciter and PSS equations."""
+    import andes
+
+    raw, dyr = paths
+    ss = andes.load(raw, addfile=dyr, setup=False, no_output=True, default_config=True)
+    net = pf.network
+    if net.shunt:
+        bus, size = net.shunt
+        ss.add("Shunt", bus=bus, Sn=BASE, Vn=69 if bus <= 5 else 138, b=size/BASE)
+    # Aggregate identical stamps only in the dynamic network. Thermal
+    # checks always use the separate terminal powers of both circuits.
+    for k in OUTAGES:
+        count = 1 + int(net.parallel == k and net.outage != 16) - int(net.outage == k)
+        if count == 0:
+            ss.Line.u.v[k] = 0
+        elif count == 2:
+            ss.Line.r.v[k] /= 2
+            ss.Line.x.v[k] /= 2
+            ss.Line.b.v[k] *= 2
+    ss.PQ.config.pq2z = 0
+    ss.PQ.vcmp.enable = False
+    if constant_pq:
+        ss.PQ.config.p2p = ss.PQ.config.q2q = 1.
+        ss.PQ.config.p2z = ss.PQ.config.q2z = 0.
+    ss.setup()
+    ss.PQ.p0.v[:] *= scale
+    ss.PQ.q0.v[:] *= scale
+    ss.Slack.v0.v[:] = abs(pf.voltage[0])
+    ss.PV.v0.v[:] = abs(pf.voltage[GEN[1:]])
+    ss.PV.p0.v[:] = pf.pg[1:] / BASE
+    ss.ST2CUT.K1.v[:] *= multipliers[:2]
+    ss.ST2CUT.K2.v[:] *= multipliers[:2]
+    ss.IEEEST.KS.v[:] *= multipliers[2]
+    ss.PFlow.config.tol = 1e-10
+    ss.PFlow.run()
+    v = ss.Bus.v.v * np.exp(1j * ss.Bus.a.v)
+    if not ss.PFlow.converged or not np.allclose(v, pf.voltage, rtol=0., atol=1e-7):
+        raise ArithmeticError("ANDES equilibrium mismatch")
+    ss.TDS.init()
+    if not ss.TDS.test_ok:
+        raise ArithmeticError("DYR initialization failed")
+    ss.j_update(models=ss.exist.pflow_tds)
+    # ANDES folds zero time constants into G before the Schur complement.
+    modes = np.linalg.eigvals(np.asarray(ss.EIG.calc_As()))
+    k = abs(modes).argmin()
+    if abs(modes[k]) > 1e-6:
+        raise ArithmeticError("missing common rotor-angle mode")
+    return np.delete(modes, k)
+
+
+@dataclass
+class Damping:
+    modes: np.ndarray
+    min_zeta: float
+    bad_modes: tuple[complex, ...]
+
+    @property
+    def stable(self):
+        return not self.bad_modes
+
+
+def _screen(modes):
+    if not np.isfinite(modes).all():
+        raise ArithmeticError("nonfinite physical eigenvalue")
+    freq = abs(modes.imag) / (2*pi)
+    band = (.1 <= freq) & (freq <= 3.)
+    zeta = -modes[band].real / abs(modes[band])
+    bad = modes.real >= 0
+    bad[band] |= zeta < .05
+    return Damping(modes, float(zeta.min(initial=1.)), tuple(map(complex, modes[bad])))
+
+
+@dataclass(frozen=True)
+class GridInstance:
+    load_scale: float = 1.
+    instance_id: str = "grid-reference"
+
+    def __post_init__(self):
+        if not .9 <= self.load_scale <= 1.1:
+            raise ValueError("load scale must be in [0.90, 1.10]")
+
+
+def generate_instances(split: str, n: int, seed: int) -> list[GridInstance]:
+    rng = np.random.default_rng([seed, *split.encode()])
+    return [GridInstance(float(v), f"grid-{split}-{seed}-{i}")
+            for i, v in enumerate(rng.uniform(.9, 1.1, n))]
+
+
+def _down(exact):
+    value = float(exact)
+    return nextafter(value, -np.inf) if value > exact else value
+
+
+def _copper_plate(lo, hi, demand, kit):
+    """Total generation >= load, for every passive layout, including none.
+
+    A tangent at a proposed dispatch underestimates each quadratic by
+    (P - t)^2/100. The fixed last coordinate includes the constant exactly.
+    HiGHS only proposes a multiplier. Box residuals cover nonstationarity.
+    """
+    t = list(lo)
+    t[0] = max(lo[0], min(hi[0], demand - sum(lo[1:])))
+    c = [b + a/50 for b, a in zip(B, t)] + [kit - sum(a*a for a in t)/100]
+    g = [1]*5 + [0]
+    ell, upper = [*lo, 1], [*hi, 1]
+    result = linprog(np.array(c, float), A_ub=[np.negative(g)], b_ub=[-float(demand)],
+                     bounds=np.array([ell, upper], float).T, method="highs")
+    dual = -float(result.ineqlin.marginals[0]) if result.success else 0.
+    if not isfinite(dual) or dual < 0:
+        dual = 0.
+    checked = verified_conic_lower_bound(c, [], [], [g], [demand], ell, upper, [], [dual])
+    if not checked["valid"]:
+        return BoxBound(0., CertStatus.VERIFIED, "nonnegative costs")
+    bound = -checked["lower_bound"]
+    residual = max(abs(float(a) - dual) for a in c[:-1])
+    return BoxBound(bound, CertStatus.VERIFIED, "passive copper plate, exact tangent LP dual",
+                    (nextafter(bound, -np.inf), bound), residual,
+                    f"dual={dual!r}, kit >= {kit}, cost >= {checked['lower_bound_exact']}")
+
+
+_CLASSES = {f"P2={p2},P3={p3}": (p2, p3) for p2, p3 in product((25, 45), repeat=2)}
+_LO = np.array([10., 10.] + [.98]*5)
+_HI = np.array([50., 50.] + [1.05]*5)
+_START = (50., 44., 1.04, 1.04, 1.03, 1.04, 1.04)
+Observation = tuple[Candidate, EvalResult]
+
+
+class GridArena:
+    arena_id = "3"
+    units = "USD/h"
+    no_solution_floor = -50_000.
+
+    def __init__(self, instance: GridInstance = GridInstance(), *, backend: str = "auto",
+                 zero_existing_charge: bool = False, stock_controls_fixed: bool = False,
+                 constant_pq_dynamics: bool = False):
+        if backend not in ("auto", "native", "andes"):
+            raise ValueError("unknown grid backend")
+        self.paths = None if backend == "native" else _matched_case()
+        if backend == "andes" and not self.paths:
+            raise ValueError("verified ANDES IEEE14 RAW/DYR pair unavailable")
+        self.model_version = "andes_ieee14_raw_dyr" if self.paths else "native_ieee14_5gen_dae"
+        self.table = _RAW if self.paths else _NATIVE
+        self.instance = instance
+        self.zero_existing_charge = zero_existing_charge
+        self.stock_controls_fixed = stock_controls_fixed
+        self.constant_pq_dynamics = constant_pq_dynamics
+        self.demand = (np.array(self.table.pd) + 1j*np.array(self.table.qd)) * instance.load_scale / BASE
+        # Table entries are exact decimal MW. The sampled scale is binary64.
+        self._mw = tuple(Fraction(str(p)) * Fraction(instance.load_scale) for p in self.table.pd)
+        patterns = [()] if stock_controls_fixed else [
+            tuple(k for k, enabled in zip(PSS, flags) if enabled)
+            for flags in product((False, True), repeat=3)
+        ]
+        self.supports = tuple(pss + cap + line
+                              for pss in patterns
+                              for cap in [(), *((k,) for k in CAP.values())]
+                              for line in [(), *((k,) for k in COPY)])
+        self._legal = frozenset(self.supports)
+
+    def get_boxes(self) -> list[BoxSpec]:
+        return [BoxSpec(k, k, 0., CertStatus.VERIFIED, self.supports,
+                        metadata={"p2": p2, "p3": p3, "model_version": self.model_version})
+                for k, (p2, p3) in _CLASSES.items()]
+
+    def candidate(self, p2=45, p3=45, p6=50., p8=44., vset=_START[2:],
+                  pss=STOCK, shunt=None, parallel=None) -> Candidate:
+        """Construct a legal design. Shunt is (bus, MVAr), parallel indexes LINES."""
+        if (p2, p3) not in _CLASSES.values() or len(pss) != 3:
+            raise ValueError("invalid dispatch class or PSS vector")
+        if self.stock_controls_fixed and tuple(pss) != STOCK:
+            raise ValueError("stock controls are fixed")
+        z = {} if self.stock_controls_fixed else {k: a for k, a in zip(PSS, pss) if a}
+        if shunt is not None:
+            if shunt[0] not in CAP:
+                raise ValueError("capacitors require a PQ load bus")
+            z[CAP[shunt[0]]] = shunt[1]
+        if parallel is not None:
+            if parallel not in OUTAGES:
+                raise ValueError("only non-transformer lines may be copied")
+            z[COPY[parallel]] = 1.
+        candidate = Candidate(f"P2={int(p2)},P3={int(p3)}", tuple(z), (p6, p8, *vset), z)
+        self._check(candidate)
+        return candidate
+
+    def _check(self, c):
+        if (c.box_id not in _CLASSES or c.support not in self._legal or set(c.support) != c.z.keys()
+                or len(c.x) != 7 or not np.all((_LO <= c.x) & (c.x <= _HI))):
+            raise ValueError("illegal grid design")
+        for k, v in c.z.items():
+            sizes = (.5, 1., 1.5) if k in PSS else (1.,) if k in COPY else (5., 10.)
+            if v not in sizes:
+                raise ValueError(f"invalid device size for {k}")
+
+    def _pss(self, c):
+        return STOCK if self.stock_controls_fixed else tuple(c.z.get(k, 0.) for k in PSS)
+
+    def _charge(self, support, z=None):
+        fee = 0 if self.zero_existing_charge else 2
+        cost = 3*fee if self.stock_controls_fixed else 0
+        for k in support:
+            if k in PSS:
+                cost += fee
+            elif k in COPY:
+                cost += 40
+            else:
+                cost += 5 if z is None else int(z[k])
+        return cost
+
+    def sample_candidate(self, box: BoxSpec, support: Support, rng: Generator,
+                         ranking_hint: dict[str, float] | None = None) -> Candidate:
+        z = {}
+        for k in support:
+            if k in PSS:
+                z[k] = float(rng.choice((.5, 1., 1.5)))
+            elif k in COPY:
+                z[k] = 1.
+            else:
+                z[k] = float(rng.choice((5, 10)))
+        return Candidate(box.box_id, support, tuple(map(float, rng.uniform(_LO, _HI))), z)
+
+    def power_flow(self, candidate: Candidate, outage: int | None = None) -> PowerFlow:
+        self._check(candidate)
+        parallel = next((i for i, k in enumerate(COPY) if k in candidate.z), None)
+        shunt = next(((i, candidate.z[k]) for i, k in CAP.items() if k in candidate.z), None)
+        network = _network(self.table, parallel, shunt, outage)
+        pg = np.array([0., *_CLASSES[candidate.box_id], *candidate.x[:2]])
+        return _PowerEquations(self.table, network, self.demand, np.array(candidate.x[2:]),
+                               pg, np.array([1., 0., 0., 0., 0.])).solve()
+
+    def continuation(self, pf: PowerFlow) -> LoadingMargin:
+        return _continue(self.table, self.demand, pf)
+
+    def linearize(self, candidate: Candidate, pf: PowerFlow) -> DAEPencil:
+        if self.paths:
+            raise ValueError("use damping() for the ANDES DYR pencil")
+        return _native_pencil(pf, self.demand, self._pss(candidate), self.constant_pq_dynamics)
+
+    def damping(self, candidate: Candidate, pf: PowerFlow) -> Damping:
+        # At an exact Q switching boundary the two adjacent regulator
+        # regimes need not share a linearization. Abstain there.
+        vgap = abs(abs(pf.voltage[GEN]) - pf.vset)
+        qgap = np.minimum(pf.qg - self.table.qmin, self.table.qmax - pf.qg)
+        if np.any((vgap <= 1e-9) & (qgap <= 1e-7)):
+            raise ArithmeticError("ambiguous PV/PQ boundary")
+        if self.paths:
+            modes = _andes_modes(self.paths, pf, self.instance.load_scale,
+                                 self._pss(candidate), self.constant_pq_dynamics)
+        else:
+            modes = np.linalg.eigvals(self.linearize(candidate, pf).reduced())
+        return _screen(modes)
+
+    def _bounds(self, box_id):
+        p2, p3 = _CLASSES[box_id]
+        return ([Fraction(str(a)) for a in (self.table.pmin[0], p2, p3, 10, 10)],
+                [Fraction(str(a)) for a in (self.table.pmax[0], p2, p3, 50, 50)])
+
+    def _row_prefix(self, box_id):
+        return f"{self.model_version}:{Fraction(self.instance.load_scale)}:{box_id}:"
+
+    def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
+                          rng: Generator) -> BoxBound:
+        prefix = self._row_prefix(box.box_id)
+        rows = [r for r in resource_rows if r.box_id == box.box_id and
+                r.status == CertStatus.VERIFIED and r.rhs > 0 and r.row_id.startswith(prefix)]
+        # All sizes on an enabled PSS have the same price and the minimum
+        # legal capacitor costs 5. Only crossing copies appear in these rows.
+        kit = min((self._charge(s) for s in box.supports
+                   if all(sum(r.coeffs.get(k, 0) for k in s) >= r.rhs for r in rows)),
+                  default=None)
+        if kit is None:
+            return BoxBound(-np.inf, CertStatus.VERIFIED, "empty passive N-1 cover")
+        return _copper_plate(*self._bounds(box.box_id), sum(self._mw), kit)
+
+    def prove_resource_rows(self, candidate: Candidate, cert: ViolationCert
+                            ) -> tuple[ResourceCutRow, ...]:
+        """Separate over all nonempty proper bus sets in exact integer units.
+
+        This is the unstressed N-1 problem. Nonslack schedules hold through
+        outages, P6/P8 may be anywhere in their boxes, and the slack can
+        reach nameplate. The extra circuit can survive its original's trip.
+        Tripping the extra circuit leaves precisely the existing network.
+        """
+        if cert.box_id != candidate.box_id or cert.support != candidate.support:
+            return ()
+        start = process_time()
+        sets = (np.arange(1, 2**14 - 1)[:, None] >> np.arange(14)) & 1
+        caps = self._bounds(candidate.box_id)[1]
+        net = list(self._mw)
+        for i, p in zip(GEN, caps):
+            net[i] -= p
+        edges = [(i-1, j-1) for i, j, *_ in (*LINES, *self.table.transformers)]
+        i, j = np.array(edges).T
+        crossing = sets[:, i] != sets[:, j]
+        # The binary load scale can give a denominator above 2**53. Keep
+        # even intermediate products as Python integers, never int64 MW.
+        den = lcm(*(x.denominator for x in net))
+        injections = np.array([int(x * den) for x in net], dtype=object)
+        gap = sets @ injections - (crossing @ RATINGS).astype(object) * den
+        rows = []
+        for e in (*OUTAGES, 16):
+            deficit = gap.copy()
+            if e < 16:
+                deficit[crossing[:, e]] += RATINGS[e] * den
+            r = int(deficit.argmax())
+            buses = tuple(int(k)+1 for k in np.flatnonzero(sets[r]))
+            rhs = Fraction(deficit[r], den)
+            coeffs = {COPY[k]: RATINGS[k] for k in OUTAGES if crossing[r, k] and e < 16}
+            rows.append(ResourceCutRow(
+                f"{self._row_prefix(candidate.box_id)}out={e}:R={buses}", candidate.box_id,
+                _down(1 - rhs), coeffs, _down(rhs), CertStatus.VERIFIED,
+                "passive N-1 cut, exact MW balance", process_time() - start,
+                f"outage={e}, buses={buses}, exact residual MW={rhs}",
+            ))
+            start = process_time()
+        return tuple(rows)
+
+    def evaluate(self, candidate: Candidate, extract_cert: bool = True) -> EvalResult:
+        start, wall = process_time(), perf_counter()
+        self._check(candidate)
+        kit = self._charge(candidate.support, candidate.z)
+        gross = self.no_solution_floor + kit
+        cases, errors, bad = [], [], []
+        h_ok = g_ok = True
+        worst, severity = None, -1.
+        has_copy = any(k in COPY for k in candidate.support)
+        for outage in (None, *OUTAGES, *((16,) if has_copy else ())):
+            try:
+                pf = self.power_flow(candidate, outage)
+                if outage is None:
+                    gross = -_cost(pf.pg)
+                margin = self.continuation(pf)
+                damping = self.damping(candidate, pf)
+            except (ArithmeticError, np.linalg.LinAlgError) as exc:
+                errors.append((outage, str(exc)))
+                h_ok = g_ok = False
+                continue
+            slacks = _slacks(self.table, pf)
+            h_ok &= bool(slacks.min() >= -1e-9)
+            g_ok &= margin.secure and damping.stable
+            bad.extend(damping.bad_modes)
+            loading = abs(pf.flows).max(axis=1) / pf.network.ratings
+            cases.append(dict(outage=outage, mismatch=pf.mismatch, mu=margin.point.mu,
+                              first_limit=margin.first_limit, fold_mu=margin.fold_mu,
+                              switches=margin.point.switches, min_zeta=damping.min_zeta,
+                              alpha=float(damping.modes.real.max()), n_modes=len(damping.modes),
+                              min_slack=float(slacks.min()), peak_mva_ratio=float(loading.max())))
+            score = max(-slacks.min(), .05 - margin.point.mu,
+                        .05 - damping.min_zeta, damping.modes.real.max())
+            if score > severity:
+                worst, severity = (pf, margin, damping, loading), score
+
+        status = CertStatus.UNKNOWN if errors else CertStatus.NUMERICAL
+        cert = None
+        if extract_cert and not (h_ok and g_ok):
+            tick = process_time()
+            scores = {}
+            mode = "unsolved"
+            if worst is not None:
+                pf, margin, damping, loading = worst
+                # Local stress scores are routing hints only. In particular,
+                # never screen a support by the sign of a modal derivative.
+                scores.update({k: float(loading[i]) for i, k in enumerate(COPY)})
+                if pf.network.outage in OUTAGES:
+                    scores[COPY[pf.network.outage]] += 1.
+                scores.update({k: float(1.10 - abs(pf.voltage[i-1])) for i, k in CAP.items()})
+                scores.update({k: float(not damping.stable) for k in PSS})
+                if not errors:
+                    mode = margin.first_limit or ("fold" if margin.fold_mu is not None else "damping")
+            cert = ViolationCert(mode, candidate.box_id, candidate.support, tuple(bad), scores,
+                                 None, (), (), status, process_time() - tick)
+        extra = dict(model_version=self.model_version, cases=cases, errors=errors,
+                     worst_outage=worst[0].network.outage if worst else None)
+        identity = (self.model_version, self.instance.load_scale, candidate.box_id,
+                    candidate.x, sorted(candidate.z.items()), self.constant_pq_dynamics,
+                    self.stock_controls_fixed, self.zero_existing_charge)
+        key = sha256(repr(identity).encode()).hexdigest()[:20]
+        return EvalResult(key, gross - kit, gross, kit, h_ok, g_ok, status, cert,
+                          perf_counter() - wall, process_time() - start, extra)
+
+    def _start(self):
+        # Reinforce the export path from machine 8 past the 20 MVA
+        # transformer at 4-7. Leave room at 7-8 for reactive power and CPF.
+        return self.candidate(pss=STOCK, parallel=10, shunt=(14, 10))
+
+    def run_feasible_first(self, deadline_sec: float, rng: Generator) -> Iterable[Observation]:
+        end = process_time() + deadline_sec
+        c = self._start()
+        incumbent, best = None, self.no_solution_floor
+        while process_time() < end:
+            ev = self.evaluate(c, extract_cert=False)
+            yield c, ev
+            if ev.feasible and ev.objective > best:
+                incumbent, best = c, ev.objective
+            if incumbent is None or rng.random() < .2:
+                box = self.get_boxes()[rng.integers(4)]
+                support = self.supports[rng.integers(len(self.supports))]
+                c = self.sample_candidate(box, support, rng)
+            elif rng.random() < .5:
+                c = self._exchange(incumbent, rng)
+            else:
+                # Only a fully rescored feasible move becomes a new center.
+                step = rng.normal(-.035, .06, 7) * (_HI - _LO)
+                c = replace(incumbent, x=tuple(map(float, np.clip(incumbent.x + step, _LO, _HI))))
+
+    def _exchange(self, c, rng):
+        """Exchange one PSS setting, shunt location/size or parallel circuit."""
+        pss = list(self._pss(c))
+        shunt = next(((i, c.z[k]) for i, k in CAP.items() if k in c.z), None)
+        line = next((i for i, k in enumerate(COPY) if k in c.z), None)
+        edit = rng.integers(2 if self.stock_controls_fixed else 5)
+        if edit == 0:
+            shunt = None if rng.random() < .3 else (int(rng.choice(PQ_BUSES)), int(rng.choice((5, 10))))
+        elif edit == 1:
+            line = None if rng.random() < .2 else int(rng.choice(OUTAGES))
+        else:
+            pss[edit-2] = float(rng.choice((0., .5, 1., 1.5)))
+        return self.candidate(*_CLASSES[c.box_id], *c.x[:2], c.x[2:], pss, shunt, line)
+
+    def _sqp(self, c, active, reserve, end):
+        """Local AC security OPF with shared preventive controls and active outages."""
+        cache = {}
+
+        def values(x):
+            if process_time() >= end:
+                raise _Deadline
+            key = tuple(x)
+            if key not in cache:
+                point = replace(c, x=tuple(map(float, _LO + x*(_HI - _LO))))
+                try:
+                    flows = [self.power_flow(point, e) for e in active]
+                    constraints = np.concatenate([_slacks(self.table, pf) for pf in flows])
+                    # Allow extra headroom if a previous continuation stopped
+                    # early. Never use this local restriction in a proof.
+                    if reserve:
+                        for block in constraints.reshape(len(active), -1):
+                            block[38:] -= reserve
+                    cache[key] = _cost(flows[0].pg) / 1000, constraints
+                except (ArithmeticError, np.linalg.LinAlgError):
+                    raise _FailedTrial from None
+            return cache[key]
+
+        try:
+            result = minimize(lambda x: values(x)[0], (c.x - _LO) / (_HI - _LO),
+                              bounds=[(0., 1.)]*7, method="SLSQP",
+                              constraints={"type": "ineq", "fun": lambda x: values(x)[1]},
+                              options={"maxiter": 8, "eps": 1e-5, "ftol": 1e-6})
+        except _FailedTrial:
+            return c
+        return replace(c, x=tuple(map(float, np.clip(_LO + result.x*(_HI - _LO), _LO, _HI))))
+
+    def run_domain_rival(self, deadline_sec: float, rng: Generator,
+                         initial_bounds: dict[str, float]) -> Iterable[Observation]:
+        end = process_time() + deadline_sec
+        order = sorted(_CLASSES, key=lambda b: initial_bounds[b], reverse=True)
+        best, center = self.no_solution_floor, self._start()
+        restart = 0
+        while process_time() < end:
+            if restart == 0:
+                c = center
+            elif restart % 2:
+                c = self._exchange(center, rng)
+            else:
+                box = order[(restart//2 - 1) % len(order)]
+                c = replace(self._exchange(center, rng), box_id=box,
+                            x=tuple(map(float, rng.uniform(_LO, _HI))))
+            restart += 1
+            active = [None]
+            reserve = 0.
+            for iteration in range(5):
+                if process_time() >= end:
+                    return
+                ev = self.evaluate(c, extract_cert=False)
+                yield c, ev
+                if ev.feasible and ev.objective > best:
+                    center, best = c, ev.objective
+                if ev.status == CertStatus.UNKNOWN or iteration == 4:
+                    break
+                cases = ev.extra["cases"]
+                # Add the most violated missing contingency. Once secure,
+                # retain the most nearly binding one for economic redispatch.
+                inactive = [s for s in cases if s["outage"] not in active]
+                critical = min(inactive, key=lambda s: (s["mu"], s["min_slack"]))
+                active.append(critical["outage"])
+                if any(s["min_slack"] >= -1e-7 and s["mu"] < .05 for s in cases):
+                    reserve = min(.105, reserve + .035)
+                if not self.stock_controls_fixed and any(s["min_zeta"] < .05 for s in cases):
+                    z = {**dict.fromkeys(PSS, 1.5), **{k: v for k, v in c.z.items() if k not in PSS}}
+                    c = replace(c, support=tuple(z), z=z)
+                try:
+                    c = self._sqp(c, active, reserve, end)
+                except _Deadline:
+                    return
+
+
+def _cost(pg):
+    return float((.01 * pg + B) @ pg)
+
+
+class _Deadline(Exception):
+    pass
+
+
+class _FailedTrial(Exception):
+    pass
