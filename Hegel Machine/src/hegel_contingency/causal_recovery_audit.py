@@ -1129,11 +1129,23 @@ def _lane_geometry_valid(ego, *, baseline=None):
             and math.isclose(right - left, ego["lane_width_m"], rel_tol=0., abs_tol=1.e-3))
 
 
-def _lane_ego(steps, t):
-    """Validate the splice against the last delivered geometry, as in _release."""
-    ego = (steps[t].get("observation") or {}).get("ego")
-    previous = (steps[t-1].get("observation") or {}).get("ego") if t else None
+def _lane_splice_ego(prefix, obs):
+    """A gap in delivered lane evidence remains a veto even if later packets restore it."""
+    required = set()
+    previous = {}
+    for step in prefix:
+        previous = (step.get("observation") or {}).get("ego") or {}
+        for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m"):
+            if key in previous:
+                required.add(key)
+            elif key in required:
+                return None
+    ego = (obs or {}).get("ego")
     return ego if _lane_geometry_valid(ego, baseline=previous) else None
+
+
+def _lane_ego(steps, t):
+    return _lane_splice_ego(steps[:t], steps[t].get("observation"))
 
 
 def _lane_edges(ego):
@@ -1209,9 +1221,8 @@ def _front_limit(obs, suffix, retired):
 
 def _release(prefix, obs, v_ref, distance, delay, *, retired=False, launch=None, limits=()):
     """Online feasibility. No snapshots, future decisions, twins or costs."""
-    ego = (obs or {}).get("ego")
-    previous = (prefix[-1].get("observation") or {}).get("ego", {}) if prefix else {}
-    if not _lane_geometry_valid(ego, baseline=previous) or not _fresh(obs):
+    ego = _lane_splice_ego(prefix, obs)
+    if ego is None or not _fresh(obs):
         return Plan("LANE_GEOMETRY_VETO", lane_veto_reason=INSUFFICIENT_LANE_SUFFIX_SUPPORT)
     plan = _ramp(prefix, ego["speed_mps"], 0., v_ref, distance, delay, launch, limits=limits)
     trace = plan.suffix

@@ -781,17 +781,63 @@ def test_t17_p1_11_online_missing_or_invalid_geometry_is_a_binding_support_veto(
         "INSUFFICIENT_LANE_SUFFIX_SUPPORT": len(plans), "VERIFIED_LANE_EXIT": 0}
 
 
-def test_t17_p1_11_explicit_edges_cannot_disappear_at_the_splice():
+def test_t17_p1_11_multi_tick_lane_dropout_cannot_earn_recovery_credit():
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        steps = run["decisions"]
+        for step in steps[:102]:
+            # The right face was at 1.90 m, beyond the explicit 1.75 m edge.
+            step["observation"]["ego"]["lateral_offset_m"] = .9
+        for step in steps[102:104]:
+            obs = step["observation"]
+            del obs["ego"]["left_boundary_m"], obs["ego"]["right_boundary_m"]
+            # End van returns at 101 so the sightline still clears at 103.
+            obs["visible_front_tracks"].pop(0)
+        _refresh_ipc(steps)
+
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["first_recovery_eligible_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["frozen_online_causal_policy_tick"] is row["oracle_recovery_tick"] is None
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == 0.
+    assert row["witness_status_counts"] == row["r_witness_status_counts"] == {"LANE_GEOMETRY_VETO": 1}
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 1, "VERIFIED_LANE_EXIT": 0}
+
+
+def test_t17_p1_11_width_only_lane_from_tick_zero_remains_admissible():
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        for step in run["decisions"]:
+            ego = step["observation"]["ego"]
+            del ego["left_boundary_m"], ego["right_boundary_m"]
+        _refresh_ipc(run["decisions"])
+
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["recovery_status"] == audit.ADMISSIBLE
+    assert row["frozen_online_causal_policy_tick"] == row["recovery_tick"] == 103
+    assert row["maximum_recoverable_cost"] == pytest.approx(.060264576188)
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        "INSUFFICIENT_LANE_SUFFIX_SUPPORT": 0, "VERIFIED_LANE_EXIT": 0}
+
+
+@pytest.mark.parametrize("fields", [("left_boundary_m", "right_boundary_m"), ("lateral_offset_m",)])
+@pytest.mark.parametrize("missing", [(103,), (102, 103), (100, 101)])
+def test_t17_p1_11_lane_geometry_cannot_disappear_before_or_at_the_splice(fields, missing):
     run = _run()
     steps = run["decisions"]
     obs = steps[103]["observation"]
-    del obs["ego"]["left_boundary_m"], obs["ego"]["right_boundary_m"]
-    plan = audit._release(steps[:103], obs, 13., 50., 0)
-    assert plan.suffix is None and plan.lane_veto_reason == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT
     stations = [0., .5]
     sweep = audit._sweep(obs["ego"], stations, [0.])
     assert sweep is not None
-    veto = audit._incumbent_lane_veto(steps, audit._boxes(run), tree_telemetry.reference_motion(run),
+    for t in missing:
+        for field in fields:
+            del steps[t]["observation"]["ego"][field]
+    plan = audit._release(steps[:103], obs, 13., 50., 0)
+    assert plan.suffix is None and plan.lane_veto_reason == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT
+    boxes = audit._boxes(run)
+    assert audit._lane_profile(steps, boxes, 103, .5) == (None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+    veto = audit._incumbent_lane_veto(steps, boxes, tree_telemetry.reference_motion(run),
                                      103, [(stations, sweep)], [0.])
     assert veto == audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT
 
