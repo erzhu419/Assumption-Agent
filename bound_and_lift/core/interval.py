@@ -21,6 +21,9 @@ Scalar = int | float | Fraction | Decimal | str
 
 def _exact(x: Scalar) -> Fraction:
     # Keep NumPy's fixed-width integers out of the rational arithmetic.
+    if isinstance(x, Fraction):
+        # Fraction(x) would retain any NumPy numerator or denominator.
+        return Fraction(int(x.numerator), int(x.denominator))
     if isinstance(x, np.integer):
         x = int(x)
     if isinstance(x, np.floating):

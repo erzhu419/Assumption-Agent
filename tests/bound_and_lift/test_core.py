@@ -28,6 +28,7 @@ from bound_and_lift.core.stats import (
     paired_max_t_bootstrap, proposition_b_counts, proposition_c_survival_curve,
     stronger_top_mq_mass,
 )
+from bound_and_lift.core.types import FrozenIncumbentWitness
 
 sys.path.pop(0)
 
@@ -101,11 +102,26 @@ def test_soc_dual_checks_every_block_exactly():
     assert not check([5, 3, 4, 2, 1], [3])["valid"]
 
 
+def test_conic_proof_normalizes_numpy_integers_nested_in_fractions():
+    result = verified_conic_lower_bound(
+        [0], [], [], [[0], [0]], [-1, 1], [0], [0], [],
+        [0, Fraction(np.int64(2**32))], cone="soc",
+    )
+    assert result["valid"] is False
+    assert "outside second-order cone" in result["reason"]
+    small = Fraction(np.int32(1), np.int32(2**16))
+    lp = verified_conic_lower_bound([small], [], [], [], [], [small], [small], [], [])
+    assert lp["valid"] and lp["lower_bound_exact"] == "1/4294967296"
+
+
 OPTIONS = dict(instance_id="grid", seed=12, cpu_deadline_sec=0.5)
 CENTER = ("center",)
 SIDE = ("side",)
 WEAK = ("weak",)
 BLIND = ("blind",)
+FROZEN = FrozenIncumbentWitness(
+    12, "verified-center", Candidate("repair", CENTER, (0.0,), {"center": 1.0}), "grid-1",
+)
 
 
 class Grid:
@@ -193,7 +209,8 @@ class Grid:
         ev = self.evaluate(candidate)
         ledger = BudgetLedger(deadline_sec, n_evals=1, n_lift_evals=1)
         return ArmRunResult("D_domain_rival", "", 0, ev.objective, ev.candidate_id,
-                            None, None, ev.objective, True, ledger, first_feasible_cpu_sec=0)
+                            None, None, ev.objective, True, ledger, first_feasible_cpu_sec=0,
+                            best_verified_candidate=candidate)
 
     def oracle_best_for_box(self, box):
         # Enumerate independently of the search, its bounds, certificates, and sampler.
@@ -203,7 +220,7 @@ class Grid:
 
 def test_all_ten_equal_budget_arms():
     arena = Grid()
-    runs = run_all_arms(arena, **OPTIONS, initial_frozen_incumbent=0.0)
+    runs = run_all_arms(arena, **OPTIONS, initial_frozen_incumbent=replace(FROZEN, value=0.0))
     oracle = {b.box_id: arena.oracle_best_for_box(b) for b in arena.get_boxes()}
     assert tuple(runs) == ARM_NAMES and len(runs) == 10
     for name, result in runs.items():
@@ -213,6 +230,8 @@ def test_all_ten_equal_budget_arms():
         assert ledger.total_wall_sec > 0 and not result.extra["timed_out"]
         assert ledger.n_evals == ledger.n_base_evals + ledger.n_lift_evals > 0
         assert result.feasible and result.extra["returned_status"] == VERIFIED
+        assert result.returned_candidate == result.best_verified_candidate
+        assert arena.evaluate(result.returned_candidate).objective == result.returned_value
         audit = verify_cuts_against_oracle(result, oracle)
         assert audit["n_checked"] == ledger.n_cuts
         assert audit["n_false_cuts"] == audit["n_invalid_bounds"] == 0
@@ -261,7 +280,8 @@ def test_ablation_switches_and_sampler_stream(arm):
     assert bool(arena.proofs) == bool(result.resource_rows) == feedback
     assert (result.ledger.proof_sec > 0) == feedback
     assert bool(result.ledger.cert_sec) == route
-    assert arena.draws == list(np.random.default_rng(OPTIONS["seed"]).random(len(arena.draws)))
+    sampler = np.random.default_rng(np.random.SeedSequence([OPTIONS["seed"], 3]))
+    assert arena.draws == list(sampler.random(len(arena.draws)))
     repairs = [s for key, s, _ in arena.hints if key == "repair" and s]
     if route:
         assert repairs[:2] == [CENTER, SIDE]
@@ -274,6 +294,33 @@ def test_ablation_switches_and_sampler_stream(arm):
         assert not result.cuts
     if not feedback:
         assert not any(rows for _, rows in arena.bound_calls)
+
+
+def test_bound_scheduler_and_rival_use_distinct_role_seeds():
+    class Draws(Grid):
+        def compute_box_bound(self, box, resource_rows, rng):
+            self.bound_calls.append(rng.random())
+            return box.initial_upper_bound, box.upper_bound_status
+
+        def run_feasible_first(self, deadline_sec, rng):
+            self.draws.append(rng.random())
+            return ()
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            return self.run_feasible_first(deadline_sec, rng)
+
+    def stream(role):
+        return np.random.default_rng(np.random.SeedSequence([OPTIONS["seed"], role]))
+
+    arena = Draws()
+    run_arm(arena, "D_domain_rival", **OPTIONS)
+    run_arm(arena, "P_feasible_first", **OPTIONS)
+    assert arena.bound_calls == list(stream(1).random(len(arena.upper)))
+    assert arena.draws == [stream(4).random()] * 2
+    pairs = [(box.box_id, s) for box in arena.get_boxes() for s in box.supports]
+    stream(2).shuffle(pairs)
+    joint = run_arm(arena, "B2_flat_joint", **OPTIONS)
+    assert [(t["box_id"], t["support"]) for t in joint.trace[:len(pairs)]] == pairs
 
 
 @pytest.mark.parametrize("numerical_bound", [False, True])
@@ -297,7 +344,7 @@ def test_numerical_comparisons_keep_boxes_live(numerical_bound):
     assert result.ledger.n_cuts == 0 and result.ledger.n_shadow_cuts == 1
     assert result.cuts[0].shadow_only and result.cuts[0].box_id == "low"
     assert result.cuts[0].status == NUMERICAL
-    assert any(t["box_id"] == "low" for t in result.trace)
+    assert [t["objective"] for t in result.trace if t["box_id"] == "low"] == [2, 1]
     assert verify_cuts_against_oracle(result, {})["n_checked"] == 0
     if numerical_bound:
         assert result.best_verified_value == 15 and result.best_numerical_value is None
@@ -305,9 +352,8 @@ def test_numerical_comparisons_keep_boxes_live(numerical_bound):
         assert result.best_verified_value is result.best_verified_witness_id is None
         assert result.best_numerical_value == 15
         assert result.best_numerical_candidate.box_id == "best"
+        assert result.returned_candidate == result.best_numerical_candidate
         assert result.extra["returned_status"] == NUMERICAL
-    opt_in = run_arm(Shadow(), "M_full", **OPTIONS, allow_numerical_shadow_pruning=True)
-    assert opt_in.pruned_box_ids == ["low"] and opt_in.cuts[0].shadow_only
 
 
 def test_oracle_distinguishes_invalid_bounds_from_actual_false_cuts():
@@ -334,6 +380,7 @@ def test_h_failure_and_unknown_are_not_incumbents():
     run = run_arm(Unsolved(), "M_full", **OPTIONS)
     assert not run.feasible and run.returned_value == Unsolved.no_solution_floor
     assert run.best_verified_value is run.best_numerical_value is None
+    assert run.returned_candidate is run.best_verified_candidate is None
     assert run.ledger.n_failures == run.ledger.n_unknowns == 1
     assert run.first_feasible_cpu_sec is None and not run.cuts
     for nonfinite in (math.inf, -math.inf, math.nan):
@@ -352,6 +399,8 @@ def test_cut_channels_are_independent():
 
     run = run_arm(Mixed(), "M_full", **OPTIONS)
     assert run.best_verified_value == 12 and run.returned_value == 18
+    assert run.best_verified_candidate.box_id == "proof"
+    assert run.returned_candidate.box_id == "num"
     assert run.extra["returned_status"] == NUMERICAL
     assert set(run.pruned_box_ids) == {"middle", "low"}
     for cut in run.cuts:
@@ -362,12 +411,26 @@ def test_cut_channels_are_independent():
 
 
 def test_frozen_threshold_keeps_ties_and_reports_the_live_alternative():
-    result = run_arm(Grid(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=12)
+    result = run_arm(Grid(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=FROZEN)
     assert result.returned_value == 12
     assert set(result.pruned_box_ids) == {"dead", "empty"}
     assert not result.counterfactual_pruned_box_ids
     assert all(c.upper_bound < c.incumbent_value == 12 for c in result.cuts)
-    assert all(c.incumbent_witness_id == "external:L0" for c in result.cuts)
+    assert all(c.incumbent_witness_id == FROZEN.witness_id for c in result.cuts)
+    disabled = run_arm(Grid(), "M_frozen_inc", **OPTIONS)
+    assert disabled.extra["frozen_threshold_mode"] == "objective_pruning_disabled"
+    assert disabled.pruned_box_ids == ["empty"]
+    assert disabled.counterfactual_pruned_box_ids == ["dead"]
+    for invalid in (12.0, replace(FROZEN, value=math.inf), replace(FROZEN, witness_id=" ")):
+        with pytest.raises(ValueError, match="frozen"):
+            run_arm(Grid(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=invalid)
+
+    class Scoped(Grid):
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="other") for box in super().get_boxes()]
+
+    with pytest.raises(ValueError, match="scope"):
+        run_arm(Scoped(), "M_frozen_inc", **OPTIONS, initial_frozen_incumbent=FROZEN)
 
 
 def test_blacklist_radius_distinguishes_nearby_and_separate_bases():
@@ -399,30 +462,66 @@ def test_certified_support_exhaustion_and_unverified_hints():
     assert not run.resource_rows
 
 
-def test_precomputed_rows_are_scoped_and_deduplicated():
+@pytest.mark.parametrize("arm", ["M_full", "M_frozen_inc", "M_no_res_fb"])
+def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
     class Cached(Grid):
         upper = {"repair": 80}
         prove_resource_rows = None
+
+        def get_boxes(self):
+            return [replace(box, scope_fingerprint="grid-1") for box in super().get_boxes()]
 
         def evaluate(self, candidate, extract_cert=True):
             ev = super().evaluate(candidate, extract_cert)
             if ev.violation_cert:
                 row = ResourceCutRow("cached", "repair", 0, {"center": 1, "side": 1},
-                                     1, VERIFIED, "cover", 0)
+                                     1, VERIFIED, "cover", 0, scope_fingerprint="grid-1",
+                                     excluded_supports=((), SIDE))
+                unsafe = replace(row, excluded_supports=(CENTER,))
                 ev.violation_cert.resource_rows = (
-                    row, replace(row, box_id="other", row_id="foreign"),
-                    replace(row, status=UNKNOWN, row_id="unproven"),
+                    replace(unsafe, scope_fingerprint="other"),
+                    replace(unsafe, scope_fingerprint=""),
+                    replace(unsafe, box_id="other"),
+                    replace(unsafe, status=UNKNOWN), row, row,
                 )
             return ev
 
     arena = Cached()
-    full = run_arm(arena, "M_full", **OPTIONS)
-    assert full.ledger.n_resource_rows == 1
-    assert arena.bound_calls == [("repair", ()), ("repair", ("cached",))]
-    assert not run_arm(Cached(), "M_no_res_fb", **OPTIONS).resource_rows
+    run = run_arm(arena, arm, **OPTIONS)
+    assert run.returned_value == 12
+    supports = [t["support"] for t in run.trace]
+    if arm == "M_no_res_fb":
+        assert not run.resource_rows and arena.bound_calls == [("repair", ())]
+        assert supports.count(()) == 2 and SIDE in supports
+    else:
+        assert run.ledger.n_rejected_foreign_rows == 3
+        assert run.ledger.n_resource_rows == len(run.resource_rows) == 1
+        assert arena.bound_calls == [("repair", ()), ("repair", ("cached",))]
+        assert supports == [(), CENTER, CENTER]
+        assert set(run.trace[0]["excluded_supports"]) == {(), SIDE, WEAK, BLIND}
 
 
-def test_indivisible_late_work_cannot_improve_solution(monkeypatch):
+def test_deferred_row_excludes_last_support_even_with_a_loose_bound():
+    class Exhausted(Grid):
+        upper = {"empty": 100}
+
+        def compute_box_bound(self, box, resource_rows, rng):
+            assert all(row.box_id == box.box_id for row in resource_rows)
+            return 100, VERIFIED
+
+        def prove_resource_rows(self, candidate, cert):
+            row, _ = super().prove_resource_rows(candidate, cert)
+            return replace(row, box_id="elsewhere"), replace(row, excluded_supports=((),))
+
+    run = run_arm(Exhausted(), "M_full", **OPTIONS)
+    assert run.ledger.n_rejected_foreign_rows == run.ledger.n_resource_rows == 1
+    assert run.pruned_box_ids == ["empty"] and run.ledger.n_evals == 1
+    assert run.cuts[0].upper_bound == -math.inf
+    assert run.cuts[0].proof_method == "verified support exclusions"
+
+
+@pytest.fixture
+def clock(monkeypatch):
     class Clock:
         now = 0.0
 
@@ -434,6 +533,78 @@ def test_indivisible_late_work_cannot_improve_solution(monkeypatch):
 
     clock = Clock()
     monkeypatch.setattr(engine, "time", clock)
+    return clock
+
+
+@pytest.mark.parametrize("arm", ARM_NAMES)
+def test_on_demand_proof_uses_the_proof_threshold_and_measured_cpu(arm, clock):
+    class Numerical(Grid):
+        upper = {"first": 20, "second": 18, "tie": 14, "low": 2}
+        scores = {"first": {(): 16}, "second": {(): 15}, "tie": {(): 14}, "low": {(): 2}}
+
+        def sample_candidate(self, box, support, rng, ranking_hint=None):
+            if box.metadata["counts"]:
+                return None
+            return super().sample_candidate(box, support, rng, ranking_hint)
+
+        def evaluate(self, candidate, extract_cert=True):
+            return replace(super().evaluate(candidate, extract_cert), status=NUMERICAL)
+
+        def certify_witness(self, candidate, ev):
+            clock.now += 0.0625
+            self.proofs.append(candidate.box_id)
+            return VERIFIED, {"first": 10, "second": 14}[candidate.box_id], 999.0
+
+        def run_feasible_first(self, deadline_sec, rng):
+            candidate = Candidate("first", (), (0.0,), {})
+            yield candidate, self.evaluate(candidate)
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            return self.run_feasible_first(deadline_sec, rng)
+
+    arena = Numerical()
+    run = run_arm(arena, arm, **OPTIONS)
+    assert run.returned_value == run.best_numerical_value == 16
+    assert run.extra["returned_status"] == NUMERICAL
+    assert run.returned_candidate == run.best_numerical_candidate == Candidate("first", (), (0.0,), {})
+    if arm in {"A1_bound_only", "M_full", "M_no_res_fb", "M_frozen_inc"}:
+        assert arena.proofs == ["first", "second"]
+        assert run.ledger.proof_sec == run.ledger.total_cpu_sec == 0.125
+        assert run.best_verified_value == 14 and run.best_verified_candidate.box_id == "second"
+        assert run.best_verified_witness_id == run.trace[1]["candidate_id"]
+        if arm == "M_frozen_inc":
+            assert not run.pruned_box_ids and run.counterfactual_pruned_box_ids == ["low"]
+        else:
+            assert run.pruned_box_ids == ["low"]
+            real = [(c.box_id, c.incumbent_value) for c in run.cuts if not c.shadow_only]
+            assert real == [("low", 10)]
+            assert any(t["box_id"] == "tie" for t in run.trace)
+    else:
+        assert not arena.proofs and run.ledger.proof_sec == 0
+        assert run.best_verified_value is run.best_verified_candidate is None
+
+
+def test_inconclusive_and_late_proofs_leave_numerical_best_intact(clock):
+    class Inconclusive(Grid):
+        upper = {"improve": 90}
+
+        def evaluate(self, candidate, extract_cert=True):
+            return replace(super().evaluate(candidate, extract_cert), status=NUMERICAL)
+
+        def certify_witness(self, candidate, ev):
+            clock.now += 0.15625
+            self.proofs.append(candidate)
+            return [(UNKNOWN, 1, 0), (VERIFIED, math.inf, 0), (VERIFIED, None, 0),
+                    (VERIFIED, 6, 0)][len(self.proofs) - 1]
+
+    run = run_arm(Inconclusive(), "A1_bound_only", **OPTIONS)
+    assert run.ledger.n_evals == 4 and run.returned_value == 8
+    assert run.best_verified_value is run.best_verified_candidate is None
+    assert run.ledger.proof_sec == 0.5 and run.ledger.overrun_cpu_sec == 0.125
+    assert run.extra["timed_out"] and run.returned_candidate.support == SIDE
+
+
+def test_indivisible_late_work_cannot_improve_solution(clock):
 
     class Timed(Grid):
         upper = {"improve": 90}
@@ -462,7 +633,99 @@ def test_indivisible_late_work_cannot_improve_solution(monkeypatch):
     streamed = run_arm(Timed(), "P_feasible_first", **OPTIONS)
     assert streamed.returned_value == 5 and streamed.extra["timed_out"]
     assert streamed.first_feasible_cpu_sec == 0.375 and streamed.ledger.n_evals == 1
+    assert streamed.returned_candidate == streamed.best_verified_candidate
     assert streamed.ledger.total_cpu_sec == 0.5 and streamed.ledger.overrun_cpu_sec == 0.125
+
+
+@pytest.mark.parametrize("arm", ["P_feasible_first", "D_domain_rival"])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_atomic_rivals_keep_only_the_completed_prefix(clock, arm, interrupted):
+    winner = Candidate("improve", SIDE, (0.0,), {"side": 1.0})
+    late = FROZEN.candidate
+
+    class Atomic(Grid):
+        upper = {"improve": 90}
+
+        def compute_box_bound(self, *args):
+            clock.now += 0.125
+            return super().compute_box_bound(*args)
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            return self.run_feasible_first(deadline_sec, rng)
+
+        def run_feasible_first(self, deadline_sec, rng):
+            clock.now += deadline_sec + 0.0625
+            base = dict(box_id="improve", support=(), h_ok=True, g_ok=True, status=VERIFIED,
+                        candidate_id="improve/(0.0,)/[]", objective=5)
+            trace = [
+                dict(base, cpu_sec=0.03125, status=UNKNOWN, objective=99),
+                dict(base, cpu_sec=0.0625, h_ok=False, objective=98),
+                dict(base, cpu_sec=0.125),
+                dict(base, cpu_sec=deadline_sec, status=NUMERICAL, candidate_id="valid",
+                     objective=8, support=SIDE, candidate=winner),
+                dict(base, cpu_sec=deadline_sec + 0.0625, status=NUMERICAL, candidate_id="late",
+                     objective=12, box_id="repair", support=CENTER, candidate=late),
+            ]
+            ledger = BudgetLedger(deadline_sec, eval_base_sec=0.125, eval_lift_sec=0.25,
+                                  n_evals=5, n_base_evals=3, n_lift_evals=2)
+            result = ArmRunResult("", "", 0, 5, base["candidate_id"], 12, late, 12, True, ledger,
+                                  trace=trace, returned_candidate=late, extra={"frontier": {}})
+            if interrupted:
+                raise engine._Deadline(result)
+            return result
+
+    run = run_arm(Atomic(), arm, **OPTIONS)
+    start = 0.125 if arm == "D_domain_rival" else 0
+    assert run.extra["timed_out"] and run.extra["frontier"] == {}
+    assert run.ledger.total_cpu_sec == 0.5 and run.ledger.overrun_cpu_sec == 0.0625
+    assert run.ledger.relaxation_sec == start
+    assert run.ledger.eval_base_sec == 0.125 and run.ledger.eval_lift_sec == 0.25
+    assert run.ledger.n_evals == len(run.trace) == 4
+    assert run.ledger.n_base_evals == 3 and run.ledger.n_lift_evals == 1
+    assert run.ledger.n_unknowns == run.ledger.n_failures == 1
+    assert run.first_feasible_cpu_sec == run.trace[2]["cpu_sec"] == start + 0.125
+    assert run.trace[-1]["cpu_sec"] == 0.5
+    assert run.best_verified_candidate == Candidate("improve", (), (0.0,), {})
+    assert run.best_verified_value == 5 and run.best_numerical_value == run.returned_value == 8
+    assert run.feasible and run.returned_candidate == run.best_numerical_candidate == winner
+    assert run.extra["returned_status"] == NUMERICAL
+
+
+@pytest.mark.parametrize("late, timestamped", [(False, False), (True, True), (True, False)])
+def test_atomic_summary_needs_completion_evidence_on_overrun(clock, late, timestamped):
+    candidate = Candidate("improve", (), (0.0,), {})
+
+    class Summary(Grid):
+        upper = {"improve": 90}
+
+        def compute_box_bound(self, *args):
+            clock.now += 0.4
+            return super().compute_box_bound(*args)
+
+        def run_domain_rival(self, deadline_sec, rng, initial_bounds):
+            clock.now += 0.2 if late else 0.0625
+            row = dict(box_id="improve", support=(), candidate_id="base", objective=5,
+                       status=NUMERICAL, h_ok=True, g_ok=True)
+            if timestamped:
+                row["cpu_sec"] = 0.1  # The rebased timestamp is exactly 0.5.
+            ledger = BudgetLedger(deadline_sec, eval_base_sec=0.2 if late else 0.0625,
+                                  n_evals=1, n_base_evals=1)
+            return ArmRunResult("", "", 0, None, None, 5, candidate, 5, True, ledger,
+                                trace=[row], extra={"returned_status": NUMERICAL})
+
+    run = run_arm(Summary(), "D_domain_rival", **OPTIONS)
+    assert run.extra["timed_out"] == late
+    assert run.ledger.total_cpu_sec <= 0.5
+    if late:
+        assert run.ledger.overrun_cpu_sec == pytest.approx(0.1)
+        assert run.ledger.eval_base_sec == pytest.approx(0.1)
+    if late and not timestamped:
+        assert not run.trace and not run.feasible
+        assert run.best_numerical_candidate is run.returned_candidate is None
+    else:
+        assert run.returned_value == 5 and run.returned_candidate == candidate
+        if timestamped:
+            assert run.first_feasible_cpu_sec == 0.5
 
 
 def test_proposition_b_exact_counts_and_survival():
@@ -524,23 +787,48 @@ def test_paired_max_t_common_draws_and_signs():
     assert result["critical_value"] == pytest.approx(critical)
     for j, key in enumerate(contrasts):
         row = result["contrasts"][key]
+        assert row["inferential_valid"] is True
         assert row["mean_diff"] == mean[j] and row["se"] == pytest.approx(se[j])
         assert row["ci"] == pytest.approx((mean[j] - critical * se[j], mean[j] + critical * se[j]))
         assert row["p_max_t"] == (1 + sum(t >= mean[j] / se[j] for t in one_sided)) / 201
     assert result["contrasts"]["a", "b"]["p_sign"] == {"one_sided": 1 / 32, "two_sided": 1 / 16}
 
 
+def test_single_pair_has_only_descriptive_and_exact_sign_results():
+    paired = paired_max_t_bootstrap({"a": [1], "b": [0]}, [("a", "b")])
+    assert paired["critical_value"] is None
+    for row in (paired["contrasts"]["a", "b"], factorial_interaction([1], [0], [0], [0])):
+        assert row["mean_diff"] == 1
+        assert row["inferential_valid"] is False
+        assert row["ci"] is row["p_max_t"] is None
+        assert row["p_sign_one_sided"] == 0.5 and row["p_sign_two_sided"] == 1
+
+
+def test_degenerate_contrasts_do_not_change_valid_maxima():
+    scores = {"a": [-1, 0, 0, 1, 0, 0, 0], "b": [0] * 7}
+    pair = ("a", "b")
+    single = paired_max_t_bootstrap(scores, [pair], seed=3)
+    mixed = paired_max_t_bootstrap(scores, [pair, ("b", "b")], seed=3)
+    assert mixed["critical_value"] == single["critical_value"]
+    assert mixed["contrasts"][pair] == single["contrasts"][pair]
+    assert mixed["contrasts"][pair]["p_max_t"] < 1
+    assert mixed["contrasts"]["b", "b"]["inferential_valid"] is False
+
+
 def test_paired_zero_variance_and_interaction():
     result = paired_max_t_bootstrap(
         {"a": [3] * 4, "b": [1] * 4}, [("a", "a"), ("a", "b"), ("b", "a")],
     )["contrasts"]
-    assert result["a", "a"]["p_max_t"] == result["b", "a"]["p_max_t"] == 1
+    for row in result.values():
+        assert row["inferential_valid"] is False
+        assert row["ci"] is row["p_max_t"] is None
     assert result["a", "a"]["p_sign"] == {"one_sided": 1, "two_sided": 1}
-    assert result["a", "b"]["ci"] == (2, 2) and result["a", "b"]["se"] == 0
-    assert result["a", "b"]["p_max_t"] == 1 / 10001
+    assert result["a", "b"]["mean_diff"] == 2 and result["a", "b"]["se"] == 0
+    assert result["a", "b"]["p_sign_one_sided"] == 1 / 16
     interaction = factorial_interaction([9, 7, 8], [4, 3, 5], [5, 4, 3], [2, 2, 2])
-    assert interaction["ci"] == (2, 2) and interaction["interaction"] == 2
+    assert interaction["inferential_valid"] is False and interaction["interaction"] == 2
+    assert interaction["ci"] is interaction["p_max_t"] is None
     assert interaction["p_sign"] == {"one_sided": 1 / 8, "two_sided": 1 / 4}
     varying = factorial_interaction([9, 7, 9], [4, 3, 5], [5, 4, 3], [2, 2, 2])
-    assert varying["interaction"] == 7 / 3
+    assert varying["inferential_valid"] is True and varying["interaction"] == 7 / 3
     assert varying["ci"][0] < varying["interaction"] < varying["ci"][1]

@@ -34,7 +34,10 @@ Support = tuple[str, ...]
 
 @dataclass
 class ResourceCutRow:
-    """Necessary over the whole named box. The RHS bounds 1 - a0 from below."""
+    """Necessary over the named proof scope, including any support exclusions.
+
+    The RHS bounds 1 - a0 from below. An empty support tuple denotes the null.
+    """
 
     row_id: str
     box_id: str
@@ -45,6 +48,9 @@ class ResourceCutRow:
     proof_method: str
     proof_sec: float
     notes: str = ""
+    scope_fingerprint: str = ""
+    scope_meta: dict[str, Any] = field(default_factory=dict)
+    excluded_supports: tuple[Support, ...] = ()
 
 
 @dataclass
@@ -118,6 +124,7 @@ class BudgetLedger:
     n_resource_rows: int = 0
     n_false_cut_flags: int = 0
     overrun_cpu_sec: float = 0.0
+    n_rejected_foreign_rows: int = 0
 
     @property
     def total_cpu_sec(self) -> float:
@@ -135,6 +142,16 @@ class Candidate:
     @property
     def is_null(self) -> bool:
         return not self.support
+
+
+@dataclass(frozen=True)
+class FrozenIncumbentWitness:
+    """An externally verified lower bound and the design that attained it."""
+
+    value: float
+    witness_id: str
+    candidate: Candidate
+    scope_fingerprint: str
 
 
 @dataclass
@@ -173,6 +190,7 @@ class BoxSpec:
     supports: tuple[Support, ...]
     null_feasible_possible: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+    scope_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -189,6 +207,12 @@ class BoxBound:
 
 @dataclass
 class ArmRunResult:
+    """Observed scores and proof bounds may come from different designs.
+
+    best_verified_value is the strongest certified lower bound. The returned
+    value and candidate describe the highest-scoring feasible evaluation.
+    """
+
     arm: str
     instance_id: str
     seed: int
@@ -206,6 +230,8 @@ class ArmRunResult:
     first_feasible_cpu_sec: float | None = None
     trace: list[dict[str, Any]] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
+    best_verified_candidate: Candidate | None = None
+    returned_candidate: Candidate | None = None
 
 
 class ArenaAdapter(Protocol):
@@ -213,7 +239,8 @@ class ArenaAdapter(Protocol):
 
     A rival may return its complete run with measured ledger, or yield evaluated
     candidates as they finish for the runner to score and bill. The deadline
-    argument is the remaining CPU time in seconds.
+    argument is the remaining CPU time in seconds. Atomic trace entries use
+    CPU time since delegation and should include the candidate for replay.
     """
 
     arena_id: str
@@ -250,6 +277,16 @@ class ArenaAdapter(Protocol):
     def run_domain_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float]
     ) -> ArmRunResult | Iterable[tuple[Candidate, EvalResult]]: ...
+
+
+class WitnessCertifierAdapter(Protocol):
+    """Optional certification of a feasible numerical observation."""
+
+    def certify_witness(
+        self, candidate: Candidate, ev: EvalResult,
+    ) -> tuple[CertStatus, float | None, float]:
+        """Return status, verified objective lower bound and incremental CPU seconds."""
+        ...
 
 
 class ResourceProofAdapter(ArenaAdapter, Protocol):

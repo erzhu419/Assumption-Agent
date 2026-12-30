@@ -40,43 +40,51 @@ def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
     if n_boot < 1 or not 0 < alpha < 1:
         raise ValueError("require n_boot >= 1 and 0 < alpha < 1")
     n, k = diff.shape
-    mean = diff.mean(axis=0)
-    constant = np.ptp(diff, axis=0) == 0
-    mean[constant] = diff[0, constant]
+    constant = np.all(diff == diff[0], axis=0)
+    mean = diff[0].copy()
+    mean[~constant] = diff[:, ~constant].mean(axis=0)
     centered = diff - mean
     se = centered.std(axis=0, ddof=1) / sqrt(n) if n > 1 else np.zeros(k)
+    valid = ~constant & np.isfinite(se) & (se > 0)
+    results = []
+    for j in range(k):
+        sign = _sign_test(diff[:, j])
+        results.append({
+            "mean_diff": float(mean[j]),
+            "se": float(se[j]),
+            "inferential_valid": bool(valid[j]),
+            "ci": None,
+            "p_max_t": None,
+            "p_sign": sign,
+            "p_sign_one_sided": sign["one_sided"],
+            "p_sign_two_sided": sign["two_sided"],
+        })
+    if not valid.any():
+        return None, results
 
-    # Resample entire instance rows so every contrast sees the same draw.
+    # Resample entire instance rows, omitting undefined t statistics from both maxima.
     # Only the two maxima per draw need to survive the batch.
+    centered = centered[:, valid]
+    observed_se = se[valid]
     rng = np.random.default_rng(seed)
-    signed = np.zeros(n_boot)
-    absolute = np.zeros(n_boot)
-    if not constant.all():
-        for start in range(0, n_boot, 1024):
-            batch = slice(start, min(start + 1024, n_boot))
-            draws = centered[rng.integers(n, size=(batch.stop - start, n))]
-            boot_se = draws.std(axis=1, ddof=1) / sqrt(n)
-            scales = np.where(np.ptp(draws, axis=1) == 0, se, boot_se)
-            t = draws.mean(axis=1) / np.where(scales > 0, scales, 1.0)
-            signed[batch] = t.max(axis=1)
-            absolute[batch] = np.abs(t).max(axis=1)
+    signed = np.empty(n_boot)
+    absolute = np.empty(n_boot)
+    for start in range(0, n_boot, 1024):
+        batch = slice(start, min(start + 1024, n_boot))
+        draws = centered[rng.integers(n, size=(batch.stop - start, n))]
+        boot_se = draws.std(axis=1, ddof=1) / sqrt(n)
+        scales = np.where((np.ptp(draws, axis=1) == 0) | (boot_se == 0), observed_se, boot_se)
+        t = draws.mean(axis=1) / scales
+        signed[batch] = t.max(axis=1)
+        absolute[batch] = np.abs(t).max(axis=1)
 
     rank = ceil((1 - alpha) * n_boot) - 1
     critical = float(np.partition(absolute, rank)[rank])
-    results = []
-    for j in range(k):
+    for j in np.flatnonzero(valid):
         estimate, error = float(mean[j]), float(se[j])
-        if error:
-            exceed = int(np.count_nonzero(signed >= estimate / error))
-        else:
-            exceed = 0 if estimate > 0 else n_boot
-        results.append({
-            "mean_diff": estimate,
-            "se": error,
-            "ci": (estimate - critical * error, estimate + critical * error),
-            "p_max_t": (exceed + 1) / (n_boot + 1),
-            "p_sign": _sign_test(diff[:, j]),
-        })
+        exceed = int(np.count_nonzero(signed >= estimate / error))
+        results[j]["ci"] = (estimate - critical * error, estimate + critical * error)
+        results[j]["p_max_t"] = (exceed + 1) / (n_boot + 1)
     return critical, results
 
 
@@ -92,11 +100,13 @@ def paired_max_t_bootstrap(
     Simultaneous two-sided intervals use the empirical quantile of max |t*|.
     One-sided adjusted p-values use max t* with a plus-one Monte Carlo correction.
     Each centered draw is studentized with its own SE. A constant draw uses
-    the observed SE. A constant input contrast has a point interval and gets
-    the minimum Monte Carlo p-value if positive, 1 otherwise.
+    the observed SE. Contrasts with fewer than two instances or a degenerate
+    SE are excluded from the maxima and have inferential_valid=False, with
+    ci and p_max_t set to None.
 
     The "contrasts" mapping is keyed by (a, b). Each entry includes mean_diff,
-    se, ci, p_max_t and p_sign with one_sided and two_sided tails.
+    se and exact one- and two-sided sign-test probabilities even when
+    bootstrap inference is unavailable.
     """
     if not contrasts:
         raise ValueError("at least one contrast is required")
@@ -118,7 +128,7 @@ def factorial_interaction(
     m, a1, a2, b2 = _paired_columns([y_m, y_a1, y_a2, y_b2]).T
     interaction = m - a1 - a2 + b2
     _, (result,) = _max_t(interaction[:, None], n_boot, alpha, seed)
-    result["interaction"] = result.pop("mean_diff")
+    result["interaction"] = result["mean_diff"]
     return result
 
 

@@ -4,17 +4,26 @@ from __future__ import annotations
 
 import math
 import time
+from ast import literal_eval
 from dataclasses import dataclass, field
+from numbers import Real
 from typing import Any, Callable, Iterator, TypeVar
 
 import numpy as np
 
 from .types import (
     ARM_NAMES, ArenaAdapter, ArmRunResult, BoxBound, BoxSpec, BudgetLedger,
-    Candidate, CertStatus, CutLogEntry, EvalResult, ResourceCutRow, Support, ViolationCert,
+    Candidate, CertStatus, CutLogEntry, EvalResult, FrozenIncumbentWitness,
+    ResourceCutRow, Support, ViolationCert,
 )
 
 _T = TypeVar("_T")
+_ROLE_IDS = {"bound": 1, "scheduler": 2, "sampler": 3, "rival": 4}
+_CPU_CATEGORIES = ("relaxation_sec", "eval_base_sec", "eval_lift_sec", "cert_sec", "proof_sec")
+
+
+def _rng(seed: int, role: str) -> np.random.Generator:
+    return np.random.default_rng(np.random.SeedSequence([seed, _ROLE_IDS[role]]))
 
 
 @dataclass(frozen=True)
@@ -40,7 +49,11 @@ _POLICIES = {
 
 
 class _Deadline(Exception):
-    """Internal stop signal. Never treat an interrupted search as infeasible."""
+    """An interrupted atomic delegate can attach its completed observations."""
+
+    def __init__(self, result: ArmRunResult | None = None):
+        super().__init__()
+        self.result = result
 
 
 class _Budget:
@@ -86,6 +99,15 @@ class _Budget:
         remainder = getattr(self.ledger, category) - (proof + extraction)
         setattr(self.ledger, category, max(0.0, remainder))
 
+    def charge_partial(self, inner: BudgetLedger, available: float) -> None:
+        # Atomic delegates report aggregate times. Preserve their split up to
+        # the available CPU, leaving overhead and the late tail to finish().
+        measured = math.fsum(getattr(inner, key) for key in _CPU_CATEGORIES)
+        scale = available / measured if measured > available else 1.0
+        for key in _CPU_CATEGORIES:
+            charge = scale * getattr(inner, key)
+            setattr(self.ledger, key, getattr(self.ledger, key) + charge)
+
     def finish(self) -> None:
         ledger = self.ledger
         elapsed = self.elapsed()
@@ -97,8 +119,13 @@ class _Budget:
         charged = ledger.total_cpu_sec
         available = min(elapsed, ledger.cpu_deadline_sec) - charged
         ledger.opt_overhead_sec = max(0.0, available)
-        if ledger.total_cpu_sec > ledger.cpu_deadline_sec:
-            ledger.opt_overhead_sec = max(0.0, available - math.ulp(ledger.cpu_deadline_sec))
+        excess = ledger.total_cpu_sec - ledger.cpu_deadline_sec
+        if excess > 0:
+            # Rounding may put even the measured categories alone over by a ULP.
+            key = "opt_overhead_sec"
+            if ledger.opt_overhead_sec < excess:
+                key = max(_CPU_CATEGORIES, key=lambda name: getattr(ledger, name))
+            setattr(ledger, key, getattr(ledger, key) - excess)
 
 
 @dataclass
@@ -132,16 +159,88 @@ class _Box:
         self.scores.update(cert.ranking_scores)
         if cert.status == CertStatus.VERIFIED:
             allowed = cert.compatible_supports
-            self.excluded.update(cert.excluded_supports)
             if allowed is not None:
                 self.excluded.update(s for s in self.spec.supports if s and s not in allowed)
-            self.supports = [s for s in self.supports if s not in self.excluded]
+            self.exclude(cert.excluded_supports)
+
+    def exclude(self, supports: tuple[Support, ...]) -> None:
+        self.excluded.update(supports)
+        self.supports = [s for s in self.supports if s not in self.excluded]
+
+    def accepts(self, row: ResourceCutRow) -> bool:
+        scope = self.spec.scope_fingerprint
+        return row.box_id == self.spec.box_id and (not scope or row.scope_fingerprint == scope)
+
+
+def _trace_feasible(row: dict[str, Any]) -> bool:
+    feasible = row.get("feasible", False)
+    value = row.get("objective")
+    return (row.get("status") in (CertStatus.NUMERICAL, CertStatus.VERIFIED)
+            and row.get("feasible", True) and row.get("h_ok", feasible) and row.get("g_ok", feasible)
+            and isinstance(value, Real) and math.isfinite(value))
+
+
+def _trace_candidate(row: dict[str, Any]) -> Candidate | None:
+    """Recover a recorded design without guessing coordinates from an opaque ID."""
+    candidate = row.get("candidate")
+    if isinstance(candidate, Candidate):
+        return candidate
+    data = candidate if isinstance(candidate, dict) else row
+    box_id = data.get("box_id")
+    support = tuple(data.get("support", ()))
+    if box_id and "x" in data and ("z" in data or not support):
+        return Candidate(box_id, support, tuple(data["x"]), dict(data.get("z", {})))
+
+    # Legacy atomic traces encode box_id / coordinate tuple / sorted z pairs.
+    key = row.get("candidate_id")
+    if (not box_id or not isinstance(key, str)
+            or not key.startswith(f"{box_id}/(") or "/[" not in key):
+        return None
+    try:
+        coords, pairs = key[len(box_id) + 1:].split("/", 1)
+        x, items = literal_eval(coords), literal_eval(pairs)
+        if isinstance(x, tuple) and isinstance(items, list):
+            z = dict(items)
+            if all(math.isfinite(v) for v in (*x, *z.values())):
+                return Candidate(box_id, support, x, z)
+    except (ArithmeticError, SyntaxError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _prefix_candidate(row: dict[str, Any], output: ArmRunResult) -> Candidate | None:
+    candidate = _trace_candidate(row)
+    if candidate is not None:
+        return candidate
+    # A summary may identify a trace entry without carrying every design.
+    # Never substitute a later winner on the strength of a tied score alone.
+    value = row["objective"]
+    if row["status"] == CertStatus.VERIFIED:
+        if (value != output.best_verified_value or not row.get("candidate_id")
+                or row["candidate_id"] != output.best_verified_witness_id):
+            return None
+        candidate = output.best_verified_candidate
+    else:
+        if value != output.best_numerical_value:
+            return None
+        if any(other is not row and other.get("status") == CertStatus.NUMERICAL
+               and other.get("objective") == value and _trace_feasible(other)
+               for other in output.trace):
+            return None
+        candidate = output.best_numerical_candidate
+    if (candidate is None and value == output.returned_value
+            and output.extra.get("returned_status", row["status"]) == row["status"]):
+        candidate = output.returned_candidate
+    if candidate is not None and (row.get("box_id", candidate.box_id) != candidate.box_id
+                                  or tuple(row.get("support", candidate.support)) != candidate.support):
+        return None
+    return candidate
 
 
 class _Search:
     def __init__(
         self, arena: ArenaAdapter, arm: str, instance_id: str, seed: int, budget: _Budget,
-        frozen: float | None, radius: float | None, k_ban: int, prune_shadow: bool,
+        frozen: FrozenIncumbentWitness | None, radius: float | None, k_ban: int,
     ):
         self.arena = arena
         self.arm = arm
@@ -151,19 +250,27 @@ class _Search:
             arm, instance_id, seed, None, None, None, None,
             arena.no_solution_floor, False, budget.ledger,
         )
-        self.frozen = frozen
+        self.frozen = frozen if self.policy.frozen else None
+        if self.policy.frozen:
+            self.result.extra["frozen_threshold_mode"] = (
+                "objective_pruning_disabled" if frozen is None else "external_witness"
+            )
         self.radius = radius
         self.k_ban = k_ban
-        self.prune_shadow = prune_shadow
         self.boxes: list[_Box] = []
         self.shadows: set[tuple[str, float, float]] = set()
         self.numerical_id: str | None = None
         # Bound solves and scheduling draws must not advance the sampler.
-        self.bound_rng = np.random.default_rng(seed)
-        self.order_rng = np.random.default_rng(seed)
-        self.sample_rng = np.random.default_rng(seed)
+        self.bound_rng = _rng(seed, "bound")
+        self.order_rng = _rng(seed, "scheduler")
+        self.sample_rng = _rng(seed, "sampler")
 
     def solve_bound(self, box: _Box) -> None:
+        # Recheck cached rows as well as newly submitted ones before a solve.
+        for key, row in list(box.rows.items()):
+            if not box.accepts(row):
+                self.result.ledger.n_rejected_foreign_rows += 1
+                del box.rows[key]
         bound, _ = self.budget.call(
             "relaxation_sec", self.arena.compute_box_bound,
             box.spec, tuple(box.rows.values()), self.bound_rng,
@@ -195,12 +302,10 @@ class _Search:
         ))
         if shadow:
             ledger.n_shadow_cuts += 1
-            if not self.prune_shadow:
-                return
-        else:
-            ledger.n_cuts += 1
-            if result.first_feasible_cpu_sec is None:
-                ledger.n_cuts_before_first_feasible += 1
+            return
+        ledger.n_cuts += 1
+        if result.first_feasible_cpu_sec is None:
+            ledger.n_cuts_before_first_feasible += 1
         box.closed = True
         result.pruned_box_ids.append(spec.box_id)
 
@@ -209,10 +314,11 @@ class _Search:
             return
         result = self.result
         live = result.best_verified_value
-        threshold = self.frozen if self.policy.frozen else live
+        threshold = live
         witness = result.best_verified_witness_id
         if self.policy.frozen:
-            witness = "external:L0" if threshold is not None else None
+            threshold = self.frozen.value if self.frozen else None
+            witness = self.frozen.witness_id if self.frozen else None
         upper = box.verified.upper_bound
         # An empty relaxation is an independent proof of infeasibility.
         # No finite bound can prune without a proof incumbent.
@@ -236,6 +342,28 @@ class _Search:
                 self.shadows.add(signature)
                 self.log_cut(box, estimate, threshold, witness, True)
 
+    def promote_proof(self, value: float, witness_id: str, candidate: Candidate) -> bool:
+        result = self.result
+        if result.best_verified_value is not None and value <= result.best_verified_value:
+            return False
+        result.best_verified_value = value
+        result.best_verified_witness_id = witness_id
+        result.best_verified_candidate = candidate
+        return True
+
+    def certify(self, candidate: Candidate, ev: EvalResult) -> bool:
+        incumbent = self.result.best_verified_value
+        if (not ev.feasible or ev.status != CertStatus.NUMERICAL
+                or (incumbent is not None and ev.objective <= incumbent)):
+            return False
+        certify = getattr(self.arena, "certify_witness", None)
+        if not callable(certify):
+            return False
+        (status, lower, _), _ = self.budget.call("proof_sec", certify, candidate, ev)
+        if status != CertStatus.VERIFIED or lower is None or not math.isfinite(lower):
+            return False
+        return self.promote_proof(lower, ev.candidate_id, candidate)
+
     def record(self, candidate: Candidate, ev: EvalResult, stamp: float) -> bool:
         """Record a completed observation and report whether either best changed."""
         result = self.result
@@ -256,17 +384,22 @@ class _Search:
             return False
         if result.first_feasible_cpu_sec is None:
             result.first_feasible_cpu_sec = stamp
+        # Report the observed objective even when certification supplies a
+        # different conservative threshold. Prefer direct verification on ties.
+        if (not result.feasible or ev.objective > result.returned_value
+                or (ev.objective == result.returned_value and ev.status == CertStatus.VERIFIED
+                    and result.extra["returned_status"] != CertStatus.VERIFIED)):
+            result.feasible = True
+            result.returned_value = ev.objective
+            result.returned_candidate = candidate
+            result.extra["returned_status"] = ev.status
         if ev.status == CertStatus.VERIFIED:
-            if result.best_verified_value is not None and ev.objective <= result.best_verified_value:
-                return False
-            result.best_verified_value = ev.objective
-            result.best_verified_witness_id = ev.candidate_id
-        else:
-            if result.best_numerical_value is not None and ev.objective <= result.best_numerical_value:
-                return False
-            result.best_numerical_value = ev.objective
-            result.best_numerical_candidate = candidate
-            self.numerical_id = ev.candidate_id
+            return self.promote_proof(ev.objective, ev.candidate_id, candidate)
+        if result.best_numerical_value is not None and ev.objective <= result.best_numerical_value:
+            return False
+        result.best_numerical_value = ev.objective
+        result.best_numerical_candidate = candidate
+        self.numerical_id = ev.candidate_id
         return True
 
     def feedback(self, box: _Box, candidate: Candidate, cert: ViolationCert) -> None:
@@ -277,15 +410,19 @@ class _Search:
             rows.extend(proved)
         changed = False
         for row in rows:
-            if row.status != CertStatus.VERIFIED or row.box_id != box.spec.box_id:
+            if not box.accepts(row):
+                self.result.ledger.n_rejected_foreign_rows += 1
                 continue
-            if row.row_id in box.rows:
+            if row.status != CertStatus.VERIFIED or row.row_id in box.rows:
                 continue
             box.rows[row.row_id] = row
             self.result.resource_rows.append(row)
             self.result.ledger.n_resource_rows += 1
+            if row.excluded_supports:
+                box.exclude(row.excluded_supports)
             changed = True
         if changed:
+            self.result.trace[-1]["excluded_supports"] = tuple(sorted(box.excluded))
             self.solve_bound(box)
             self.compare(box)
 
@@ -347,9 +484,12 @@ class _Search:
                 "eval_base_sec" if candidate.is_null else "eval_lift_sec",
                 self.arena.evaluate, candidate, extract_cert=self.policy.routing,
             )
-            if self.record(candidate, ev, stamp) and self.policy.bounds:
-                for other in self.boxes:
-                    self.compare(other)
+            improved = self.record(candidate, ev, stamp)
+            if self.policy.bounds:
+                # A lower-scoring observation may still improve the proof.
+                if self.certify(candidate, ev) or improved:
+                    for other in self.boxes:
+                        self.compare(other)
             if (self.arm == "B3_blacklist" and candidate.is_null
                     and not ev.g_ok and ev.status != CertStatus.UNKNOWN):
                 self.blacklist(box, candidate.x)
@@ -371,39 +511,130 @@ class _Search:
                     self.compare(box)
             return
 
+    def recover_prefix(self, output: ArmRunResult, start: float, end: float) -> None:
+        """Retain only timestamped work when an atomic delegate is interrupted."""
+        result = self.result
+        ledger = result.ledger
+        limit = ledger.cpu_deadline_sec
+        if "frontier" in output.extra:
+            result.extra["frontier"] = output.extra["frontier"]
+        self.budget.charge_partial(output.ledger, min(limit, end) - start)
+
+        best = {}
+        for item in output.trace:
+            elapsed = item.get("cpu_sec")
+            if not isinstance(elapsed, Real) or not math.isfinite(elapsed) or elapsed < 0:
+                continue
+            stamp = limit if elapsed == limit - start else start + elapsed
+            if stamp > limit:
+                continue
+            result.trace.append({**item, "cpu_sec": stamp})
+            candidate = item.get("candidate")
+            data = candidate if isinstance(candidate, dict) else item
+            support = data.get("support", getattr(candidate, "support", ()))
+            ledger.n_evals += 1
+            ledger.n_base_evals += int(not support)
+            ledger.n_lift_evals += int(bool(support))
+            status = item.get("status")
+            if status not in (CertStatus.NUMERICAL, CertStatus.VERIFIED):
+                ledger.n_unknowns += 1
+                continue
+            if not _trace_feasible(item):
+                ledger.n_failures += 1
+                continue
+            if result.first_feasible_cpu_sec is None or stamp < result.first_feasible_cpu_sec:
+                result.first_feasible_cpu_sec = stamp
+            if status not in best or item["objective"] > best[status]["objective"]:
+                best[status] = item
+
+        if CertStatus.VERIFIED in best:
+            row = best[CertStatus.VERIFIED]
+            result.best_verified_value = row["objective"]
+            result.best_verified_witness_id = row.get("candidate_id")
+            result.best_verified_candidate = _prefix_candidate(row, output)
+        if CertStatus.NUMERICAL in best:
+            row = best[CertStatus.NUMERICAL]
+            result.best_numerical_value = row["objective"]
+            result.best_numerical_candidate = _prefix_candidate(row, output)
+
+    def accept_atomic(self, output: ArmRunResult, start: float, end: float) -> None:
+        """Merge a complete delegate ledger and rebase its timestamps once."""
+        ledger = self.budget.ledger
+        if output.ledger.total_cpu_sec > end - start:
+            raise ValueError("delegate claims more CPU than its measured runtime")
+        output.arm = self.arm
+        output.instance_id = self.result.instance_id
+        output.seed = self.result.seed
+        output.ledger.cpu_deadline_sec = ledger.cpu_deadline_sec
+        output.ledger.relaxation_sec += ledger.relaxation_sec
+        if output.first_feasible_cpu_sec is not None:
+            output.first_feasible_cpu_sec += start
+        for cut in output.cuts:
+            cut.timestamp_cpu_sec += start
+        for row in output.trace:
+            if "cpu_sec" in row:
+                row["cpu_sec"] += start
+            if (output.best_verified_candidate is None and output.best_verified_value is not None
+                    and row.get("candidate_id") == output.best_verified_witness_id
+                    and row.get("objective") == output.best_verified_value
+                    and row.get("status") == CertStatus.VERIFIED and _trace_feasible(row)):
+                output.best_verified_candidate = _trace_candidate(row)
+            if (output.best_numerical_candidate is None and output.best_numerical_value is not None
+                    and row.get("objective") == output.best_numerical_value
+                    and row.get("status") == CertStatus.NUMERICAL and _trace_feasible(row)):
+                output.best_numerical_candidate = _trace_candidate(row)
+        self.result = output
+        self.budget.ledger = output.ledger
+
+    def select_atomic_winner(self) -> None:
+        """Normalize the per-status summaries of an atomic rival."""
+        result = self.result
+        verified, numerical = result.best_verified_value, result.best_numerical_value
+        if numerical is not None and (verified is None or numerical > verified):
+            if result.best_numerical_candidate is None and numerical == result.returned_value:
+                result.best_numerical_candidate = result.returned_candidate
+            result.returned_candidate = result.best_numerical_candidate
+            result.returned_value = numerical
+            status = CertStatus.NUMERICAL
+        elif verified is not None:
+            if result.best_verified_candidate is None and verified == result.returned_value:
+                result.best_verified_candidate = result.returned_candidate
+            result.returned_candidate = result.best_verified_candidate
+            result.returned_value = verified
+            status = CertStatus.VERIFIED
+        else:
+            result.returned_value = self.arena.no_solution_floor
+            result.returned_candidate = None
+            status = CertStatus.UNKNOWN
+        result.feasible = status != CertStatus.UNKNOWN
+        result.extra["returned_status"] = status
+
     def delegate(self) -> None:
         budget = self.budget
         ledger = budget.ledger
         initial = {b.spec.box_id: b.verified.upper_bound for b in self.boxes}
+        rng = _rng(self.result.seed, "rival")
         start = budget.check()
         remaining = ledger.cpu_deadline_sec - start
-        if self.arm == "P_feasible_first":
-            output = self.arena.run_feasible_first(remaining, self.sample_rng)
-        else:
-            output = self.arena.run_domain_rival(remaining, self.sample_rng, initial)
+        interrupted = False
+        try:
+            if self.arm == "P_feasible_first":
+                output = self.arena.run_feasible_first(remaining, rng)
+            else:
+                output = self.arena.run_domain_rival(remaining, rng, initial)
+        except _Deadline as exc:
+            if not isinstance(exc.result, ArmRunResult):
+                raise
+            output = exc.result
+            interrupted = True
         end = budget.elapsed()
         if isinstance(output, ArmRunResult):
-            if end > ledger.cpu_deadline_sec:
-                # An atomic result has no per-observation completion guarantee.
-                # Preserve any solver frontier but never accept a late witness.
-                if "frontier" in output.extra:
-                    self.result.extra["frontier"] = output.extra["frontier"]
-                raise _Deadline
-            # The solver owns its internal split. The outer process timer also
-            # includes the common initialization, bounds, and any unbilled time.
-            if output.ledger.total_cpu_sec > end - start:
-                raise ValueError("delegate claims more CPU than its measured runtime")
-            output.arm = self.arm
-            output.instance_id = self.result.instance_id
-            output.seed = self.result.seed
-            output.ledger.cpu_deadline_sec = ledger.cpu_deadline_sec
-            output.ledger.relaxation_sec += ledger.relaxation_sec
-            if output.first_feasible_cpu_sec is not None:
-                output.first_feasible_cpu_sec += start
-            for cut in output.cuts:
-                cut.timestamp_cpu_sec += start
-            self.result = output
-            budget.ledger = output.ledger
+            if interrupted or end > ledger.cpu_deadline_sec:
+                self.recover_prefix(output, start, end)
+                self.result.extra["timed_out"] = True
+            else:
+                self.accept_atomic(output, start, end)
+            self.select_atomic_winner()
             return
 
         stream = iter(output)
@@ -437,6 +668,11 @@ class _Search:
                 ]
                 if len({b.spec.box_id for b in self.boxes}) != len(self.boxes):
                     raise ValueError("box IDs must be unique")
+                if self.frozen and any(b.spec.scope_fingerprint for b in self.boxes):
+                    if not any(b.spec.box_id == self.frozen.candidate.box_id
+                               and b.spec.scope_fingerprint == self.frozen.scope_fingerprint
+                               for b in self.boxes):
+                        raise ValueError("frozen witness does not match its proof scope")
             if self.policy.bounds:
                 for box in self.boxes:
                     spec = box.spec
@@ -458,40 +694,34 @@ class _Search:
         result.extra.setdefault("frontier", {
             b.spec.box_id: tuple(b.supports) for b in self.boxes if not b.closed and b.supports
         })
-        verified, numerical = result.best_verified_value, result.best_numerical_value
-        if numerical is not None and (verified is None or numerical > verified):
-            result.returned_value = numerical
-            status = CertStatus.NUMERICAL
-        elif verified is not None:
-            result.returned_value = verified
-            status = CertStatus.VERIFIED
-        else:
-            result.returned_value = self.arena.no_solution_floor
-            status = CertStatus.UNKNOWN
-        result.feasible = status != CertStatus.UNKNOWN
-        result.extra["returned_status"] = status
+        result.extra.setdefault("returned_status", CertStatus.UNKNOWN)
         self.budget.finish()
         return result
 
 
 def run_arm(
     arena: ArenaAdapter, arm_name: str, *, instance_id: str, seed: int,
-    cpu_deadline_sec: float, initial_frozen_incumbent: float | None = None,
+    cpu_deadline_sec: float, initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
     enable_blacklist_radius: float | None = None, k_ban: int = 2,
-    allow_numerical_shadow_pruning: bool = False,
 ) -> ArmRunResult:
     """Run one policy with separate bound, scheduler and conditional sampler RNGs.
 
-    A supplied L0 is an externally verified threshold for M_frozen_inc only.
-    It never counts as a returned design. Without L0 that arm disables objective
-    pruning. Enabling shadow pruning explicitly opts out of lossless search.
+    A supplied witness sets the fixed pruning threshold for M_frozen_inc only.
+    It never counts as a returned design. Without it that arm disables
+    objective pruning. Numerical comparisons are logged only.
     """
     if arm_name not in ARM_NAMES:
         raise ValueError(f"unknown arm {arm_name!r}")
     if not math.isfinite(cpu_deadline_sec) or cpu_deadline_sec < 0:
         raise ValueError("deadline must be finite and nonnegative")
-    if initial_frozen_incumbent is not None and not math.isfinite(initial_frozen_incumbent):
-        raise ValueError("external threshold must be finite")
+    witness = initial_frozen_incumbent
+    if witness is not None:
+        if (not isinstance(witness, FrozenIncumbentWitness)
+                or not isinstance(witness.candidate, Candidate)):
+            raise ValueError("a frozen threshold requires a FrozenIncumbentWitness")
+        if (not isinstance(witness.value, Real) or not math.isfinite(witness.value)
+                or not isinstance(witness.witness_id, str) or not witness.witness_id.strip()):
+            raise ValueError("a frozen witness requires a finite value and a nonempty witness_id")
     if not isinstance(k_ban, int) or k_ban < 1:
         raise ValueError("k_ban must be a positive integer")
     if enable_blacklist_radius is not None and not 0 <= enable_blacklist_radius < math.inf:
@@ -499,13 +729,13 @@ def run_arm(
     budget = _Budget(cpu_deadline_sec)
     return _Search(
         arena, arm_name, instance_id, seed, budget, initial_frozen_incumbent,
-        enable_blacklist_radius, k_ban, allow_numerical_shadow_pruning,
+        enable_blacklist_radius, k_ban,
     ).run()
 
 
 def run_all_arms(
     arena: ArenaAdapter, *, instance_id: str, seed: int, cpu_deadline_sec: float,
-    initial_frozen_incumbent: float | None = None,
+    initial_frozen_incumbent: FrozenIncumbentWitness | None = None,
 ) -> dict[str, ArmRunResult]:
     """Run all ten arms on the same immutable instance with fresh equal budgets."""
     return {
