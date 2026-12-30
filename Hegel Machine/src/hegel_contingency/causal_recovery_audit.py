@@ -337,6 +337,7 @@ def _validate_episode(row, arm):
     from .overlay_screen import _scripts
 
     matrix = _scripts().matrix
+    matrix._verify_ego_box_offsets(run)
     regime = row.get("regime")
     if regime is not None or "criticality_stratum" in root:
         stratum = root.get("criticality_stratum")
@@ -785,6 +786,14 @@ def _origin_progress(first, last, yaw):
             + math.sin(yaw) * (last["y"] - first["y"]))
 
 
+class _ProjectedBoxes(dict):
+    """Keep the local ego measurements alongside the projected actor tapes."""
+
+    def __init__(self, tapes, ego_actors):
+        super().__init__(tapes)
+        self.ego_actors = ego_actors
+
+
 def _boxes(run, anchor=0):
     frames = _snapshot_frames(run)
     yaw = _corridor_yaw(run, frames, anchor)
@@ -792,9 +801,10 @@ def _boxes(run, anchor=0):
         raise ValueError("missing ego snapshot at corridor anchor")
     # The final applied frame can supply one more actor sample even though
     # there is no decision (and hence no lane observation) at that frame.
-    return {role: [_box(frames[t][actor_id], yaw) for t in range(
+    tapes = {role: [_box(frames[t][actor_id], yaw) for t in range(
         len(run["decisions"]) if role == "ego" else len(frames))]
         for role, actor_id in run["actors"].items()}
+    return _ProjectedBoxes(tapes, [frames[t][run["actors"]["ego"]] for t in range(len(tapes["ego"]))])
 
 
 def retrospective_e_proxy_clear_tick(b0_e, b0_n, nominal_ego):
@@ -1110,6 +1120,16 @@ def fastest_release(prefix, speed, station, v_ref, completion, delay=FIFO):
     return _ramp(prefix, speed, station, v_ref, completion, delay).suffix
 
 
+_RIGID_BOX_FIELDS = ("ego_half_length_m", "ego_half_width_m", "ego_box_offset_x_m",
+                     "ego_box_offset_y_m", "ego_box_yaw_rad")
+
+
+def _same_ego_box(ego, baseline):
+    return all(_finite_geometry(ego.get(k), baseline[k])
+               and math.isclose(ego[k], baseline[k], rel_tol=0., abs_tol=1.e-6)
+               for k in _RIGID_BOX_FIELDS if k in baseline)
+
+
 def _lane_geometry_valid(ego, *, baseline=None):
     """Honor width-only tapes, but do not fill gaps in previously supplied geometry."""
     if not ego or ego.get("geometry_valid") is not True or not _clearance_geometry_valid(ego):
@@ -1118,9 +1138,8 @@ def _lane_geometry_valid(ego, *, baseline=None):
                              ego.get("ego_box_offset_y_m", 0.), ego.get("ego_box_yaw_rad", 0.))
             or min(ego["lane_width_m"], ego["ego_half_length_m"], ego["ego_half_width_m"]) <= 0.):
         return False
-    if baseline and any(k in baseline and k not in ego for k in (
-            "left_boundary_m", "right_boundary_m", "yaw_rad", "curvature_inv_m",
-            "ego_box_offset_x_m", "ego_box_offset_y_m", "ego_box_yaw_rad")):
+    if baseline and (not _same_ego_box(ego, baseline) or any(k in baseline and k not in ego for k in (
+            "left_boundary_m", "right_boundary_m", "yaw_rad", "curvature_inv_m"))):
         return False
     if "left_boundary_m" not in ego and "right_boundary_m" not in ego:
         return True
@@ -1129,20 +1148,25 @@ def _lane_geometry_valid(ego, *, baseline=None):
             and math.isclose(right - left, ego["lane_width_m"], rel_tol=0., abs_tol=1.e-3))
 
 
-def _lane_splice_ego(prefix, obs):
-    """A gap in delivered lane evidence remains a veto even if later packets restore it."""
-    required = set()
+def _lane_baseline(prefix, obs):
+    """Retain the first rigid measurements and reject gaps even after later restoration."""
+    required = {}
     previous = {}
     for step in prefix:
         previous = (step.get("observation") or {}).get("ego") or {}
-        for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m",
-                    "ego_box_offset_x_m", "ego_box_offset_y_m", "ego_box_yaw_rad"):
+        if not _same_ego_box(previous, required):
+            return None
+        for key in ("left_boundary_m", "right_boundary_m", "lateral_offset_m", *_RIGID_BOX_FIELDS):
             if key in previous:
-                required.add(key)
+                required.setdefault(key, previous[key])
             elif key in required:
                 return None
-    ego = (obs or {}).get("ego")
-    return ego if _lane_geometry_valid(ego, baseline=previous) else None
+    baseline = {**previous, **required}
+    return baseline if _lane_geometry_valid((obs or {}).get("ego"), baseline=baseline) else None
+
+
+def _lane_splice_ego(prefix, obs):
+    return obs["ego"] if _lane_baseline(prefix, obs) is not None else None
 
 
 def _lane_ego(steps, t):
@@ -1341,10 +1365,16 @@ def _projected_margin(boxes, t, ego, stations, swept):
 
 def _lane_profile(steps, boxes, t, end):
     """Return the station profile and the reason for any binding veto."""
-    first = _lane_ego(steps, t)
-    if (not first or not _finite_geometry(end)
+    from .overlay_screen import _scripts
+
+    actors = getattr(boxes, "ego_actors", None)
+    offset_matches = _scripts().matrix._ego_box_offset_matches if actors is not None else None
+    obs = steps[t].get("observation")
+    baseline = _lane_baseline(steps[:t], obs)
+    if (baseline is None or not _finite_geometry(end)
             or t >= len(boxes["ego"]) or not _finite_geometry(*boxes["ego"][t])):
         return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
+    first = obs["ego"]
     psi = first["relative_heading_rad"]
     lane_yaw = first.get("yaw_rad", 0.) - psi
     x0, y0, _, _ = boxes["ego"][t]
@@ -1352,12 +1382,14 @@ def _lane_profile(steps, boxes, t, end):
            + first.get("ego_box_offset_y_m", 0.) * math.cos(psi))
     profile = []
     previous = heading = curvature = tangent_y = bend_y = bend_heading = 0.
-    baseline = first
-    for step, box in zip(steps[t:], boxes["ego"][t:]):
+    for i, (step, box) in enumerate(zip(steps[t:], boxes["ego"][t:]), t):
         e = (step.get("observation") or {}).get("ego", {})
-        if not _lane_geometry_valid(e, baseline=baseline) or not _finite_geometry(*box):
+        if (not _lane_geometry_valid(e, baseline=baseline) or not _finite_geometry(*box)
+                or actors is not None and not offset_matches(e, actors[i])):
             return None, INSUFFICIENT_LANE_SUFFIX_SUPPORT
-        baseline = e
+        # Anchor each rigid field to its first value so small steps cannot accumulate.
+        for key in e:
+            baseline.setdefault(key, e[key])
         x, y, _, half = box
         s = x - x0
         if s < previous or not math.isfinite(s):
@@ -2191,6 +2223,11 @@ def _compact_cell(row, arm, world, *, verified=None):
         if arm == "V5_full":
             if verified is None and ("seal" in row or "offered_trace" in run["decisions"][0]):
                 verified = _validate_episode(row, arm)
+            else:
+                # Neither a cached transcript nor an unsealed fixture binds the current snapshots.
+                from .overlay_screen import _scripts
+
+                _scripts().matrix._verify_ego_box_offsets(run)
             cell["run"]["verified_fifo"] = verified.fifo if verified else _actuation(row)
         keys = ("u_applied", "u_selected", "phase", "emergency_active", "arbitration_reason",
                 "trigger_reason", "protective_handoff_mode", "monitor_record")

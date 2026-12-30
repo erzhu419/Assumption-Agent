@@ -832,6 +832,59 @@ def test_t17_p1_11_box_offset_dropout_from_tick_102_vetoes_recovery():
         audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: 1, audit.VERIFIED_LANE_EXIT: 0}
 
 
+@pytest.mark.parametrize("zero_from", [None, 102, 0])
+def test_r4_box_offset_substitution_cannot_hide_measured_lane_exit(zero_from):
+    runs = _twins(release=101, threat=103, rear_threat=103)
+    for run in runs.values():
+        for t, (step, snapshot) in enumerate(zip(run["decisions"], run["snapshots"])):
+            snapshot["actors"][0]["box_offset"][1] = .07
+            step["observation"]["ego"].update(
+                lateral_offset_m=.70, ego_half_width_m=1.,
+                ego_box_offset_y_m=.07 if zero_from is None or t < zero_from else 0.)
+        _refresh_ipc(run["decisions"])
+    row = audit.audit_root(_run(speed=13.), runs)
+    assert row["first_recovery_eligible_tick"] == row["oracle_distinction_tick"] == 103
+    assert row["recovery_status"] == "LANE_GEOMETRY_VETO"
+    assert row["maximum_recoverable_cost"] == row["optimistic_oracle_recoverable_cost"] == 0.
+    assert row["lane_veto_reason_counts"] == row["r_lane_veto_reason_counts"] == {
+        audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT: int(zero_from is not None),
+        audit.VERIFIED_LANE_EXIT: int(zero_from is None)}
+
+
+@pytest.mark.parametrize("field", ["ego_half_length_m", "ego_half_width_m", "ego_box_offset_x_m",
+                                   "ego_box_offset_y_m", "ego_box_yaw_rad"])
+def test_r4_lane_suffix_requires_a_rigid_box(field):
+    run = _run()
+    steps = run["decisions"]
+    for step in steps:
+        step["observation"]["ego"]["ego_box_yaw_rad"] = 0.
+    baseline = steps[103]["observation"]["ego"]
+    ego = steps[104]["observation"]["ego"]
+    ego[field] += 5.e-7
+    assert audit._lane_geometry_valid(ego, baseline=baseline)
+    ego[field] += .001
+    assert not audit._lane_geometry_valid(ego, baseline=baseline)
+    assert audit._lane_profile(steps, audit._boxes(run), 103, 1.) == (None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+    assert audit._lane_ego(steps, 106) is None
+
+
+@pytest.mark.parametrize("axis,tick", [(0, 103), (1, 104)])
+def test_r4_lane_suffix_cross_checks_measured_box_offset_at_each_station(axis, tick):
+    run = _run()
+    run["snapshots"][tick]["actors"][0]["box_offset"][axis] = .07
+    assert audit._lane_profile(run["decisions"], audit._boxes(run), 103, 1.) == (
+        None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+
+
+def test_r4_lane_suffix_keeps_first_box_measurement_across_splice_without_raw_actors():
+    run = _run()
+    steps, boxes = run["decisions"], dict(audit._boxes(run))
+    steps[103]["observation"]["ego"]["ego_half_width_m"] += 7.e-7
+    assert audit._lane_profile(steps, boxes, 103, .5)[1] is None
+    steps[104]["observation"]["ego"]["ego_half_width_m"] += 1.4e-6
+    assert audit._lane_profile(steps, boxes, 103, .5) == (None, audit.INSUFFICIENT_LANE_SUFFIX_SUPPORT)
+
+
 def test_t17_p1_11_width_only_lane_from_tick_zero_remains_admissible():
     runs = _twins(release=101, threat=103, rear_threat=103)
     for run in runs.values():
@@ -1106,7 +1159,8 @@ def test_conservative_fifo_delays_handback_even_when_archive_is_immediate():
     assert row["frozen_online_causal_policy_accelerations_mps2"] == [0.] * 6 + [.5]
 
 
-def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, lateral_offset=0.):
+def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, lateral_offset=0.,
+                   ticks=12, box_y=0., zero_from=None):
     from hegel_contingency.overlay_screen import _scripts
 
     config = dict(arm="HEGEL_TREE", library_version="v3", lane_verifier_version="actual_v1",
@@ -1115,7 +1169,9 @@ def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, later
                   enable_v5_unified_initiation=True)
     worker = _scripts().matrix._tree_worker()
     ack = worker.handle(dict(cmd="reset", mode="contingency", episode_id="no-evidence", config=config))
-    run = _run(start=None, lag=0)
+    run = _run(start=None, lag=0, ticks=ticks + 1)
+    for snap in run["snapshots"]:
+        snap["actors"][0]["box_offset"][1] = box_y
     ego = dict(run["decisions"][0]["observation"]["ego"], lateral_offset_m=lateral_offset,
                yaw_rad=0., curvature_inv_m=0.,
                red_light_stop_dist_m=None)
@@ -1128,9 +1184,10 @@ def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, later
                       reverse=False, manual_gear_shift=False, gear=0)
         pending = [launch, launch]
         run["timeline"]["actuation_delay_ticks"] = 0
-    for t in range(12):
+    for t in range(ticks):
         tracks = [dict(kind="pedestrian", gap_m=4., lateral_m=2.1, speed_mps=2.)] if emergency and t == 11 else []
-        obs = make_step(t * 50_000_000, ego, tracks, [], [], [], [])
+        state = dict(ego, ego_box_offset_y_m=box_y if zero_from is None or t < zero_from else 0.)
+        obs = make_step(t * 50_000_000, state, tracks, [], [], [], [])
         offer = worker.handle(obs)
         applied = offer["u_selected"]
         if emergency and t == 11 and steer_override is not None:
@@ -1146,9 +1203,32 @@ def _v5_transcript(*, delayed=False, emergency=False, steer_override=None, later
         run["decisions"][0].update(actuation_delay_ticks=2, actuation_limits={"brake": .05}, launch_control=launch)
     root = dict(source_manifest_digest=audit.MANIFEST, criticality_profile=run["criticality_profile"],
                 prehistory_s=3.5)
-    metrics = dict(ticks=12, timeout=False, completed=True, legal=True, script_executed=True,
-                   follower_tracking_ok=True)
+    metrics = dict(ticks=ticks, horizon_seconds=ticks * audit.DT, timeout=False, completed=True,
+                   legal=True, script_executed=True, follower_tracking_ok=True)
     return dict(run=run, root=root, arm="HEGEL_TREE", seal=dict(settings=config), metrics=metrics, safe=True)
+
+
+def test_r4_box_offset_contradiction_rejected_by_v5_episode_and_compaction():
+    from hegel_contingency.overlay_screen import _scripts
+
+    matrix = _scripts().matrix
+    row = _v5_transcript(ticks=157, lateral_offset=.70, box_y=.07)
+    verified = audit._validate_episode(row, "V5_full")
+    assert len(verified.commands) == 157
+    assert matrix._verify_physical_trajectory(row) == 162
+    assert len(audit._compact_cell(row, "V5_full", "N", verified=verified)["run"]["decisions"]) == 157
+    row["run"]["snapshots"][102]["actors"][0]["box_offset"][1] = 0.
+    with pytest.raises(ValueError, match="ego box offset"):
+        audit._compact_cell(row, "V5_full", "N", verified=verified)
+
+    # Generate genuine worker receipts for the substituted input, including the speed packet digest.
+    row = _v5_transcript(ticks=157, lateral_offset=.70, box_y=.07, zero_from=102)
+    with pytest.raises(ValueError, match="ego box offset"):
+        matrix._verify_physical_trajectory(row)
+    with pytest.raises(ValueError, match="ego box offset"):
+        audit._validate_episode(row, "V5_full")
+    with pytest.raises(ValueError, match="ego box offset"):
+        audit._compact_cell(row, "V5_full", "N")
 
 
 def test_signed_v5_feedback_and_compacted_planning_share_the_verified_fifo():
