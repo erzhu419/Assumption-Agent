@@ -570,6 +570,7 @@ def test_static_arm_reports_proof_witness_and_reduced_frontier():
     box = replace(FIXED, max_ports=2, b=(.5, .5))
     arena = RijkeArena(REFERENCE, [box])
     run = run_arm(arena, "D_static", instance_id=REFERENCE.instance_id, seed=0, cpu_deadline_sec=.6)
+    assert run.ledger.n_rejected_foreign_rows == 0
     assert run.ledger.n_resource_rows == len(run.resource_rows) == 1
     row, = run.resource_rows
     assert run.ledger.proof_sec > row.proof_sec > 0
@@ -585,6 +586,31 @@ def test_static_arm_reports_proof_witness_and_reduced_frontier():
     assert run.ledger.n_support_cuts == len(box.supports) - len(live)
     assert {cut.support for cut in run.support_cuts} == set(box.supports) - set(live)
     assert all(cut.scope_fingerprint == row.scope_fingerprint for cut in run.support_cuts)
+
+
+def test_static_arm_rejects_foreign_exclusions_and_witness():
+    source = RijkeArena(REFERENCE, [FIXED])
+    spec, = source.get_boxes()
+    bounds = {spec.box_id: spec.initial_upper_bound}
+    with patch.object(source, "_exchange", return_value=[(KIT, source.evaluate(KIT))]):
+        events = [item for item in source.run_static_rival(1., np.random.default_rng(0), bounds)
+                  if isinstance(item, DelegateEvent)]
+    proof, = [event for event in events if event.excluded_supports]
+    witness, = [event for event in events if event.witness_verified_value is not None]
+    assert spec.scope_fingerprint and proof.box_scopes == {spec.box_id: spec.scope_fingerprint}
+    assert witness.witness_scope_fingerprint == spec.scope_fingerprint
+    assert proof.excluded_supports[spec.box_id] and witness.witness_candidate == KIT
+
+    target = RijkeArena(replace(REFERENCE, Gamma=1.00001), [FIXED])
+    local, = target.get_boxes()
+    assert local.box_id == spec.box_id and local.scope_fingerprint != spec.scope_fingerprint
+    # Replay standalone exclusions so no resource row can authorize them independently.
+    replay = (replace(proof, resource_rows=()), witness)
+    with patch.object(target, "run_static_rival", return_value=replay):
+        run = run_arm(target, "D_static", instance_id="replay", seed=0, cpu_deadline_sec=.1)
+    assert run.ledger.n_rejected_foreign_rows == len(proof.excluded_supports[spec.box_id]) + 1
+    assert run.extra["frontier"] == {spec.box_id: FIXED.supports}
+    assert not run.support_cuts and not run.feasible and run.best_verified_value is None
 
 
 def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
@@ -604,7 +630,8 @@ def test_static_rival_aborts_partial_contour_at_deadline(monkeypatch):
     with patch.object(rijke, "_sqp", side_effect=AssertionError):
         event, = arena.run_static_rival(.1, np.random.default_rng(1),
                                         {spec.box_id: spec.initial_upper_bound})
-    assert event == DelegateEvent(proof_sec=.1, excluded_supports={spec.box_id: ()})
+    assert event == DelegateEvent(proof_sec=.1, excluded_supports={spec.box_id: ()},
+                                  box_scopes={spec.box_id: spec.scope_fingerprint})
     assert now == .1 and arena._proofs[spec.scope_fingerprint] is None
     assert arena._rows[spec.scope_fingerprint] == ()
 

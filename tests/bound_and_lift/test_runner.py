@@ -261,8 +261,10 @@ def test_prewarm_replay_and_cut_coverage(tmp_path, monkeypatch, with_oracle, wit
     cut_missing_status, missing_score = _read(first), _read(second)
     cut_missing_status["cuts"][0]["status"] = None
     missing_score["best_numerical_value"] = None
-    _write_with_digest(first, cut_missing_status)
     _write_with_digest(second, missing_score)
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3")
+    _write_with_digest(first, cut_missing_status)
     assert runner.main([*args, "--resume", "--backend", "andes"]) == 0
     assert len(warmed) == 6
 
@@ -322,6 +324,53 @@ def test_summary_rejects_tampered_record_and_stale_fingerprint(tmp_path, grid_ru
         runner._read_runs(tmp_path, "3")
 
 
+def test_summary_rejects_mixed_schema_5_and_6(tmp_path, grid_runs):
+    for path in grid_runs:
+        row = _read(path)
+        assert row["schema_version"] == 6
+        row["schema_version"] = 5
+        for field in ("support_cuts", "oracle_audited_support_cuts", "unaudited_support_cuts",
+                      "n_oracle_audited_support_cuts", "n_unaudited_support_cuts"):
+            del row[field]
+        _write_with_fingerprint(path, row)
+        if path == grid_runs[0]:
+            with pytest.raises(ValueError, match="mixed schema_version 5 and 6"):
+                runner._read_runs(tmp_path, "3")
+    report, _ = _summary(tmp_path, "3")
+    assert report["schema_version"] == 5 and report["matrix"]["complete"]
+    path, _ = grid_runs
+    _write_with_digest(path, {**_read(path), "returned_value": 99999})
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3")
+
+
+@pytest.mark.parametrize("field", ["returned_value", "support_cuts", "n_oracle_audited_support_cuts",
+                                   "n_unaudited_support_cuts", "returned_candidate", "ledger"])
+def test_summary_rejects_rehashed_invalid_results(tmp_path, grid_runs, field):
+    path, _ = grid_runs
+    row = _read(path)
+    assert row["schema_version"] == 6 and row["feasible"] is False
+    if field == "returned_value":
+        row[field] = 99999
+    elif field == "ledger":
+        row[field]["n_evals"] += 1
+    else:
+        del row[field]
+    _write_with_digest(path, row)
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3")
+
+
+def test_summary_checks_instance_parameters_against_the_draw(tmp_path, grid_runs):
+    # Both arms still agree with each other and have matching config and record hashes.
+    for path in grid_runs:
+        row = _read(path)
+        row["instance_parameters"]["load_scale"] += .01
+        _write_with_fingerprint(path, row)
+    with pytest.raises(ValueError, match="instance_parameters"):
+        runner._read_runs(tmp_path, "3")
+
+
 @pytest.mark.parametrize("field", ["instance_parameters", "options", "cpu_deadline_sec", "ledger",
                                    "model_version", "split", "units", "no_solution_floor"])
 def test_summary_rejects_inconsistent_runs(tmp_path, grid_runs, field):
@@ -369,7 +418,7 @@ def test_spawn_resume_and_summarize(tmp_path):
             "prewarm_sec", "returned_candidate", "returned_status", "best_verified_candidate",
             "oracle_audited_cuts", "unaudited_cuts",
         }
-        assert data["schema_version"] == runner.SCHEMA_VERSION == 5
+        assert data["schema_version"] == runner.SCHEMA_VERSION == 6
         assert data["config_fingerprint"] == _fingerprint(data)
         assert data["record_sha256"] == _record_sha256(data)
         assert data["prewarm_sec"] >= 0
@@ -645,6 +694,7 @@ def test_archived_wing_arms_and_legacy_summary(tmp_path):
     report, md = _summary(tmp_path, "1b")
     assert report["schema_version"] == 4
     assert report["matrix"]["complete"] and list(report["arms"]) == legacy
+    assert report["matrix"]["n_runs"] == len(legacy)
     assert all(arm["mean_support_cuts"] == 0 for arm in report["arms"].values())
     assert all(arm["oracle_audited_support_cuts"] == arm["unaudited_support_cuts"] == 0
                for arm in report["arms"].values())

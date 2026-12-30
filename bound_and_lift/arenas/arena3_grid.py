@@ -1217,14 +1217,17 @@ class GridArena:
             start = process_time()
             if start >= end:
                 return
-            rows = self._separate(box.box_id)
+            box_id = box.box_id
+            rows = self._separate(box_id)
             proof_sec = process_time() - start
             survivors = tuple(self._survivors(box, box.supports, rows))
             if survivors:
-                live[box.box_id] = survivors
-            excluded = tuple(sorted({s for row in rows for s in row.excluded_supports}))
+                live[box_id] = survivors
+            # Only exclusions validated by _survivors may inherit the local scope.
+            excluded = tuple(sorted(set(box.supports).difference(survivors)))
             yield DelegateEvent(proof_sec=proof_sec, resource_rows=rows,
-                                excluded_supports={box.box_id: excluded})
+                                excluded_supports={box_id: excluded},
+                                box_scopes={box_id: self._scopes[box_id]})
         # Use the charged design only as an exchange center, never as a trial.
         center = None if self.cold_start else self._start()
         yield from self._run_rival(end, rng, initial_bounds, live, center)

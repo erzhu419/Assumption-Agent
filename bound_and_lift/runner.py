@@ -28,7 +28,7 @@ from typing import Any
 
 
 DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400}
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
@@ -250,6 +250,10 @@ class _Task:
     path: Path
 
 
+def _instance_id(instance, split: str, index: int) -> str:
+    return getattr(instance, "instance_id", f"opamp-{_split_salt(split)}-{INSTANCE_SEED}-{index}")
+
+
 def _tasks(args):
     _, generate = _adapter(args.arena)
     instances = generate(args.split, args.n_instances, INSTANCE_SEED)
@@ -259,8 +263,7 @@ def _tasks(args):
     for index, ((i, instance), seed, arm) in enumerate(combinations):
         if index % args.num_shards != args.shard_index:
             continue
-        key = getattr(instance, "instance_id",
-                      f"opamp-{_split_salt(args.split)}-{INSTANCE_SEED}-{i}")
+        key = _instance_id(instance, args.split, i)
         path = args.out_dir / "runs" / f"{key}__s{seed}__{arm}.json"
         yield _Task(args.arena, args.split, instance, key, i, seed, arm,
                     args.cpu_deadline, options, design, path)
@@ -475,9 +478,40 @@ def _complete_evidence(data: dict) -> bool:
             and audit["n_false_cuts"] <= checked)
 
 
+def _valid_outcome(data: dict) -> bool:
+    """Check the reported score independently of the arena and cut evidence."""
+    from .core import CertStatus
+
+    feasible, returned = data["feasible"], data["returned_value"]
+    first, verified = data["first_feasible_cpu_sec"], data["best_verified_value"]
+    if not (isinstance(feasible, bool) and _number(returned)
+            and (verified is None or _number(verified))):
+        return False
+    if feasible and not (_number(first) and 0 <= first <= data["cpu_deadline_sec"]):
+        return False
+    # Legacy records without a status can only be checked against the stored scores.
+    if (data["schema_version"] < 6 and "returned_status" not in data
+            and "best_numerical_value" not in data):
+        if feasible:
+            return verified is None or returned >= verified
+        return (first is None and verified is None
+                and ("no_solution_floor" not in data or returned == data["no_solution_floor"]))
+
+    status, numerical = data["returned_status"], data["best_numerical_value"]
+    if not feasible:
+        return (status == CertStatus.UNKNOWN and first is None and verified is None
+                and numerical is None and returned == data["no_solution_floor"])
+    if numerical is not None and not _number(numerical):
+        return False
+    scores = {CertStatus.VERIFIED: verified, CertStatus.NUMERICAL: numerical}
+    score = scores.get(status)
+    return (score is not None and score == max(v for v in scores.values() if v is not None)
+            and math.isclose(returned, score, rel_tol=1e-12, abs_tol=1e-9))
+
+
 def _complete_result(data: dict, task: _Task, arena) -> bool:
     """Require even nullable fields. A matching config alone cannot certify a complete write."""
-    from .core import ARM_NAMES, CertStatus
+    from .core import ARM_NAMES
 
     design = data["design"]
     if not (_count(data["instance_index"]) and data["instance_index"] == task.instance_index
@@ -488,45 +522,36 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
             and all(map(_count, design["seeds"])) and task.seed in design["seeds"]
             and data["units"] == arena.units and _number(data["no_solution_floor"])
             and data["no_solution_floor"] == arena.no_solution_floor
+            and _valid_outcome(data)
             and all(_number(data[k]) and data[k] >= 0 for k in ("init_sec", "prewarm_sec"))):
         return False
-    feasible, status = data["feasible"], data["returned_status"]
-    first, witness = data["first_feasible_cpu_sec"], data["best_verified_witness_id"]
+    feasible, witness = data["feasible"], data["best_verified_witness_id"]
     returned = data["returned_value"] if feasible else None
     verified = data["best_verified_value"] is not None
     boxes = {box.box_id: box for box in arena.get_boxes()} if feasible else {}
-    if not (isinstance(feasible, bool) and _number(data["returned_value"])
-            and all(data[k] is None or _number(data[k]) for k in
-                    ("initial_upper_bound", "best_verified_value", "best_numerical_value"))
+    if not ((data["initial_upper_bound"] is None or _number(data["initial_upper_bound"]))
             and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes)
             and _valid_candidate(data["best_verified_candidate"], data["best_verified_value"],
                                  task.arena, boxes)
             and (_identifier(witness) if verified else witness is None)):
         return False
-    if feasible:
-        if not (_number(first) and 0 <= first <= task.deadline):
-            return False
-        scores = {CertStatus.VERIFIED: data["best_verified_value"],
-                  CertStatus.NUMERICAL: data["best_numerical_value"]}
-        score = scores.get(status)
-        if (score is None or score < max(v for v in scores.values() if v is not None)
-                or not math.isclose(returned, score, rel_tol=1e-12, abs_tol=1e-9)):
-            return False
-    elif (status != CertStatus.UNKNOWN or first is not None or verified
-          or data["best_numerical_value"] is not None
-          or data["returned_value"] != arena.no_solution_floor):
-        return False
     return _complete_ledger(data) and _complete_evidence(data)
+
+
+def _valid_result(data: dict, task: _Task) -> bool:
+    """Check the stored configuration and all evidence against the same task as resume."""
+    constructor, _ = _adapter(task.arena)
+    arena = constructor(task.instance, **task.options)
+    expected = _config(task, arena.model_version)
+    if _canonical_sha256(expected) != data["config_fingerprint"]:
+        raise ValueError("config_fingerprint disagrees with the task, including model_version "
+                         "and instance_parameters")
+    return _complete_result(data, task, arena)
 
 
 def _resumable(task: _Task) -> bool:
     try:
-        data = _read_record(task.path)
-        constructor, _ = _adapter(task.arena)
-        arena = constructor(task.instance, **task.options)
-        expected = _config(task, arena.model_version)
-        return (_canonical_sha256(expected) == data["config_fingerprint"]
-                and _complete_result(data, task, arena))
+        return _valid_result(_read_record(task.path), task)
     except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError, OverflowError):
         return False
 
@@ -687,19 +712,22 @@ def _read_runs(directory: Path, arena: str):
 
     groups = defaultdict(dict)
     ids, parameters, seeds, arms = {}, {}, set(), set()
+    instances = []
     expected_n = 0
     metadata = None
     for path in sorted((directory / "runs").glob("*.json")):
         try:
             row = _read_record(path)
             version = row["schema_version"]
-            if type(version) is not int or version not in (4, SCHEMA_VERSION):
+            if type(version) is not int or version not in (4, 5, SCHEMA_VERSION):
                 raise ValueError(f"unsupported schema_version {version!r}")
             if metadata is not None and version != metadata["schema_version"]:
                 raise ValueError(f"mixed schema_version {metadata['schema_version']} and {version}")
             key, i, arm, seed = (row[k] for k in ("instance_id", "instance_index", "arm", "seed"))
             if row["arena"] != arena or arm not in ARM_NAMES:
                 raise ValueError("unexpected arena or arm")
+            if not (_identifier(key) and _count(i) and _count(seed)):
+                raise ValueError("invalid instance_id, instance_index or seed")
             deadline = row["cpu_deadline_sec"]
             if not (_number(deadline) and deadline >= 0
                     and _number(row["ledger"]["cpu_deadline_sec"])
@@ -722,8 +750,23 @@ def _read_runs(directory: Path, arena: str):
                 raise ValueError(f"conflicting instance_parameters for {key}")
             if ids.setdefault(i, key) != key or seed in groups[key, arm]:
                 raise ValueError("conflicting instance index or duplicate instance/arm/seed")
-            # Include the planned axes so even a completely absent arm is visible.
             design = row.get("design", {})
+            if version >= 6:
+                # Replay the physical draw once per sweep, allowing later runs to extend it.
+                split, n = row["split"], design["n_instances"]
+                if not (_identifier(split) and _count(n) and i < n):
+                    raise ValueError("invalid split or instance index for design")
+                if i >= len(instances):
+                    _, generate = _adapter(arena)
+                    instances = generate(split, n, INSTANCE_SEED)
+                instance = instances[i]
+                task = _Task(arena, split, instance, _instance_id(instance, split, i), i,
+                             seed, arm, deadline, row["options"], design, path)
+                if not _valid_result(row, task):
+                    raise ValueError("incomplete or inconsistent run result")
+            elif not _valid_outcome(row):
+                raise ValueError("inconsistent returned_value or feasibility")
+            # Include the planned axes so even a completely absent arm is visible.
             expected_n = max(expected_n, design.get("n_instances", 0), i + 1)
             arms.update(design.get("arms", []))
             seeds.update(design.get("seeds", []))
@@ -734,17 +777,21 @@ def _read_runs(directory: Path, arena: str):
                 "returned_value", "feasible", "best_verified_value", "first_feasible_cpu_sec",
                 "ledger", "oracle_audit",
             )}
-            if version == 4:
-                run["ledger"].setdefault("n_support_cuts", 0)
-            run.update(_support_coverage(row))
+            if version >= 6:
+                # _complete_evidence already reconciled these totals with the cut logs.
+                run.update({k: row[k] for k in _COVERAGE_FIELDS})
+            else:
+                if version == 4:
+                    run["ledger"].setdefault("n_support_cuts", 0)
+                run.update(_support_coverage(row))
+                # Earlier records only stored audit coverage inside the oracle report.
+                audited = row.get("oracle_audited_cuts", (row["oracle_audit"] or {}).get("n_checked", 0))
+                run["oracle_audited_cuts"] = audited
+                run["unaudited_cuts"] = row.get("unaudited_cuts", row["ledger"]["n_cuts"] - audited)
             run.update({k: row[k] for k in _EXTRA_DIAGNOSTICS if k in row})
-            # Earlier records only stored audit coverage inside the oracle report.
-            audited = row.get("oracle_audited_cuts", (row["oracle_audit"] or {}).get("n_checked", 0))
-            run["oracle_audited_cuts"] = audited
-            run["unaudited_cuts"] = row.get("unaudited_cuts", row["ledger"]["n_cuts"] - audited)
             run["prewarm_sec"] = row.get("prewarm_sec")
             groups[key, arm][seed] = run
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"Invalid run {path}: {exc}") from exc
 
     if metadata is None:

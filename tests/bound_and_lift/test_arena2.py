@@ -3,7 +3,7 @@
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from fractions import Fraction
-from itertools import permutations, takewhile
+from itertools import groupby, islice, permutations, takewhile
 import math
 import time
 
@@ -20,7 +20,7 @@ from bound_and_lift.core import ARM_NAMES, CertStatus
 from bound_and_lift.core.engine import run_all_arms, run_arm, verify_cuts_against_oracle
 from bound_and_lift.core.interval import S, frac, root
 from bound_and_lift.core.types import (
-    DelegateEvent, RefinementAdapter, RefinementResult, StaticRivalAdapter, ViolationCertAdapter,
+    DelegateEvent, RefinementAdapter, StaticRivalAdapter, ViolationCertAdapter,
 )
 
 
@@ -596,14 +596,27 @@ def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch
     for box in arena.get_boxes():
         proof = next(stream)
         assert isinstance(proof, DelegateEvent) and proof.proof_sec > 0
+        assert proof.box_scopes == {box.box_id: box.scope_fingerprint}
         if box.metadata["n"] == 1:
             assert not proof.resource_rows and not proof.excluded_supports
         else:
             row, = proof.resource_rows
             assert row.box_id == box.box_id and row.status == CertStatus.VERIFIED
+            assert row.scope_fingerprint == box.scope_fingerprint
             assert proof.excluded_supports == {box.box_id: ((),)}
         bound = next(stream)
         assert isinstance(bound, DelegateEvent) and bound.relaxation_sec > 0
+        assert bound.box_scopes == proof.box_scopes
+        if box.metadata["n"] == 1:
+            cut, = bound.box_cuts
+            assert cut.box_id == box.box_id and cut.scope_fingerprint == box.scope_fingerprint
+            assert cut.status == CertStatus.VERIFIED and not cut.shadow_only
+            assert cut.proof_method == "exact DC gain ceiling"
+            assert cut.upper_bound == cut.incumbent_value == -math.inf
+            assert cut.incumbent_witness_id is None
+            assert 0 < cut.timestamp_cpu_sec <= time.process_time() - t0
+        else:
+            assert not bound.box_cuts
     first = next(stream)
     assert set(seen) == {(n, k, 1) for n in (1, 2, 3) for k in range(3)}
     trials = [first, *stream]
@@ -616,16 +629,80 @@ def test_static_rival_charges_contours_and_filters_before_refinement(monkeypatch
     assert len({c.box_id for c, _ in trials}) >= 2
 
 
-def test_static_rival_reports_contour_proofs_and_shrinks_frontier(monkeypatch):
-    arena = Arena2Adapter()
-    monkeypatch.setattr(arena, "refine", lambda *args, **kwargs: None)
-    run = run_arm(arena, "D_static", instance_id="contours", seed=0, cpu_deadline_sec=1.)
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
+def test_static_rival_reports_contour_proofs_and_shrinks_frontier(index):
+    arena = Arena2Adapter(generate_instances("dev", 4, 0)[index])
+    run = run_arm(arena, "D_static", instance_id=f"opamp-dev-0-{index}", seed=0,
+                  cpu_deadline_sec=.3)
     assert run.ledger.proof_sec > 0
     assert run.ledger.n_resource_rows == len(run.resource_rows) == 6
+    assert run.ledger.n_support_cuts == 6 and run.ledger.n_rejected_foreign_rows == 0
     assert all(row.status == CertStatus.VERIFIED for row in run.resource_rows)
-    for box in arena.get_boxes():
-        expected = tuple(s for s in box.supports if s or box.metadata["n"] == 1)
-        assert run.extra["frontier"][box.box_id] == expected
+    pruned = {"n1-c0", "n1-c1", "n1-c2"} if index in (1, 3) else set()
+    assert set(run.pruned_box_ids) == pruned
+    assert run.ledger.n_cuts == len(run.cuts) == len(pruned)
+    boxes = {b.box_id: b for b in arena.get_boxes()}
+    for cut in run.cuts:
+        assert cut.box_id in pruned and cut.scope_fingerprint == boxes[cut.box_id].scope_fingerprint
+        assert cut.proof_method == "exact DC gain ceiling" and cut.upper_bound == -math.inf
+    frontier = run.extra["frontier"]
+    assert sum(map(len, frontier.values())) == (168 if pruned else 174)
+    assert frontier == {
+        key: tuple(s for s in box.supports if s or box.metadata["n"] == 1)
+        for key, box in boxes.items() if key not in pruned
+    }
+
+
+def test_static_rival_does_not_apply_foreign_contour_exclusions(monkeypatch):
+    local, foreign = map(Arena2Adapter, generate_instances("dev", 2, 0))
+    monkeypatch.setattr(local, "_contour_row", foreign._contour_row)
+    run = run_arm(local, "D_static", instance_id="foreign", seed=0, cpu_deadline_sec=.3)
+    assert not run.resource_rows and not run.support_cuts
+    assert run.extra["frontier"] == {b.box_id: b.supports for b in local.get_boxes()}
+
+
+def test_static_rival_charges_measured_evaluation_cpu(monkeypatch):
+    arena = Arena2Adapter(generate_instances("dev", 1, 0)[0])
+    evaluate = arena.evaluate
+    base, lift = [], []
+
+    def measured(candidate, extract_cert=True):
+        ev = evaluate(candidate, extract_cert)
+        (base if candidate.is_null else lift).append(ev.cpu_sec)
+        return ev
+
+    monkeypatch.setattr(arena, "evaluate", measured)
+    run = run_arm(arena, "D_static", instance_id="opamp-dev-0-0", seed=0, cpu_deadline_sec=.6)
+    assert base and lift
+    # The engine clips an indivisible final evaluation at the deadline.
+    ledger = run.ledger
+    for charged, costs in ((ledger.eval_base_sec, base), (ledger.eval_lift_sec, lift)):
+        assert charged == pytest.approx(math.fsum(costs), abs=ledger.overrun_cpu_sec + 1e-9)
+
+
+def test_static_rival_bills_each_evaluation_at_completion(monkeypatch):
+    arena = Arena2Adapter(generate_instances("dev", 2, 0)[1])
+    evaluate = arena.evaluate
+    completed = []
+    now = 0.
+
+    def timed_evaluate(candidate, extract_cert=True):
+        nonlocal now
+        ev = evaluate(candidate, extract_cert)
+        ev.cpu_sec = 1 / 128
+        now += ev.cpu_sec
+        completed.append((now, ev))
+        return ev
+
+    monkeypatch.setattr(time, "process_time", lambda: now)
+    monkeypatch.setattr(arena, "evaluate", timed_evaluate)
+    run = run_arm(arena, "D_static", instance_id="timed", seed=0, cpu_deadline_sec=.5)
+    assert run.ledger.n_evals == len(completed) > 32
+    assert [(t["cpu_sec"], t["candidate_id"]) for t in run.trace] == [
+        (stamp, ev.candidate_id) for stamp, ev in completed]
+    assert run.first_feasible_cpu_sec == next(stamp for stamp, ev in completed if ev.feasible)
+    assert run.ledger.eval_base_sec + run.ledger.eval_lift_sec == sum(
+        ev.cpu_sec for _, ev in completed)
 
 
 def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
@@ -634,23 +711,18 @@ def test_static_pruning_requires_strict_verified_improvement(monkeypatch):
     bounds = {b.box_id: -math.inf for b in arena.get_boxes()}
     bounds.update({"n2-c0": math.inf, "n2-c1": 20., "n2-c2": 20.,
                    "n3-c0": math.nextafter(20., 0.)})
-    visited = []
+    evaluate = arena.evaluate
 
-    def scripted(box, support, start, deadline_sec, **kwargs):
-        visited.append(box.box_id)
-        ev = arena.evaluate(start, extract_cert=False)
-        assert ev.feasible
-        if box.box_id == "n2-c0":
-            ev = replace(ev, status=CertStatus.NUMERICAL, objective=50.)
-        else:
-            ev = replace(ev, objective=20.)
-        return RefinementResult(start, ev, observations=((start, ev),))
+    def scripted(candidate, extract_cert=True):
+        ev = evaluate(candidate, extract_cert)
+        if candidate.box_id == "n2-c0":
+            return replace(ev, status=CertStatus.NUMERICAL, objective=50.)
+        return replace(ev, objective=20.)
 
-    monkeypatch.setattr(arena, "refine", scripted)
+    monkeypatch.setattr(arena, "evaluate", scripted)
     stream = arena.run_static_rival(1., rng, bounds)
-    trials = (item for item in stream if not isinstance(item, DelegateEvent))
-    for _ in range(4):
-        next(trials)
+    trials = (item[0].box_id for item in stream if not isinstance(item, DelegateEvent))
+    visited = [key for key, _ in islice(groupby(trials), 4)]
     # The numerical 50 cannot prune, the verified 20 preserves its tie,
     # and the next class is one binary64 step below the verified incumbent.
     assert visited == ["n2-c0", "n2-c1", "n2-c2", "n2-c0"]

@@ -683,10 +683,13 @@ def test_static_rival_preprocesses_every_box_and_only_searches_survivors(monkeyp
     monkeypatch.setattr(a, "_exchange", lambda c, rng: a.candidate())
     t0 = process_time()
     stream = iter(a.run_static_rival(.65, np.random.default_rng(14), bounds))
-    for box_id in bounds:
+    for box in a.get_boxes():
+        box_id = box.box_id
         event = next(stream)
         assert isinstance(event, DelegateEvent) and event.proof_sec > 0
+        assert event.box_scopes == {box_id: box.scope_fingerprint}
         assert len(event.resource_rows) == 18
+        assert all(row.scope_fingerprint == box.scope_fingerprint for row in event.resource_rows)
         assert event.excluded_supports == {box_id: tuple(sorted(exclusions[box_id]))}
     observations = list(stream)
     assert process_time() - t0 <= .65
@@ -701,7 +704,25 @@ def test_static_rival_reports_dev_proofs_and_frontier():
                             cpu_deadline_sec=.5)
     assert result.ledger.proof_sec > 0
     assert result.ledger.n_resource_rows == len(result.resource_rows) == 72
+    assert result.ledger.n_rejected_foreign_rows == 0
+    assert result.ledger.n_support_cuts == len(result.support_cuts) == 4104
+    assert all(cut.proof_refs for cut in result.support_cuts)
     assert sum(len(v) for v in result.extra["frontier"].values()) == 792
+
+
+def test_static_rival_rejects_foreign_grid_rows_and_exclusions(monkeypatch):
+    dev0, _, _, dev3 = grid.generate_instances("dev", 4, 0)
+    source, target = grid.GridArena(dev0), grid.GridArena(dev3)
+    target.prewarm()
+    monkeypatch.setattr(target, "_separate", source._separate)
+    result = engine.run_arm(target, "D_static", instance_id=dev3.instance_id, seed=0,
+                            cpu_deadline_sec=.5)
+    assert result.ledger.n_rejected_foreign_rows == 72
+    assert result.ledger.n_resource_rows == len(result.resource_rows) == 0
+    assert result.ledger.n_support_cuts == len(result.support_cuts) == 0
+    frontier = result.extra["frontier"]
+    assert sum(len(v) for v in frontier.values()) == 4896
+    assert frontier == {box.box_id: box.supports for box in target.get_boxes()}
 
 
 def test_all_eleven_arms():

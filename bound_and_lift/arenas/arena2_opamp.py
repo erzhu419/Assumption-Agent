@@ -27,8 +27,8 @@ from scipy import optimize, signal
 
 from bound_and_lift.core.interval import S, _exact, _positive_definite, frac, pi_box, root
 from bound_and_lift.core.types import (
-    BoxBound, BoxSpec, Candidate, CertStatus, DelegateEvent, EvalResult, RefinementResult,
-    ResourceCutRow, Support, ViolationCert,
+    BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
+    RefinementResult, ResourceCutRow, Support, ViolationCert,
 )
 
 CATALOG = ((10.0, 0.15, 0.07), (15.0, 0.20, 0.10), (20.0, 0.32, 0.18))
@@ -942,22 +942,16 @@ class Arena2Adapter:
         if not trials:
             return None
         candidate, ev = min(trials, key=lambda pair: _merit(pair[1]))
-        corners = ev.extra["corners"]
-        if (time.process_time() + reserve < stop and ev.status == _VERIFIED
-                and all(r.open_stable and r.closed_stable and len(r.unity_mhz) == 1
-                        for r in corners)):
-            def rescore(proposal):
-                nonlocal candidate, ev
-                if proposal != candidate:
-                    result = score(proposal)
-                    trials.append((proposal, result))
-                    if result.status == _VERIFIED:
-                        candidate, ev = proposal, result
 
-            try:
-                _polish_crossings(candidate, corners, stop - reserve, rescore)
-            except (TimeoutError, ArithmeticError, np.linalg.LinAlgError):
-                pass  # A singular or interrupted branch supplies no new evidence.
+        def rescore(proposal):
+            nonlocal candidate, ev
+            if proposal != candidate:
+                result = score(proposal)
+                trials.append((proposal, result))
+                if result.status == _VERIFIED:
+                    candidate, ev = proposal, result
+
+        _polish_if_smooth(candidate, ev, stop - reserve, rescore)
 
         best, best_ev = max(((c, e) for c, e in trials if e.feasible and e.status == _VERIFIED),
                             key=lambda pair: pair[1].objective, default=(None, None))
@@ -1065,8 +1059,9 @@ class Arena2Adapter:
     def run_static_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
     ) -> Iterator[tuple[Candidate, EvalResult] | DelegateEvent]:
-        """Charge box-only proofs up front, then interleave ranked supports."""
-        end = time.process_time() + deadline_sec
+        """Charge box-only proofs up front, then stream trials on ranked supports."""
+        t0 = time.process_time()
+        end = t0 + deadline_sec
         # Leave room for an indivisible vertex enumeration and RC proof.
         proof_reserve = .015
         if deadline_sec <= proof_reserve:
@@ -1076,18 +1071,36 @@ class Arena2Adapter:
         for box in self.get_boxes():
             if time.process_time() + proof_reserve >= end:
                 return
+            scope = box.scope_fingerprint
             row = self._contour_row(box.box_id)
-            rows = (row,) if row.status == _VERIFIED else ()
+            rows = (row,) if (row.status == _VERIFIED and row.box_id == box.box_id
+                              and row.scope_fingerprint == scope) else ()
             yield DelegateEvent(
                 proof_sec=row.proof_sec, resource_rows=rows,
                 excluded_supports={box.box_id: row.excluded_supports} if rows else {},
+                box_scopes={box.box_id: scope},
             )
             # Also works for a standalone caller with only coarse initial
             # envelopes. A verified contour permits the incremental RC test.
             started = time.process_time()
             bound = self.compute_box_bound(box, rows, rng)
-            yield DelegateEvent(relaxation_sec=time.process_time() - started)
+            finished = time.process_time()
             upper = initial_bounds.get(box.box_id, math.inf)
+            cuts = ()
+            # The engine already logged any -inf in the incoming bounds.
+            if upper != -math.inf and bound.status == _VERIFIED and bound.upper_bound == -math.inf:
+                cuts = (CutLogEntry(
+                    cut_id=f"D_static:box:{box.box_id}", model_version=self.model_version,
+                    box_id=box.box_id, support=(), units=self.units, upper_bound=bound.upper_bound,
+                    incumbent_value=-math.inf, incumbent_witness_id=None,
+                    rounding_enclosure=bound.rounding_enclosure,
+                    relaxation_residual=bound.relaxation_residual, status=bound.status,
+                    proof_method=bound.proof_method, shadow_only=False, children=(),
+                    timestamp_cpu_sec=finished - t0, notes=bound.notes,
+                    scope_fingerprint=scope, proof_refs=tuple(r.row_id for r in rows),
+                ),)
+            yield DelegateEvent(relaxation_sec=finished - started, box_cuts=cuts,
+                                box_scopes={box.box_id: scope})
             if bound.status == _VERIFIED:
                 upper = min(upper, bound.upper_bound)
             if upper == -math.inf:
@@ -1105,6 +1118,42 @@ class Arena2Adapter:
                 plans.append((upper, box, live))
 
         best = -math.inf
+        reserve = .001 * len(self.instance.load_corners_pf)
+
+        def observe(c):
+            nonlocal best, reserve
+            before = time.process_time()
+            if before + reserve >= end:
+                raise TimeoutError
+            ev = self.evaluate(c, extract_cert=False)
+            reserve = max(reserve, 1.5 * (time.process_time() - before))
+            if ev.feasible and ev.status == _VERIFIED:
+                best = max(best, ev.objective)
+            yield c, ev
+            return ev
+
+        def size_support(box, support, start):
+            graph = _size_graph(box.box_id, support, start, observe)
+            best_merit, endpoint = math.inf, None
+            for trial in islice(graph, 32):
+                yield trial
+                merit = _merit(trial[1])
+                if endpoint is None or merit < best_merit:
+                    best_merit, endpoint = merit, trial
+            if endpoint is None:
+                return
+
+            # SLSQP callbacks cannot yield. Collect only unscored proposals
+            # and stream their exact evaluations just like the simplex trials.
+            candidate, result = endpoint
+            proposals = []
+            _polish_if_smooth(candidate, result, end - reserve, proposals.append)
+            for proposal in proposals:
+                if proposal != candidate:
+                    ev = yield from observe(proposal)
+                    if ev.status == _VERIFIED:
+                        candidate = proposal
+
         first = True
         while plans:
             for j in range(max(len(live) for _, _, live in plans)):
@@ -1112,21 +1161,25 @@ class Arena2Adapter:
                     if upper < best or j >= len(live):
                         continue
                     support = live[j]
-                    start = _sizes(box.box_id, support, _start(box, support)) if first else None
-                    remaining = end - time.process_time()
-                    if remaining <= 0:
+                    start = (_start(box, support) if first
+                             else _values(self.sample_candidate(box, support, rng)))
+                    try:
+                        yield from size_support(box, support, start)
+                    except TimeoutError:
                         return
-                    result = self.refine(box, support, start, remaining, rng=rng)
-                    if result is None:
-                        return
-                    for candidate, ev in result.observations:
-                        if time.process_time() >= end:
-                            return
-                        if ev.feasible and ev.status == _VERIFIED:
-                            best = max(best, ev.objective)
-                        yield candidate, ev
             first = False
             plans = [plan for plan in plans if plan[0] >= best]
+
+
+def _polish_if_smooth(candidate, ev, stop, rescore):
+    corners = ev.extra.get("corners")
+    if (corners and time.process_time() < stop and ev.status == _VERIFIED
+            and all(r.open_stable and r.closed_stable and len(r.unity_mhz) == 1
+                    for r in corners)):
+        try:
+            _polish_crossings(candidate, corners, stop, rescore)
+        except (TimeoutError, ArithmeticError, np.linalg.LinAlgError):
+            pass  # A singular or interrupted branch supplies no new evidence.
 
 
 def _polish_crossings(candidate, corners, stop, rescore):

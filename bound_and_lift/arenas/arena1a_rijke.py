@@ -1002,7 +1002,8 @@ class RijkeArena:
             # Inconclusive and interrupted contours also consume proof CPU.
             exclusions = rows[0].excluded_supports if rows else ()
             yield DelegateEvent(proof_sec=time.process_time() - start, resource_rows=rows,
-                                excluded_supports={spec.box_id: exclusions})
+                                excluded_supports={spec.box_id: exclusions},
+                                box_scopes={spec.box_id: self._scopes[spec.box_id]})
             start = time.process_time()
             if start >= proof_stop:
                 return
@@ -1029,7 +1030,8 @@ class RijkeArena:
                 yield DelegateEvent(proof_sec=seconds)
                 continue
             yield DelegateEvent(proof_sec=seconds, witness_candidate=c,
-                                witness_id=ev.candidate_id, witness_verified_value=lower)
+                                witness_id=ev.candidate_id, witness_verified_value=lower,
+                                witness_scope_fingerprint=self._scopes[c.box_id])
             if lower > verified:
                 verified = lower
                 for box_id in ceilings:
