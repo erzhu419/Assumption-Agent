@@ -28,7 +28,7 @@ from .certification import (
 from .contact_adjudication import ContactProfile, deserialize_harm_atoms, extract_harm_atoms, is_impulse_vector_v44
 from .contracts import _digest
 from .firewall import assert_no_forbidden_eval_path
-from .ipc_protocol import decode_msg, make_packet_digest
+from .ipc_protocol import decode_msg, encode_msg, make_packet_digest
 from .receipts import ActuationFIFOV4, PhysicalIdentityWitnessV44, compute_physical_evidence_digest_v44
 from .tree_promotion import (
     OVERLAY_PROTOCOL_V2_DIGEST, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_VERSION,
@@ -494,6 +494,8 @@ class InvalidAttemptHistoryV4(ValueError):
 
 
 MAX_INFRA_RETRIES_V44 = 2
+MAX_STARTUP_DISCARDS_V44 = 8
+MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 = 16
 
 
 def _check_attempt_v44(matrix, item, pins):
@@ -538,7 +540,12 @@ def _check_attempt_v44(matrix, item, pins):
         if label != "PASS" or frame <= 0:
             raise ValueError("invalid v4/4 PASS")
     elif item["status"] == "DISCARDED":
-        matrix._validate_startup_discard_v44(item, finish)
+        if label == "STARTUP_BEFORE_EXPOSURE":
+            matrix._validate_startup_discard_v44(item, finish)
+        elif label == matrix._PRE_DIV_CLASS_V44:
+            matrix._validate_pre_divergence_discard_v44(item, finish)
+        else:
+            raise ValueError("unknown v4/4 discard class")
     elif item["status"] == "FAIL":
         kind = matrix._infra_failure_class_v44(item["error"])
         expected = "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"
@@ -595,8 +602,11 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
             chains[cell].append(item)
         for cell, chain in chains.items():
             chain.sort(key=lambda item: item["attempt_index"])
-            if len(chain) > MAX_INFRA_RETRIES_V44 + 1:
-                raise ValueError("v4/4 infrastructure retry limit exceeded")
+            counts = Counter(item["attempt_class"] for item in chain)
+            if counts["STARTUP_BEFORE_EXPOSURE"] > MAX_STARTUP_DISCARDS_V44:
+                raise ValueError("v4/4 startup discard limit exceeded")
+            if counts[matrix._PRE_DIV_CLASS_V44] > MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44:
+                raise ValueError("v4/4 pre-divergence PhysX retry limit exceeded")
             previous = None
             restarts = {}
             for index, item in enumerate(chain, 1):
@@ -607,6 +617,8 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
                 previous = item["attempt_uid"]
                 if item["status"] == "FAIL":
                     restarts[previous] = item["checkpoint"]
+            if len(restarts) > MAX_INFRA_RETRIES_V44:
+                raise ValueError("v4/4 infrastructure retry limit exceeded")
             success = chain[-1]
             prefixes = success["recovered_prefixes"]
             if set(prefixes) != restarts.keys():
@@ -623,11 +635,41 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
                                                               if hit[0] <= recovered["last_confirmed_frame"]]):
                     raise ValueError("failed v4/4 physical or contact prefix recovery")
             accepted[cell] = success
+        panel_sizes = Counter(cell[:2] for cell in expected)
+        pass_cells = {item["attempt_uid"]: cell for cell, item in accepted.items()}
+        retained = {item["attempt_uid"] for item in inventory}
+        for item in inventory:
+            if item["attempt_class"] != matrix._PRE_DIV_CLASS_V44:
+                continue
+            panel = item["root_id"], item["regime"]
+            ref_uid = item["pre_divergence_ref_attempt_uid"]
+            # Only a single-arm panel can cite an external PASS.
+            if panel_sizes[panel] > 1 or ref_uid in retained:
+                ref = pass_cells.get(ref_uid)
+                if ref is None or ref[:2] != panel or ref[2] == item["arm"]:
+                    raise ValueError("invalid v4/4 pre-divergence PASS reference")
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT") from exc
     if accepted.keys() != expected:
         raise ValueError("missing v4/4 PASS")
     return accepted
+
+
+def _pre_divergence_trace_v44(run, tick, *, discarded):
+    """Freeze the wire messages before a PASS transform can release its trajectory."""
+    decisions = run["decisions"]
+    if discarded:
+        mismatch = run["pre_divergence_ref"]["mismatch_observation"]
+    elif 0 < tick < len(decisions):
+        mismatch = decisions[tick]["observation"]
+    else:
+        raise ValueError("v4/4 pre-divergence mismatch outside reference decisions")
+    prefix = decisions[:tick]
+    observations = [encode_msg(d["observation"]) for d in prefix]
+    observations.append(encode_msg(mismatch))
+    controls = [(encode_msg(d["receipt"]["u_selected"]), encode_msg(d["receipt"]["u_applied"]))
+                for d in prefix]
+    return observations, controls
 
 
 def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest, transform_pass,
@@ -638,6 +680,14 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
     inventory, accepted, recoveries = [], {}, {}
     try:
         producer = matrix._AttemptManifestV4(attempt_manifest)
+        # FINISH declarations precede raw replay. Retain only the cited PASS
+        # prefixes, even when raw rows arrive in reverse attempt order.
+        ref_ticks, ref_traces, discarded_traces = {}, {}, {}
+        for event in producer.pending.values():
+            if event["attempt_class"] == matrix._PRE_DIV_CLASS_V44:
+                ref_uid = event["pre_divergence_ref_attempt_uid"]
+                if ref_uid in producer.pending:
+                    ref_ticks[ref_uid] = max(ref_ticks.get(ref_uid, 0), event["pre_divergence_mismatch_tick"])
         for raw in raw_rows:
             name, row = (raw["arm"], raw) if isinstance(raw, Mapping) else raw
             run = row.get("run") or {}
@@ -671,8 +721,17 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
             if status == "FAIL":
                 item.update(error=row.get("error", ""), infra_failure_class=row.get("infra_failure_class"))
             elif status == "DISCARDED":
-                item.update(error=row.get("error"), startup_discard_reason=row.get("startup_discard_reason"))
-                matrix._validate_startup_discard_v44(row, finish)
+                if item["attempt_class"] == matrix._PRE_DIV_CLASS_V44:
+                    item.update({key: row.get(key) for key in matrix._PRE_DIV_FIELDS_V44})
+                    matrix._validate_pre_divergence_discard_v44(row, finish)
+                    if item["pre_divergence_ref_attempt_uid"] in ref_ticks:
+                        discarded_traces[uid] = _pre_divergence_trace_v44(
+                            run, item["pre_divergence_mismatch_tick"], discarded=True)
+                elif item["attempt_class"] == "STARTUP_BEFORE_EXPOSURE":
+                    item.update(error=row.get("error"), startup_discard_reason=row.get("startup_discard_reason"))
+                    matrix._validate_startup_discard_v44(row, finish)
+                else:
+                    raise ValueError("unknown v4/4 discard class")
             if status == "PASS" and item["scene_contacts"]:
                 item["rear_first_scene_contact_frame"] = matrix._first_rear_scene_contact(run)
             frame = checkpoint["last_confirmed_frame"]
@@ -682,6 +741,8 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
             if status == "PASS":
                 if cell in accepted:
                     raise ValueError("duplicate_PASS")
+                if uid in ref_ticks:
+                    ref_traces[uid] = (cell, *_pre_divergence_trace_v44(run, ref_ticks[uid], discarded=False))
                 item["recovered_prefixes"] = recovered
                 if row["attempt_index"] > 1:
                     recoveries[cell] = recovered
@@ -699,6 +760,18 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
                     raise ValueError("invalid checkpoint horizon")
         inventory.sort(key=lambda item: item["attempt_uid"])
         passes = validate_attempt_inventory_v44(inventory, expected_cells, protocol_pins=pins)
+        for item in inventory:
+            uid = item["attempt_uid"]
+            if uid not in discarded_traces:
+                continue
+            ref_uid = item["pre_divergence_ref_attempt_uid"]
+            tick = item["pre_divergence_mismatch_tick"]
+            ref_cell, ref_obs, ref_controls = ref_traces[ref_uid]
+            obs, controls = discarded_traces[uid]
+            if (ref_uid == uid or ref_cell[:2] != (item["root_id"], item["regime"])
+                    or obs[:tick] != ref_obs[:tick] or controls != ref_controls[:tick]
+                    or obs[tick] == ref_obs[tick]):
+                raise ValueError("invalid v4/4 pre-divergence observation or control prefix")
         if transform_pass is None:
             # A stream may have yielded a mutable PASS before its failed attempts.
             for cell in recoveries:

@@ -1545,12 +1545,27 @@ OVERLAY_PROTOCOL_V4_4_SPEC = {
     },
     "attempt_recovery_policy": {
         "schema": "attempt-manifest-v4/4", "max_infra_retries_per_cell": 2, "checkpoint_interval": 20,
+        "max_startup_discards_per_cell": 8,
+        "max_pre_divergence_physx_retries_per_cell": 16,
         "checkpoint": "drain all sensors before tick 0, seal at 0, each interval, each contact tick and final tick, "
                       "bind both drained watermarks and checkpoint_chain_digest in FINISH, "
                       "a callback behind a sealed watermark forces an invalid FINISH",
         "startup": "STARTUP_BEFORE_EXPOSURE only with zero ticks, no contacts and no uncertain RPC effect, "
                    "matching startup_discard_reason and raw error in row, FINISH and attempt inventory",
         "startup_discard_reasons": ("physx_t0_mismatch", "actor_floor_drop", "carla_infra_startup_failure"),
+        "pre_divergence_physx_bistability": (
+            "PRE_DIVERGENCE_PHYSX_BISTABILITY_ZERO_CONTACT permits a symmetric discard only with zero contacts "
+            "and no uncertain RPC effect, bit-identical observations and selected and applied controls through "
+            "t-1 against an already frozen PASS reference, and a differing observation at t > 0. Retain the "
+            "complete START, checkpoints and FINISH with reference UID, arm, tick and error. Independently "
+            "verify raw traces and inventory. Neither discard class consumes the infrastructure retry budget."
+        ),
+        "server_confirmed_rpc_timeout": (
+            "After a drive timeout, read-only world.get_snapshot() must confirm prev_frame (not applied) or "
+            "prev_frame + 1 (applied with complete actor snapshot and worker feedback). Drain callbacks "
+            "before re-raising into symmetric INFRA_TIMEOUT_* physical and contact prefix recovery. A dead "
+            "server, unexpected frame or incomplete confirmation remains UNOBSERVED_FINAL_RPC_EFFECT."
+        ),
         "calibration": "separate durable calibration UID and timestamp per setup, at most three attempts",
         "recoverable": ("INFRA_TIMEOUT_ZERO_CONTACT", "INFRA_TIMEOUT_CONTACT_BEARING"),
         "prefix": "exact typed actor and applied commands, role-aligned states and all individual "

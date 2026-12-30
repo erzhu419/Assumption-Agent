@@ -44,7 +44,7 @@ def test_t17_01_historical_digests_and_v43_verdicts_reproduce():
         "V4": "8da8fc898eb26e4f7f40a6b1eeb87e9ce1124a0f6d389fb284977c8180d3e478",
         "V4_2": "4121526e0cd4d0a99e62d20bf7bd1a2f09a6dc889fb9f5ee6c962659f5a04e7e",
         "V4_3": "52db1e6aeb75e2d8fc0e23a65a455c863a00b1398abed2d9bac0cb8174322a3d",
-        "V4_4": "c641773a3f3bce243303ddbae5be49e272d712f53ed7d293fb8fa34ca54f9e9a",
+        "V4_4": "c2c020c1377d16b1623834028f01f422fb4606e8758d1b4f9c69ccc0c16d5e2e",
     }
     for version, digest in expected.items():
         name = "OVERLAY_PROTOCOL_" + version
@@ -2237,26 +2237,34 @@ def test_r7_foreign_sensor_thread_nonblocking_and_v44_post_exposure_prefix_guard
     persisted = list(matrix.iter_jsonl(path))
     assert len(persisted) == len(writer.chain) and persisted[-1] == writer.chain[-1]
 
-    # 2. Under v4/4, active_refs still enforces t=0 pre-exposure, but clears after tick 0
-    #    so post-exposure 1-ULP PhysX jitter does not abort a live episode mid-rollout.
+    # 2. A matching v4/4 reference stays active past startup until either control diverges.
     ref_step0 = dict(ego=dict(speed_mps=13., accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
     ref_step1 = dict(ego=dict(speed_mps=13.0, accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
     obs_step1_ulp = dict(ego=dict(speed_mps=13.000001, accel_mps2=0.), visible_front_tracks=[], front_cues=[], packets=[])
-    prefix_refs = [("B0", [dict(observation=ref_step0, receipt=dict(u_applied=dict(throttle=0., brake=0., steer=0.))),
-                           dict(observation=ref_step1, receipt=dict(u_applied=dict(throttle=0., brake=0., steer=0.)))],
-                    None)]
+    control = dict(throttle=0., brake=0., steer=0.)
+    receipt = dict(u_selected=control, u_applied=control)
+    source = [dict(observation=step, receipt=receipt) for step in (ref_step0, ref_step1)]
     root = dict(root_id=4, mechanism="lead_hard_brake", ego_speed_mps=13., rear_speed_mps=13.,
                 obs_delay_s=0., prehistory_s=0.)
 
-    def _run_two_ticks(proto, *, step0=ref_step0):
+    runs = []
+
+    def _run_two_ticks(proto, *, step0=ref_step0, feedback=receipt):
         run_local = dict(origin_m=0., reference_m=0., decisions=[], rays=[], collisions=[], scene_contacts=[],
                          verified_transparent_triggers=None, actors=dict(ego=1, lead=2, van=3))
+        runs.append(run_local)
+        prefix_refs = [("B0", source, None, "frozen-B0")] if proto == VERSION else [("B0", source, None)]
+
+        def drive(step, target_velocities=()):
+            run_local["decisions"].append(dict(observation=step, receipt=feedback))
+            return feedback
+
         ep = SimpleNamespace(
             frame=100, run=run_local, path=[], actors=dict(ego=SimpleNamespace(id=1), lead=SimpleNamespace(id=2),
                                                            van=SimpleNamespace(id=3)),
             ego=SimpleNamespace(id=1), log=matrix.fixtures.CollisionLog("ego"), scene_logs={},
             position=lambda a: (10., 0.),
-            drive=lambda step, target_velocities=(): dict(u_applied=dict(throttle=0., brake=0., steer=0.)),
+            drive=drive,
         )
         ep.log.drain = lambda: None
         obs_seq = iter([(step0, {2}), (obs_step1_ulp, {2}), None])
@@ -2280,5 +2288,426 @@ def test_r7_foreign_sensor_thread_nonblocking_and_v44_post_exposure_prefix_guard
         _run_two_ticks(None)
     with pytest.raises(matrix._PhysXT0Mismatch, match="pre-divergence B0 observation mismatch at tick 0"):
         _run_two_ticks(VERSION, step0=obs_step1_ulp)
-    metrics_v44 = _run_two_ticks(VERSION)
-    assert metrics_v44["ticks"] == 2
+    assert "pre_divergence_ref" not in runs[-1]
+    with pytest.raises(matrix._PhysXT0Mismatch, match="pre-divergence B0 observation mismatch at tick 1"):
+        _run_two_ticks(VERSION)
+    assert runs[-1]["t0_observation_diff"] and len(runs[-1]["decisions"]) == 1
+    assert runs[-1]["pre_divergence_ref"] == dict(
+        ref_arm=B, ref_attempt_uid="frozen-B0", mismatch_tick=1, mismatch_observation=obs_step1_ulp)
+    for field in ("u_selected", "u_applied"):
+        altered = dict(receipt, **{field: dict(control, steer=4e-7)})
+        assert _run_two_ticks(VERSION, feedback=altered)["ticks"] == 2
+        assert "pre_divergence_ref" not in runs[-1]
+
+
+def _r8_interruption(passed, ref, kind="physx", uid="discard", tick=2):
+    row = deepcopy(passed)
+    row.pop("metrics")
+    run = row["run"]
+    row["attempt_uid"] = run["attempt_uid"] = uid
+    if kind == "startup":
+        tick = 0
+        exc = matrix._PhysXT0Mismatch("t=0 observation differed from frozen initial state")
+    elif kind == "infra":
+        exc = RuntimeError("CARLA RPC timeout")
+    else:
+        arm = "parent_HEGEL_TREE" if ref["arm"] == screen.TREE else ref["arm"]
+        exc = matrix._PhysXT0Mismatch(f"pre-divergence {arm} observation mismatch at tick {tick}")
+        obs = run["decisions"][tick]["observation"]
+        obs["ego"]["speed_mps"] += 2. ** -20
+        run["pre_divergence_ref"] = dict(ref_arm=arm, ref_attempt_uid=ref["attempt_uid"],
+                                         mismatch_tick=tick, mismatch_observation=obs)
+        run["snapshots"][tick]["actors"][0]["vx"] += 2. ** -20
+    run.update(decisions=run["decisions"][:tick], snapshots=run["snapshots"][:tick+1])
+    return row, exc
+
+
+def test_r8_town13_reloads_only_after_unconfirmed_infrastructure_failure(tmp_path):
+    args = matrix._matrix_parser().parse_args([
+        "--roots", "0", "--regimes", "E", "--retain-dev-retries", "--protocol-version", VERSION])
+    shards = [(SimpleNamespace(**dict(vars(args), arm_batch_label=arm, out_jsonl=tmp_path / f"{arm}.jsonl")),
+               [arm]) for arm in (B, M)]
+    base, trial = (_row(arm, root_id=0, ticks=4) for arm in (B, M))
+    root = dict(base["root"], town="Town13")
+    loads = Mock(return_value=object())
+    retries = iter(("startup", "physx", "confirmed", "lost", "pass"))
+
+    def rollout(ep, *args, checkpoint_writer, prefix_refs=(), **kwargs):
+        run = ep.run
+        uid = run["attempt_uid"]
+        if run["config"]["arm"] == B:
+            base["attempt_uid"] = uid
+            sample, exc = base, None
+        else:
+            assert prefix_refs == [(B, base["run"]["decisions"], None, base["attempt_uid"])]
+            kind = next(retries)
+            assert loads.call_count == (2 if kind == "pass" else 1)
+            if kind == "pass":
+                sample, exc = trial, None
+            else:
+                sample, exc = _r8_interruption(trial, base, "infra" if kind in ("confirmed", "lost") else kind, uid)
+                if kind == "confirmed":
+                    run["server_confirmed_rpc_timeouts"] = [
+                        dict(prev_frame=1002, observed_frame=1002, effect="not_applied")]
+                    exc = TimeoutError("timed out")
+                elif kind == "lost":
+                    exc = ConnectionError("connection lost")
+        run.update(sample["run"], attempt_uid=uid)
+        ep.log = matrix.fixtures.CollisionLog("ego")
+        ep.scene_logs = {role: matrix.fixtures.CollisionLog(role) for role in run["scene_sensor_roles"]}
+        for log in (ep.log, *ep.scene_logs.values()):
+            log.drain = lambda: None
+        checkpoint_writer.attach(ep)
+        if exc:
+            raise exc
+        return sample["metrics"]
+
+    def plan(entry, arms):
+        arm, = arms
+        return {arm: dict(arm=arm)}, {arm: dict(settings=dict(arm=arm))}
+
+    with patch.multiple(
+            matrix, _plan_seals=plan, _connect=lambda _: (None, None, {}),
+            _preflight_seals=lambda **kw: dict(v4._attempt_pins(dict(protocol_version=VERSION)), reset_digests=[B, M]),
+            discover_firewalled_dev12_roots=Mock(return_value=[root]), _load_rollout_town=loads,
+            _stabilize_largemap_origin=Mock(), _try_shared_prefix_reuse=Mock(return_value=None),
+            _prefix_decisions=lambda *a: a[5]["run"]["decisions"],
+            _episode=lambda *a, **kw: nullcontext(SimpleNamespace(run=a[5])),
+            _rollout=rollout, _finalize_rollout=Mock(return_value=True)):
+        matrix._collect_matrix(args, shards, batch=True)
+    assert [call.args[1] for call in loads.call_args_list] == ["Town13", "Town13"]
+    paths = [entry.out_jsonl for entry, _ in shards]
+    rows = [row for path in paths for row in matrix.iter_jsonl(path)]
+    assert [r["status"] for r in rows] == ["PASS", "DISCARDED", "DISCARDED", "FAIL", "FAIL", "PASS"]
+    screen.reconcile_attempt_history_v4(rows, {(0, "E", B), (0, "E", M)}, protocol_version=VERSION,
+                                        attempt_manifest=[matrix.read_attempt_manifest_v4(p) for p in paths])
+
+
+def test_r8_independent_retry_caps_survive_resume_and_only_infra_requires_prefix(tmp_path):
+    policy = promotion.OVERLAY_PROTOCOL_V4_4_SPEC["attempt_recovery_policy"]
+    assert policy["max_infra_retries_per_cell"] == matrix.MAX_INFRA_RETRIES_V44 == screen.MAX_INFRA_RETRIES_V44 == 2
+    assert (policy["max_startup_discards_per_cell"]
+            == matrix.MAX_STARTUP_DISCARDS_V44 == screen.MAX_STARTUP_DISCARDS_V44 == 8)
+    assert (policy["max_pre_divergence_physx_retries_per_cell"]
+            == matrix.MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 == screen.MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 == 16)
+    ref, passed = _row(B, ticks=5), _row(M, ticks=5)
+    passed["seal"] = dict(native_backend="mock")
+    passed["run"].update(include_lane_geometry=True, native_backend="mock")
+    cell = (1, "E", M)
+    ledger = matrix._AttemptLedgerV44()
+    rows, events = [], []
+
+    def interrupt(producer, kind, uid, tick=2):
+        row, exc = _r8_interruption(passed, ref, kind, uid, tick)
+        start = producer.start(row)
+        retry = matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False), ledger=producer)
+        chain = matrix._tape_checkpoints_v44(row["run"])
+        finish = producer.record(row, chain)
+        return row, retry, [start, dict(finish, checkpoints=chain)]
+
+    for i, kind in enumerate(["startup"] * 8 + ["physx"] * 16 + ["infra"] * 2):
+        row, retry, pair = interrupt(ledger, kind, f"attempt-{i}", 2 + i % 2)
+        assert retry
+        if kind == "physx":
+            assert row["status"] == "DISCARDED"
+            assert row["attempt_class"] == "PRE_DIVERGENCE_PHYSX_BISTABILITY_ZERO_CONTACT"
+            assert all(pair[1][k] == row[k] for k in matrix._PRE_DIV_FIELDS_V44)
+        rows.append(row)
+        events.extend(pair)
+
+    # Resume the interrupted shard before its first PASS, with all three budgets at their limits.
+    path = tmp_path / "v44.jsonl"
+    path.write_text("".join(map(matrix.encode_msg, rows)))
+    manifest = [dict(event) for event in events]
+    checkpoints = [cp for event in manifest for cp in event.pop("checkpoints", ())]
+    matrix._checkpoint_path_v44(path).write_text("".join(map(matrix.encode_msg, checkpoints)))
+    matrix._attempt_manifest_path_v4(path).write_text("".join(map(matrix.encode_msg, manifest)))
+    resumed = matrix._AttemptLedgerV44()
+    assert not matrix._completed(path, True, {M: passed["seal"]}, cohort=COHORT, protocol_version=VERSION,
+                                 protocol_pins=v4._attempt_pins(dict(protocol_version=VERSION)),
+                                 attempt_ledger=resumed)[0]
+    for producer in (ledger, resumed):
+        assert (producer.startup_discards[cell], producer.pre_div_discards[cell], producer.infra_failures[cell]) == (
+            8, 16, 2)
+        assert producer.prefixes[cell] == [row["checkpoint"] for row in rows[-2:]]
+        producer.verify_recovery(passed)
+
+    for kind in ("startup", "physx", "infra"):
+        exhausted = deepcopy(resumed)
+        _, retry, last = interrupt(exhausted, kind, "one-too-many")
+        assert not retry
+        with pytest.raises(ValueError, match="retry cap"):
+            exhausted.start(passed)
+        with pytest.raises(ValueError, match="retry cap"):
+            list(matrix._manifest_pairs_v44(events + last))
+
+    events.append(resumed.start(passed))
+    chain = matrix._tape_checkpoints_v44(passed["run"])
+    passed["checkpoint"] = chain[-1]
+    events.append(dict(resumed.record(passed, chain), checkpoints=chain))
+    expected = {cell, (1, "E", B)}
+    accepted, inventory, digest = screen.reconcile_attempt_history_v4(
+        [passed, *reversed(rows), ref], expected, attempt_manifest=[_attempts([ref]), events],
+        protocol_version=VERSION, transform_pass=lambda name, row: row["attempt_uid"])
+    assert accepted[cell] == passed["attempt_uid"] and digest == canonical_digest(inventory)
+    success = screen.validate_attempt_inventory_v44(inventory, expected)[cell]
+    assert success["attempt_index"] == 27 and set(success["recovered_prefixes"]) == {"attempt-24", "attempt-25"}
+    for key in ("MAX_STARTUP_DISCARDS_V44", "MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44", "MAX_INFRA_RETRIES_V44"):
+        with patch.object(screen, key, getattr(screen, key) - 1), pytest.raises(ValueError, match="limit exceeded"):
+            screen.validate_attempt_inventory_v44(inventory, expected)
+
+
+@pytest.mark.parametrize("fault", [
+    "collision", "scene_contact", "missing_uid", "empty_uid", "unknown_arm", "wrong_tick",
+    "missing_observation", "unobserved", "error",
+])
+def test_r8_discard_requires_zero_contact_and_complete_evidence(fault):
+    ref = _row(B, ticks=4)
+    row, exc = _r8_interruption(_row(M, ticks=4), ref)
+    row["attempt_index"] = 1
+    run = row["run"]
+    evidence = run["pre_divergence_ref"]
+    if fault == "collision":
+        run["collisions"] = _row(M, [(2, 2)], ticks=4)["run"]["collisions"]
+    elif fault == "scene_contact":
+        run["scene_contacts"] = [dict(frame=1002, actor_id=2, other_actor_id=4, raw_event_count=1,
+                                      normal_impulse=[14., 0., 0.], impulse_norm=14.)]
+    elif fault == "missing_uid":
+        del evidence["ref_attempt_uid"]
+    elif fault == "empty_uid":
+        evidence["ref_attempt_uid"] = " "
+    elif fault == "unknown_arm":
+        evidence["ref_arm"] = "B5"
+    elif fault == "wrong_tick":
+        evidence["mismatch_tick"] = 1
+    elif fault == "missing_observation":
+        del evidence["mismatch_observation"]
+    elif fault == "unobserved":
+        run["unobserved_final_rpc_effect"] = True
+    elif fault == "error":
+        exc = matrix._PhysXT0Mismatch("pre-divergence B0 observation mismatch at tick 3")
+    assert not matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False))
+    assert row["status"] == "FAIL"
+    if fault in ("collision", "scene_contact"):
+        assert row["checkpoint"]["observed_contacts"]
+    # Even an otherwise valid startup reason cannot hide an exposed tick.
+    with pytest.raises(ValueError, match="exposed startup discard"):
+        matrix._validate_startup_discard_v44(dict(row, status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE",
+                                                  error="_PhysXT0Mismatch: t=0 mismatch",
+                                                  startup_discard_reason="physx_t0_mismatch"))
+
+
+@pytest.mark.parametrize("fault", [
+    "u_selected", "u_applied", "observation", "identical_mismatch", "unknown_uid", "own_uid",
+    "own_pass", "other_root", "other_regime", "past_end",
+])
+def test_r8_independent_raw_verification_rejects_resealed_discard(fault):
+    ref, passed = _row(B, ticks=2 if fault == "past_end" else 4), _row(M, ticks=4)
+    row, exc = _r8_interruption(passed, ref)
+    row["attempt_index"] = 1
+    run = row["run"]
+    evidence = run["pre_divergence_ref"]
+    if fault in ("u_selected", "u_applied"):
+        run["decisions"][1]["receipt"][fault]["steer"] = 4e-7
+        _stamp_ego_commands_v44(run)
+    elif fault == "observation":
+        run["decisions"][1]["observation"]["ego"]["speed_mps"] += 2. ** -20
+    elif fault == "identical_mismatch":
+        evidence["mismatch_observation"] = ref["run"]["decisions"][2]["observation"]
+    elif fault == "unknown_uid":
+        evidence["ref_attempt_uid"] = "unavailable"
+    elif fault == "own_uid":
+        evidence["ref_attempt_uid"] = row["attempt_uid"]
+    elif fault == "own_pass":
+        evidence["ref_attempt_uid"] = passed["attempt_uid"]
+    elif fault == "other_root":
+        ref = _row(B, root_id=2, ticks=4)
+        evidence["ref_attempt_uid"] = ref["attempt_uid"]
+    elif fault == "other_regime":
+        ref = _row(B, regime="N", ticks=4)
+        evidence["ref_attempt_uid"] = ref["attempt_uid"]
+    assert matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False))
+    rows = [ref, row, passed]
+    manifest = _attempts(rows)
+    cells = {(r["root_id"], r["regime"], r["arm"]) for r in rows}
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="pre-divergence"):
+        screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=manifest, protocol_version=VERSION)
+
+
+def test_r8_inventory_binds_reference_and_all_finish_fields_even_on_a_single_arm():
+    ref, passed = _row(M, ticks=4), _row(B5, ticks=4)
+    row, exc = _r8_interruption(passed, ref)
+    row["attempt_index"] = 1
+    assert matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False))
+    cells = {(1, "E", B5)}
+    rows = [row, passed]
+    _, inventory, _ = screen.reconcile_attempt_history_v4(
+        rows, cells, attempt_manifest=_attempts(rows), protocol_version=VERSION)
+    item = next(i for i in inventory if i["status"] == "DISCARDED")
+    for field in matrix._PRE_DIV_FIELDS_V44:
+        assert item[field] == item["finish"][field] == row[field]
+        with patch.dict(item["finish"]):
+            del item["finish"][field], item["finish"]["sha256"]
+            item["finish"]["sha256"] = canonical_digest(item["finish"])
+            with pytest.raises(ValueError, match="pre-divergence"):
+                screen.validate_attempt_inventory_v44(inventory, cells)
+    for uid in (row["attempt_uid"], passed["attempt_uid"]):
+        with patch.dict(item, pre_divergence_ref_attempt_uid=uid), patch.dict(item["finish"]):
+            item["finish"]["pre_divergence_ref_attempt_uid"] = uid
+            del item["finish"]["sha256"]
+            item["finish"]["sha256"] = canonical_digest(item["finish"])
+            with pytest.raises(ValueError, match="PASS reference"):
+                screen.validate_attempt_inventory_v44(inventory, cells)
+
+
+def test_r8_parent_reference_resolves_distinct_policies_on_the_same_worker_arm():
+    parent, candidate = _row(P, ticks=4), _row(V, ticks=4)
+    assert parent["arm"] == candidate["arm"] == screen.TREE
+    row, exc = _r8_interruption(candidate, parent)
+    row["attempt_index"] = 1
+    assert matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False))
+    assert row["pre_divergence_ref_arm"] == "parent_HEGEL_TREE"
+    manifests = [_attempts([parent]), _attempts([row, candidate])]
+    cells = {(1, "E", P), (1, "E", V)}
+    raw = [(P, parent), (V, row), (V, candidate)]
+    accepted, _, _ = screen.reconcile_attempt_history_v4(
+        raw, cells, attempt_manifest=manifests, protocol_version=VERSION)
+    assert accepted.keys() == cells
+
+
+def _r8_server_snapshot(episode, frame):
+    """Expose the clean retry's next sample through the CARLA actor/snapshot API."""
+    def vector(x, y, z):
+        return SimpleNamespace(x=x, y=y, z=z)
+
+    samples = {}
+    roles = {actor_id: role for role, actor_id in episode.run["actors"].items()}
+    for state in frame["actors"]:
+        actor_id = state["actor_id"]
+        box = SimpleNamespace(extent=vector(*state["extent"]), location=vector(*state["box_offset"]))
+        actor = episode.actors[roles[actor_id]] = Mock(id=actor_id, bounding_box=box)
+        actor.get_control.return_value = SimpleNamespace(**state["command"])
+        sample = samples[actor_id] = Mock()
+        sample.get_transform.return_value = SimpleNamespace(
+            location=vector(state["x"], state["y"], state["z"]),
+            rotation=SimpleNamespace(yaw=state["yaw"], pitch=state["pitch"], roll=state["roll"]))
+        sample.get_velocity.return_value = vector(state["vx"], state["vy"], state["vz"])
+        sample.get_angular_velocity.return_value = vector(*state["angular_velocity"])
+    episode.ego = episode.actors["ego"]
+    timestamp = SimpleNamespace(delta_seconds=matrix.fixtures.DT, elapsed_seconds=frame["timestamp"])
+    return SimpleNamespace(frame=frame["frame"], timestamp=timestamp, find=samples.get)
+
+
+@pytest.mark.parametrize("outcome", [
+    "dead_server", "not_applied", "applied_and_observed", "skipped_frame",
+    "noninteger_frame", "bad_delta", "missing_actor", "feedback_error", "feedback_mismatch", "drain_error",
+    "late_callback",
+])
+def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, outcome):
+    applied = outcome == "applied_and_observed"
+    confirmed = applied or outcome in ("not_applied", "late_callback")
+    passed = _row(B, [(2, 2)] if applied else (), ticks=3)
+    row, episode = deepcopy(passed), _fake_episode()
+    row.pop("metrics")
+    episode.run = run = row["run"]
+    row["attempt_uid"] = run["attempt_uid"] = "lost-reply"
+    run.update(decisions=run["decisions"][:1], snapshots=run["snapshots"][:2], collisions=[])
+    prev = episode.frame = run["snapshots"][-1]["frame"]
+    episode.scene_logs = {role: matrix.fixtures.CollisionLog(role) for role in run["scene_sensor_roles"]}
+    logs = (episode.log, *episode.scene_logs.values())
+    for log in logs:
+        log.drain = Mock()
+    snapshot = _r8_server_snapshot(episode, passed["run"]["snapshots"][2])
+    episode.world.get_snapshot.return_value = snapshot
+    if outcome == "dead_server":
+        episode.world.get_snapshot.side_effect = RuntimeError("server unavailable")
+    elif outcome in ("not_applied", "late_callback"):
+        snapshot.frame = prev
+    elif outcome == "skipped_frame":
+        snapshot.frame = prev + 2
+    elif outcome == "noninteger_frame":
+        snapshot.frame = float(prev + 1)
+    elif outcome == "bad_delta":
+        snapshot.timestamp.delta_seconds *= 2
+    elif outcome == "missing_actor":
+        snapshot.find = lambda actor_id: None
+
+    decision = passed["run"]["decisions"][1]
+    final = decision["receipt"]
+    offer = dict(trace_digest="offer", u_selected=final["u_selected"])
+    feedback = final
+    if outcome == "feedback_error":
+        feedback = RuntimeError("feedback failed")
+    elif outcome == "feedback_mismatch":
+        feedback = dict(final, u_applied=dict(final["u_applied"], steer=.1))
+    episode.worker = Mock()
+    episode.worker.request.side_effect = [offer, feedback]
+    timeout = RuntimeError("time-out of 180000ms while waiting for the simulator")
+    if outcome == "not_applied":
+        timeout = RuntimeError("CARLA RPC timeout")
+    elif applied:
+        timeout = TimeoutError("CARLA RPC timed out")
+    episode.client.apply_batch_sync.side_effect = timeout
+    ledger = matrix._AttemptLedgerV44()
+    ledger.start(row)
+    with (tmp_path / "checkpoints.jsonl").open("wb") as stream:
+        writer = matrix._CheckpointWriterV44(stream, run)
+        writer.attach(episode)
+        writer.confirm(1)
+        for log in logs:
+            log.drain.reset_mock()
+        if applied or outcome == "late_callback":
+            # The callback either belongs to the recovered tick or predates a sealed watermark.
+            def deliver():
+                episode.log.drain.side_effect = None
+                episode.log(_contact_event(prev + 1 if applied else prev - 1, 1, 2, 125.))
+            episode.log.drain.side_effect = deliver
+        elif outcome == "drain_error":
+            episode.log.drain.side_effect = [RuntimeError("collision drain failed"), None, None]
+        with pytest.raises(type(timeout)) as raised:
+            episode.drive(decision["observation"])
+        assert raised.value is timeout
+        assert episode.client.apply_batch_sync.call_count == 1
+        assert episode.client.apply_batch_sync.call_args.args[1] is True
+        episode.world.get_snapshot.assert_called_once_with()
+        episode.world.tick.assert_not_called()
+        assert [call.args for call in episode.client.set_timeout.call_args_list] == [
+            (15.,), (matrix.fixtures.rpc_timeout_s(180.),)]
+        assert episode.applied_rpc_pending is (not confirmed)
+        if confirmed:
+            assert "unobserved_final_rpc_effect" not in run
+            assert run["server_confirmed_rpc_timeouts"] == [
+                dict(prev_frame=prev, observed_frame=snapshot.frame,
+                     effect="applied_and_observed" if applied else "not_applied")]
+            assert episode.frame == snapshot.frame and all(log.drain.called for log in logs)
+            assert not episode.worker_request_pending
+            assert episode.worker.request.call_count == 1 + int(applied)
+        else:
+            assert run["unobserved_final_rpc_effect"] and not run.get("server_confirmed_rpc_timeouts")
+        episode.close()
+        retryable = confirmed and outcome != "late_callback"
+        assert matrix._failed_attempt_v44(row, raised.value, episode, writer, ledger=ledger) is retryable
+        chain = writer.finish(row)
+        ledger.record(row, chain, writer=writer)
+    assert row["status"] == "FAIL" and row["unobserved_final_rpc_effect"] is (not retryable)
+    if not retryable:
+        assert row["attempt_class"] == "UNOBSERVED_FINAL_RPC_EFFECT"
+        return
+    assert row["attempt_class"] == ("INFRA_TIMEOUT_CONTACT_BEARING" if applied else "INFRA_TIMEOUT_ZERO_CONTACT")
+    assert len(run["decisions"]) == row["checkpoint"]["last_confirmed_frame"] == 1 + int(applied)
+    assert len(run["snapshots"]) == len(run["decisions"]) + 1
+    if applied:
+        assert episode.worker.request.call_args.args == (dict(cmd="feedback", applied=final["u_applied"]),)
+        recovered = run["decisions"][-1]
+        assert recovered["policy_ns"] >= 0
+        assert recovered == dict(decision, offered_trace="offer", policy_ns=recovered["policy_ns"])
+        assert row["checkpoint"]["observed_contacts"] == [[2, "ego", "ego", "lead", [125., 0., 0.]]]
+        assert any(cp.get("pending_contacts") == row["checkpoint"]["observed_contacts"] for cp in chain)
+    ledger.verify_recovery(passed)
+    # Recovery includes the entire last confirmed actor sample and its callback.
+    state = passed["run"]["snapshots"][1 + int(applied)]["actors"][-1]
+    with patch.dict(state, vz=.000001), pytest.raises(ValueError, match="prefix"):
+        ledger.verify_recovery(passed)
+    if applied:
+        with patch.dict(passed["run"], collisions=[]), pytest.raises(ValueError, match="prefix"):
+            ledger.verify_recovery(passed)

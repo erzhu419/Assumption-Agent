@@ -490,6 +490,18 @@ def verify_corridor_transparent_triggers(api, world, path, sign, ray_origin=(0.,
     return verified
 
 
+def _record_drive_feedback(episode, prev_frame, step, offer, latency):
+    actual = command(episode.ego)
+    episode.worker_request_pending = True
+    final = episode.worker.request(dict(cmd="feedback", applied=actual))
+    episode.worker_request_pending = False
+    check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
+    episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
+                                         policy_ns=latency, offered_trace=offer["trace_digest"],
+                                         receipt=final))
+    return final
+
+
 class Episode:
     min_speed_limit_mps = 0.0
     instrument_all_scene_actors = False
@@ -614,6 +626,10 @@ class Episode:
             frame = self.world.tick()
             snapshot = self.world.get_snapshot()
         check(frame == snapshot.frame, "lost ownership of world tick")
+        return self._record_snapshot(snapshot)
+
+    def _record_snapshot(self, snapshot):
+        frame = snapshot.frame
         check(self.frame is None or frame == self.frame + 1, "skipped simulation frame")
         check(abs(snapshot.timestamp.delta_seconds - DT) < 1e-6, "unexpected simulation step")
         rows = []
@@ -833,10 +849,44 @@ class Episode:
                                candidates, visible.__contains__)
         return step, visible
 
+    def _confirm_timeout_frame_v44(self, prev_frame, step, offer, latency):
+        """Observe the server once without issuing another tick or replaying controls."""
+        self.applied_rpc_pending = True
+        self.run["unobserved_final_rpc_effect"] = True
+        try:
+            set_timeout = getattr(self.client, "set_timeout", None)
+            try:
+                if callable(set_timeout):
+                    set_timeout(15.)
+                snapshot = self.world.get_snapshot()
+                snap_frame = getattr(snapshot, "frame", None)
+                if type(snap_frame) is not int:
+                    return
+                if snap_frame == prev_frame:
+                    effect = "not_applied"
+                elif snap_frame == prev_frame + 1:
+                    self._record_snapshot(snapshot)
+                    _record_drive_feedback(self, prev_frame, step, offer, latency)
+                    effect = "applied_and_observed"
+                else:
+                    return
+            finally:
+                if callable(set_timeout):
+                    set_timeout(rpc_timeout_s(180.))
+            drain_collision_logs((self.log, *self.scene_logs.values()))
+            self.run.setdefault("server_confirmed_rpc_timeouts", []).append(
+                dict(prev_frame=prev_frame, observed_frame=snap_frame, effect=effect))
+        except Exception:
+            # Failed recovery feedback leaves the original tick effect unconfirmed.
+            self.worker_request_pending = False
+            return
+        self.applied_rpc_pending = False
+        self.run.pop("unobserved_final_rpc_effect", None)
+
     def drive(self, step=None, target_velocities=()):
         if step is None:
             step, _ = self.observe()
-        frame = self.frame
+        prev_frame = self.frame
         start = time.monotonic_ns()
         self.worker_request_pending = True
         offer = self.worker.request(step)
@@ -848,15 +898,16 @@ class Episode:
             queue.append(selected)
             selected = queue.popleft()
         self.applied_rpc_pending = True
-        self.tick([(self.ego, self.api.VehicleControl(**selected))], target_velocities)
-        actual = command(self.ego)
-        self.worker_request_pending = True
-        final = self.worker.request(dict(cmd="feedback", applied=actual))
-        self.worker_request_pending = False
-        check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
-        self.run["decisions"].append(dict(frame=frame, applied_frame=self.frame, observation=step,
-                                          policy_ns=latency, offered_trace=offer["trace_digest"],
-                                          receipt=final))
+        controls = [(self.ego, self.api.VehicleControl(**selected))]
+        try:
+            self.tick(controls, target_velocities)
+        except (RuntimeError, TimeoutError) as exc:
+            if (getattr(self, "instrument_all_scene_actors", False) and prev_frame is not None
+                    and self.client is not None
+                    and any(term in str(exc).lower() for term in ("time-out", "timeout", "timed out"))):
+                self._confirm_timeout_frame_v44(prev_frame, step, offer, latency)
+            raise
+        final = _record_drive_feedback(self, prev_frame, step, offer, latency)
         self.applied_rpc_pending = False
         return final
 

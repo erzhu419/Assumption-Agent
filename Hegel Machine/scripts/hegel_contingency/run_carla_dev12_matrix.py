@@ -1101,6 +1101,17 @@ def _registration_document(registration):
 _V44 = "overlay-protocol-v4/4"
 _FROZEN_PROTOCOLS = ("overlay-protocol-v4/3", _V44)
 MAX_INFRA_RETRIES_V44 = 2
+MAX_STARTUP_DISCARDS_V44 = 8
+MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 = 16
+_PRE_DIV_CLASS_V44 = "PRE_DIVERGENCE_PHYSX_BISTABILITY_ZERO_CONTACT"
+_PRE_DIV_FIELDS_V44 = ("pre_divergence_ref_arm", "pre_divergence_ref_attempt_uid",
+                       "pre_divergence_mismatch_tick", "error")
+_RETRY_BUDGETS_V44 = {
+    ("FAIL", "INFRA_TIMEOUT_ZERO_CONTACT"): ("infra_failures", MAX_INFRA_RETRIES_V44),
+    ("FAIL", "INFRA_TIMEOUT_CONTACT_BEARING"): ("infra_failures", MAX_INFRA_RETRIES_V44),
+    ("DISCARDED", "STARTUP_BEFORE_EXPOSURE"): ("startup_discards", MAX_STARTUP_DISCARDS_V44),
+    ("DISCARDED", _PRE_DIV_CLASS_V44): ("pre_div_discards", MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44),
+}
 _REGISTRATION_PROTOCOLS = {
     "turn8-review-contract-draft/1": "v2",
     "turn8-overlay-registration/1": "v2",
@@ -1297,6 +1308,32 @@ def _validate_startup_discard_v44(item, finish=None):
         raise ValueError("exposed startup discard")
 
 
+def _validate_pre_divergence_discard_v44(item, finish=None):
+    arm, uid, tick, error = (item.get(k) for k in _PRE_DIV_FIELDS_V44)
+    checkpoint = item.get("checkpoint")
+    if (item.get("attempt_class") != _PRE_DIV_CLASS_V44 or item.get("status") != "DISCARDED"
+            or item.get("unobserved_final_rpc_effect") is not False
+            or arm not in ("B0", "B0_emg", "parent_HEGEL_TREE") or type(uid) is not str or not uid.strip()
+            or type(tick) is not int or tick <= 0
+            or error != "_PhysXT0Mismatch: pre-divergence %s observation mismatch at tick %d" % (arm, tick)
+            or not _verified_checkpoint_v44(checkpoint) or checkpoint["last_confirmed_frame"] != tick
+            or checkpoint["observed_contacts"] != []):
+        raise ValueError("invalid v4/4 pre-divergence discard")
+    if "run" in item:
+        run = item["run"]
+        ref = run.get("pre_divergence_ref") if isinstance(run, Mapping) else None
+        if (not isinstance(ref, Mapping) or ref.get("ref_arm") != arm or ref.get("ref_attempt_uid") != uid
+                or type(ref.get("mismatch_tick")) is not int or ref["mismatch_tick"] != tick
+                or not isinstance(ref.get("mismatch_observation"), dict)
+                or not isinstance(run.get("decisions"), list) or len(run["decisions"]) != tick
+                or run.get("collisions") != [] or run.get("scene_contacts") != []
+                or run.get("unobserved_final_rpc_effect")):
+            raise ValueError("inconsistent raw v4/4 pre-divergence discard")
+    if finish is not None and (type(finish.get("pre_divergence_mismatch_tick")) is not int
+                               or any(finish.get(k) != item[k] for k in _PRE_DIV_FIELDS_V44)):
+        raise ValueError("inconsistent v4/4 pre-divergence discard FINISH")
+
+
 def _sanitize_nonfinite_v44(value):
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)
@@ -1309,9 +1346,9 @@ def _sanitize_nonfinite_v44(value):
     return value
 
 
-def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
+def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledger=None):
     """A failed server call may have ticked the world without returning its effect."""
-    if writer is not None:
+    if hasattr(writer, "_drain_async"):
         writer._drain_async()
     run = row["run"]
     row.update(status="FAIL", safe=False, error="%s: %s" % (type(exc).__name__, exc))
@@ -1321,6 +1358,7 @@ def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
         if log is not None))
     unknown = bool(run.get("unobserved_final_rpc_effect")
                    or getattr(episode, "applied_rpc_pending", False) or writer.failed
+                   or getattr(writer, "watermark_violation", False)
                    or late_log or not getattr(episode, "callback_drain_complete", True))
     start = run.get("timeline", {}).get("observation_start_frame")
     if start is not None:
@@ -1343,17 +1381,39 @@ def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False):
         return False
     contacts = bool(run["collisions"] or run["scene_contacts"])
     infra = _infra_failure_class_v44(row["error"])
+    if not infra and run.get("server_confirmed_rpc_timeouts") and isinstance(exc, (RuntimeError, TimeoutError)):
+        # Some CARLA builds report only "timed out". Preserve the source for
+        # resume and inventory replay, which classify the retained error alone.
+        row["error"] = "%s: CARLA RPC: %s" % (type(exc).__name__, exc)
+        infra = _infra_failure_class_v44(row["error"])
     reason = _startup_discard_reason_v44(row["error"])
+    ref = run.get("pre_divergence_ref")
     if (not contacts and not run["decisions"] and reason
             and (isinstance(exc, (_PhysXT0Mismatch, fixtures.ActorFloorDrop)) or infra)):
         row.update(status="DISCARDED", attempt_class="STARTUP_BEFORE_EXPOSURE", startup_discard_reason=reason)
+    elif not contacts and run["decisions"] and isinstance(exc, _PhysXT0Mismatch) and isinstance(ref, Mapping):
+        discard = dict(status="DISCARDED", attempt_class=_PRE_DIV_CLASS_V44,
+                       pre_divergence_ref_arm=ref.get("ref_arm"),
+                       pre_divergence_ref_attempt_uid=ref.get("ref_attempt_uid"),
+                       pre_divergence_mismatch_tick=ref.get("mismatch_tick"))
+        try:
+            _validate_pre_divergence_discard_v44(dict(row, **discard))
+        except ValueError:
+            row["attempt_class"] = "CONTROLLER_OR_MODEL_EXCEPTION"
+            return False
+        row.update(discard)
     elif infra and start is not None and run["decisions"]:
         row.update(infra_failure_class=infra, attempt_class=(
             "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"))
     else:
         row["attempt_class"] = "CONTROLLER_OR_MODEL_EXCEPTION"
         return False
-    return row["attempt_index"] <= MAX_INFRA_RETRIES_V44
+    # FINISH commits the current attempt. Count only earlier attempts of this class.
+    counter, cap = _RETRY_BUDGETS_V44[row["status"], row["attempt_class"]]
+    if ledger is None:
+        return row["attempt_index"] <= cap
+    cell = row["root_id"], row["regime"], row["arm"]
+    return getattr(ledger, counter)[cell] < cap
 
 
 def _checkpoint_frames_v44(end, contacts):
@@ -1680,8 +1740,12 @@ def _attempt_event_v44(row, event, total, directory, checkpoints=()):
     body.update({k: row[k] for k in (*_ATTEMPT_FIELDS_V4, *_PROTOCOL_FIELDS_V4) if k != "status"})
     if event == "FINISH":
         if row["status"] == "DISCARDED":
-            _validate_startup_discard_v44(row)
-            body.update(startup_discard_reason=row["startup_discard_reason"], error=row["error"])
+            if row["attempt_class"] == _PRE_DIV_CLASS_V44:
+                _validate_pre_divergence_discard_v44(row)
+                body.update({k: row[k] for k in _PRE_DIV_FIELDS_V44})
+            else:
+                _validate_startup_discard_v44(row)
+                body.update(startup_discard_reason=row["startup_discard_reason"], error=row["error"])
         try:
             row_digest = make_packet_digest(row)
         except ValueError:
@@ -1704,13 +1768,14 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
     def __init__(self, telemetry_dir=None):
         super().__init__(telemetry_dir)
         self.blocked, self.prefixes, self.seen = set(), {}, set()
+        self.infra_failures, self.startup_discards, self.pre_div_discards = Counter(), Counter(), Counter()
         self.active = None
 
     def start(self, row):
         cell = row["root_id"], row["regime"], row["arm"]
         index, previous = self.last.get(cell, (0, None))
-        if self.active is not None or cell in self.blocked or index > MAX_INFRA_RETRIES_V44:
-            raise ValueError("ineligible retry or exceeded infrastructure retry cap")
+        if self.active is not None or cell in self.blocked:
+            raise ValueError("ineligible retry or exceeded v4/4 retry cap")
         uid = row.setdefault("attempt_uid", uuid4().hex)
         if (type(uid) is not str or not uid.strip() or uid in self.seen
                 or row["run"].get("attempt_uid", uid) != uid or row.get("protocol_version") != _V44):
@@ -1748,11 +1813,18 @@ class _AttemptLedgerV44(_AttemptLedgerV4):
     def remember(self, row):
         self.seen.add(row["attempt_uid"])
         cell = row["root_id"], row["regime"], row["arm"]
-        if (row["status"] == "PASS" or row["unobserved_final_rpc_effect"]
-                or row["attempt_class"] not in ("STARTUP_BEFORE_EXPOSURE", "INFRA_TIMEOUT_ZERO_CONTACT",
-                                                "INFRA_TIMEOUT_CONTACT_BEARING")):
+        budget = _RETRY_BUDGETS_V44.get((row["status"], row["attempt_class"]))
+        if budget is None or row["unobserved_final_rpc_effect"]:
+            self.blocked.add(cell)
+            return
+        counter, cap = budget
+        counts = getattr(self, counter)
+        counts[cell] += 1
+        if counts[cell] > cap:
+            # Retain the exhausted attempt's FINISH but forbid any further START.
             self.blocked.add(cell)
         elif row["status"] == "FAIL":
+            # A discarded PhysX branch is never a required recovery prefix.
             self.prefixes.setdefault(cell, []).append(row["checkpoint"])
 
     def verify_recovery(self, row):
@@ -1825,7 +1897,7 @@ def _manifest_pairs_v44(records):
     """The producer is sequential per shard. An interrupted pair blocks the entire chain."""
     if len(records) % 2:
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT")
-    last, closed = {}, set()
+    last, closed, counts = {}, set(), Counter()
     for total, (start, finish) in enumerate(zip(records[::2], records[1::2]), 1):
         finish = dict(finish)
         chain = finish.pop("checkpoints", None)
@@ -1848,7 +1920,7 @@ def _manifest_pairs_v44(records):
         common = (*_ATTEMPT_FIELDS_V4, *_PROTOCOL_FIELDS_V4, "cell", "parent_attempt_uid")
         if (cell in closed or type(uid) is not str or not uid.strip()
                 or type(start["attempt_index"]) is not int or start["attempt_index"] != index + 1
-                or index > MAX_INFRA_RETRIES_V44 or start["cell"] != list(cell)
+                or start["cell"] != list(cell)
                 or start["previous_attempt_uid"] != previous or start["parent_attempt_uid"] != previous
                 or any(start[k] != finish[k] for k in common if k != "status")
                 or finish["status"] not in ("PASS", "FAIL", "DISCARDED")
@@ -1856,8 +1928,14 @@ def _manifest_pairs_v44(records):
                 or not finish.get("checkpoint_digest")):
             raise ValueError("broken attempt chain, missing checkpoint or ineligible retry")
         last[cell] = index + 1, uid
-        if finish["status"] == "PASS":
+        budget = _RETRY_BUDGETS_V44.get((finish["status"], finish["attempt_class"]))
+        if budget is None or finish["unobserved_final_rpc_effect"]:
             closed.add(cell)
+        else:
+            counter, cap = budget
+            counts[cell, counter] += 1
+            if counts[cell, counter] > cap:
+                raise ValueError("exceeded v4/4 retry cap for " + counter)
         yield start, finish, chain, calibration
 
 
@@ -4233,7 +4311,8 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
     m = root["mechanism"]
     van, actor = _setup(e, root, tight)
     # The episode may have verified this corridor lazily, after prefix selection.
-    active_refs = [(name, decisions) for name, decisions, triggers in prefix_refs or ()
+    active_refs = [(name, decisions, uid[0] if uid else None)
+                   for name, decisions, triggers, *uid in prefix_refs or ()
                    if triggers == e.run.get("verified_transparent_triggers")]
     _check_ego_floor(e, 0)
     phase_s = {"occ_ped_dart": 1.15, "adj_cut_in": .95,
@@ -4332,19 +4411,17 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             raise _PhysXT0Mismatch("t=0 observation differed from frozen initial state")
         if active_refs:
             observed = encode_msg(step)
-            for ref_name, ref_decs in active_refs:
+            for ref_name, ref_decs, ref_uid in active_refs:
                 if i >= len(ref_decs) or observed == encode_msg(ref_decs[i]["observation"]):
                     continue
                 if _has_observed_contact(e, timeline["observation_start_frame"]):
                     active_refs.clear()
                     break
                 e.run["t0_observation_diff"] = _t0_observation_diff(ref_decs[i]["observation"], step)
+                if protocol_version == _V44 and i > 0:
+                    e.run["pre_divergence_ref"] = dict(ref_arm=ref_name, ref_attempt_uid=ref_uid,
+                                                       mismatch_tick=i, mismatch_observation=step)
                 raise _PhysXT0Mismatch("pre-divergence %s observation mismatch at tick %d" % (ref_name, i))
-            if protocol_version == _V44:
-                # Turn-17 v4/4 forbids post-exposure retries (i > 0). Only t=0 is checked
-                # as STARTUP_BEFORE_EXPOSURE; post-exposure drift is adjudicated on the
-                # completed physical tape via PRE_DIVERGENCE_PHYSX_TOLERANCE_V44.
-                active_refs.clear()
         if i == history_ticks:
             timeline["prehistory_ready_frame"] = e.frame
         if van.id in visible and i <= history_ticks:
@@ -4402,9 +4479,11 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         if active_refs:
             # Retry eligibility is stricter than coupling, which tolerates rounding and gear shifts.
             applied = receipt["u_applied"]
-            active_refs = [(name, decs) for name, decs in active_refs
+            active_refs = [(name, decs, uid) for name, decs, uid in active_refs
                            if i < len(decs) and not _control_diverged(applied, decs[i]["receipt"]["u_applied"])
-                           and encode_msg(applied) == encode_msg(decs[i]["receipt"]["u_applied"])]
+                           and encode_msg(applied) == encode_msg(decs[i]["receipt"]["u_applied"])
+                           and (protocol_version != _V44 or encode_msg(receipt["u_selected"])
+                                == encode_msg(decs[i]["receipt"]["u_selected"]))]
         _check_ego_floor(e, i + 1)
         accelerations.append(step["ego"]["accel_mps2"])
         if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
@@ -4670,7 +4749,10 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                     if row["status"] == "PASS":
                         attempt_ledger.verify_recovery(row)
                     elif row["status"] == "DISCARDED":
-                        _validate_startup_discard_v44(row, records[position])
+                        if row["attempt_class"] == _PRE_DIV_CLASS_V44:
+                            _validate_pre_divergence_discard_v44(row, records[position])
+                        else:
+                            _validate_startup_discard_v44(row, records[position])
                     else:
                         failure = _infra_failure_class_v44(row.get("error"))
                         expected = ("INFRA_TIMEOUT_CONTACT_BEARING" if row["checkpoint"]["observed_contacts"]
@@ -7444,6 +7526,13 @@ def _collect_matrix(args, shards, *, batch=False):
                         entry.attempt_ledger.verify_recovery(candidate)
                     row, run = candidate, candidate["run"]
                     continue  # Publish through the same attempt and sidecar path below.
+                # External B0 evidence can constrain live observations only, never authorize rollout reuse.
+                if (check_prefix and "B0" not in refs and not probe_builder
+                        and not getattr(args, "no_shared_prefix_reuse", False)):
+                    ext_b0 = t0_ref_b0_rows.get(key)
+                    if (ext_b0 is not None and ext_b0["run"].get("versions") == versions
+                            and ext_b0["run"].get("source_manifest_digest") == source_manifest_digest):
+                        refs["B0"] = ext_b0
                 prefix_refs = []
                 for ref_name, ref_row in refs.items():
                     with _worker_phase(prefix_worker):
@@ -7452,18 +7541,8 @@ def _collect_matrix(args, shards, *, batch=False):
                     if source:
                         if ref_name == "HEGEL_TREE":
                             ref_name = "parent_HEGEL_TREE"
-                        prefix_refs.append((ref_name, source, ref_row["run"].get("verified_transparent_triggers")))
-                # External B0 evidence can constrain live observations only, never authorize rollout reuse.
-                if (check_prefix and "B0" not in refs and not probe_builder
-                        and not getattr(args, "no_shared_prefix_reuse", False)):
-                    ext_b0 = t0_ref_b0_rows.get(key)
-                    if (ext_b0 is not None and ext_b0["run"].get("versions") == versions
-                            and ext_b0["run"].get("source_manifest_digest") == source_manifest_digest):
-                        with _worker_phase(prefix_worker):
-                            source = _prefix_decisions(entry, root, regime, timing, plan, ext_b0, versions,
-                                                       source_manifest_digest, transparent_cache)
-                        if source:
-                            prefix_refs.append(("B0", source, ext_b0["run"].get("verified_transparent_triggers")))
+                        ref = (ref_name, source, ref_row["run"].get("verified_transparent_triggers"))
+                        prefix_refs.append(ref + (ref_row.get("attempt_uid"),) if amended else ref)
                 rollout_options = dict(expected_t0_obs=expected_t0)
                 if amended:
                     rollout_options.update(protocol_version=_V44, checkpoint_writer=writer)
@@ -7511,9 +7590,11 @@ def _collect_matrix(args, shards, *, batch=False):
             except BaseException as exc:
                 if amended:
                     if _failed_attempt_v44(row, exc, episode, writer,
-                                           worker_failed=prefix_worker.worker_request_pending):
+                                           worker_failed=prefix_worker.worker_request_pending,
+                                           ledger=entry.attempt_ledger):
                         pending_cells.appendleft((i, regime, timing, plan))
-                        current_town = None
+                        if row["status"] != "DISCARDED" and not run.get("server_confirmed_rpc_timeouts"):
+                            current_town = None
                         continue
                     raise
                 row.update(error="%s: %s" % (type(exc).__name__, exc))
