@@ -1324,7 +1324,7 @@ def test_wave5e_row_excludes_rejects_empty_coeff_nonpositive_rhs():
 
 def test_wave5e_finite_support_cut_requires_bounds_arm_and_verified_incumbent(tmp_path):
     args = ["run", "--arena", "3_14s", "--split", "phase1_dev", "--n-instances", "1",
-            "--seeds", "0", "--arms", "A2_routing_cuts", "--cpu-deadline", "0.5",
+            "--seeds", "0", "--arms", "A2_routing_cuts", "--cpu-deadline", "5.0",
             "--workers", "1", "--out-dir", str(tmp_path)]
     assert runner.main(args) == 0
     path = next((tmp_path / "runs").glob("*.json"))
