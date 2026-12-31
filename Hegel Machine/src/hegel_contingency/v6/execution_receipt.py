@@ -5,9 +5,9 @@ from hashlib import sha256
 import json
 from math import isfinite
 from types import MappingProxyType
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Tuple
 
-from .native_preview import ControlCommand
+from .native_preview import ControlCommand, _RESERVED
 
 
 OPPORTUNITY_STAGES = (
@@ -17,6 +17,20 @@ OPPORTUNITY_STAGES = (
 STATUSES = ("BASE_PASS", "BASE_HOLD", "SHIELD_MODULATED", "VERIFIED_PULSE",
             "NO_JOINT_FEASIBLE_ACTION")
 STATES = ("BASE", "HOLD", "VERIFIED_PULSE", "REASSESS")
+
+
+def contract_mapping(action_id, candidate_ids, chain):
+    """Bind the execution flags to this tick's previewed contract IDs."""
+    if (not isinstance(candidate_ids, (tuple, list))
+            or any(not isinstance(k, str) or not k.strip() or k in _RESERVED for k in candidate_ids)
+            or len(set(candidate_ids)) != len(candidate_ids)):
+        raise ValueError("invalid candidate contract IDs")
+    selected = action_id in candidate_ids
+    if (any(chain[k] is not selected for k in ("selected", "issued", "feedback"))
+            or selected and not (chain["verified"] is True and chain["proposed"] is True)):
+        raise ValueError("contract selection, verification and execution disagree")
+    # Native, pulse and ordinary shield actions have a known mapping to no contract.
+    return (action_id if selected else None), selected or action_id in _RESERVED
 
 
 @dataclass(frozen=True)
@@ -36,6 +50,7 @@ class V6TickReceipt:
     first_rejection_reason_by_candidate: Mapping[str, str]
     opportunity_chain: Mapping[str, Optional[bool]]
     shield_ms: float
+    candidate_contract_ids: Tuple[str, ...] = ()
 
     def __post_init__(self):
         if type(self.decision_ns) is not int or self.decision_ns < 0:
@@ -67,11 +82,16 @@ class V6TickReceipt:
         if (set(chain) != set(OPPORTUNITY_STAGES)
                 or any(x is not None and type(x) is not bool for x in chain.values())):
             raise ValueError("expected nine boolean or unevaluated stages")
+        contract, _ = contract_mapping(self.selected_action_id, self.candidate_contract_ids, chain)
+        if contract in reasons:
+            raise ValueError("rejected contract cannot be selected")
+        object.__setattr__(self, "candidate_contract_ids", tuple(self.candidate_contract_ids))
         object.__setattr__(self, "first_rejection_reason_by_candidate", MappingProxyType(reasons))
         object.__setattr__(self, "opportunity_chain", MappingProxyType(chain))
 
     def to_dict(self):
         result = {f.name: getattr(self, f.name) for f in fields(self)}
+        result["candidate_contract_ids"] = list(self.candidate_contract_ids)
         for key in ("u_base", "u_verified", "u_issued", "u_feedback"):
             result[key] = result[key].to_dict()
         for key in ("first_rejection_reason_by_candidate", "opportunity_chain"):

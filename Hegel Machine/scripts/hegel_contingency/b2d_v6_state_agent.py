@@ -20,7 +20,7 @@ from b2d_state_agent import (
     AutonomousAgent, CarlaDataProvider, HegelB2DStateAgent, Track, _ego_state,
     _write_json, carla, fixtures,
 )
-from b2d_v6_vad_agent import execution_row, telemetry_summary
+from b2d_v6_vad_agent import _CONTROL_FIELDS, _pedals, execution_row, telemetry_summary
 from hegel_contingency.canonical import canonical_digest
 from hegel_contingency.ipc_protocol import decode_msg
 from hegel_contingency.v6 import (
@@ -38,6 +38,7 @@ else:
 ARMS = (
     "B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full",
     "B0_V6_full_fixed_delay", "B0_V6_full_shuffled",
+    "B0_V6_full_sep", "B0_V6_geom_sep", "B0_V6_full_sep_fixed_delay", "B0_V6_full_sep_shuffled",
 )
 
 
@@ -383,7 +384,14 @@ class HegelB2DV6StateAgent(AutonomousAgent):
         left, right = _drivable_bounds(near, width, offset)
         valid = near.lane_width > 0. and left < 0. < right
         yaw_rate = math.radians(ego.get_angular_velocity().z) if hasattr(ego, "get_angular_velocity") else 0.
-        steer = ego.get_control().steer if hasattr(ego, "get_control") else 0.
+        # Bench2Drive applies the result only after run_step returns. CARLA
+        # 0.9.15 exposes it on the next tick, so attribute this reading to the
+        # previous decision. Leave unmatched rows (including the last) null.
+        observed = ego.get_control() if hasattr(ego, "get_control") else None
+        if (self.telemetry_steps and frame == self.telemetry_steps[-1]["decision_frame"] + 1
+                and all(hasattr(observed, k) for k in _CONTROL_FIELDS)):
+            self.telemetry_steps[-1]["u_observed_applied"] = _pedals(observed)
+        steer = observed.steer if observed is not None else 0.
         state_v6 = EgoStateV6(
             speed_mps=state["speed_mps"], accel_mps2=state["accel_mps2"], steer_actual=steer,
             yaw_rate_radps=yaw_rate, speed_limit_mps=state["speed_limit_mps"],

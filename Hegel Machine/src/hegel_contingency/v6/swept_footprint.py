@@ -125,21 +125,30 @@ class MotionHypothesis:
     margin: np.ndarray
 
 
-def _rear(track):
-    return track.center_xy[0] < 0 and abs(track.center_xy[1]) < 2.0 + track.width_m/2
+def _wholly_aft(track, ego=None, measurement_age_s=0.0):
+    """The actor's entire uncertain footprint lies behind the rear bumper."""
+    h_par = (track.length_m * abs(cos(track.yaw_rad))
+             + track.width_m * abs(sin(track.yaw_rad))) / 2
+    age = max(track.observation_age_s, measurement_age_s)
+    eps_aft = track.pos_sigma_m + (hypot(*track.velocity_xy) * age if track.velocity_valid else 0.)
+    ego_length = 4.8 if ego is None else ego.length_m
+    return track.center_xy[0] + h_par + eps_aft <= -ego_length / 2
 
 
-def _follower(track):
-    return (_rear(track) and track.classification in ("vehicle", "cyclist")
+def _follower(track, ego=None, measurement_age_s=0.0):
+    return (_wholly_aft(track, ego, measurement_age_s)
+            and abs(track.center_xy[1]) < 1.5 + track.width_m / 2
+            and track.classification in ("vehicle", "cyclist")
             and track.velocity_valid and track.velocity_xy[0] > 0.3
             and abs(track.velocity_xy[1]) < 0.5 * track.velocity_xy[0])
 
 
-def rear_horizon(tracks):
-    return max([1.3] + [1.3 + hypot(*t.velocity_xy)/5.0 for t in tracks if _follower(t)])
+def rear_horizon(tracks, ego=None, measurement_age_s=0.0):
+    return max([1.3] + [1.3 + hypot(*t.velocity_xy)/5.0 for t in tracks
+                        if _follower(t, ego, measurement_age_s)])
 
 
-def motion_hypotheses(track, times, *, measurement_age_s=0.0):
+def motion_hypotheses(track, times, *, measurement_age_s=0.0, ego=None):
     """Project visible tracks from capture, including age and velocity uncertainty.
 
     An aligned follower coasts for 1.3 s then brakes at 5 m/s². Extrapolating
@@ -158,7 +167,7 @@ def motion_hypotheses(track, times, *, measurement_age_s=0.0):
     speed = hypot(vx, vy)
     # Cover any unobserved displacement since capture in either direction.
     margin += speed*age
-    if _follower(track):
+    if _follower(track, ego, measurement_age_s):
         delay = np.clip(t-1.3, 0.0, speed/5.0)
         scale = np.minimum(t, 1.3) + delay*(1.0 - 2.5*delay/speed)
         return (MotionHypothesis("rear_follower", x+vx*scale, y+vy*scale, yaw, margin),)
@@ -208,6 +217,7 @@ class SweepResult:
     final_deficit: np.ndarray
     visible_reason: Tuple[str, ...]
     rear_reason: Tuple[str, ...]
+    rear_lateral_conflict: np.ndarray
 
 
 def _nearby(track, bounds, duration, age):
@@ -287,6 +297,8 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
         raise ValueError("invalid hard buffer")
     n = bank.x.shape[1]
     front, rear = np.full(n, CLEAR), np.full(n, CLEAR)
+    rear_lateral_conflict = np.zeros(n, dtype=bool)
+    lateral_excursion = None
     impact, peak, final = np.zeros(n), np.zeros(n), np.zeros(n)
     initial = np.full(n, CLEAR)
     front_reason, rear_reason = [""]*n, [""]*n
@@ -309,12 +321,19 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
             continue
         # Only aligned followers qualify for the non-braking rear exemption.
         # A turn can sweep a rear corner into any other nearby actor.
-        follower = _follower(track)
+        follower = _follower(track, ego, measurement_age_s)
         minima, reasons = (rear, rear_reason) if follower else (front, front_reason)
-        for motion in motion_hypotheses(track, bank.t, measurement_age_s=measurement_age_s):
+        for motion in motion_hypotheses(track, bank.t, measurement_age_s=measurement_age_s, ego=ego):
             g, lower, samples, lat_gap = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
             eval_lower = lower if follower else np.where(front_active, lower, CLEAR)
             worst = eval_lower.min(axis=(0, 2))
+            if follower and np.any(worst <= 0):
+                # Test each plant and delay through the end of its own
+                # conflicting interval, including a turn that straightens out.
+                if lateral_excursion is None:
+                    lateral_excursion = np.logical_or.accumulate(
+                        np.abs(bank.y) > 0.35, axis=-1)[..., 1:]
+                rear_lateral_conflict |= np.any((lower <= 0) & lateral_excursion, axis=(0, 2))
             hit = np.flatnonzero((worst <= 0) & (worst < minima))
             if hit.size:
                 who = track.track_id if track.track_id is not None else str(index)
@@ -336,4 +355,4 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
                     np.maximum(impact, np.where(eval_lower <= 0, speeds, 0.0).max(axis=(0, 2)),
                                out=impact)
     return SweepResult(front, rear, impact, initial, peak, final,
-                       tuple(front_reason), tuple(rear_reason))
+                       tuple(front_reason), tuple(rear_reason), rear_lateral_conflict)

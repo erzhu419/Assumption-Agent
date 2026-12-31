@@ -31,6 +31,7 @@ from hegel_contingency.v6 import (
     OPPORTUNITY_STAGES, PREPARATION_STAGES, SCHEMA_VERSION, EgoStateV6, MapPolylineV6, ObservationV6,
     V6Controller, VadNativePreviewer, vad_detections_to_tracks_v6,
 )
+from hegel_contingency.v6.execution_receipt import contract_mapping
 from hegel_contingency.v6.observations import VAD_LIDAR_TO_EGO_X_M, _VAD_CLASSES
 
 
@@ -40,7 +41,8 @@ def get_entry_point():
 
 _BASELINES = {"VAD": "base", "VAD_DISABLED": "disabled_wrapper"}
 _MODES = {"VAD_V6_" + m: m for m in (
-    "emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled")}
+    "emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled",
+    "full_sep", "geom_sep", "full_sep_fixed_delay", "full_sep_shuffled")}
 _OPPORTUNITY_FLAGS = OPPORTUNITY_STAGES + PREPARATION_STAGES
 _CONTROL_FIELDS = ("throttle", "brake", "steer")
 
@@ -62,7 +64,7 @@ def execution_row(receipt, applied):
         row = dict(u_base=actual, u_verified=actual, u_issued=actual, u_feedback=actual,
                    overlay_override=False, selected_action_id="a_base", shield_ms=0.,
                    shield_status="BYPASSED", progress_state="BASE", opportunity_chain=chain,
-                   first_rejection_reason_by_candidate={})
+                   first_rejection_reason_by_candidate={}, candidate_contract_ids=[])
     else:
         row = receipt.to_dict()
         row["receipt_digest"] = receipt.digest
@@ -71,17 +73,20 @@ def execution_row(receipt, applied):
             and row["overlay_override"] == (actual != row["u_base"])):
         raise AssertionError("B2D control differs from the recorded command")
 
+    contract, mapped = contract_mapping(row["selected_action_id"], row["candidate_contract_ids"], chain)
     status = row["shield_status"]
     emergency = (status == "NO_JOINT_FEASIBLE_ACTION"
                  or (status == "SHIELD_MODULATED" and not chain["selected"]))
-    contract = row["selected_action_id"] if chain["selected"] and not emergency else None
+    if contract and (emergency or contract in row["first_rejection_reason_by_candidate"]):
+        raise AssertionError("a rejected contract cannot be issued as prevention")
     if contract:
         reason = "preventive_contract:" + contract
     elif emergency:
         reason = "visible_emergency"
     else:
         reason = "verified_pulse" if status == "VERIFIED_PULSE" else "base"
-    row.update(u_applied=actual, feedback_ok=True, contract_mapped=True,
+    # u_applied is the returned command. The sensor agent has no actuator readback.
+    row.update(u_applied=actual, u_observed_applied=None, feedback_ok=True, contract_mapped=mapped,
                arbitration_reason=reason, emergency_active=emergency,
                trigger_activate=bool(chain["proposed"]), selected_contract_id=contract,
                phase="PREPARING" if contract else "EMERGENCY" if emergency else "BASE")

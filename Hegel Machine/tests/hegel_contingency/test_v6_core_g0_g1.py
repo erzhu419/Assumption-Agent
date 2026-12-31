@@ -26,7 +26,7 @@ from hegel_contingency.v6 import (
     sample_path_pose_and_curvature, swept_obb_clearance, vad_detections_to_tracks_v6,
     validate_observation_v6, verify_rollouts,
 )
-from hegel_contingency.v6.preparation_value import _physical_veto
+from hegel_contingency.v6.preparation_value import V6Controller, _physical_veto
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -323,7 +323,8 @@ def test_g0_causal_brake_bounds_fifo_and_complete_stop():
     ego = EgoStateV6(speed_mps=20.)
     fifo = ((.5, 0., 0.),) + ((0., 0., 0.),)*5
     commands = (ControlCommand(0., 1., .8), ControlCommand(1., 0., 0.))
-    bank = rollout_bank(ego, fifo, commands, plant)
+    # Explicit legacy delay remains available for model comparisons.
+    bank = rollout_bank(ego, fifo, commands, plant, delay_ticks=6)
     assert bank.t[6] == pytest.approx(.30)
     np.testing.assert_allclose(bank.speed[..., 1:7], 20.075)
     assert bank.speed[0, 0, 7] == pytest.approx(20.075 - .05 * 4.2)
@@ -357,7 +358,9 @@ def _frame(i, tracks=(), *, command=(.5, 0., 0.), speed=0., **kwargs):
 
 
 def test_g0_stream_d_preventive_selection_and_base_priority():
-    obs = _frame(0, (_vehicle("lead", 16.25),), speed=8.)
+    # The measured onset bound is five ticks shorter. Preserve the original
+    # coast-vs-brake margin by removing 8 m/s * .25 s of free road.
+    obs = _frame(0, (_vehicle("lead", 14.25),), speed=8.)
     proposal = CandidateAction("preventive_brake", ControlCommand(0., .20, 0.))
     chain = dict(observed=True, occluder=True, conflict=True, reachable=True)
     shield = VisibleShield()
@@ -376,7 +379,7 @@ def test_g0_stream_d_preventive_selection_and_base_priority():
 
 def test_g0_map_boundary_limits_the_swept_stop():
     obs = _frame(0, speed=6., geometry_source="map")
-    boundary = MapPolylineV6(((9., -3.), (9., 3.)), "boundary")
+    boundary = MapPolylineV6(((7.5, -3.), (7.5, 3.)), "boundary")
     assert VisibleShield().tick(obs).shield_status == "BASE_PASS"
     tick = VisibleShield().tick(replace(obs, map_polylines=(boundary,)))
     assert tick.first_rejection_reason_by_candidate["a_base"] == "road/boundary"
@@ -384,11 +387,11 @@ def test_g0_map_boundary_limits_the_swept_stop():
 
 
 def test_g0_native_stop_follows_the_bend_but_still_checks_transverse_walls():
-    # A straight 0.50 s prefix, followed by a 90 degree right turn.
+    # A straight 0.25 s prefix (one onset tick plus pulse), then a 90 degree turn.
     theta = np.arange(19) * math.pi / 36
 
     def arc(radius):
-        return np.column_stack((3.5 + radius*np.sin(theta), 6. - radius*np.cos(theta)))
+        return np.column_stack((2. + radius*np.sin(theta), 6. - radius*np.cos(theta)))
 
     outer, inner = arc(7.75), arc(4.25)
     curbs = tuple(MapPolylineV6(points, "boundary") for points in (outer, inner))
@@ -420,7 +423,7 @@ def test_g0_native_map_corridor_does_not_freeze_painted_edges_but_blocks_v6_offs
 
 
 def test_g1_aligned_rear_follower_never_vetoes_non_braking_forward_launch():
-    # The follower closes the initial bumper gap during the actuator delay.
+    # The follower closes the initial bumper gap during the launch and fallback.
     tailgater = _vehicle("rear_close", -4.95, vx=0.5)
     obs = _frame(0, (tailgater,), command=(0.8, 0.0, 0.0), speed=0.0)
     tick = VisibleShield().tick(obs)
@@ -579,17 +582,46 @@ def test_g0_launch_cap_reserves_both_delay_and_braking_distance():
 def test_g0_brake_evidence_requires_the_matured_pedal():
     shield = VisibleShield()
     obs = _frame(0, speed=10., accel_mps2=-7., command=(0., 1., 0.))
-    for i in range(5):
-        # A newly issued brake cannot explain the current acceleration.
+    # CARLA 0.9.15, turn21_carla0915_actuation_chronology.json: the last
+    # issued brake is observed on the next frame. The new one is still unknown.
+    shield.tick(replace(obs, applied_command_history=((0., 1., 0.),)*6 + ((0., 0., 0.),)))
+    assert shield.plant.b_lower(10., 1.) == 4.2
+    for i in range(1, 6):
         shield.tick(replace(obs, capture_frame=i, decision_frame=i, decision_ns=i*50_000_000))
-    assert shield.plant.b_lower(10., 1.) == 4.2
-    for i in range(5, 10):
-        shield.tick(replace(obs, capture_frame=i, decision_frame=i, decision_ns=i*50_000_000,
-                            applied_command_history=((0., 1., 0.),)*7))
     assert shield.plant.b_lower(10., 1.) == 6.
-    shield.tick(replace(obs, capture_frame=10, decision_frame=10, decision_ns=500_000_000,
-                        ego=replace(obs.ego, accel_mps2=-4.3)))
+    shield.tick(replace(obs, capture_frame=6, decision_frame=6, decision_ns=300_000_000,
+                        applied_command_history=((0., 1., 0.),)*6 + ((1., 0., 0.),)))
     assert shield.plant.b_lower(10., 1.) == 4.2
+
+
+def test_turn21_brake_release_cannot_borrow_six_ticks_at_red_light():
+    obs = replace(_frame(0, speed=10., accel_mps2=-4.2, wheelbase_m=2.8, geometry_source="map",
+                         command=(1., 0., 0.), red_light_stop_dist_m=15.2),
+                  applied_command_history=((0., 1., 0.),)*6)
+    stops = [rollout_bank(obs.ego, obs.applied_command_history, (obs.native_command,),
+                          BrakingPlantEnvelope(), delay_ticks=d).x[0, 0, -1] for d in (0, 1, 6)]
+    assert stops == pytest.approx((15.4375, 15.3655, 15.0055))
+    tick = V6Controller("full").step(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "terminal/red_light"
+    assert tick.u_issued.as_tuple() != obs.native_command
+    # Between the two measured bounds, only d=0 vetoes the release.
+    between = replace(obs, ego=replace(obs.ego, red_light_stop_dist_m=15.4))
+    assert VisibleShield(delay_ticks_set=(1,)).tick(between).shield_status == "BASE_PASS"
+    assert "a_base" in VisibleShield().tick(between).first_rejection_reason_by_candidate
+
+
+def test_turn21_onset_tick_and_immediate_plant_sweeps_are_conjoined():
+    obs = _frame(0, speed=10., command=(0., 1., 0.), red_light_stop_dist_m=12.2)
+    assert VisibleShield(delay_ticks_set=(0,)).tick(obs).shield_status == "BASE_PASS"
+    tick = VisibleShield().tick(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "terminal/red_light"
+    # Compare the actual selected clearances with both single-delay sweeps.
+    scene = _frame(0, (_vehicle("lead", 16.25), _vehicle("rear", -28., vx=10.)), speed=8.)
+    early, late, joint = (VisibleShield(delay_ticks_set=d).tick(scene)
+                          for d in ((0,), (1,), (0, 1)))
+    assert early.u_issued == late.u_issued == joint.u_issued
+    assert joint.min_visible_clearance_m == late.min_visible_clearance_m < early.min_visible_clearance_m
+    assert joint.min_rear_clearance_m == early.min_rear_clearance_m < late.min_rear_clearance_m
 
 
 def test_g0_urban_50_tick_wall_clock():
@@ -644,9 +676,8 @@ def test_g1_parking_exit_cleared_pulse_full_stop_then_base():
         assert t.u_issued.steer == -.65
         assert t.u_verified == t.u_issued == t.u_feedback
         assert min(t.min_visible_clearance_m, t.min_rear_clearance_m) >= 0.
-    # The applied FIFO is absent in this fixture. The internally committed
-    # controls must still drain before BASE, even if the exit clears.
-    tail = [shield.tick(_frame(i)) for i in range(6, 14)]
+    # Drain the measured one-tick onset bound plus the just-matured pedal.
+    tail = [shield.tick(_frame(i)) for i in range(6, 9)]
     assert all(t.progress_state == "REASSESS" and t.u_issued.brake == 1. for t in tail[:-1])
     assert tail[-1].progress_state == "BASE" and tail[-1].shield_status == "BASE_PASS"
 
@@ -746,17 +777,19 @@ def test_g1_parallel_and_oncoming_traffic_need_evidence_for_a_cut_in():
     assert "lateral_cut_in" not in motions(replace(parallel, center_xy=(-4., 3.5), yaw_rad=-.2))
     merging = replace(parallel, center_xy=(4.8, 2.4), velocity_xy=(6., -.8), width_m=1.8)
     np.testing.assert_allclose(motions(merging)["lateral_cut_in"].y, (2.4, 1.25, 0.))
-    tick = VisibleShield().tick(replace(obs, tracks=(merging,)))
+    # With at most one pending tick the coast fallback clears the cut-in.
+    tick = VisibleShield().tick(replace(obs, tracks=(merging,), native_command=(1., 0., 0.)))
     assert tick.first_rejection_reason_by_candidate["a_base"] == "visible/parallel/lateral_cut_in"
-    assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
+    assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.throttle == 0.
+    assert tick.min_visible_clearance_m > 0.
 
 
 def test_g1_vad_lidar_translation_changes_stopping_clearance():
-    # The weak-plant rollout needs about 11.83 m between centres for this truck.
-    boxes = [[0., 12.1, 0., 2., 7., 2., -math.pi, 0., 0.]]
+    # The weak-plant rollout needs about 10.58 m between centres for this truck.
+    boxes = [[0., 10.85, 0., 2., 7., 2., -math.pi, 0., 0.]]
     unshifted, _ = vad_detections_to_tracks_v6(boxes, [.98], [1], lidar_to_ego_x_m=0.)
     tracks, _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
-    assert tracks[0].center_xy == pytest.approx((11.71, 0.))
+    assert tracks[0].center_xy == pytest.approx((10.46, 0.))
     assert VisibleShield().tick(_frame(0, unshifted, speed=5.)).shield_status == "BASE_PASS"
     tick = VisibleShield().tick(_frame(0, tracks, speed=5.))
     assert tick.first_rejection_reason_by_candidate["a_base"] == "visible/0/stationary"
@@ -764,7 +797,7 @@ def test_g1_vad_lidar_translation_changes_stopping_clearance():
 
 
 def test_g1_moving_van_is_both_occluder_and_braking_threat():
-    boxes = [[0., 4.8 + 16.8 + .39, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
+    boxes = [[0., 4.8 + 13.8 + .39, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
     (van,), _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
     assert van.occluder_capable and van.velocity_xy == (8., 0.)
     hypotheses = motion_hypotheses(van, [0., 1., 2.])
@@ -779,10 +812,11 @@ def test_g1_moving_van_is_both_occluder_and_braking_threat():
 
 
 def test_g1_rear_follower_rules_out_hard_braking_but_allows_soft():
-    lead = _vehicle("lead", 16.25)
-    rear = _vehicle("follower", -21.8, vx=10.)
+    # The front bound loses .25 s of travel, the immediate rear bound .30 s.
+    lead = _vehicle("lead", 14.25)
+    rear = _vehicle("follower", -24.2, vx=10.)
     obs = _frame(0, (lead, rear), speed=8., command=(0., 1., 0.))
-    distant = replace(rear, center_xy=(-24.5, 0.))
+    distant = replace(rear, center_xy=(-26.9, 0.))
     assert VisibleShield().tick(replace(obs, tracks=(lead, distant))).shield_status == "BASE_PASS"
     t = VisibleShield().tick(obs)
     assert t.shield_status == "SHIELD_MODULATED" and t.selected_action_id == "a_soft"
@@ -823,14 +857,106 @@ def test_g1_no_escape_reports_each_rejection_and_mitigates():
 
 
 def test_g1_red_light_mitigation_does_not_reward_excess_rear_clearance():
-    obs = _frame(0, (_vehicle("follower", -23.55, vx=15.),), speed=17.5,
+    obs = _frame(0, (_vehicle("follower", -28.8, vx=15.),), speed=17.5,
                  speed_limit_mps=21., red_light_stop_dist_m=4., geometry_source="map")
     # Both maneuvers avoid the follower. Coasting leaves more room behind.
     commands = (ControlCommand(0., 0., 0.), ControlCommand(0., 1., 0.))
-    bank = rollout_bank(obs.ego, (), commands, BrakingPlantEnvelope(), rear_horizon_s=4.3)
+    bank = rollout_bank(obs.ego, (), commands, BrakingPlantEnvelope(), delay_ticks=0,
+                        rear_horizon_s=4.3)
     sweep = verify_rollouts(bank, obs.ego, obs.tracks)
     np.testing.assert_allclose(sweep.rear, (4.21, .71), atol=.005)
     tick = VisibleShield().tick(obs)
     assert tick.shield_status == "NO_JOINT_FEASIBLE_ACTION"
     assert set(tick.first_rejection_reason_by_candidate.values()) == {"terminal/red_light"}
     assert tick.selected_action_id == "a_stop" and tick.u_issued == commands[1]
+
+
+@pytest.mark.parametrize("mode", ("emg", "full"))
+@pytest.mark.parametrize("sign", (-1, 1))
+def test_turn21_adjacent_moving_vehicle_vetoes_native_sweep(mode, sign):
+    actor = _vehicle("adjacent", -.5, sign*2.7, vx=4.)
+    base = (.5, 0., sign*.4)
+    obs = replace(_frame(0, (actor,), command=base, speed=4., geometry_source="map"),
+                  applied_command_history=((0., 0., 0.),)*7)
+    # Reproduce the raw 1.15 s OBB witness from the original six-tick model.
+    bank = rollout_bank(obs.ego, obs.applied_command_history, (base, (0., 1., sign*.4)),
+                        BrakingPlantEnvelope(), delay_ticks=6)
+    k = round(1.15 / bank.h)
+    other = replace(actor, center_xy=(-.5 + 4.*bank.t[k], sign*2.7))
+    gaps = [obb_signed_distance((bank.x[0, j, k], bank.y[0, j, k], bank.yaw[0, j, k],
+                                 obs.ego.length_m, obs.ego.width_m), other) for j in (0, 1)]
+    assert gaps[0] < -.10 and gaps[1] > 0.
+    tick = V6Controller(mode).step(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/adjacent/")
+    assert tick.u_issued.as_tuple() != base
+
+
+@pytest.mark.parametrize("mode", ("emg", "full"))
+@pytest.mark.parametrize("sign", (-1, 1))
+@pytest.mark.parametrize("vx", (0., .25, .35, .4))
+def test_turn21_mirrored_parked_and_moving_corner(mode, sign, vx):
+    actor = _vehicle("corner", -2.4, -sign*2.24, vx=vx)
+    base = (.8, 0., sign*.8)
+    obs = _frame(0, (actor,), command=base, speed=.75, steer_actual=base[2])
+    tick = V6Controller(mode).step(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/corner/")
+    assert tick.u_issued.as_tuple() != base and tick.min_visible_clearance_m > 0.
+
+
+@pytest.mark.parametrize("sign", (-1, 1))
+def test_turn21_yawed_cyclist_alongside_is_a_visible_conflict(sign):
+    cyclist = TrackV6(track_id="bike", center_xy=(-.5, sign*2.), velocity_xy=(4., 0.),
+                      classification="cyclist", length_m=1.8, width_m=.8, yaw_rad=sign*.2)
+    obs = _frame(0, (cyclist,), speed=4., command=(.5, 0., sign*.4))
+    tick = V6Controller("full").step(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/bike/")
+    assert tick.u_issued.as_tuple() != obs.native_command
+
+
+def test_turn21_wholly_aft_accounts_for_rotated_extent_age_and_ego_length():
+    def follows(track, **kwargs):
+        return motion_hypotheses(track, (0., 1.), **kwargs)[0].name == "rear_follower"
+
+    actor = _vehicle("rear", -4.9, vx=1.)
+    assert follows(actor)
+    assert not follows(replace(actor, yaw_rad=.35))
+    assert not follows(replace(actor, pos_sigma_m=.11))
+    assert not follows(replace(actor, observation_age_s=.11))
+    assert not follows(actor, measurement_age_s=.11)
+    assert follows(replace(actor, observation_age_s=.07), measurement_age_s=.07)
+    assert not follows(actor, ego=EgoStateV6(length_m=5.1))
+    assert not follows(replace(actor, center_xy=(-4.9, 2.5)))
+
+
+@pytest.mark.parametrize("sign", (-1, 1))
+@pytest.mark.parametrize("x, vx, speed, steer, actual", (
+    (-6., 5., 4., .25, 0.),  # commanded turn
+    (-6., 5., 4., 0., .5),   # wheels still turning
+    (-8., 6., 6., .1, 0.),   # small steering input sweeps more than 35 cm
+))
+def test_turn21_initially_aft_follower_vetoes_encroaching_candidate(sign, x, vx, speed, steer, actual):
+    actor = _vehicle("follower", x, sign*2.45, vx=vx)
+    straight = _frame(0, (actor,), speed=speed)
+    assert VisibleShield().tick(straight).shield_status == "BASE_PASS"
+    obs = _frame(0, (actor,), speed=speed, command=(.5, 0., sign*steer), steer_actual=sign*actual)
+    tick = VisibleShield().tick(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "rear/follower/rear_follower"
+    assert tick.u_issued.as_tuple() != obs.native_command
+
+
+@pytest.mark.parametrize("mode", ("emg", "full"))
+def test_turn21_straight_tailgater_launch_released(mode):
+    obs = _frame(0, (_vehicle("tail", -4.95, vx=.5),), command=(.8, 0., 0.))
+    tick = V6Controller(mode).step(obs)
+    assert tick.min_rear_clearance_m < 0. and tick.shield_status == "BASE_PASS"
+    assert tick.u_issued.as_tuple() == obs.native_command
+
+
+@pytest.mark.parametrize("vx", (.25, .30, .35))
+def test_turn21_straight_follower_speed_boundary(vx):
+    obs = _frame(0, (_vehicle("tail", -4.95, vx=vx),), command=(.8, 0., 0.))
+    tick = VisibleShield().tick(obs)
+    if vx > .30:
+        assert tick.shield_status == "BASE_PASS" and tick.min_rear_clearance_m < 0.
+    else:
+        assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/tail/")

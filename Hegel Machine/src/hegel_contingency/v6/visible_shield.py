@@ -7,7 +7,9 @@ from time import perf_counter_ns
 
 import numpy as np
 
-from .actuator_envelope import BrakingPlantEnvelope, rollout_bank
+from .actuator_envelope import (
+    CARLA_DELAY_TICKS, BrakingPlantEnvelope, rollout_bank, stack_delay_banks,
+)
 from .curved_path import sample_path_pose_and_curvature
 from .execution_receipt import OPPORTUNITY_STAGES, V6TickReceipt
 from .native_preview import DirectControlPreviewer
@@ -69,7 +71,7 @@ def _boundary_segments(lines):
                               classification="static")
 
 
-def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
+def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=4):
     """Check committed steering and the stopping path against physical edges."""
     ego = obs.ego
     native_steer = obs.native_command[2]
@@ -221,10 +223,13 @@ def _clearer_exit(obs, tracks, bank, j, free, eps):
     return True
 
 
-def _terminal_reasons(obs, actions, bank, distance):
+def _terminal_reasons(obs, actions, bank, distance, delay_ticks):
     ego = obs.ego
-    maximum = bank.speed[..., 6:].max(axis=(0, 2))
-    limit = max(ego.speed_limit_mps, float(bank.speed[..., 6].max()))
+    # Only the pending prefix is unavoidable. A candidate must not increase
+    # a pre-existing excess on either plant, even during its first pulse.
+    maximum = bank.speed[..., delay_ticks:].max(axis=-1)
+    limit = np.maximum(ego.speed_limit_mps, bank.speed[..., delay_ticks])
+    speeding = (maximum > limit + 1e-9).any(axis=0)
     travel = distance[..., -1].max(axis=0)
     reasons = []
     for j, action in enumerate(actions):
@@ -236,7 +241,7 @@ def _terminal_reasons(obs, actions, bank, distance):
                 break
         if legal_hold(ego) and action.command.throttle > 0:
             cause = "terminal/legal_stop"
-        elif maximum[j] > limit + 1e-9:
+        elif speeding[j]:
             cause = "terminal/speed_limit"
         elif bank.speed[:,j,-1].max() > 0:
             cause = "terminal/incomplete_stop"
@@ -253,9 +258,14 @@ class VisibleShield:
     """
 
     def __init__(self, previewer=None, *, plant=None, release=None, eps_hard=0.05,
+                 delay_ticks_set=CARLA_DELAY_TICKS,
                  w_u=1.0, w_j=0.0001, w_p=0.05, w_h=0.01):
         if any(not isfinite(x) or x < 0 for x in (eps_hard, w_u, w_j, w_p, w_h)):
             raise ValueError("invalid shield margins or weights")
+        delays = tuple(delay_ticks_set)
+        if not delays or any(type(d) is not int or d < 0 for d in delays):
+            raise ValueError("expected nonnegative whole-tick delays")
+        self.delay_ticks_set = tuple(sorted(set(delays)))
         self.previewer = DirectControlPreviewer() if previewer is None else previewer
         self.plant = BrakingPlantEnvelope() if plant is None else plant
         self.release = ProgressRelease() if release is None else release
@@ -265,10 +275,58 @@ class VisibleShield:
         self._last_action = None
         self._history = ()
 
-    def _cost(self, j, actions, bank, distance):
+    def _forecast(self, obs):
+        """Align the last measured acceleration with the previous issued pedal."""
+        prev, history = self._previous, obs.applied_command_history
+        consecutive = prev is not None and obs.decision_frame == prev.decision_frame + 1
+        if consecutive and len(history) < len(self._history):
+            history = self._history[:len(self._history) - len(history)] + history
+        plant = deepcopy(self.plant)
+        if (history and obs.ego.speed_mps > 6 and obs.capture_frame == obs.decision_frame
+                and (prev is None or consecutive and prev.capture_frame < obs.capture_frame)):
+            plant.observe(history[-1][1], max(0., -obs.ego.accel_mps2))
+        elif prev is not None:
+            plant.observe(0., 0.)
+        return history, plant
+
+    def _verify(self, obs, tracks, history, plant, actions, *, remaining=None, first_only=False):
+        """Conjoin both plants at every admissible delay, including for promotion."""
+        horizon = rear_horizon(tracks, obs.ego, obs.measurement_age_s)
+        commands = [a.command for a in actions]
+        # For pre-verification, retain the stopping horizon of the whole bank.
+        if first_only:
+            actions = actions[:1]
+        banks = []
+        terminal = [""] * len(actions)
+        road = np.full(len(actions), CLEAR)
+        for delay in self.delay_ticks_set:
+            bank = rollout_bank(obs.ego, history, commands, plant, delay_ticks=delay,
+                                rear_horizon_s=horizon, remaining_ticks=remaining)
+            if first_only:
+                bank = replace(bank, **{key: getattr(bank, key)[:, :1] for key in
+                               ("x", "y", "yaw", "speed", "steer", "accel")})
+            banks.append(bank)
+            distance = np.zeros_like(bank.speed)
+            steps = (bank.speed[..., :-1] + bank.speed[..., 1:]) * (bank.h/2)
+            np.cumsum(steps, axis=-1, out=distance[..., 1:])
+            if delay == self.delay_ticks_set[0]:
+                nominal_distance = distance
+            gap = _road_clearance(obs, bank, distance, self.eps_hard, actions=actions,
+                                  prefix_ticks=delay + 4)
+            np.minimum(road, gap, out=road)
+            causes = _terminal_reasons(obs, actions, bank, distance, delay)
+            terminal = [prior or cause for prior, cause in zip(terminal, causes)]
+        combined = stack_delay_banks(banks)
+        sweep = verify_rollouts(combined, obs.ego, tracks, eps_hard=self.eps_hard,
+                                measurement_age_s=obs.measurement_age_s)
+        return combined, nominal_distance, sweep, road, terminal
+
+    def _cost(self, j, actions, bank, distance, ego):
         u, base = actions[j].command, actions[0].command
         deviation = sum((a-b)**2 for a, b in zip(u.as_tuple(), base.as_tuple()))
-        jerk = ((bank.accel[0,j,6]-bank.accel[0,j,5])/bank.h)**2
+        delay = self.delay_ticks_set[0]
+        before = bank.accel[0, j, delay-1] if delay else ego.accel_mps2
+        jerk = ((bank.accel[0, j, delay]-before)/bank.h)**2
         lost = max(0., distance[0,0,-1] - distance[0,j,-1])
         switch = self._last_action is not None and self._last_action != actions[j].action_id
         wu, wj, wp, wh = self.weights
@@ -287,21 +345,13 @@ class VisibleShield:
                 chain[key] = value
         ego, eps = obs.ego, self.eps_hard
         tracks = _with_dropouts(obs, prev)
-        consecutive = prev is not None and obs.decision_frame == prev.decision_frame + 1
-        history = obs.applied_command_history
-        if consecutive and len(history) < len(self._history):
-            # A short producer FIFO supersedes just the matching suffix.
-            history = self._history[:len(self._history) - len(history)] + history
-        plant, release = deepcopy(self.plant), copy(self.release)
-        # History[-6:] is pending. The preceding command was active during
-        # the last measurement interval. Never learn from the new decision.
-        if (len(history) >= 7 and ego.speed_mps > 6 and obs.capture_frame == obs.decision_frame
-                and (prev is None or consecutive and prev.capture_frame < obs.capture_frame)):
-            plant.observe(history[-7][1], max(0., -ego.accel_mps2))
-        elif prev is not None:
-            plant.observe(0., 0.)
+        history, plant = self._forecast(obs)
+        release = copy(self.release)
+        max_delay = self.delay_ticks_set[-1]
         free = _free_distance(ego, tracks, eps)
-        cap = launch_speed_cap(ego.speed_limit_mps, plant.b_lower(ego.speed_mps, 1.), 0.30, free)
+        cap = launch_speed_cap(ego.speed_limit_mps, plant.b_lower(ego.speed_mps, 1.),
+                               .05 * max_delay, free)
+        preventive = tuple(preventive)
         actions = self.previewer.preview(obs, v_cap=cap, preventive=preventive)
         base = actions[0].command
         # A promoted preparation changes the preferred slot, never the
@@ -309,23 +359,24 @@ class VisibleShield:
         reference = obs.native_command if policy_reference is None else policy_reference.command.as_tuple()
         if actions[0].action_id != "a_base" or base.as_tuple() != reference:
             raise AssertionError("preview must preserve the reference command")
+        # A promoted policy occupies the reference slot. The controller
+        # restores its contract ID and the native alias after commitment.
+        extra = () if policy_reference is not None else tuple(
+            p.action_id if hasattr(p, "action_id") else p.contract_id for p in preventive)
+        if extra and not set(extra).issubset(a.action_id for a in actions):
+            raise AssertionError("preview lost a preventive candidate")
         creep = next((j for j, a in enumerate(actions) if a.action_id == "a_creep"), None)
         remaining = {creep: release.remaining_ticks} if (
             creep is not None and release.remaining_ticks) else None
-        bank = rollout_bank(ego, history, [a.command for a in actions], plant,
-                            rear_horizon_s=rear_horizon(tracks), remaining_ticks=remaining)
-        steps = (bank.speed[..., :-1] + bank.speed[..., 1:]) * (bank.h/2)
-        distance = np.zeros_like(bank.speed)
-        np.cumsum(steps, axis=-1, out=distance[..., 1:])
-        sweep = verify_rollouts(bank, ego, tracks, eps_hard=eps,
-                                measurement_age_s=obs.measurement_age_s)
-        road = _road_clearance(obs, bank, distance, eps, actions=actions)
-        terminal = _terminal_reasons(obs, actions, bank, distance)
+        bank, distance, sweep, road, terminal = self._verify(
+            obs, tracks, history, plant, actions, remaining=remaining)
         rejects = {}
         for j, action in enumerate(actions):
-            # Only aligned followers reach the rear channel. All other rear
-            # actors can veto even a coasting or accelerating turn via visible.
-            rear_rej = sweep.rear_reason[j] if action.command.brake > 0.05 else ""
+            # A follower cannot veto a straight launch. A turning candidate
+            # can sweep into that same follower even with both pedals off.
+            exempt = (action.command.brake <= .05 and abs(action.command.steer) <= .15
+                      and abs(ego.steer_actual) <= .15 and not sweep.rear_lateral_conflict[j])
+            rear_rej = "" if exempt else sweep.rear_reason[j]
             reason = (sweep.visible_reason[j] or rear_rej
                       or ("road/boundary" if road[j] <= 0 else "") or terminal[j])
             if reason:
@@ -346,7 +397,8 @@ class VisibleShield:
                 sweep.peak_deficit[j], sweep.final_deficit[j],
                 _clearer_exit(obs, tracks, bank, j, free, eps), max(ages),
                 min(cap, actions[j].target_speed_mps), bank.speed[:,j].max())
-        mode = release.step(obs, base, guarded=guarded, evidence=evidence, history=history)
+        mode = release.step(obs, base, guarded=guarded, evidence=evidence,
+                            history=history[-(max_delay+1):])
         # Release is a terminal constraint. A coast must not bypass HOLD,
         # nor can a preventive candidate bypass an unverified launch.
         allowed = []
@@ -373,14 +425,16 @@ class VisibleShield:
             chosen = 0
             status = "BASE_HOLD" if low and base.throttle == 0 else "BASE_PASS"
         elif feasible:
-            chosen = min(feasible, key=lambda j: self._cost(j, actions, bank, distance))
+            chosen = min(feasible, key=lambda j: self._cost(j, actions, bank, distance, ego))
             status = "VERIFIED_PULSE" if chosen == creep else "SHIELD_MODULATED"
         else:
             status = "NO_JOINT_FEASIBLE_ACTION"
             # A moving native command can be the least severe response to a
             # rear threat. Never accelerate into a mandatory stop or invent
             # throttle in mitigation.
-            choices = [j for j in allowed if actions[j].command.throttle == 0
+            standard = [j for j in allowed if actions[j].action_id not in extra
+                        and (j != 0 or policy_reference is None)]
+            choices = [j for j in standard if actions[j].command.throttle == 0
                        or (j == 0 and not low and not terminal[j])]
 
             def mitigation(j):
@@ -390,18 +444,16 @@ class VisibleShield:
                 return (min(front_pen, back_pen), front_pen, -sweep.impact_speed[j],
                         not terminal[j], road_pen, actions[j].command.brake)
 
-            chosen = max(choices or allowed, key=mitigation)
+            chosen = max(choices or standard, key=mitigation)
         selected = actions[chosen]
         issued = self.previewer.commit(selected)
         if issued != selected.command or self.previewer.u_feedback != issued:
             raise AssertionError("issued or feedback command differs from verified command")
         self.plant, self.release = plant, release
-        self._history = history[-6:] + (issued.as_tuple(),)
+        self._history = (history + (issued.as_tuple(),))[-(max_delay+1):]
         self._previous, self._last_action = obs, selected.action_id
-        extra = {a.action_id for a in actions if a.action_id not in
-                 ("a_base", "a_coast", "a_soft", "a_medium", "a_firm", "a_stop", "a_creep")}
         applied = selected.action_id in extra
-        chain.update(proposed=bool(extra), verified=bool(extra.difference(rejects)),
+        chain.update(proposed=bool(extra), verified=any(name not in rejects for name in extra),
                      selected=applied, issued=applied, feedback=applied)
         return V6TickReceipt(
             decision_ns=obs.decision_ns, observation_digest=digest, u_base=base,
@@ -409,4 +461,5 @@ class VisibleShield:
             overlay_override=issued != base, selected_action_id=selected.action_id,
             shield_status=status, progress_state=mode, min_visible_clearance_m=float(sweep.visible[chosen]),
             min_rear_clearance_m=float(sweep.rear[chosen]), first_rejection_reason_by_candidate=rejects,
-            opportunity_chain=chain, shield_ms=(perf_counter_ns()-started)*1e-6)
+            opportunity_chain=chain, candidate_contract_ids=extra,
+            shield_ms=(perf_counter_ns()-started)*1e-6)

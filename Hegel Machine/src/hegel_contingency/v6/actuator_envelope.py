@@ -7,6 +7,11 @@ import math
 import numpy as np
 
 
+# turn21_carla0915_actuation_chronology.json: the command is visible on
+# the first tick, with strong brake deceleration one 50 ms tick later.
+CARLA_DELAY_TICKS = (0, 1)
+
+
 class BrakingPlantEnvelope:
     """Bounds for the weak/strong transmission modes seen in 12/E.
 
@@ -54,7 +59,7 @@ class BrakingPlantEnvelope:
 
 @dataclass(frozen=True)
 class RolloutBank:
-    """Arrays indexed [plant, candidate, time], plant 0 weak, 1 strong.
+    """Arrays indexed [plant, candidate, time], weak/strong per delay.
 
     t is one-dimensional in seconds. steer is normalized. accel contains
     realized interval accelerations, with one fewer sample than speed.
@@ -68,6 +73,27 @@ class RolloutBank:
     speed: np.ndarray
     steer: np.ndarray
     accel: np.ndarray
+
+
+def stack_delay_banks(banks):
+    """Batch the swept checks, extending only the stationary tail of each stop."""
+    if len(banks) == 1:
+        return banks[0]
+    longest = max(banks, key=lambda bank: len(bank.t))
+
+    def stack(name):
+        size = len(longest.t) - int(name == "accel")
+        result = np.empty((2*len(banks), longest.x.shape[1], size))
+        for i, bank in enumerate(banks):
+            values = getattr(bank, name)
+            rows = result[2*i:2*i+2]
+            rows[..., :values.shape[-1]] = values
+            # All rollouts end at rest with constant heading and steer.
+            rows[..., values.shape[-1]:] = values[..., -1:]
+        return result
+
+    return RolloutBank(longest.t, longest.h, *(stack(name) for name in
+                       ("x", "y", "yaw", "speed", "steer", "accel")))
 
 
 def _triple(command):

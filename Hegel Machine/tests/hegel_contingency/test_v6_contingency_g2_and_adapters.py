@@ -15,12 +15,17 @@ import pytest
 from hegel_contingency.v6 import (
     OCCLUDED_WITH_SUPPORT, OPPORTUNITY_STAGES, PREPARATION_STAGES, UNKNOWN_GEOMETRY, VISIBLE,
     BrakingPlantEnvelope, ContingencyReceipt, EgoStateV6, InformationTimingModel,
-    MapPolylineV6, ObservationV6, TrackV6, V6Controller, V6TickReceipt,
+    MapPolylineV6, ObservationV6, OcclusionLocus, TrackV6, V6Controller, V6TickReceipt,
     VisibilitySpeedEnvelope, build_contingency_candidates, classify_support, conflict_time_intervals,
     evaluate_preparation, extract_occlusion_loci, hidden_time_intervals, information_features,
     motion_hypotheses, observation_digest, resolution_weights, robust_cvar_loss,
     signed_conflict_gaps, signed_time_separation,
 )
+from hegel_contingency.v6.contingency_bank import direct_action
+from hegel_contingency.v6.occlusion_loci import (
+    EMERGENCE_GRID_S, physical_emergence_bank, signed_physical_gaps,
+)
+from hegel_contingency.v6.preparation_value import _prefix
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,8 +74,10 @@ def _check(obs, receipt):
     assert math.isfinite(chain["vop_t"]) and 0. <= chain["delta_a_max"] <= 1.+1e-10
     assert type(chain["active_loci_count"]) is int
     assert ContingencyReceipt.from_dict(json.loads(json.dumps(receipt.to_dict()))).digest == receipt.digest
+    assert chain["selected"] == chain["issued"] == chain["feedback"]
+    assert chain["selected"] == (receipt.selected_action_id in receipt.candidate_contract_ids)
     if chain["selected"]:
-        assert chain["verified"] and chain["native_command_changed"]
+        assert chain["verified"] and chain["proposed"] and chain["native_command_changed"]
         assert receipt.min_visible_clearance_m > 0 and receipt.min_rear_clearance_m > 0
         assert receipt.overlay_override and chain["first_rejection_stage"] is None
 
@@ -216,22 +223,24 @@ def test_g2_saturated_yield_ids_are_unique_at_grid_speeds(velocity):
 
 
 def _walk_replay(mode, emerges):
-    """20 Hz closed loop. Evolve actual issued pedals through a six-tick FIFO."""
+    """20 Hz closed loop with immediate CARLA 0.9.15 pedal transport."""
     controller = V6Controller(mode)
     trace, positions = [], []
-    fifo = [(0., 0., 0.)]*6
+    history = ()
     x, v, impact = 0., 8., 0.
     for i in range(130):
         tracks = (_van(8.5-x),)
-        if emerges and i >= 4:
-            y = 2.25-1.5*(i-4)*.05
+        # turn21_carla0915_actuation_chronology.json removed six queued
+        # pedals. Reveal six frames later to keep the same emergency stop point.
+        if emerges and i >= 10:
+            y = 2.25-1.5*(i-10)*.05
             tracks += (TrackV6(track_id="ped", center_xy=(13.5-x, y), velocity_xy=(0., -1.5),
                                length_m=.6, width_m=.6, classification="pedestrian"),)
             if abs(13.5-x) <= 2.7 and abs(y) <= 1.3:
                 impact = v
                 break
         obs = _obs(i, tracks, v, (min(.65, max(0., 8.-v)), 0., 0.),
-                   applied_command_history=tuple(fifo))
+                   applied_command_history=history)
         # No clearance for a lateral maneuver in this single-lane replay.
         obs = replace(obs, ego=replace(obs.ego, lane_width_m=3.1,
                                        left_boundary_m=-1.55, right_boundary_m=1.55))
@@ -239,8 +248,8 @@ def _walk_replay(mode, emerges):
         _check(obs, receipt)
         trace.append(receipt)
         positions.append((x, v))
-        fifo.append(receipt.u_issued.as_tuple())
-        throttle, brake, steer = fifo.pop(0)
+        history = (receipt.u_issued.as_tuple(),)
+        throttle, brake, steer = history[-1]
         assert steer == 0.
         speed = max(0., v + .05*(3.*throttle-4.2*brake))
         x += .025*(v+speed)
@@ -253,10 +262,10 @@ def test_g2_pedestrian_twin_intervention_impact_cost_and_recovery(mode):
     hazard, _, impact = _walk_replay(mode, True)
     empty, poses, _ = _walk_replay(mode, False)
     emergency, _, emergency_impact = _walk_replay("emg", True)
-    assert [t.digest for t in hazard[:4]] == [t.digest for t in empty[:4]]
-    assert hazard[4].observation_digest != empty[4].observation_digest
-    assert all(not r.overlay_override for r in emergency[:4])
-    early = hazard[0].opportunity_chain
+    assert [t.digest for t in hazard[:10]] == [t.digest for t in empty[:10]]
+    assert hazard[10].observation_digest != empty[10].observation_digest
+    assert all(not r.overlay_override for r in emergency[:10])
+    early = next(r.opportunity_chain for r in hazard[:10] if r.opportunity_chain["selected"])
     assert early["selected"] and early["delta_a_max"] > .05 and early["vop_t"] > .05
     assert impact < emergency_impact and emergency_impact > 0.
     assert poses[-1, 1] > 6. and poses[:, 1].mean() > 4.
@@ -279,7 +288,8 @@ def _twins(prefix, left, right, mode="geom"):
 
 
 def test_g2_moving_truck_is_both_obstacle_and_occluder():
-    truck = _vehicle("truck", 21.6, vx=8., large=True)
+    # Move the lead in by 12 m/s * .25 s of removed pending travel.
+    truck = _vehicle("truck", 18.6, vx=8., large=True)
     prefix = (_obs(0, (truck,), 12., (.5, 0., 0.)),)
     crossing = _vehicle("crossing", 25., -3., vy=7.)
     seen, empty = _twins(prefix, _obs(1, (truck, crossing), 12.), _obs(1, (truck,), 12.))
@@ -294,7 +304,7 @@ def test_g2_moving_truck_is_both_obstacle_and_occluder():
 
 def test_g2_cut_in_intent_has_no_extra_visible_track():
     adjacent = _vehicle("adjacent", 9.5, 2.6, 4., -.2)
-    prefix = (_obs(0, (adjacent,)),)
+    prefix = (_obs(0, (adjacent,), command=(.5, 0., 0.)),)
     lane = replace(adjacent, velocity_xy=(4., 0.))
     merge = replace(adjacent, center_xy=(9.7, 2.5), velocity_xy=(4., -1.5))
     seen, _ = _twins(prefix, _obs(1, (merge,)), _obs(1, (lane,)))
@@ -317,8 +327,8 @@ def test_g2_nonmonotone_arrival_pass_and_stop_both_beat_gentle():
     locus, = extract_occlusion_loci(obs)
     t = np.arange(81)*.05
     def gap(b, duration):
-        braking = np.minimum(duration, np.maximum(0., t-.30))
-        x = 8.*t - b*braking*(np.maximum(0., t-.30)-.5*braking)
+        braking = np.minimum(duration, np.maximum(0., t-.05))
+        x = 8.*t - b*braking*(np.maximum(0., t-.05)-.5*braking)
         poses = np.column_stack((t, x, 0.*t, 0.*t))
         reveal = InformationTimingModel().estimate(obs, locus, poses)
         return signed_time_separation(conflict_time_intervals(poses, locus),
@@ -333,9 +343,9 @@ def test_g2_nonmonotone_arrival_pass_and_stop_both_beat_gentle():
 
 
 def test_g2_rear_follower_suppresses_hard_preparation():
-    rear = _vehicle("rear", -21.8, vx=10.)
-    bare = _obs(1, (_van(),))
-    followed = _obs(1, (_van(), rear))
+    rear = _vehicle("rear", -24.2, vx=10.)
+    bare = _obs(1, (_van(),), command=(.5, 0., 0.))
+    followed = replace(bare, tracks=(_van(), rear))
     alone, joint = _twins((_obs(),), bare, followed)
     assert alone[-1].opportunity_chain["selected"] and alone[-1].u_issued.brake > .5
     assert joint[-1].u_issued.brake < alone[-1].u_issued.brake
@@ -345,7 +355,9 @@ def test_g2_rear_follower_suppresses_hard_preparation():
 
 
 def test_g2_mode_differentiation_fifo_and_binding_gate():
-    obs = _obs(tracks=(_van(),))
+    # At the measured delay, native coasting can wait another two frames.
+    # A throttle request makes the same van a binding preparation decision.
+    obs = _obs(tracks=(_van(),), command=(.5, 0., 0.))
     modes = ("emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled")
     outputs = {}
     for mode in modes:
@@ -366,6 +378,106 @@ def test_g2_mode_differentiation_fifo_and_binding_gate():
     fifo = ((0., 1., 0.),)*6
     buffered = V6Controller("geom").step(replace(obs, applied_command_history=fifo))
     assert buffered.opportunity_chain["vop_t"] != outputs["geom"].opportunity_chain["vop_t"]
+    assert buffered.opportunity_chain["vop_t"] == V6Controller("geom").step(
+        replace(obs, applied_command_history=fifo[-1:])).opportunity_chain["vop_t"]
+    plant = BrakingPlantEnvelope()
+    contracts = build_contingency_candidates(obs, extract_occlusion_loci(obs), plant)
+    commands = tuple(direct_action(obs, c, plant).command for c in contracts)
+    speed, _, _, _ = _prefix(obs, fifo, 4.2, contracts, commands)
+    # No carry-over brake credit on the unprepared throttle trajectory.
+    np.testing.assert_allclose(speed[:, -1, 1], 8. + .05*3.*.5)
+
+
+def _fixed_clock(reveal):
+    return InformationTimingModel("fixed_delay", confirmation_latency_s=0., fixed_delay_s=reveal)
+
+
+def test_turn21_path_b_reveal_cannot_move_the_physical_crossing():
+    locus = OcclusionLocus("ped", None, (15., 2.75), (15., 0.), 15., 1, "pedestrian",
+                           OCCLUDED_WITH_SUPPORT, False, 0., .2, 0., 2.5, .75, (.02, .20))
+    t = np.arange(81)*.05
+    # Reproduce the Path A sign flip on the same 10 m/s ego trajectory.
+    gaps = [signed_conflict_gaps(t, 10.*t, 0.*t, 0.*t, locus, reveal) for reveal in (.95, 1.05)]
+    np.testing.assert_allclose(gaps, (-.065, .035))
+    emergence, enter, leave = physical_emergence_bank(locus)
+    np.testing.assert_array_equal(emergence, EMERGENCE_GRID_S)
+    np.testing.assert_allclose(enter, emergence+.8)
+    np.testing.assert_allclose(leave, emergence+1.4)
+    obs = _obs(v=10.)
+    contracts = build_contingency_candidates(obs, (locus,))
+    for reveal in (.95, 1.05):
+        with patch("hegel_contingency.v6.preparation_value.signed_physical_gaps",
+                   wraps=signed_physical_gaps) as compare:
+            evaluate_preparation(obs, (locus,), contracts, timing_model=_fixed_clock(reveal),
+                                 separate_physical_clock=True)
+        assert compare.called
+        for call in compare.call_args_list:
+            start, end = call.args[-2:]
+            np.testing.assert_array_equal(start, enter)
+            np.testing.assert_array_equal(end, leave)
+            fixed = signed_physical_gaps(t, 10.*t, 0.*t, 0.*t, locus, start, end)
+            np.testing.assert_allclose(fixed, (-.215, -.565, -.315, .035, .385, .785))
+
+
+def test_turn21_path_b_delayed_information_never_lowers_optimal_loss():
+    obs = _obs(tracks=(_van(),), command=(.5, 0., 0.))
+    loci = extract_occlusion_loci(obs)
+    bank = build_contingency_candidates(obs, loci)
+
+    def losses(contracts, reveal):
+        value = evaluate_preparation(obs, loci, contracts, timing_model=_fixed_clock(reveal),
+                                     separate_physical_clock=True)
+        return np.array((value.j_prep,) + value.j_wait)
+
+    # Check both the optimal policy and each root, including a weak yield
+    # where the extra delay strictly increases the collision loss.
+    for contracts in [bank] + [(c,) for c in bank]:
+        early, late = losses(contracts, .95), losses(contracts, 1.05)
+        assert np.all(early <= late + 1e-9)
+        if contracts == bank[:1]:
+            assert early[0] < late[0]
+    np.testing.assert_allclose(losses(bank, 4.), losses(bank, 4.1))
+
+
+def test_turn21_path_b_activates_before_pedestrian_resolution():
+    controller = V6Controller("full_sep")
+    receipts = []
+    for i in range(3):
+        # First three observable frames of the G2 pedestrian twins.
+        obs = _obs(i, (_van(8.5-.4*i),))
+        receipt = controller.step(obs)
+        _check(obs, receipt)
+        receipts.append(receipt)
+    assert any(r.opportunity_chain["selected"] and r.u_issued.brake > 0 for r in receipts)
+
+
+@pytest.mark.parametrize("mode, clock", [
+    ("geom_sep", "geometric"), ("full_sep", "survival"),
+    ("full_sep_fixed_delay", "fixed_delay"), ("full_sep_shuffled", "shuffled"),
+])
+def test_turn21_path_b_supported_by_both_producers(mode, clock):
+    ctrl = V6Controller(mode)
+    assert ctrl.separate_physical_clock and ctrl.timing_model.mode == clock
+    assert "B0_V6_" + mode in state.ARMS and vad._MODES["VAD_V6_" + mode] == mode
+    obs = _obs(tracks=(_van(),), command=(.5, 0., 0.))
+    _check(obs, ctrl.step(obs))
+
+
+def test_turn21_execution_row_binds_contract_to_preview_and_feedback():
+    obs = _obs(tracks=(_van(),), command=(.5, 0., 0.))
+    receipt = V6Controller("full_sep").step(obs)
+    row = vad.execution_row(receipt, receipt.u_issued)
+    assert row["contract_mapped"] and row["selected_contract_id"] in receipt.candidate_contract_ids
+    assert row["u_observed_applied"] is None
+    with pytest.raises(ValueError):
+        replace(receipt, candidate_contract_ids=())
+    for flag in ("selected", "issued", "feedback", "verified", "proposed"):
+        with pytest.raises(ValueError):
+            replace(receipt, opportunity_chain=dict(receipt.opportunity_chain, **{flag: False}))
+    native = V6Controller("emg").step(obs)
+    unknown = replace(native, selected_action_id="unknown")
+    row = vad.execution_row(unknown, native.u_issued)
+    assert row["selected_contract_id"] is None and row["contract_mapped"] is False
 
 
 @pytest.mark.parametrize("mode", ["geom", "full"])
@@ -494,6 +606,12 @@ def _telemetry(path, arm, count):
     for row in data["steps"]:
         assert row["feedback_ok"] is True and row["shield_status"]
         assert row["u_applied"] == row["u_feedback"] == row["u_verified"] == row["u_issued"]
+        chain = row["opportunity_chain"]
+        assert chain["selected"] == chain["issued"] == chain["feedback"] == (
+            row["selected_contract_id"] is not None)
+        if chain["selected"]:
+            assert chain["proposed"] and chain["verified"] and row["contract_mapped"]
+            assert row["selected_contract_id"] in row["candidate_contract_ids"]
         assert row["overlay_override"] == (row["u_base"] != row["u_applied"])
         assert row["step_ms"] >= row["plan_ms"] >= 0.
         assert row["speed_mps"] > 0.
@@ -540,6 +658,7 @@ def _vad_replay(tmp_path, monkeypatch, arm, variant=0):
     assert agent.get_metric_info.call_count == count
     data = _telemetry(agent.telemetry_path, arm, count)
     assert data["track"] == "B2D-N" and data["summary"]["n_traffic_cone_raw"] == count
+    assert all(row["u_observed_applied"] is None for row in data["steps"])
     assert data["summary"]["mean_vad_infer_ms"] >= 0.
     assert all(r["n_traffic_cone_raw"] == 1 and r["vad_infer_ms"] >= 0. for r in data["steps"])
     if arm in ("VAD", "VAD_DISABLED"):
@@ -557,7 +676,8 @@ def test_g2_vad_disabled_bit_identity_and_sensor_extras(tmp_path, monkeypatch):
     assert disabled == alternate
 
 
-@pytest.mark.parametrize("suffix", ["emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled"])
+@pytest.mark.parametrize("suffix", ["emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled",
+                                    "full_sep", "geom_sep", "full_sep_fixed_delay", "full_sep_shuffled"])
 def test_g2_vad_end_to_end_pid_and_telemetry(tmp_path, monkeypatch, suffix):
     arm = "VAD_V6_" + suffix
     trace, data = _vad_replay(tmp_path, monkeypatch, arm)
@@ -659,7 +779,8 @@ def test_g2_state_drivable_bounds_include_one_opposite_lane_and_stop_at_cycles(m
     assert state._drivable_bounds(chain, chain.lane_width, 0.) == (-1.75, 15.75)
 
 
-@pytest.mark.parametrize("arm", ["B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full"])
+@pytest.mark.parametrize("arm", ["B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full",
+                                 "B0_V6_full_sep"])
 def test_g2_state_raycast_native_pid_and_telemetry(arm, driver, tmp_path, monkeypatch):
     monkeypatch.setattr(state, "carla", state_v5.carla)
     monkeypatch.setattr(state, "CarlaDataProvider", state_v5.CarlaDataProvider)
@@ -672,6 +793,11 @@ def test_g2_state_raycast_native_pid_and_telemetry(arm, driver, tmp_path, monkey
     assert agent.track == state.Track.MAP
     for i in range(3):
         control = agent.run_step({}, i*.05)
+        if i == 0:
+            # The evaluator applies the returned control between callbacks.
+            # An independent reading can differ from the issued command.
+            observed = SimpleNamespace(throttle=.125, brake=0., steer=-.25)
+            monkeypatch.setattr(agent.hero_actor, "get_control", lambda: observed, raising=False)
         obs = agent.last_observation
         assert agent.planner.memory.tick_count == i+1
         assert obs.ego.geometry_source == "map" and len(obs.map_polylines) == 2
@@ -688,3 +814,4 @@ def test_g2_state_raycast_native_pid_and_telemetry(arm, driver, tmp_path, monkey
     assert len(json.loads(agent.metric_path.read_text())) == 3
     data = _telemetry(agent.telemetry_path, arm, 3)
     assert data["track"] == "B2D-S" and "junction_completion" in data
+    assert [r["u_observed_applied"] for r in data["steps"]] == [vars(observed), vars(observed), None]

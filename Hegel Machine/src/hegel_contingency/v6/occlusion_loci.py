@@ -17,6 +17,7 @@ VISIBLE = "VISIBLE"
 OCCLUDED_WITH_SUPPORT = "OCCLUDED_WITH_SUPPORT"
 UNKNOWN_GEOMETRY = "UNKNOWN_GEOMETRY"
 Intervals = Tuple[Tuple[float, float], ...]
+EMERGENCE_GRID_S = (0., .35, .70, 1.05, 1.40, 1.80)
 
 
 @dataclass(frozen=True)
@@ -384,7 +385,24 @@ def _contact_rows(t, x, y, yaw, locus, length_m, width_m):
         rows[i].append((t[k], t[j]))
     # If an interval contains contact, d0+d1-2r <= arc length <= pi/2*chord.
     ambiguous = ~solid & (d0+d1 <= 2.*r + (pi/2)*chord + 1.e-12)
-    for i, k in zip(*np.nonzero(ambiguous)):
+    ii, kk = np.nonzero(ambiguous)
+    if ii.size > 32:
+        # Piecewise-linear routes produce many fixed-heading crossings in
+        # a bank of delayed brakes. Clip the straight, face-only segments
+        # together, leaving turns and corner contacts to the arc solver.
+        simple = ((half[ii, kk] == 0.) & (np.abs(q[ii, kk]) <= b)
+                  & (np.abs(q[ii, kk+1]) <= b) & (p[ii, kk] != p[ii, kk+1]))
+        i, k = ii[simple], kk[simple]
+        x = p[i, k]
+        dx = p[i, k+1]-x
+        u, v = (-a-r-x)/dx, (a+r-x)/dx
+        lo, hi = np.maximum(0., np.minimum(u, v)), np.minimum(1., np.maximum(u, v))
+        hit = lo <= hi
+        start, duration = t[k], t[k+1]-t[k]
+        for row, left, right in zip(i[hit], (start+lo*duration)[hit], (start+hi*duration)[hit]):
+            rows[row].append((left, right))
+        ii, kk = ii[~simple], kk[~simple]
+    for i, k in zip(ii, kk):
         bounds = _clip(float(p[i, k]), float(q[i, k]), float(p[i, k+1]), float(q[i, k+1]),
                        float(half[i, k]), a, b, r)
         start, duration = t[k], t[k+1]-t[k]
@@ -407,12 +425,30 @@ def conflict_time_intervals(ego_poses, locus, *, length_m=4.8, width_m=2.) -> In
     return _union(_contact_rows(*poses.T, locus, length_m, width_m)[0])
 
 
-def hidden_time_bounds(locus, reveal_s):
-    """Single immediate-emergence world. Accept scalar or array reveal times."""
+def _crossing_bounds(locus, emergence_s):
     x, y = locus.conflict_xy
     d = hypot(x-locus.emergence_xy[0], y-locus.emergence_xy[1])
     r, v = locus.conflict_radius_m, locus.max_emergence_speed_mps
-    return reveal_s+max(0., d-r)/v, reveal_s+(d+r)/v
+    return emergence_s+max(0., d-r)/v, emergence_s+(d+r)/v
+
+
+def physical_emergence_bank(locus, *, horizon_s=4.):
+    """Path B physical worlds, shared by all actions and information clocks.
+
+    Return parallel vectors of emergence, entry and exit times. Keep each
+    crossing window intact even if the ego rollout ends during the crossing.
+    """
+    if not isfinite(horizon_s) or horizon_s <= 0.:
+        raise ValueError("expected positive horizon")
+    grid = np.asarray(EMERGENCE_GRID_S)
+    emergence = grid[grid <= horizon_s]
+    enter, leave = _crossing_bounds(locus, emergence)
+    return emergence, enter, leave
+
+
+def hidden_time_bounds(locus, reveal_s):
+    """Path A assumes immediate emergence on reveal."""
+    return _crossing_bounds(locus, reveal_s)
 
 
 def hidden_time_intervals(locus, reveal_s, *, emergence_intervals=None, horizon_s=inf) -> Intervals:
@@ -440,7 +476,7 @@ def signed_time_separation(ego_intervals, hidden_intervals) -> float:
                default=inf)
 
 
-def _straight_gaps(t, x, y, yaw, locus, reveal_s, length_m, width_m, return_contact):
+def _straight_gaps(t, x, y, yaw, locus, enter, leave, length_m, width_m, return_contact):
     """Exact single visit when the path is monotone and the disc chord fixed."""
     if np.any(yaw != yaw[..., :1]):
         return None
@@ -453,15 +489,18 @@ def _straight_gaps(t, x, y, yaw, locus, reveal_s, length_m, width_m, return_cont
         return None
     # A lateral offset can vary freely within the half-width. Outside
     # that strip it must stay constant, including which side it is on.
-    off = np.copysign(np.maximum(np.abs(cross)-width_m/2, 0.), cross)
-    if np.any(off != off[..., :1]):
-        return None
     r = locus.conflict_radius_m
-    arm = r*r-off[..., 0]**2
+    if not np.any(np.abs(cross) > width_m/2):
+        arm = r*r
+    else:
+        off = np.copysign(np.maximum(np.abs(cross)-width_m/2, 0.), cross)
+        if np.any(off != off[..., :1]):
+            return None
+        arm = r*r-off[..., 0]**2
     span = length_m/2 + np.sqrt(np.maximum(0., arm))
     visits = (arm >= 0.) & (along[..., 0] <= span) & (along[..., -1] >= -span)
     if not visits.any():
-        empty = np.full(along.shape[:-1], np.inf)
+        empty = np.full(along.shape[:-1] + (enter.shape[-1],), np.inf)
         return (empty, empty) if return_contact else empty
     # A plateau on either boundary is occupied in full. The exit is
     # therefore the last equality before the first strictly greater point.
@@ -474,37 +513,66 @@ def _straight_gaps(t, x, y, yaw, locus, reveal_s, length_m, width_m, return_cont
     targets = np.stack((-span, span), axis=-1)
     part = np.divide(targets-lo, hi-lo, out=np.zeros_like(lo), where=hi > lo)
     crossings = t[j] + part*(t[k]-t[j])
-    start = crossings[..., 0]
-    end = np.where(after > 0, crossings[..., 1], t[-1])
-    enter, leave = hidden_time_bounds(locus, np.asarray(reveal_s))
-    gaps = np.where(visits, np.maximum(start-leave, enter-end), np.inf)
+    start = crossings[..., :1]
+    end = np.where(after[..., None] > 0, crossings[..., 1:], t[-1])
+    gaps = np.where(visits[..., None], np.maximum(start-leave, enter-end), np.inf)
     if return_contact:
         return gaps, np.where(gaps <= 0., np.maximum(start, enter), np.inf)
     return gaps
 
 
+def _batch_gaps(t, x, y, yaw, locus, enter, leave, length_m, width_m, return_contact):
+    """Compute ego occupancy once per trajectory, then compare all worlds."""
+    t = np.asarray(t, float)
+    x, y, yaw = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), yaw)
+    gaps = _straight_gaps(t, x, y, yaw, locus, enter, leave, length_m, width_m, return_contact)
+    if gaps is not None:
+        return gaps
+    rows = _contact_rows(t, x, y, yaw, locus, length_m, width_m)
+    n = enter.shape[-1]
+    shape = x.shape[:-1] + (n,)
+    out = np.full((len(rows), n), np.inf)
+    first = np.full_like(out, np.inf) if return_contact else None
+    visits = [(i, lo, hi) for i, row in enumerate(rows) if row for lo, hi in _union(row)]
+    if visits:
+        # Each disconnected visit can independently be the first contact
+        # or the closest approach, with a different answer in each world.
+        indices, lo, hi = zip(*visits)
+        idx = np.asarray(indices)
+        a = np.broadcast_to(enter, shape).reshape(out.shape)[idx]
+        b = np.broadcast_to(leave, shape).reshape(out.shape)[idx]
+        start, end = np.asarray(lo)[:, None], np.asarray(hi)[:, None]
+        sep = np.maximum(start-b, a-end)
+        np.minimum.at(out, idx, sep)
+        if return_contact:
+            np.minimum.at(first, idx, np.where(sep <= 0., np.maximum(start, a), np.inf))
+    return (out.reshape(shape), first.reshape(shape)) if return_contact else out.reshape(shape)
+
+
+def signed_physical_gaps(t, x, y, yaw, locus, enter, leave, *, length_m=4.8, width_m=2.,
+                         return_contact=False):
+    """Path B signed gaps against fixed physical windows, shape (..., worlds).
+
+    The optional first contact times have the same shape and are +inf for
+    clear passes. Every trajectory is tested against every supplied window.
+    """
+    enter, leave = np.asarray(enter, float), np.asarray(leave, float)
+    if (enter.ndim != 1 or enter.shape != leave.shape or not np.isfinite(leave).all()
+            or not np.all((0. <= enter) & (enter <= leave))):
+        raise ValueError("expected parallel vectors of crossing entry and exit times")
+    return _batch_gaps(t, x, y, yaw, locus, enter, leave, length_m, width_m, return_contact)
+
+
 def signed_conflict_gaps(t, x, y, yaw, locus, reveal_s, *, length_m=4.8, width_m=2.,
                          return_contact=False):
-    """Temporal separation for a batch of trajectories sharing a time grid.
+    """Path A temporal separation for trajectories sharing a time grid.
 
     Coordinates have shape (..., T). Each row has its own causal reveal time.
     Preserve disconnected visits even if the first visit is a safe pass.
     Optionally also return first contact times (+inf for separation).
     """
-    t = np.asarray(t, float)
-    x, y, yaw = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), yaw)
-    gaps = _straight_gaps(t, x, y, yaw, locus, reveal_s, length_m, width_m, return_contact)
-    if gaps is not None:
-        return gaps
-    rows = _contact_rows(t, x, y, yaw, locus, length_m, width_m)
-    out = np.full(x.shape[:-1], np.inf)
-    first = np.full_like(out, np.inf) if return_contact else None
-    enter, leave = hidden_time_bounds(locus, np.broadcast_to(reveal_s, out.shape))
-    for i, intervals in enumerate(rows):
-        if intervals:
-            visits = _union(intervals)
-            a, b = enter.flat[i], leave.flat[i]
-            out.flat[i] = signed_time_separation(visits, ((a, b),))
-            if return_contact and out.flat[i] <= 0:
-                first.flat[i] = next(max(lo, a) for lo, hi in visits if lo <= b and hi >= a)
-    return (out, first) if return_contact else out
+    enter, leave = hidden_time_bounds(locus, np.asarray(reveal_s)[..., None])
+    result = _batch_gaps(t, x, y, yaw, locus, enter, leave, length_m, width_m, return_contact)
+    if return_contact:
+        return result[0][..., 0], result[1][..., 0]
+    return result[..., 0]

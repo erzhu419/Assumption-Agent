@@ -1,13 +1,12 @@
 """Causal finite-policy comparison and execution through the V6 visible shield."""
-from copy import deepcopy
 from dataclasses import dataclass, replace
-from math import isfinite
+from math import hypot, isfinite
 from types import MappingProxyType
 from typing import Optional, Tuple
 
 import numpy as np
 
-from .actuator_envelope import BrakingPlantEnvelope, rollout_bank
+from .actuator_envelope import CARLA_DELAY_TICKS, BrakingPlantEnvelope
 from .contingency_bank import (
     VisibilitySpeedEnvelope, WeightedContract, build_contingency_candidates, direct_action,
 )
@@ -16,10 +15,11 @@ from .execution_receipt import OPPORTUNITY_STAGES, V6TickReceipt
 from .information_model import InformationTimingModel
 from .native_preview import DirectControlPreviewer, VadNativePreviewer
 from .occlusion_loci import (
-    OCCLUDED_WITH_SUPPORT, extract_occlusion_loci, signed_conflict_gaps,
+    OCCLUDED_WITH_SUPPORT, extract_occlusion_loci, physical_emergence_bank,
+    signed_conflict_gaps, signed_physical_gaps,
 )
-from .swept_footprint import rear_horizon, verify_rollouts
-from .visible_shield import VisibleShield, _road_clearance, _terminal_reasons, _with_dropouts
+from .swept_footprint import _follower
+from .visible_shield import VisibleShield, _with_dropouts
 
 
 WAIT_DELAYS = (.20, .40)
@@ -29,7 +29,7 @@ PREPARATION_STAGES = (
     "native_command_changed", "applied_control_changed",
 )
 _H = .05
-_FIFO = 6
+_FIFO = max(CARLA_DELAY_TICKS)
 _T = np.arange(81)*_H
 _WAIT = np.array((0.,) + WAIT_DELAYS)[:, None, None]
 
@@ -118,28 +118,30 @@ def _path_poses(obs, arc, offsets):
 
 
 def _prefix(obs, history, b, contracts, commands):
-    """All (wait, policy) rows share the exact pending longitudinal FIFO."""
+    """Root trajectories with one tick of onset uncertainty, shared across worlds."""
     v = obs.ego.speed_mps
-    first = [v]
-    pending = history[-_FIFO:]
-    missing = (min(1., max(0., obs.ego.accel_mps2/3.)), 0., obs.ego.steer_actual)
-    for throttle, brake, _ in (missing,)*(_FIFO-len(pending)) + pending:
-        first.append(max(0., first[-1]+_H*(3.*throttle-b*brake)))
     native = 3.*obs.native_command[0] - b*obs.native_command[1]
     # The last column is never preparing. It is available to both wait
     # optimizations, including a pass before the crossing window.
     acceleration = np.array([3.*u.throttle-b*u.brake for u in commands] + [native])[None, :, None]
+    # CARLA 0.9.15 (turn21_carla0915_actuation_chronology.json) releases a
+    # brake immediately. Use the greater of d=0 and d=1 acceleration in the
+    # first interval, so the old pedal cannot subsidize a throttle release.
+    previous = (3.*history[-1][0] - b*history[-1][1] if history else
+                min(3., max(0., obs.ego.accel_mps2)))
+    first = np.where(_WAIT > 0., native, acceleration)
+    v_pending = np.maximum(0., v + _H*np.maximum(previous, first))
     loss = np.array([c.delta_v for c in contracts]+[0.])[None, :, None]
     offset = np.array([c.lateral for c in contracts]+[0.])[None, :, None]
     elapsed = np.maximum(0., _T-_FIFO*_H)
     active = np.maximum(0., elapsed-_WAIT)
-    v_start = np.maximum(0., first[-1] + native*np.minimum(elapsed, _WAIT))
+    v_start = np.maximum(0., v_pending + native*np.minimum(elapsed, _WAIT))
     # Hold the executable first pedal up to the requested loss, then coast.
     # A native brake remains in force when the request is no stronger.
     change = acceleration*active
     change = np.where(acceleration < min(0., native), np.maximum(change, -loss), change)
     speed = np.maximum(0., v_start+change)
-    speed[..., :_FIFO+1] = first
+    speed[..., 0] = v
     u = np.minimum(1., active/1.5)
     offsets = offset*u**3*(10.+u*(-15.+6.*u))
     return speed, _integrate(speed), offsets, native
@@ -153,6 +155,11 @@ def _branches(speed, arc, reveal, b, native):
     """
     ticks = np.ceil(np.minimum(reveal, _T[-1])/_H - 1e-10).astype(int)
     k = np.minimum(len(_T)-1, _FIFO + np.maximum(ticks, np.rint(_WAIT[..., 0]/_H).astype(int)))
+    return _continuations(speed, arc, k, b, native)
+
+
+def _continuations(speed, arc, k, b, native):
+    """Continue the same root trajectory up to each absolute switch tick."""
     after = _T - _T[k][..., None]
     v0, d0 = _take(speed, k), _take(arc, k)
 
@@ -170,12 +177,9 @@ def _branches(speed, arc, reveal, b, native):
 def _rear_limit(obs):
     limit = None
     for tr in obs.tracks:
-        x, y = tr.center_xy
-        if x >= 0 or abs(y) >= 2.+tr.width_m/2 or not tr.velocity_valid:
+        if not _follower(tr, obs.ego, obs.measurement_age_s):
             continue
-        vx, vy = tr.velocity_xy
-        if vx <= .3 or abs(vy) >= .5*vx:
-            continue
+        x, vx = tr.center_xy[0], tr.velocity_xy[0]
         dt = np.minimum(np.maximum(_T-1.3, 0.), vx/5.)
         demand = (x + (tr.length_m + obs.ego.length_m)/2 + tr.pos_sigma_m
                   + vx*np.minimum(_T, 1.3) + dt*(vx-2.5*dt))
@@ -183,20 +187,19 @@ def _rear_limit(obs):
     return limit
 
 
-def _world_loss(obs, locus, branch, offsets, reveal, reference, rear, weights):
-    speed, arc = branch
-    x, y, yaw = _path_poses(obs, arc, offsets)
-    ego = obs.ego
-    gap, contact = signed_conflict_gaps(_T, x, y, yaw, locus, reveal,
-                                       length_m=ego.length_m, width_m=ego.width_m,
-                                       return_contact=True)
-    hit = gap <= 0.
+def _contact_loss(speed, contact, weights):
     # Interpolate on the first overlapping visit, including contacts
     # shorter than a simulator tick and entries after a disjoint safe pass.
     tick = np.minimum(contact, _T[-1])/_H
     k = np.minimum(tick.astype(int), len(_T)-2)
     impact_speed = (_take(speed, k)[..., 0]*(1.-(tick-k))
                     + _take(speed, k+1)[..., 0]*(tick-k))
+    return np.isfinite(contact)*(weights.contact + weights.severity*(impact_speed/8.)**2)
+
+
+def _common_loss(ego, branch, offsets, reference, rear, weights):
+    """Costs independent of crossing location, emergence and information."""
+    speed, arc = branch
     rear_hit = False if rear is None else np.any(arc <= rear, axis=-1)
     stop = min((d for d in (ego.red_light_stop_dist_m, ego.stop_sign_dist_m) if d is not None),
                default=np.inf)
@@ -209,13 +212,96 @@ def _world_loss(obs, locus, branch, offsets, reveal, reference, rear, weights):
     comfort = np.abs(np.diff(accel, axis=-1)).sum(axis=-1)/10. + np.abs(offsets[..., -1])
     common = (weights.rear*rear_hit + weights.legal*legal + weights.progress*progress
               + weights.comfort*comfort)
-    hazard = common + hit*(weights.contact + weights.severity*(impact_speed/8.)**2)
-    return common, hazard, ~(hit | rear_hit | legal)
+    return common, rear_hit | legal
+
+
+def _world_loss(obs, locus, branch, offsets, reveal, reference, rear, weights):
+    """Path A couples the crossing window to each trajectory's reveal."""
+    speed, arc = branch
+    x, y, yaw = _path_poses(obs, arc, offsets)
+    _, contact = signed_conflict_gaps(_T, x, y, yaw, locus, reveal, length_m=obs.ego.length_m,
+                                     width_m=obs.ego.width_m, return_contact=True)
+    common, violation = _common_loss(obs.ego, branch, offsets, reference, rear, weights)
+    return common, common + _contact_loss(speed, contact, weights), ~violation & np.isinf(contact)
+
+
+def _physical_contacts(obs, locus, branch, offsets, enter, leave, first, row, col, k, roots):
+    """Switches after the last crossing share the root's exact contact times."""
+    end = min(len(_T), int(np.searchsorted(_T, leave[-1])) + 1)
+    early = (k >= first[row, col, 0]) & (k < end-1)
+    # Each root has a final no-switch row. Use that one row for every
+    # switch too late to affect any crossing, including censored clocks.
+    inspect = np.concatenate((roots, np.flatnonzero(early)))
+    # Reject unreachable windows before projecting thousands of poses onto
+    # a curved route. The centre's distance is bounded by arc plus offset.
+    # A constant-twist interval bows at most half its chord off the segment,
+    # whose length is at most one speed step plus two lateral offsets.
+    ego = obs.ego
+    radius = .5*hypot(ego.length_m, ego.width_m) + locus.conflict_radius_m
+    margin = 2.*np.max(np.abs(offsets[..., -1])) + .5*_H*(ego.speed_mps + 3.*_T[-1])
+    reach = hypot(*locus.conflict_xy) - radius - margin
+    possible = branch[1][inspect, end-1] >= reach
+    contact = np.full((len(inspect), len(enter)), np.inf)
+    if possible.any():
+        ids = inspect[possible]
+        # Include the interval straddling the earliest possible contact.
+        arc = branch[1][ids, :end]
+        start = max(0, int((arc >= reach).argmax(axis=-1).min())-1)
+        x, y, yaw = _path_poses(obs, arc[:, start:], offsets[ids, start:end])
+        _, contact[possible] = signed_physical_gaps(
+            _T[start:end], x, y, yaw, locus, enter, leave, length_m=ego.length_m,
+            width_m=ego.width_m, return_contact=True)
+    out = contact[:len(roots)].reshape(first.shape)[row, col]
+    out[early] = contact[len(roots):]
+    return out
+
+
+def _separated_losses(obs, estimates, speed, arc, offsets, b, native, reference, rear, weights):
+    """Optimize over nested sets of switches on a shared 20 Hz time grid.
+
+    Each world permits every switch at or after its information time and
+    mandatory wait, plus the onset tick. Switching at the horizon keeps the
+    root throughout. Delaying information can only remove alternatives.
+    """
+    worlds = []
+    for locus, reveal in estimates:
+        emergence, enter, leave = physical_emergence_bank(locus, horizon_s=_T[-1])
+        info = np.maximum(np.broadcast_to(reveal, speed.shape[:-1])[..., None], emergence)
+        ticks = np.ceil(np.minimum(np.maximum(_WAIT, info), _T[-1])/_H - 1e-10).astype(int)
+        worlds.append((locus, enter, leave, np.minimum(ticks + _FIFO, len(_T)-1)))
+    # Materialize each reachable switch only once, across all loci. The
+    # chronological switch rows for each (wait, root) are contiguous.
+    earliest = np.minimum.reduce([first[..., :1] for _, _, _, first in worlds])
+    row, col, k = np.nonzero(np.arange(len(_T)) >= earliest)
+    roots = np.flatnonzero(k == len(_T)-1)
+    starts = np.r_[0, 1 + roots[:-1]]
+    hold, brake = _continuations(speed[row, col], arc[row, col], k, b, native)
+    lateral = offsets[row, col]
+    common = [_common_loss(obs.ego, branch, lateral, reference, rear, weights)
+              for branch in (hold, brake)]
+    for locus, enter, leave, first in worlds:
+        allowed = k[:, None] >= first[row, col]
+        # A negative observation cannot rule out a later emergence. Resume
+        # native control in the empty world only after the last such wait.
+        empty = np.where(allowed[:, -1], common[0][0], np.inf)
+        clear_cost = np.minimum.reduceat(empty, starts).reshape(first.shape[:-1])
+        hazard = np.full(allowed.shape, np.inf)
+        feasible = np.zeros_like(allowed)
+        for branch, (cost, violation) in zip((hold, brake), common):
+            contact = _physical_contacts(obs, locus, branch, lateral, enter, leave,
+                                         first, row, col, k, roots)
+            loss = cost[:, None] + _contact_loss(branch[0][:, None, :], contact, weights)
+            np.minimum(hazard, loss, where=allowed, out=hazard)
+            feasible |= allowed & ~violation[:, None] & np.isinf(contact)
+        optimal = np.minimum.reduceat(hazard, starts, axis=0).reshape(first.shape)
+        reachable = np.logical_or.reduceat(feasible, starts, axis=0).reshape(first.shape)
+        yield clear_cost, optimal.max(axis=-1), reachable.all(axis=-1)
 
 
 def evaluate_preparation(obs, loci, contracts, actuator_envelope=None, *, timing_model=None,
                          commands=None, history=None, weights=LossWeights(), eta_t=.05,
-                         eps_a=.05, alpha=.90, risk_weight=.25) -> PreparationValue:
+                         eps_a=.05, alpha=.90, risk_weight=.25,
+                         separate_physical_clock=False) -> PreparationValue:
     """Optimize over the finite bank, with worst-case loss across supported loci.
 
     Columns are root actions. Conditional recourse may depend on the resolved
@@ -244,17 +330,25 @@ def evaluate_preparation(obs, loci, contracts, actuator_envelope=None, *, timing
     deadline = False
     ks = _FIFO + np.rint(_WAIT[:, 0, 0]/_H).astype(int)
     stopping = arc[0, -1, ks] + speed[0, -1, ks]**2/(2.*b)
-    for locus in active:
-        reveal = clock.estimate_bank(obs, locus, _T, x, y, plant)
-        clear, brake = _branches(speed, arc, reveal, b, native)
-        empty, passage, through_ok = _world_loss(
-            obs, locus, clear, offsets, reveal, reference, rear, weights)
-        _, yield_loss, yield_ok = _world_loss(
-            obs, locus, brake, offsets, reveal, reference, rear, weights)
-        objective = robust_cvar_loss(empty, np.minimum(passage, yield_loss),
-                                     locus.prior_prob_bounds, alpha=alpha, risk_weight=risk_weight)
+    estimates = [(locus, clock.estimate_bank(obs, locus, _T, x, y, plant)) for locus in active]
+    if separate_physical_clock:
+        separated = _separated_losses(obs, estimates, speed, arc, offsets, b, native,
+                                      reference, rear, weights)
+    for locus, reveal in estimates:
+        if separate_physical_clock:
+            empty, hazard, feasible = next(separated)
+        else:
+            clear, brake = _branches(speed, arc, reveal, b, native)
+            empty, passage, through_ok = _world_loss(
+                obs, locus, clear, offsets, reveal, reference, rear, weights)
+            _, yield_loss, yield_ok = _world_loss(
+                obs, locus, brake, offsets, reveal, reference, rear, weights)
+            hazard = np.minimum(passage, yield_loss)
+            feasible = through_ok | yield_ok
+        objective = robust_cvar_loss(empty, hazard, locus.prior_prob_bounds,
+                                     alpha=alpha, risk_weight=risk_weight)
         np.maximum(costs, objective, out=costs)
-        measure = (through_ok | yield_ok)[:, :-1] @ mass
+        measure = feasible[:, :-1] @ mass
         np.maximum(delta, measure[0]-measure[1:], out=delta)
         entry = locus.path_arc_s_m - obs.ego.length_m/2 - locus.conflict_radius_m
         deadline |= bool(stopping[0] <= entry < stopping[-1])
@@ -287,38 +381,16 @@ class ContingencyReceipt(V6TickReceipt):
         object.__setattr__(self, "opportunity_chain", MappingProxyType(chain))
 
 
-def _context(shield, obs):
-    """Mirror the core's aligned plant update on a private forecast copy."""
-    prev, history = shield._previous, obs.applied_command_history
-    consecutive = prev is not None and obs.decision_frame == prev.decision_frame+1
-    if consecutive and len(history) < len(shield._history):
-        history = shield._history[:len(shield._history)-len(history)] + history
-    plant = deepcopy(shield.plant)
-    if (len(history) >= 7 and obs.ego.speed_mps > 6 and obs.capture_frame == obs.decision_frame
-            and (prev is None or consecutive and prev.capture_frame < obs.capture_frame)):
-        plant.observe(history[-7][1], max(0., -obs.ego.accel_mps2))
-    elif prev is not None:
-        plant.observe(0., 0.)
-    return history, plant
-
-
 def _physical_veto(shield, obs, history, plant, proposal, standard):
     """Never put an infeasible preventive command in the mitigation pool."""
     tracks = _with_dropouts(obs, shield._previous)
-    # The longest stop in the bank sets the common sweep horizon. Even
-    # a short hard stop needs protection through the slower alternatives.
-    bank = rollout_bank(obs.ego, history, [a.command for a in (proposal,)+standard], plant,
-                        rear_horizon_s=rear_horizon(tracks))
-    bank = replace(bank, **{key: getattr(bank, key)[:, :1] for key in
-                           ("x", "y", "yaw", "speed", "steer", "accel")})
-    sweep = verify_rollouts(bank, obs.ego, tracks, eps_hard=shield.eps_hard,
-                            measurement_age_s=obs.measurement_age_s)
+    _, _, sweep, road, terminal = shield._verify(
+        obs, tracks, history, plant, (proposal,)+standard, first_only=True)
     if sweep.visible_reason[0] or sweep.rear_reason[0]:
         return sweep.visible_reason[0] or sweep.rear_reason[0]
-    distance = _integrate(bank.speed)
-    if _road_clearance(obs, bank, distance, shield.eps_hard, actions=(proposal,))[0] <= 0:
+    if road[0] <= 0:
         return "road/boundary"
-    return _terminal_reasons(obs, (proposal,), bank, distance)[0]
+    return terminal[0]
 
 
 class _PolicyPreview:
@@ -366,7 +438,9 @@ class V6Controller:
     """One episode, one preview bank and one VisibleShield commitment per tick."""
 
     _CLOCKS = {"geom": "geometric", "full": "survival",
-               "full_fixed_delay": "fixed_delay", "full_shuffled": "shuffled"}
+               "full_fixed_delay": "fixed_delay", "full_shuffled": "shuffled",
+               "geom_sep": "geometric", "full_sep": "survival",
+               "full_sep_fixed_delay": "fixed_delay", "full_sep_shuffled": "shuffled"}
 
     def __init__(self, mode="full", previewer=None, *, actuator_envelope=None, timing_model=None,
                  eta_t=.05, eps_a=.05, seed=0, weights=LossWeights(), alpha=.90, risk_weight=.25):
@@ -375,6 +449,7 @@ class V6Controller:
         if not all(isfinite(v) and v >= 0. for v in (eta_t, eps_a, risk_weight)) or not 0 <= alpha < 1:
             raise ValueError("invalid preparation gate or risk parameters")
         self.mode = mode
+        self.separate_physical_clock = "_sep" in mode
         self.previewer = previewer if previewer is not None else DirectControlPreviewer()
         self.shield = VisibleShield(self.previewer, plant=actuator_envelope)
         self.timing_model = timing_model or InformationTimingModel(
@@ -395,7 +470,7 @@ class V6Controller:
         # Leave low-speed launches and pulse termination entirely to G1.
         if (self.mode != "emg" and active and obs.ego.speed_mps > shield.release.low_speed_mps
                 and shield.release.state == "BASE"):
-            history, plant = _context(shield, obs)
+            history, plant = shield._forecast(obs)
             if self.mode == "viscap":
                 cap = VisibilitySpeedEnvelope(plant).build(obs, active)
                 if cap is not None:
@@ -413,7 +488,7 @@ class V6Controller:
             # Above the launch range v_cap <= 1 can never create a creep row.
             bank = self.previewer.preview(obs, v_cap=1., preventive=extras)
             standard, proposed = bank[:-len(extras)], bank[-len(extras):]
-            if (standard[0].command.as_tuple() != obs.native_command
+            if (not standard or standard[0].command.as_tuple() != obs.native_command
                     or any(a.action_id != c.contract_id for a, c in zip(proposed, contracts))):
                 raise AssertionError("preview lost native or contract identity")
             if self.mode != "viscap":
@@ -421,7 +496,8 @@ class V6Controller:
                     obs, active, contracts, plant, timing_model=self.timing_model,
                     commands=tuple(a.command for a in proposed), history=history,
                     eta_t=self.eta_t, eps_a=self.eps_a, weights=self.weights,
-                    alpha=self.alpha, risk_weight=self.risk_weight)
+                    alpha=self.alpha, risk_weight=self.risk_weight,
+                    separate_physical_clock=self.separate_physical_clock)
             proposal = proposed[contracts.index(value.contract)]
             changed = proposal.command != standard[0].command
             if value.loses_feasibility:
@@ -468,5 +544,6 @@ class V6Controller:
                      vop_t=value.vop_t, delta_a_max=value.delta_a_max, active_loci_count=len(active))
         chain["first_rejection_stage"] = next((k for k in PREPARATION_STAGES if not chain[k]), None)
         return ContingencyReceipt(**dict(evidence, selected_action_id=action_id,
+                                         candidate_contract_ids=tuple(c.contract_id for c in contracts),
                                          first_rejection_reason_by_candidate=reasons,
                                          opportunity_chain=chain))

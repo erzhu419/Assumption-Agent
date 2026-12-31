@@ -314,14 +314,15 @@ def _write(path, data):
     return path
 
 
-def _campaign(root, base="VAD"):
+def _campaign(root, base="VAD", arms=None):
     xml = root / "routes.xml"
     xml.write_text('<routes><route id="1" town="Town01"><scenarios><scenario type="Crossing"/>'
                    '</scenarios></route><route id="2" town="Town02"/></routes>', encoding="utf-8")
     attempts = []
-    arms = [base, base + "_V6_emg", base + "_V6_full", base + "_V6_viscap", base + "_V6_geom"]
-    if base == "VAD":
-        arms.append("VAD_V5_full")
+    if arms is None:
+        arms = [base, base + "_V6_emg", base + "_V6_full", base + "_V6_viscap", base + "_V6_geom"]
+        if base == "VAD":
+            arms.append("VAD_V5_full")
     for index, arm in enumerate(arms):
         records = []
         for rid in ("1", "2"):
@@ -473,3 +474,372 @@ def test_b0_emg_frozen_v5_and_clock_ablation_contrasts(tmp_path):
     assert report["contrasts"]["V6_full - B0_emg_v5_frozen"]["right"] == "B0_emg"
     assert "V6_full - V6_full_fixed_delay" in report["contrasts"]
     assert "V6_full - V6_full_shuffled" in report["contrasts"]
+
+
+def _parent_pins():
+    return dict(controller_commit="a" * 40, adapter_commit="b" * 40, scorer_commit="c" * 40,
+                dependency_pins={"numpy": "1.24.4"}, max_infra_retries=1,
+                seeds=dict(traffic_manager_seed=419, model_seed=0, weather_seed=2, analysis_seed=419),
+                endpoints_and_thresholds={"DS": 0, "SR": 0}, outcome_embargo_policy="until lock",
+                B=16, seed=419)
+
+
+def _child_pins(xml, families, track="B2D-S", stage="lockbox_63", secondary=(), bridge=()):
+    runtime = dict(renderer_digest="a" * 64)
+    if track == "B2D-N":
+        runtime.update(perception_adapter_version="vad-1", vad_ckpt_sha256="d" * 64,
+                       resolved_inference_only_pipeline=[{"type": "Normalize"}])
+    arms = ev.TRACK_ARMS[track] + secondary + bridge
+    return dict(track=track, stage=stage, parent_manifest=ev.build_prospective_registration_v2(**_parent_pins()),
+                predecessor_receipt_digest="e" * 64 if stage == "official_220" else None,
+                route_xml_sha256=hashlib.sha256(xml.read_bytes()).hexdigest(), family_map_sha256=_sha(families),
+                route_order_manifest=["1", "2"], schedule={"shard": 0},
+                carla_binary_and_renderer_flags={"binary": "CarlaUE4", "flags": ["-RenderOffScreen"]},
+                runtime_pins=runtime, arm_configs={arm: {"name": arm} for arm in arms},
+                secondary_arms=secondary, descriptive_bridge_arms=bridge)
+
+
+def _resign(manifest, **updates):
+    body = dict(manifest, **updates)
+    del body["manifest_sha256"]
+    return dict(body, manifest_sha256=_sha(body))
+
+
+@pytest.mark.parametrize("track,stage,secondary,bridge", [
+    ("B2D-S", "lockbox_63", ("B0_V6_geom",), ()),
+    ("B2D-N", "official_220", (), ("VAD_V5_full",)),
+])
+def test_v2_preflight_and_registered_reports(tmp_path, track, stage, secondary, bridge):
+    primary = ev.TRACK_ARMS[track]
+    xml, attempts = _campaign(tmp_path, arms=primary + secondary + bridge)
+    families = {"route_to_family": {"1": "A", "2": "B"}}
+    pins = _child_pins(xml, families, track, stage, secondary, bridge)
+    manifest = ev.build_prospective_registration_v2(**pins)
+    assert manifest["protocol"] == ev.PROTOCOL_V2
+    assert manifest["primary_arms"] == list(primary)
+    assert manifest["parent_digest"] == pins["parent_manifest"]["manifest_sha256"]
+    explicit = dict(pins, **_parent_pins(), parent_digest=manifest["parent_digest"])
+    del explicit["parent_manifest"]
+    assert ev.build_prospective_registration_v2(**explicit) == manifest
+    assert manifest["analysis"] == dict(B=16, seed=419, two_way_iut=["Delta_1", "Delta_2"],
+                                        three_way_iut=["Delta_1", "Delta_2", "Delta_3"])
+    assert _resign(manifest) == manifest
+    path = _write(tmp_path / "families.json", families)
+    receipt = ev.preflight_prospective_campaign(manifest, xml, path)
+    assert receipt["manifest_sha256"] == manifest["manifest_sha256"]
+    assert receipt["receipt_sha256"] == _sha({k: v for k, v in receipt.items() if k != "receipt_sha256"})
+    with pytest.raises(TypeError):
+        receipt["stage"] = "other"
+    path.write_text(json.dumps(families, indent=4), encoding="utf-8")
+    assert ev.preflight_prospective_campaign(manifest, xml, path) == receipt
+    result = ev.summarize_campaign(tmp_path, xml, families, attempt_records=attempts, B=16,
+                                   registration_manifest=manifest)
+    assert result["prospective_authorized"] and result["attempt_selection_verified"]
+    assert result["preflight_receipt"] == receipt
+    assert result["sampling_unit"] == "family" and result["protocol"] == ev.PROTOCOL_V2
+    assert result["two_way_iut_p"] and "wlt" in result["contrasts"]["Delta_1"]["DS"]
+    assert result["arms"][primary[0]]["opportunity_funnel_nested"] == dict.fromkeys(ev.FUNNEL_STAGES, 2)
+    assert result["arms"][primary[0]]["tick_runtime"] == result["arms"][primary[0]]["progress_failure"] == 1
+    assert result["arms"][primary[0]]["infractions"]["out"] == 0
+
+    ledger = tmp_path / "attempts.jsonl"
+    ev.write_attempt_ledger(ledger, attempts)
+    output = tmp_path / "result.json"
+    args = ["summarize", "--campaign-dir", str(tmp_path), "--route-xml", str(xml),
+            "--attempts", str(ledger), "--family-map", str(path), "--B", "16", "--json-out", str(output)]
+    ev.main(args + ["--registration-manifest", str(_write(tmp_path / "registration.json", manifest))])
+    assert json.loads(output.read_bytes()) == result
+    ev.main(args + ["--extended"])
+    dev = json.loads(output.read_bytes())
+    assert not dev["prospective_authorized"] and dev["contrasts"] == result["contrasts"]
+
+
+def test_v2_invalid_or_inconsistent_pins_never_authorize(tmp_path):
+    xml, _ = _campaign(tmp_path, arms=ev.TRACK_ARMS["B2D-N"])
+    families = {"1": "A", "2": "B"}
+    pins = _child_pins(xml, families, "B2D-N", "official_220")
+    for change in (dict(predecessor_receipt_digest=None), dict(parent_digest="f" * 64),
+                   dict(stage="dev"), dict(track="B2D-X"), dict(analysis={"B": 5}),
+                   dict(primary_arms=["VAD", "VAD_V6_full"]), dict(secondary_arms=["VAD_V6_geom"]),
+                   dict(arm_configs={}), dict(controller_commit="d" * 40), dict(schedule=[]),
+                   dict(route_order_manifest=["1", "1"]), dict(runtime_pins={"renderer_digest": "a" * 64})):
+        with pytest.raises(ValueError):
+            ev.build_prospective_registration_v2(**dict(pins, **change))
+    manifest = ev.build_prospective_registration_v2(**pins)
+    path = _write(tmp_path / "families.json", families)
+    for invalid in (pins["parent_manifest"], ev.build_prospective_registration(**_registration()),
+                    dict(manifest, controller_commit="9" * 40),
+                    _resign(manifest, controller_commit="9" * 40),
+                    _resign(manifest, parent_digest="9" * 64),
+                    _resign(manifest, primary_arms=["VAD", "VAD_V6_full"]),
+                    _resign(manifest, analysis=dict(manifest["analysis"], seed=33)),
+                    _resign(manifest, route_xml_sha256="1" * 64),
+                    _resign(manifest, family_map_sha256="1" * 64)):
+        with pytest.raises(ValueError):
+            ev.preflight_prospective_campaign(invalid, xml, path)
+
+
+def test_v2_binding_is_mandatory_even_if_all_arms_share_the_same_wrong_pins(tmp_path):
+    xml, attempts = _campaign(tmp_path, arms=ev.TRACK_ARMS["B2D-S"])
+    families = {"1": "A", "2": "B"}
+    manifest = ev.build_prospective_registration_v2(**_child_pins(xml, families))
+    args = dict(attempt_records=attempts, registration_manifest=manifest, B=16, family_map=families)
+    mismatched = [dict(attempts[0], seed=0)] + attempts[1:]
+    for change in (dict(attempt_records=None), dict(attempt_records=attempts[:-1]),
+                   dict(attempt_records=mismatched), dict(family_map=None), dict(family_map={"1": "B", "2": "A"}),
+                   dict(attempt_records=[dict(a, seed=1) for a in attempts]),
+                   dict(attempt_records=[dict(a, shard=1) for a in attempts]),
+                   dict(attempt_records=[dict(a, renderer_digest="b" * 64) for a in attempts]),
+                   dict(attempt_records=[dict(a, attempt_ordinal=0) for a in attempts]),
+                   dict(seed=0), dict(B=12), dict(max_infra_retries=2),
+                   dict(registration_manifest=dict(manifest, stage="official_220")),
+                   dict(registration_manifest=_resign(manifest, route_xml_sha256="0" * 64)),
+                   dict(registration_manifest=_resign(manifest, route_order_manifest=["2", "1"]))):
+        with pytest.raises(ValueError):
+            ev.summarize_campaign(tmp_path, xml, **dict(args, **change))
+    dev = ev.summarize_campaign(tmp_path, xml, attempt_records=mismatched, B=16)
+    assert dev["attempt_selection_verified"] and not dev["attempt_ledger"]["acquisition"]["comparable"]
+    assert not dev["prospective_authorized"] and dev["sampling_unit"] == "route"
+    assert not ev.summarize_campaign(tmp_path, xml, families, attempt_records=attempts, B=16)["prospective_authorized"]
+
+
+def test_renderer_digest_defaults_to_canonical_binary_and_flags(tmp_path):
+    xml, attempts = _campaign(tmp_path, arms=ev.TRACK_ARMS["B2D-S"])
+    families = {"1": "A", "2": "B"}
+    pins = _child_pins(xml, families)
+    pins["runtime_pins"] = {"carla_version": "0.9.15"}
+    manifest = ev.build_prospective_registration_v2(**pins)
+    args = dict(registration_manifest=manifest, attempt_records=attempts, B=16)
+    with pytest.raises(ValueError, match="renderer_digest"):
+        ev.summarize_campaign(tmp_path, xml, families, **args)
+    for row in attempts:
+        row["renderer_digest"] = _sha(pins["carla_binary_and_renderer_flags"])
+    assert ev.summarize_campaign(tmp_path, xml, families, **args)["prospective_authorized"]
+
+
+@pytest.mark.parametrize("observed", [("B0", "B0_V6_full"), ev.TRACK_ARMS["B2D-S"] + ("B0_V6_viscap",)])
+def test_registered_missing_emg_or_unregistered_extra_arm_rejected(tmp_path, observed):
+    xml, attempts = _campaign(tmp_path, arms=observed)
+    families = {"1": "A", "2": "B"}
+    manifest = ev.build_prospective_registration_v2(**_child_pins(xml, families))
+    with pytest.raises(ValueError, match="registered arms"):
+        ev.summarize_campaign(tmp_path, xml, families, attempt_records=attempts,
+                              registration_manifest=manifest, B=16)
+    dev = ev.summarize_campaign(tmp_path, xml, attempt_records=attempts, B=16)
+    assert not dev["prospective_authorized"]
+
+
+def test_contact_crash_never_replaced_even_if_retry_arrives_first():
+    crash = _attempt(terminal_status="RPC timeout", failure_class="infra_crash", first_contact_frame=10)
+    audit = ev.validate_attempt_ledger([crash])
+    assert not audit["complete"] and audit["contact_crashes"] == [crash["attempt_uid"]]
+    for rows in ([crash, _attempt(ordinal=2)], [_attempt(ordinal=2), crash]):
+        with pytest.raises(ValueError, match="contact-bearing infra_crash cannot be silently replaced by retry"):
+            ev.validate_attempt_ledger(rows)
+    assert ev.validate_attempt_ledger([_attempt(ordinal=0)])["complete"]
+    with pytest.raises(ValueError, match="one-indexed"):
+        ev.validate_attempt_ledger([_attempt(ordinal=0)], strict_one_indexed=True)
+
+
+def _dispatch(attempt):
+    return {key: attempt[key] for key in ("attempt_uid", "arm", "route_id")}
+
+
+def test_dispatch_reconciliation_is_bidirectional_and_crash_tombstones_are_typed(tmp_path):
+    crash = _attempt(terminal_status="RPC timeout", failure_class="infra_crash", telemetry_digest=None)
+    rows = [crash, _attempt(ordinal=2)]
+    dispatch = [_dispatch(r) for r in rows]
+    tombstone = dict(dispatch[0], schema="hc-tombstone/1")
+    result = ev.validate_dispatch_reconciliation(dispatch, rows, [tombstone])
+    assert result["dispatch_verified"] and result["tombstones"] == [crash["attempt_uid"]]
+    assert ev.validate_attempt_ledger(rows, dispatch_records=dispatch, tombstones=[tombstone])["complete"]
+    path = tmp_path / "attempts.jsonl"
+    ev.write_attempt_ledger(path, rows, dispatch_records=dispatch, tombstones=[tombstone])
+    assert ev.read_attempt_ledger(path)[0].telemetry_digest is None
+    for invalid in (dispatch[:1], dispatch + [_dispatch(_attempt(rid="2"))], dispatch + dispatch[:1],
+                    [dict(dispatch[0], arm="B0"), dispatch[1]], [dispatch[0], dict(dispatch[1], route_id="2")]):
+        with pytest.raises(ValueError):
+            ev.validate_dispatch_reconciliation(invalid, rows, [tombstone])
+    for invalid in (None, [tombstone] * 2, [dict(tombstone, schema="hc-tombstone/0")],
+                    [dict(tombstone, route_id="2")], [dict(tombstone, **dispatch[1])],
+                    [dict(tombstone, attempt_uid="unknown")]):
+        with pytest.raises(ValueError):
+            ev.validate_attempt_ledger(rows, dispatch_records=dispatch, tombstones=invalid)
+    with pytest.raises(ValueError, match="tombstone"):
+        ev.validate_attempt_ledger(rows)
+    with pytest.raises(ValueError):
+        ev.validate_attempt_ledger([_attempt(telemetry_digest=None)])
+
+
+def test_registered_crash_digest_alone_cannot_replace_missing_sidecar(tmp_path):
+    xml, rows = _campaign(tmp_path, arms=ev.TRACK_ARMS["B2D-S"])
+    families = {"1": "A", "2": "B"}
+    manifest = ev.build_prospective_registration_v2(**_child_pins(xml, families))
+    crash = _attempt(arm="B0", terminal_status="RPC timeout", failure_class="infra_crash")
+    rows[0].update(attempt_ordinal=2, attempt_uid="recovered")
+    rows.insert(0, crash)
+    args = dict(registration_manifest=manifest, attempt_records=rows, B=16,
+                dispatch_records=[_dispatch(r) for r in rows])
+    with pytest.raises(ValueError, match="missing crash telemetry or tombstone"):
+        ev.summarize_campaign(tmp_path, xml, families, **args)
+    args["tombstones"] = [dict(_dispatch(crash), schema="hc-tombstone/1")]
+    assert ev.summarize_campaign(tmp_path, xml, families, **args)["prospective_authorized"]
+
+
+@pytest.mark.parametrize("record,log", [
+    (dict(scenario_removed_on_setup_failure=True, trigger_reached=True), ""),
+    (dict(scenario_removed_on_setup_failure=True, telemetry={"scenario_constructed": True}), ""),
+    (dict(trigger_reached=True), "Removing scenario"),
+])
+def test_setup_failure_cannot_coexist_with_trigger_or_explicit_construction(record, log):
+    with pytest.raises(ValueError, match="contradictory scenario evidence: setup failure with construction/trigger"):
+        ev._scenario_flags(record, log)
+
+
+def _event(instance, kind, frame, reason=None):
+    return dict(arm="B0", route_id="1", attempt_uid="B0-1-1", instance_id=instance, event_type=kind,
+                frame=frame, terminal_reason=reason)
+
+
+def test_scenario_instances_are_independent_and_ordered():
+    start = ev.ScenarioEvent(**_event("A", "REQUESTED", 10))
+    with pytest.raises(FrozenInstanceError):
+        start.frame = 12
+    events = [start, _event("B", "REQUESTED", 10), _event("A", "CONSTRUCTED", 11),
+              _event("B", "SETUP_FAILED", 11, "spawn blocked"), _event("A", "TRIGGER_REACHED", 13),
+              _event("A", "FINISHED", 15, "complete")]
+    instances = ev.validate_scenario_events(events)
+    assert [(r["instance_id"], r["terminal_event"]) for r in instances] == [
+        ("A", "FINISHED"), ("B", "SETUP_FAILED")]
+    before = [start, events[2], _event("A", "ROUTE_ENDED_BEFORE_TRIGGER", 15)]
+    assert ev.validate_scenario_events(before)[0]["terminal_event"] == "ROUTE_ENDED_BEFORE_TRIGGER"
+    for invalid in ([start], [start, start], events[1:], [start, _event("A", "SETUP_FAILED", 9)],
+                    events + [_event("B", "TRIGGER_REACHED", 16)], [start, _event("A", "UNKNOWN", 10)],
+                    [start, _event("A", "TRIGGER_REACHED", 11)], [start, _event("A", "FINISHED", 10)]):
+        with pytest.raises(ValueError):
+            ev.validate_scenario_events(invalid)
+
+
+def test_common_construction_preserves_primary_and_ignores_secondary_removals(tmp_path):
+    xml, attempts = _campaign(tmp_path, "B0")
+    events = [_event("A", "REQUESTED", 10), _event("A", "SETUP_FAILED", 11)]
+    result = ev.summarize_campaign(tmp_path, xml, {"1": "A", "2": "B"}, B=16,
+                                   attempt_records=attempts, scenario_events=events,
+                                   log_texts_by_route={"B0_V6_geom": {"2": "Removing scenario"}})
+    assert result["scenario_audit"]["instances"][0]["terminal_event"] == "SETUP_FAILED"
+    assert result["contrasts"]["Delta_1"]["DS"]["n_routes"] == 2
+    sensitivity = result["common_constructed_sensitivity"]
+    assert sensitivity["route_ids"] == ["2"] and sensitivity["excluded_route_ids"] == ["1"]
+    assert sensitivity["contrasts"]["Delta_1"]["DS"]["n_routes"] == 1
+    assert sensitivity["contrasts"]["Delta_1"]["SR"]["estimate"] == 0
+    with pytest.raises(ValueError, match="frame outside"):
+        ev.summarize_campaign(tmp_path, xml, B=16, attempt_records=attempts,
+                              scenario_events=[events[0], dict(events[1], frame=21)])
+    logs = {"B0": {"1": "Removing scenario"}, "B0_V6_emg": {"2": "Removing scenario"}}
+    removed = ev.summarize_campaign(tmp_path, xml, B=16, log_texts_by_route=logs)
+    assert not removed["common_constructed_sensitivity"]["available"]
+    assert removed["arms"]["B0"]["route_count"] == 2
+
+
+def test_preventive_steps_require_a_mapped_verified_proposal():
+    trace = _trace()
+    trace["steps"][0].update(selected_contract_id="impossible", contract_mapped=False)
+    trace["summary"].update(preventive_steps=2, unmapped_contract_steps=1)
+    with pytest.raises(ValueError, match="unmapped contract selected"):
+        ev.validate_telemetry(trace)
+    for key in ("issued", "feedback", "proposed", "verified"):
+        trace = _trace()
+        trace["steps"][1]["opportunity_chain"][key] = False
+        trace["summary"]["opportunity_chain"][key] = 0
+        with pytest.raises(ValueError):
+            ev.validate_telemetry(trace)
+    for index, change in ((0, dict(selected_contract_id="fake")), (1, dict(selected_contract_id=None)),
+                          (1, dict(contract_mapped=False))):
+        trace = _trace()
+        trace["steps"][index].update(change)
+        with pytest.raises(ValueError):
+            ev.validate_telemetry(trace)
+    trace = _trace()
+    for row in trace["steps"]:
+        del row["selected_contract_id"], row["arbitration_reason"]
+    assert ev.validate_telemetry(trace)["preventive_steps"] == 1
+
+
+def test_nested_funnel_counts_joint_prefixes_not_marginal_minima():
+    trace = _trace()
+    first, second = (r["opportunity_chain"] for r in trace["steps"])
+    first["perception_supported"] = True
+    second["perception_supported"] = False
+    validated = ev.validate_telemetry(trace)
+    assert validated["opportunity_chain"] == dict.fromkeys(ev.STAGES, 1)
+    nested = validated["opportunity_funnel_nested"]
+    assert tuple(nested) == ev.FUNNEL_STAGES
+    assert list(nested.values()) == [1] + [0] * 10
+    assert "applied_control_changed" not in nested
+    assert validated["opportunity_chain"]["applied_control_changed"] == 1
+
+
+def _score_record(ds=50, rc=75, ip=.8, status="Completed", **events):
+    return dict(route_id="1", status=status, infractions=events,
+                scores=dict(score_composed=ds, score_route=rc, score_penalty=ip))
+
+
+@pytest.mark.parametrize("ds,rc,ip", [(101, 200, 1), (0, 101, .5), (50, 49.9, .5), (-1, 0, .5),
+                                      (0, -1, 0), (0, 0, 1.1), (10, 30, -.1), (float("nan"), 1, 1)])
+def test_impossible_scores_never_reach_evaluation(ds, rc, ip):
+    with pytest.raises(ValueError):
+        ev._route_scores(_score_record(ds, rc, ip))
+
+
+def test_score_schema_and_deduplicated_progress_failure():
+    assert ev._route_scores(_score_record())["SR"] == 1
+    for invalid in (None, [], {"collisions_vehicle": 0}):
+        with pytest.raises(ValueError):
+            ev._route_scores(dict(_score_record(), infractions=invalid))
+    with pytest.raises(ValueError, match="collision"):
+        ev._route_scores(_score_record(), strict_schema=True)
+    collisions = dict(collisions_vehicle=[], collisions_pedestrian=[], collisions_layout=[])
+    clean = ev._route_scores(_score_record(100, 100, 1, **collisions), strict_schema=True)
+    assert clean["progress_failure"] == clean["tick_runtime"] == 0 and clean["SR"] == 1
+    for key in ("vehicle_blocked", "route_timeout", "route_dev"):
+        row = ev._route_scores(_score_record(**{key: ["event"]}))
+        assert row["progress_failure"] == 1 and row["tick_runtime"] == 0
+    tick = ev._route_scores(_score_record(status="Failed - TickRuntime"))
+    assert tick["progress_failure"] == tick["tick_runtime"] == 1
+    row = ev._route_scores(_score_record(status="Failed - TickRuntime", vehicle_blocked=["1", "2"],
+                                         route_timeout=["1"], route_dev=["1"], outside_route_lanes=["a", "b"]))
+    assert row["progress_failure"] == row["tick_runtime"] == 1
+    assert row["infractions"]["out"] == 2 and row["SR"] == 0
+    metrics = ev.validate_telemetry(_trace())
+    pooled = ev._pool([dict(r, **metrics) for r in (row, tick, clean)], [2., 6.] * 3)
+    assert pooled["progress_failure"] == pooled["tick_runtime"] == pooled["infractions"]["out"] == 2
+
+
+def test_extended_paired_statistics_leave_default_replay_schema_intact():
+    def arm(values):
+        return {str(i): dict(DS=ds, SR=1, RC=100, IP=1, town="T",
+                             scenario_types=types) for i, (ds, types) in enumerate(zip(
+                                 values, (["A"], ["A", "B"], ["B"], ["C"])), 1)}
+
+    arms = dict(B0=arm([1, 3, 1, 1]), B0_V6_emg=arm([4, 4, 4, 4]), B0_V6_full=arm([5, 2, 3, 1]))
+    families = dict(zip("1234", "AABC"))
+    default = ev.paired_evaluation(arms, families, B=64)
+    assert set(default) == {"contrasts", "iut_p", "town_loo", "per_scenario_type",
+                            "statistical_procedure", "sampling_unit", "family_assignments"}
+    assert set(default["contrasts"]["Delta_1"]["DS"]) == {
+        "estimate", "n_routes", "n_clusters", "ci95", "p_one_sided", "p_two_sided", "p_holm"}
+    rich = ev.extended_statistics(arms, families, B=64, seed=419)
+    assert rich == ev.paired_evaluation(arms, families, B=64, extended=True)
+    stats = rich["contrasts"]["Delta_1"]["DS"]
+    assert stats["wlt"] == [2, 1, 1]
+    assert stats["nonzero_families"] == 2 and stats["sign_flip_p"] == .25
+    assert stats["ci95"][0] <= stats["ci95_lower_one_sided"] <= stats["ci95"][1]
+    assert rich["contrasts"]["Delta_1"]["SR"]["sign_flip_p"] is None
+    raw = [rich["contrasts"][name]["DS"]["p_one_sided"] for name in ev.PRIMARY_CONTRASTS]
+    assert rich["two_way_iut_p"]["DS"] == max(raw[:2])
+    assert rich["iut_p"]["DS"] == max(raw)
+    loo = rich["scenario_loo"]["Delta_1"]["DS"]
+    assert loo["by_scenario_type"] == pytest.approx({"A": 1, "B": 2, "C": 5 / 3})
+    assert (loo["min"], loo["max"]) == (1, 2)
+    large = ev.paired_cluster_bootstrap({str(i): 1 for i in range(17)}, B=8, extended=True)
+    assert large["nonzero_families"] == 17 and large["sign_flip_p"] is None
