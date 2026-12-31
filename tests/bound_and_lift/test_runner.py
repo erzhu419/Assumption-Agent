@@ -1314,3 +1314,73 @@ def test_spawn_write_failure_preserves_other_task(tmp_path):
     assert not list(tmp_path.rglob("*.tmp"))
     success = _read(blocked.with_name("opamp-dev-0-0__s0__M_full.json"))
     assert success["ledger"]["n_resource_rows"] == len(success["resource_rows"]) > 0
+
+
+def test_wave5e_row_excludes_rejects_empty_coeff_nonpositive_rhs():
+    row = {"coeffs": {}, "rhs": -98.171487, "box_id": "P2=45,P3=45"}
+    assert runner._row_excludes(row, set(), "3") is True
+    assert runner._row_excludes(row, {("line1-2",)}, "3") is False
+
+
+def test_wave5e_finite_support_cut_requires_bounds_arm_and_verified_incumbent(tmp_path):
+    args = ["run", "--arena", "3_14s", "--split", "phase1_dev", "--n-instances", "1",
+            "--seeds", "0", "--arms", "A2_routing_cuts", "--cpu-deadline", "0.5",
+            "--workers", "1", "--out-dir", str(tmp_path)]
+    assert runner.main(args) == 0
+    path = next((tmp_path / "runs").glob("*.json"))
+    row = _read(path)
+    assert row["best_verified_value"] is None and row["resource_rows"]
+    ref = row["resource_rows"][0]["row_id"]
+    box_id = row["resource_rows"][0]["box_id"]
+    scope = row["resource_rows"][0]["scope_fingerprint"]
+    bad = json.loads(json.dumps(row))
+    bad["support_cuts"].append({
+        "cut_id": "fabricated:finite:1",
+        "model_version": bad["model_version"],
+        "box_id": box_id,
+        "support": ["line1-2"],
+        "units": bad["units"],
+        "upper_bound": -1000.0,
+        "incumbent_value": -500.0,
+        "incumbent_witness_id": "fake-witness",
+        "rounding_enclosure": None,
+        "relaxation_residual": None,
+        "status": "VERIFIED",
+        "proof_method": "fabricated",
+        "shadow_only": False,
+        "children": [],
+        "timestamp_cpu_sec": 0.01,
+        "notes": "",
+        "scope_fingerprint": scope,
+        "proof_refs": [],
+        "bound_input_refs": [ref],
+    })
+    bad["ledger"]["n_support_cuts"] += 1
+    bad["unaudited_support_cuts"] += 1
+    bad["n_unaudited_support_cuts"] += 1
+    _write_with_digest(path, bad)
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3_14s")
+
+
+def test_wave5e_interrupted_warm_start_rejects_contradictions(tmp_path):
+    args = ["run", "--arena", "3_14s", "--split", "phase1_dev", "--n-instances", "1",
+            "--seeds", "0", "--arms", "A0_scheduler_only,B1_null_only", "--cpu-deadline", "0.01",
+            "--workers", "1", "--out-dir", str(tmp_path)]
+    assert runner.main(args) == 0
+    paths = {_read(p)["arm"]: p for p in (tmp_path / "runs").glob("*.json")}
+    a0 = _read(paths["A0_scheduler_only"])
+    a0["warm_start_feasible"] = True
+    _write_with_digest(paths["A0_scheduler_only"], a0)
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3_14s")
+    # Also verify B1_null_only rejects a non-null warm visit even when properly hashed.
+    b1 = _read(paths["B1_null_only"])
+    a0_orig = _read(paths["A0_scheduler_only"])
+    a0_orig.pop("warm_start_feasible", None)
+    b1["visited_supports"] = [["P2=45,P3=45", ["pss1", "pss2", "pss3", "cap14", "line7-9"]]]
+    b1["pre_ff_support_cpu"] = [["P2=45,P3=45", ["pss1", "pss2", "pss3", "cap14", "line7-9"], 0.01]]
+    _write_with_digest(paths["B1_null_only"], b1)
+    _write_with_digest(paths["A0_scheduler_only"], a0_orig)
+    with pytest.raises(ValueError):
+        runner._read_runs(tmp_path, "3_14s")

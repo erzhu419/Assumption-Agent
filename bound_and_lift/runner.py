@@ -430,6 +430,7 @@ def _valid_visits(data: dict, boxes: dict, arena, mask=None) -> bool:
                     return False
                 warm = prepare()
                 if (warm is None or outside != {(warm.box_id, warm.support)}
+                        or (data["arm"] == "B1_null_only" and not warm.is_null)
                         or data["visited_supports"][0] != [warm.box_id, list(warm.support)]):
                     return False
         if ledger["n_evals"] and not visited:
@@ -649,8 +650,10 @@ def _support_coverage(data: dict, *, require_counts: bool = False) -> dict:
 def _row_excludes(row: dict, supports: set, arena_id: str) -> bool:
     """Check the row itself, even if another row excludes the same support."""
     coeffs, rhs = row["coeffs"], row["rhs"]
-    if not supports or (not coeffs and rhs <= 0):
+    if not supports:
         return True
+    if not coeffs and rhs <= 0:
+        return False
     if arena_id == "1a":
         from .arenas.arena1a_rijke import _region
 
@@ -695,12 +698,21 @@ def _scoped_support_evidence(data: dict, boxes: dict, mask) -> bool:
         # A finite bound may use a repair-mass floor from a row without that
         # row excluding the support. It must beat the contemporaneous witness.
         if cut["upper_bound"] != "-Infinity" and not cut["shadow_only"]:
+            bounds_arms = (
+                "A1_bound_only", "A1_bound_cuts", "M_full", "M_no_res_fb",
+                "M_frozen_inc", "D_static", "D_static_routed",
+            )
             inputs = cut.get("bound_input_refs", [])
-            if (not _strings(inputs) or any((box.box_id, ref) not in coverage for ref in inputs)
+            if (data["arm"] not in bounds_arms
+                    or not _strings(inputs) or any((box.box_id, ref) not in coverage for ref in inputs)
                     or cut["incumbent_witness_id"] is None
                     or cut["incumbent_value"] == "-Infinity"
                     or cut["upper_bound"] >= cut["incumbent_value"]):
                 return False
+            if data["arm"] != "M_frozen_inc":
+                verified = data.get("best_verified_value")
+                if verified is None or cut["incumbent_value"] > verified + 1e-9:
+                    return False
         elif "bound_input_refs" in cut:
             return False
     return True
@@ -830,6 +842,13 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
                                  task.arena, boxes, checker)
             and (_identifier(witness) if verified else witness is None)):
         return False
+    if data["schema_version"] >= 7:
+        warm_done = data.get("warm_start_evaluated") is True
+        if ("warm_start_feasible" in data) != warm_done:
+            return False
+        if data.get("warm_start_feasible") is True and (
+                not feasible or data["ledger"]["n_evals"] < 1):
+            return False
     return (_complete_evidence(data, boxes, arena)
             and (checker is None or not feasible or _rescore_winners(data, arena)))
 
