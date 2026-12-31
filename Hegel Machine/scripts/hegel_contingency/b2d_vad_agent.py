@@ -97,11 +97,11 @@ def _sensor_readings(input_data):
     return readings
 
 
-PERCEPTION_ADAPTER_VERSION = "vad-pts-bbox-sensor-only/1"
+PERCEPTION_ADAPTER_VERSION = "vad-pts-bbox-sensor-only/2"
 PERCEPTION_ADAPTER_SPEC = dict(
     version=PERCEPTION_ADAPTER_VERSION, perception_score_threshold=.35,
     coordinates="right,forward,width[3],length[4],vx[7],vy[8]",
-    classes=("vehicle", "vehicle", "vehicle", "cyclist", None, "vehicle", None, "pedestrian", None),
+    classes=("vehicle", "vehicle", "vehicle", "cyclist", None, None, None, "pedestrian", None),
     ego_half_length_m=2.40, ego_half_width_m=1., speed_limit_mps=50. / 3.6,
     front_lateral_m=6.5, rear_lateral_m=2.2, max_gap_m=30.,
     side_forward_m=(-4.5, 6.), side_lateral_m=(1.2, 5.5),
@@ -426,7 +426,13 @@ GRID_V3 = (PreventiveContract("base", 0., 0., 1.),) + tuple(
     for dv in reductions for lateral in shifts
     for shape, fraction in (("early", .6), ("full", 1.))
 )
-_CONTRACTS = {c.contract_id: c for c in GRID_V3[1:]}
+# V5's additional full-duration contracts are outside the frozen lattice.
+V5_YIELD_LEVELS = (4.5, 5.5, 6.5, 8.)
+_YIELDS = tuple(
+    PreventiveContract("dv{:g}/y{:g}/yield".format(dv, lateral), dv, lateral, 1.)
+    for dv in V5_YIELD_LEVELS for lateral in (-.4, -.25, -.15, 0., .15, .25, .4)
+)
+_CONTRACTS = {c.contract_id: c for c in GRID_V3[1:] + _YIELDS}
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
 _NATIVE = "c99_lattice_v1"
 # tree_promotion._frozen_workers_v43 pins for the Python 3.8 caller.
@@ -493,7 +499,11 @@ def _start_worker(config, episode_id):
         raise
 
 
-def _arbitrate(adapter, vad_obs, step, offer):
+def _arbitrate(adapter, vad_obs, step, offer, *, audit=None):
+    # A mapping failure requires an active, non-emergency selection. Keep
+    # this diagnostic outside both the worker message and the frozen receipt.
+    if audit is not None:
+        audit["contract_mapped"] = True
     if offer is None:
         applied = adapter.propose(vad_obs, None)
         return adapter.apply_feedback(applied)
@@ -503,7 +513,10 @@ def _arbitrate(adapter, vad_obs, step, offer):
                  or (selected["brake"] >= .99 and selected["throttle"] == 0.))
     contract = None
     if not emergency and offer.get("phase") in ("PREPARING", "COMMITTED"):
-        contract = _CONTRACTS.get(offer.get("selected_contract_id"))
+        contract_id = offer.get("selected_contract_id")
+        contract = _CONTRACTS.get(contract_id)
+        if audit is not None and contract_id is not None and contract is None:
+            audit["contract_mapped"] = False
     applied = adapter.propose(vad_obs, contract)
     reason = "base"
     if emergency:
@@ -577,6 +590,7 @@ class HegelB2DVadAgent(AutonomousAgent):
             self.worker, self.worker_ack = _start_worker(config, self.save_name)
 
     def run_step(self, input_data, timestamp):
+        step_start = time.perf_counter()
         sensors = _sensor_readings(input_data)
         if isinstance(self.vad_backend, _ZooBackend) and self.vad_backend.planner is None:
             self.vad_backend.set_route(self._global_plan, self._global_plan_world_coord[0][0].location)
@@ -585,13 +599,17 @@ class HegelB2DVadAgent(AutonomousAgent):
         # Quantize GameTime once to maintain exact 20 Hz packet epochs.
         decision_ns = round((timestamp - self.origin_time) * 20) * _TICK_NS
         feature = self.adapter.ego_lcf_feat_8
+        infer_start = time.perf_counter()
         result = self.vad_backend.infer(sensors, decision_ns, feature)
+        plan_start = time.perf_counter()
         command = result["command_near"]
         select_vad_command_index(command)
         vad_obs = dict(sensors, timestamp_ns=decision_ns, command_near=int(command),
                        local_command_xy=_numeric(result["local_command_xy"]),
                        ego_fut_preds=_numeric(result["ego_fut_preds"]))
         trajectory, speed, target = validate_vad_observation(vad_obs)
+        row = dict(speed_mps=float(speed), vad_infer_ms=(plan_start - infer_start) * 1000.,
+                   n_traffic_cone_raw=0)
         step = offer = None
         if self.arm != "VAD":
             detections = result["pts_bbox"]
@@ -601,35 +619,42 @@ class HegelB2DVadAgent(AutonomousAgent):
             imu = sensors["IMU"]
             step = vad_pts_bbox_to_hc_obs(decision_ns, speed, imu[0], imu[-1] - np.pi / 2.,
                                           target, trajectory, score_threshold=self.threshold, **fields)
+            scores = fields["scores_3d"]
+            row["n_traffic_cone_raw"] = int(np.count_nonzero(
+                (fields["labels_3d"] == 5) & (scores >= self.threshold) & (scores <= 1.)))
             if self.worker is not None:
                 offer = self.worker.request(step)
-        receipt = _arbitrate(self.adapter, vad_obs, step, offer)
+        receipt = _arbitrate(self.adapter, vad_obs, step, offer, audit=row)
         applied = receipt.u_applied
         if self.worker is not None:
             # hc-ipc/1 binds feedback to the one pending decision_ns and names
             # its u_applied payload "applied". Extra wire fields are rejected.
             self.worker.request(dict(cmd="feedback", applied=asdict(applied)))
+        row["plan_ms"] = (time.perf_counter() - plan_start) * 1000.
         control = carla.VehicleControl(**asdict(applied)) if carla is not None else applied
         self.step += 1
-        self._log(decision_ns, receipt, step, offer, feature)
+        self._log(row, decision_ns, receipt, step, offer, feature)
+        row["step_ms"] = (time.perf_counter() - step_start) * 1000.
+        self.telemetry_steps.append(row)
+        if self.step % 100 == 0:
+            self._flush()
         return control
 
-    def _log(self, decision_ns, receipt, step, offer, feature):
-        row = dict(step=self.step, decision_ns=decision_ns, ego_lcf_feat_8=feature,
+    def _log(self, row, decision_ns, receipt, step, offer, feature):
+        row.update(step=self.step, decision_ns=decision_ns, ego_lcf_feat_8=feature,
                    u_base=asdict(receipt.u_base), u_applied=asdict(receipt.u_applied),
                    overlay_override=receipt.u_base != receipt.u_applied,
                    arbitration_reason=receipt.arbitration_reason, trace_digest=receipt.trace_digest,
+                   emergency_active=receipt.arbitration_reason == "visible_emergency",
+                   trigger_activate=bool(offer.get("trigger_activate")) if offer else False,
                    phase=offer.get("phase") if offer else None,
                    selected_contract_id=offer.get("selected_contract_id") if offer else None)
         if step is not None:
             row.update(n_front=len(step["visible_front_tracks"]), n_side=len(step["visible_side_tracks"]),
                        n_rear=len(step["visible_rear_tracks"]), n_occluder=len(step["front_cues"]),
                        map_geometry_valid=step["ego"]["geometry_valid"])
-        self.telemetry_steps.append(row)
         if self.metric_paths:
             self.metric_info[self.step] = self.get_metric_info()
-        if self.step % 100 == 0:
-            self._flush()
 
     def _flush(self):
         for path in self.metric_paths:
@@ -638,10 +663,21 @@ class HegelB2DVadAgent(AutonomousAgent):
             rows = self.telemetry_steps
             n = len(rows)
             overrides = sum(r["overlay_override"] for r in rows)
-            summary = dict(total_steps=n, override_steps=overrides, override_rate=overrides / n if n else 0.,
-                           emergency_steps=sum(r["arbitration_reason"] == "visible_emergency" for r in rows),
-                           preventive_steps=sum(r["arbitration_reason"].startswith("preventive_contract:")
-                                                for r in rows))
+            emergencies = sum(r["emergency_active"] for r in rows)
+            triggers = sum(r["trigger_activate"] for r in rows)
+            preventive = [r for r in rows if r["arbitration_reason"].startswith("preventive_contract:")]
+            plans = sorted(r["plan_ms"] for r in rows)
+            summary = dict(
+                total_steps=n, override_steps=overrides, override_rate=overrides / n if n else 0.,
+                emergency_steps=emergencies, emergency_rate=emergencies / n if n else 0.,
+                preventive_steps=len(preventive),
+                preventive_override_steps=sum(r["overlay_override"] for r in preventive),
+                trigger_activate_steps=triggers, trigger_rate=triggers / n if n else 0.,
+                unmapped_contract_steps=sum(not r["contract_mapped"] for r in rows),
+                n_traffic_cone_raw=sum(r["n_traffic_cone_raw"] for r in rows),
+                p95_plan_ms=plans[math.ceil(.95 * n) - 1] if n else None)
+            for key in ("plan_ms", "step_ms", "vad_infer_ms", "speed_mps"):
+                summary["mean_" + key] = math.fsum(r[key] for r in rows) / n if n else None
             if self.arm != "VAD":
                 summary.update({key: sum(r[key] for r in rows)
                                 for key in ("n_front", "n_side", "n_rear", "n_occluder")})

@@ -63,11 +63,15 @@ def test_grid_and_spec_pins():
     if sys.version_info >= (3, 10):
         from hegel_contingency.lattice import GRID_V3
         assert agent.GRID_V3 == GRID_V3
-    assert len(agent._CONTRACTS) == 68 and "base" not in agent._CONTRACTS
-    assert agent.PERCEPTION_ADAPTER_VERSION == "vad-pts-bbox-sensor-only/1"
+    assert len(agent._CONTRACTS) == 96 and "base" not in agent._CONTRACTS
+    for dv in (4.5, 5.5, 6.5, 8.):
+        for lateral in (-.4, -.25, -.15, 0., .15, .25, .4):
+            key = "dv{:g}/y{:g}/yield".format(dv, lateral)
+            assert agent._CONTRACTS[key] == agent.PreventiveContract(key, dv, lateral, 1.)
+    assert agent.PERCEPTION_ADAPTER_VERSION == "vad-pts-bbox-sensor-only/2"
     digest = agent.perception_adapter_digest()
     assert digest == agent.canonical_digest(agent.PERCEPTION_ADAPTER_SPEC)
-    assert digest == "17ab1f804bebf75b4e58814eb091f2781038e7002e70bc311aabdcb11e559f5c"
+    assert digest == "995e893713040d7988e2725a52a98cdb6a4fbb43489f5f23af2b528ecc752e23"
     assert digest == agent.perception_adapter_digest(.35) != agent.perception_adapter_digest(.4)
 
 
@@ -117,7 +121,7 @@ def test_perception_window_edges_classes_velocities_and_digests():
              _box(5.5, -4.5), _box(1.2, 0.), _box(5.51, 0.), _box(0., 4.4),
              _box(0., -4.4), _box(2.21, -8.), _box(0., 34.41), _box(6.51, 9.),
              _box(0., 12.), _box(0., 13.), _box(0., 14.), _box(0., 15.)]
-    labels = [0, 1, 3, 7, 2, 5, 3, 3, 0, 0, 0, 0, 0, 4, 6, 8, 7]
+    labels = [0, 1, 3, 7, 2, 3, 3, 3, 0, 0, 0, 0, 0, 4, 6, 8, 7]
     scores = np.array([.35] + [.9] * 15 + [.349], np.float32)
     obs = _observation(**_detections(boxes, labels, scores, **_lane()))
     ipc.validate_step(obs)
@@ -133,6 +137,8 @@ def test_perception_window_edges_classes_velocities_and_digests():
     assert obs["front_cues"] == [dict(kind="occluder", score=pytest.approx(.9))]
     assert obs["visible_rear_tracks"] == [dict(kind="vehicle", gap_m=7.6, speed_mps=9., lateral_m=-2.2)]
     assert [t["lateral_m"] for t in obs["visible_side_tracks"]] == [1.3, 5.5]
+    cones = _observation(**_detections([_box(0., 9.), _box(5.5, -4.5), _box(0., -9.)], [5, 5, 5]))
+    assert cones["visible_front_tracks"] == cones["visible_side_tracks"] == cones["visible_rear_tracks"] == []
     front[0]["speed_mps"] = 0.
     with pytest.raises(ValueError, match="digest"):
         ipc.validate_step(obs)
@@ -260,6 +266,37 @@ def test_clear_road_rollover_bit_identity_with_real_v5(start):
     assert all(row["phase"] == "BASE" for row in active.telemetry_steps)
 
 
+def test_cone_counts_and_identical_controls_with_disabled_wrapper(start):
+    base, disabled = [start(arm, perception_score_threshold=.8) for arm in ARMS[:2]]
+    detections = _detections(
+        [_box(0., 9.), _box(2., 2.), _box(0., -9.), _box(1., 8.), _box(0., 9.), _box(0., 9.)],
+        [5, 5, 5, 5, 5, 4], np.array([.8, 1., .79, 1.01, np.nan, .95], np.float32))
+    for instance, count in ((base, 0), (disabled, 2)):
+        instance.vad_backend.detections = detections
+        for i in range(12):
+            instance.run_step(_frame(i, 5. + i / 2.), i / 20.)
+        instance.destroy()
+        data = json.loads(instance.telemetry_path.read_text())
+        for i, row in enumerate(data["steps"]):
+            assert row["n_traffic_cone_raw"] == count
+            assert row["speed_mps"] == 5. + i / 2.
+            assert row["contract_mapped"] is True
+            assert row["trigger_activate"] is row["emergency_active"] is False
+            assert 0. <= row["plan_ms"] <= row["step_ms"]
+            assert 0. <= row["vad_infer_ms"] <= row["step_ms"]
+        summary = data["summary"]
+        assert summary["n_traffic_cone_raw"] == 12 * count
+        assert summary["mean_speed_mps"] == 7.75
+        assert summary["trigger_rate"] == summary["emergency_rate"] == 0.
+        assert summary["unmapped_contract_steps"] == summary["override_steps"] == 0
+        for key in ("mean_plan_ms", "p95_plan_ms", "mean_step_ms", "mean_vad_infer_ms"):
+            assert np.isfinite(summary[key])
+        assert summary["p95_plan_ms"] == max(r["plan_ms"] for r in data["steps"])
+    for a, b in zip(base.telemetry_steps, disabled.telemetry_steps):
+        assert len({agent.canonical_digest(r[k]) for r in (a, b) for k in ("u_base", "u_applied")}) == 1
+        assert b["n_front"] == b["n_side"] == b["n_rear"] == 0
+
+
 @pytest.mark.parametrize("field,extra", [
     ("SPEED", dict(speed=7., metric_info={})), ("CAM_FRONT", [{"actors": []}]),
     ("GPS", np.array([1., 2.], dtype=np.dtype("f8", metadata={"world": []}))),
@@ -370,6 +407,8 @@ def test_real_b0_imminent_emergency_and_coverage(start, label, length):
     assert (row["n_front"], row["n_side"], row["n_rear"], row["n_occluder"]) == (1, 1, 1, 0)
     assert not row["map_geometry_valid"]
     assert data["summary"]["override_steps"] == data["summary"]["emergency_steps"] == 1
+    assert row["emergency_active"] is True and data["summary"]["emergency_rate"] == 1.
+    assert data["summary"]["preventive_override_steps"] == 0
     assert data["perception_adapter_digest"] == agent.perception_adapter_digest()
     metrics = instance.telemetry_path.parent / instance.save_name / "metric_info.json"
     assert json.loads(metrics.read_text()) == {"0": {}}
@@ -422,6 +461,8 @@ def test_real_v5_parked_van_selects_and_executes_preventive_contract(start, with
     ("PREPARING", "base", False, True, "base"),
     ("PREPARING", "unknown", False, True, "base"),
     ("RECOVERING", "dv3/y0/early", False, True, "base"),
+    ("RECOVERING", "unknown", False, True, "base"),
+    ("COMMITTED", "unknown", True, True, "visible_emergency"),
     ("COMMITTED", "dv3/y0/early", True, True, "visible_emergency"),
     ("PREPARING", "dv3/y0/early", True, False, "visible_emergency"),
 ])
@@ -431,7 +472,10 @@ def test_offer_priority_and_explicit_side_clear(phase, contract, emergency, clea
     offer = dict(u_selected=dict(throttle=.01, brake=0.), selected_contract_id=contract,
                  arbitration_reason="visible_emergency" if emergency else "base", phase=phase, side_clear=clear)
     adapter = VadContingencyAdapter()
-    receipt = agent._arbitrate(adapter, obs, {}, offer)
+    audit = {}
+    receipt = agent._arbitrate(adapter, obs, {}, offer, audit=audit)
+    fallback = not emergency and phase in ("PREPARING", "COMMITTED") and reason == "base"
+    assert audit["contract_mapped"] is (not fallback)
     assert receipt.arbitration_reason == reason and receipt.u_selected == receipt.u_applied
     assert len(adapter.prev_control_cache) == 1
     if emergency:
@@ -441,6 +485,65 @@ def test_offer_priority_and_explicit_side_clear(phase, contract, emergency, clea
         assert receipt.u_applied == receipt.u_base
     else:
         assert receipt.u_applied == receipt.u_proposed != receipt.u_base
+
+
+@pytest.mark.parametrize("phase,contract_id,mapped", [
+    ("PREPARING", "dv4.5/y0/yield", True),
+    ("COMMITTED", "dv8/y-0.4/yield", True),
+    ("COMMITTED", "dv9/y0/yield", False),
+])
+def test_yield_execution_or_explicit_fallback(start, phase, contract_id, mapped):
+    worker = Mock()
+    offer = dict(u_selected=dict(throttle=.25, brake=0.), selected_contract_id=contract_id,
+                 phase=phase, trigger_activate=True)
+    worker.request.side_effect = [offer, dict(ok=True)]
+    with patch.object(agent, "_start_worker", return_value=(worker, {})):
+        instance = start("VAD_V5_full")
+    control = instance.run_step(_frame(), 0.)
+    assert worker.request.call_args.args == (dict(cmd="feedback", applied=asdict(control)),)
+    instance.destroy()
+    data = json.loads(instance.telemetry_path.read_text())
+    row, = data["steps"]
+    assert row["selected_contract_id"] == contract_id and row["contract_mapped"] is mapped
+    assert row["trigger_activate"] is True and row["overlay_override"] is mapped
+    assert row["u_applied"] == asdict(control)
+    if mapped:
+        assert row["arbitration_reason"] == "preventive_contract:" + contract_id
+        assert row["u_base"]["throttle"] > 0. and control.brake == 1.
+    else:
+        assert row["arbitration_reason"] == "base" and row["u_applied"] == row["u_base"]
+    summary = data["summary"]
+    assert summary["trigger_activate_steps"] == summary["trigger_rate"] == 1
+    assert summary["unmapped_contract_steps"] == int(not mapped)
+    assert summary["preventive_steps"] == summary["preventive_override_steps"] == int(mapped)
+
+
+def test_timing_includes_feedback_and_diagnostics_but_excludes_flush(start, monkeypatch):
+    worker = Mock()
+    with patch.object(agent, "_start_worker", return_value=(worker, {})):
+        instance = start("VAD_V5_full")
+    clock = Mock(return_value=0.)
+    monkeypatch.setattr(agent, "time", SimpleNamespace(perf_counter=clock))
+
+    def timed(seconds, fn):
+        def call(*args, **kwargs):
+            clock.return_value += seconds
+            return fn(*args, **kwargs)
+        return call
+
+    offer = dict(u_selected=dict(throttle=.25, brake=0.), phase="BASE")
+    worker.request.side_effect = timed(.003, lambda msg: offer if msg["cmd"] == "step" else dict(ok=True))
+    backend = instance.vad_backend
+    monkeypatch.setattr(backend, "infer", timed(.010, backend.infer))
+    monkeypatch.setattr(agent, "vad_pts_bbox_to_hc_obs", timed(.002, agent.vad_pts_bbox_to_hc_obs))
+    monkeypatch.setattr(agent, "_arbitrate", timed(.001, agent._arbitrate))
+    instance.get_metric_info.side_effect = timed(.004, dict)
+    monkeypatch.setattr(instance, "_flush", timed(1., instance._flush))
+    instance.run_step(_frame(), 0.)
+    summary = json.loads(instance.telemetry_path.read_text())["summary"]
+    assert summary["mean_vad_infer_ms"] == pytest.approx(10.)
+    assert summary["mean_plan_ms"] == pytest.approx(9.)
+    assert summary["mean_step_ms"] == pytest.approx(23.)
 
 
 def test_configured_threshold_and_model_output_whitelist(start, monkeypatch):
