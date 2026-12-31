@@ -1,0 +1,581 @@
+"""Offline V6 G0 execution fidelity and G1 matched physical twins."""
+
+import ast
+from dataclasses import replace
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from time import perf_counter
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from hegel_contingency.track_n_vad import (
+    VadContingencyAdapter, VadPIDController, modulate_vad_trajectory,
+)
+from hegel_contingency.v6 import (
+    BrakingPlantEnvelope, CandidateAction, ControlCommand, DirectControlPreviewer,
+    EgoStateV6, MapPolylineV6, OBB, ObservationV6, PreventiveContract, TrackV6,
+    V6TickReceipt, VadNativePreviewer, VisibleShield, launch_speed_cap, motion_hypotheses,
+    obb_signed_distance, observation_digest, retime_polyline_arclength, rollout_bank,
+    sample_path_pose_and_curvature, swept_obb_clearance, vad_detections_to_tracks_v6,
+    validate_observation_v6, verify_rollouts,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_g0_python38_boundary():
+    modules = sorted((ROOT / "src/hegel_contingency/v6").glob("*.py"))
+    assert len(modules) >= 9
+    for path in modules:
+        tree = ast.parse(path.read_text(encoding="utf8"), filename=str(path), feature_version=(3, 8))
+        # Several post-3.8 annotations and dataclass flags also parse as
+        # valid 3.8 expressions, then fail when the module is imported.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword):
+                assert node.arg not in ("slots", "kw_only"), path
+            if isinstance(node, ast.Name):
+                assert node.id != "KW_ONLY", path
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+                assert node.value.id not in ("list", "dict", "set", "tuple", "frozenset"), path
+            ann = getattr(node, "annotation", None) or getattr(node, "returns", None)
+            if ann is not None:
+                assert not any(isinstance(x, ast.BitOr) for x in ast.walk(ann)), path
+
+
+def test_g0_pinned_turn19_files_even_without_git():
+    receipts = ROOT / "docs/hegel_contingency/turn19_receipts"
+    manifest = json.loads((receipts / "turn19_receipts_manifest.json").read_bytes())
+    raw = (receipts / "b2d_n_external_registration_v1.json").read_bytes()
+    pin = "998b1e65043a7256a2eecd8231f1aedacfaa7fc1fd79a230f3d7053a9a24c211"
+    assert manifest["b2d_n_external_registration_v1_sha256"] == sha256(raw).hexdigest() == pin
+    registration = json.loads(raw)
+    paths = dict(registration["frozen_controller_digests"])
+    for directory, name in (("src", "track_n_vad.py"), ("scripts", "b2d_external_eval.py")):
+        paths[directory + "/hegel_contingency/" + name] = registration["adapter_digests"][name]
+    for path, expected in paths.items():
+        assert sha256((ROOT / path).read_bytes()).hexdigest() == expected, path
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git unavailable, SHA-256 gate still runs")
+def test_g0_git_freeze():
+    script = ROOT / "scripts/hegel_contingency/check_freeze.py"
+    result = subprocess.run([sys.executable, str(script)], cwd=ROOT, check=True,
+                            text=True, capture_output=True)
+    assert result.stdout.startswith("PASS")
+
+
+def test_g0_direct_exact_once_and_eligible_bank():
+    obs = ObservationV6(native_command=(.5, 0., -.65))
+    preview = DirectControlPreviewer()
+    extra = CandidateAction("preventive", ControlCommand(.1, 0., -.5))
+    bank = preview.preview(obs, v_cap=.1, preventive=(extra,))
+    assert [a.action_id for a in bank] == [
+        "a_base", "a_coast", "a_soft", "a_medium", "a_firm", "a_stop", "a_creep", "preventive"]
+    assert bank[0].command.as_tuple() == obs.native_command
+    assert bank[1].command == ControlCommand(0., 0., -.65)
+    assert [a.command.brake for a in bank[2:6]] == [.25, .5, .75, 1.]
+    assert all(a.command.steer == -.65 for a in bank[:-1])
+    assert bank[6].target_speed_mps == .1
+    assert preview.u_feedback is None
+    with pytest.raises(ValueError):
+        preview.commit(replace(bank[3]))
+    assert preview.commit(bank[3]) == bank[3].command == preview.u_feedback
+    with pytest.raises(ValueError):
+        preview.commit(bank[0])
+    with pytest.raises(ValueError):
+        preview.preview(obs)
+    assert ControlCommand(1.1, -.1, -2.).as_tuple() == (1., 0., -1.)
+    with pytest.raises(ValueError):
+        ControlCommand(0., math.nan, 0.)
+    for base in ((0., 0., 0.), (0., .5, 0.), (.5, .01, 0.)):
+        actions = DirectControlPreviewer().preview(replace(obs, native_command=base))
+        assert all(a.action_id != "a_creep" for a in actions)
+
+
+def test_g0_vad_native_feedback_and_only_selected_pid_transition():
+    class NativeFloatControl(SimpleNamespace):
+        def __setattr__(self, field, value):
+            if field in ("throttle", "brake", "steer"):
+                value = float(np.float32(value))
+            super().__setattr__(field, value)
+
+    agent = SimpleNamespace(pidcontroller=VadPIDController(), prev_control_cache=[],
+                            prev_control=NativeFloatControl(throttle=0., brake=0., steer=0.))
+    adapter = VadContingencyAdapter(agent)
+    target = (4., 4.)
+    preview = VadNativePreviewer(adapter, target_vad_xy=target, trajectory_dtype=np.float32)
+    reference = VadPIDController()
+    path = np.array([(2. * i, 0.) for i in range(1, 7)], dtype=np.float32)
+    speed = 3.875
+    for tick, name in enumerate(("a_base", "a_soft", "a_base")):
+        before = adapter.controller_memory_digest
+        base = preview.preview_base(path, speed)
+        obs = ObservationV6(
+            decision_ns=tick*50_000_000, decision_frame=tick, capture_frame=tick,
+            ego=EgoStateV6(speed_mps=speed), native_trajectory_xy=path, native_command=base,
+            native_controller_state_digest=before)
+        with pytest.raises(ValueError):
+            preview.preview(replace(obs, native_controller_state_digest="stale"))
+        bank = preview.preview(obs, preventive=(PreventiveContract(1., .35, .6),))
+        assert before == adapter.controller_memory_digest
+        assert len(agent.prev_control_cache) == tick
+        assert bank[0].command == base
+        selected = next(a for a in bank if a.action_id == name)
+        # The independent controller advances once. The second tick caps
+        # speed at 3.575 m/s, yielding a different PID error from base.
+        if name == "a_soft":
+            plan = np.array([(0., i * .5 * (speed - .30)) for i in range(1, 7)])
+            assert selected.command == ControlCommand(0., .25, base.steer)
+        else:
+            plan = path[:, ::-1].copy()
+        steer, throttle, brake, _ = reference.control_pid(plan, speed, target)
+        if name == "a_base":
+            expected = tuple(float(np.float32(x)) for x in (throttle, brake, steer))
+            assert base.as_tuple() == expected
+        issued = preview.commit(selected)
+        assert selected.command == issued == preview.u_feedback
+        for feedback in (adapter.prev_control, agent.prev_control_cache[-1],
+                         adapter.last_receipt.u_applied):
+            assert (feedback.throttle, feedback.brake, feedback.steer) == issued.as_tuple()
+        assert len(agent.prev_control_cache) == tick + 1
+        for attr in ("turn_controller", "speed_controller"):
+            actual, expected = getattr(adapter.pidcontroller, attr), getattr(reference, attr)
+            assert actual._window == expected._window
+            assert (actual._min, actual._max) == (expected._min, expected._max)
+        after = adapter.controller_memory_digest
+        with pytest.raises(ValueError):
+            preview.commit(selected)
+        assert adapter.controller_memory_digest == after
+
+
+def test_g0_turn20_quarter_circle_preserves_the_polyline():
+    theta = np.arange(1, 7) * math.pi / 12
+    radius = 6.
+    vad = radius * np.column_stack((1. - np.cos(theta), np.sin(theta)))
+    legacy = modulate_vad_trajectory(vad, delta_v=4.5, lateral=0., duration_fraction=1.)
+    contract = PreventiveContract(4.5, 0., 1.)
+    actual = retime_polyline_arclength(vad, contract, frame="vad")
+
+    def radial_error(path):
+        return np.abs(np.hypot(path[:, 0] - radius, path[:, 1]) - radius).max()
+
+    assert radial_error(legacy) == pytest.approx(2.812, abs=.001)
+    assert radial_error(actual) <= .0513
+    polar_angle = np.arctan2(actual[:, 1], radius - actual[:, 0])
+    assert np.all(np.diff(polar_angle, prepend=0.) >= 0.)
+    vertices = np.vstack(((0., 0.), vad))
+    steps = np.linalg.norm(np.diff(vertices, axis=0), axis=1)
+    arc = np.r_[0., np.cumsum(steps)]
+    z = np.arange(7) / 6.
+    loss = 4.5 * 3. * np.diff(2.5*z**4 - 3*z**5 + z**6)
+    progress = np.cumsum(np.maximum(0., steps - loss))
+    assert progress[0] > 0. and np.all(np.diff(progress) >= 0.)
+    for axis in (0, 1):
+        np.testing.assert_allclose(actual[:, axis], np.interp(progress, arc, vertices[:, axis]))
+    explicit = retime_polyline_arclength(vertices[:, ::-1], contract)
+    np.testing.assert_allclose(explicit[0], 0.)
+    np.testing.assert_allclose(explicit[1:, ::-1], actual)
+    x, y, _, curvature = sample_path_pose_and_curvature(vad[:, ::-1], progress)
+    np.testing.assert_allclose(np.column_stack((y, x)), actual)
+    np.testing.assert_allclose(curvature, 1. / radius, rtol=.005)
+
+
+def test_g0_retimer_caps_profiles_pauses_and_rightward_offset():
+    path = np.array(((2., 0.), (2., 0.), (4., 0.), (4., 2.)))
+    np.testing.assert_allclose(retime_polyline_arclength(path, [2., 1., 8., 0.]),
+                               [[1., 0.], [1., 0.], [1., 0.], [3., 0.]])
+    np.testing.assert_allclose(retime_polyline_arclength(path, v_cap=1.)[:, 0],
+                               [.5, .5, 1., 1.5])
+    offset = retime_polyline_arclength(path, 0., .25)
+    np.testing.assert_allclose(offset[[0, -1]], [[2., .25], [3.75, 2.]])
+    np.testing.assert_allclose(
+        retime_polyline_arclength(path[:, ::-1], 0., .25, frame="vad")[:, ::-1], offset)
+    np.testing.assert_array_equal(retime_polyline_arclength(np.zeros((6, 2)), 1.), np.zeros((6, 2)))
+    for wrong in (-1., [1., 2.], math.inf):
+        with pytest.raises(ValueError):
+            retime_polyline_arclength(path, wrong)
+
+
+def test_g0_causal_wire_roundtrip_and_fail_closed_validation():
+    obs = ObservationV6(
+        capture_frame=1, decision_frame=2, decision_ns=100, measurement_age_s=.05,
+        tracks=(TrackV6(center_xy=(-.5, -2.)),),
+        map_polylines=(MapPolylineV6(((0., -1.), (5., -1.)), "boundary"),),
+        native_command=(.1, 0., -.125), native_trajectory_xy=((.5, 0.), (1., -.1)),
+        ego_pose_history=((.1, 0., 0., 2.),), applied_command_history=((.1, 0., -.125),))
+    payload = obs.to_dict()
+    decoded = ObservationV6.from_dict(json.loads(json.dumps(payload)))
+    assert decoded == obs and decoded.schema == "hc-ipc/2"
+    assert observation_digest(decoded) == validate_observation_v6(obs, 99, 0)
+    for change in (dict(capture_frame=3), dict(decision_ns=99), dict(decision_ns=98),
+                   dict(capture_frame=0), dict(measurement_age_s=-.1), dict(schema="hc-ipc/1"),
+                   dict(native_command=(0., 0., math.nan)), dict(decision_frame=True)):
+        with pytest.raises(ValueError):
+            validate_observation_v6(replace(obs, **change), 99, 1)
+    for change in (dict(extra=0), dict(ego=dict(payload["ego"], width_m=-1.)),
+                   dict(tracks=[dict(payload["tracks"][0], velocity_valid=True)]),
+                   dict(ego_pose_history=[[0., 0., math.inf, 0.]])):
+        with pytest.raises(ValueError):
+            ObservationV6.from_dict(dict(payload, **change))
+
+
+def test_g0_vad_taxonomy_signed_tracks_and_unknown_velocity():
+    box = [-1., -2., 0., 2., 4.8, 1.5, -math.pi + .25, -3., 8.]
+    tracks, cones = vad_detections_to_tracks_v6([box]*9, [.9]*9, list(range(9)))
+    assert cones == 1
+    assert [t.classification for t in tracks] == [
+        "vehicle", "vehicle", "vehicle", "cyclist", "pedestrian"]
+    assert [t.occluder_capable for t in tracks] == [True, True, True, False, False]
+    assert all(t.center_xy == (-2., -1.) and t.velocity_xy == (8., -3.) for t in tracks)
+    assert all(t.yaw_rad == pytest.approx(.25) for t in tracks)
+    assert (tracks[0].length_m, tracks[0].width_m) == (4.8, 2.)
+    missing, _ = vad_detections_to_tracks_v6([box[:7]], [.35], [0])
+    assert not missing[0].velocity_valid
+    unknown = motion_hypotheses(missing[0], [0., 1.])
+    assert all(m.name != "stationary" for m in unknown)
+    assert any(m.margin[1] > m.margin[0] for m in unknown)
+    measured = TrackV6(velocity_xy=(0., 0.))
+    assert "stationary" in {m.name for m in motion_hypotheses(measured, [0., 1.])}
+    with pytest.raises(ValueError):
+        TrackV6(velocity_xy=None, velocity_valid=True)
+
+
+def test_g0_nonanticipativity_and_exact_base_receipt():
+    prefix = tuple(ObservationV6(
+        capture_frame=i, decision_frame=i, decision_ns=i*50_000_000,
+        ego=EgoStateV6(speed_mps=3.), native_command=(.3125, 0., -.0)) for i in range(3))
+
+    def replay(future):
+        shield = VisibleShield()
+        scene = prefix + (replace(prefix[-1], capture_frame=3, decision_frame=3,
+                                  decision_ns=150_000_000, tracks=future),)
+        return [shield.tick(o) for o in scene]
+
+    clear = replay(())
+    blocked = replay((TrackV6(center_xy=(4., 0.), velocity_xy=(0., 0.)),))
+    assert clear[-1].observation_digest != blocked[-1].observation_digest
+    for obs, a, b in zip(prefix, clear, blocked):
+        assert a.digest == b.digest == replace(a, shield_ms=a.shield_ms + 1.).digest
+        assert V6TickReceipt.from_dict(a.to_dict()).digest == a.digest
+        assert a.shield_status == "BASE_PASS" and not a.overlay_override
+        assert a.u_verified == a.u_issued == a.u_feedback == b.u_issued
+        assert tuple(map(float.hex, a.u_issued.as_tuple())) == tuple(map(float.hex, obs.native_command))
+        assert len(a.opportunity_chain) == 9
+        with pytest.raises(ValueError):
+            replace(a, overlay_override=True)
+        with pytest.raises(ValueError):
+            replace(a, u_issued=ControlCommand(0., 1., 0.))
+
+
+def test_g0_obb_signed_distance_rotated_contact_and_diagonal_separation():
+    ego = OBB((0., 0.), 0., 4., 2.)
+    for gap in (-.2, 0., .7):
+        rotated = OBB((2. + math.sqrt(2.) + gap, 0.), math.pi / 4., 2., 2.)
+        assert obb_signed_distance(ego, rotated) == pytest.approx(gap, abs=1e-12)
+        assert obb_signed_distance(rotated, ego) == pytest.approx(gap, abs=1e-12)
+    diagonal = OBB((4., 5.), 0., 2., 2.)
+    assert obb_signed_distance(ego, diagonal) == pytest.approx(math.sqrt(10.))
+
+
+def test_g0_continuous_translation_and_rotation_between_50ms_samples():
+    ego = OBB((0., 0.), 0., 4., 2.)
+    # A thin pedestrian clips the corner at the first quarter of the
+    # interval. Even an unconditional midpoint check would miss the hit.
+    start = OBB((2.021, .969), 0., .01, .01)
+    end = replace(start, center_xy=(1.921, 1.069))
+    mid = replace(start, center_xy=(1.971, 1.019))
+    assert all(obb_signed_distance(ego, b) > 0. for b in (start, mid, end))
+    assert swept_obb_clearance(ego, ego, start, end) < 0.
+    assert swept_obb_clearance(ego, ego, start, end, max_depth=0) <= 0.
+    person = TrackV6(center_xy=start.center_xy, length_m=.01, width_m=.01,
+                     velocity_xy=(-2., 2.), classification="pedestrian")
+    stopped = EgoStateV6(length_m=4., width_m=2.)
+    bank = rollout_bank(stopped, (), (ControlCommand(0., 1., 0.),), BrakingPlantEnvelope())
+    assert verify_rollouts(bank, stopped, (person,), eps_hard=0.).visible[0] < 0.
+    rod = OBB((0., 0.), -math.pi / 4, 4., .2)
+    turn = replace(rod, yaw_rad=math.pi / 4)
+    point = OBB((1.9, 0.), 0., .1, .1)
+    assert min(obb_signed_distance(p, point) for p in (rod, turn)) > 0.
+    assert swept_obb_clearance(rod, turn, point, point) < 0.
+
+
+def test_g0_causal_brake_bounds_fifo_and_complete_stop():
+    plant = BrakingPlantEnvelope()
+    assert plant.b_lower(20., 1.) == 4.2
+    assert plant.b_upper(20., 1.) >= 7.
+    ramp = []
+    for _ in range(5):
+        plant.observe(1., 7.)
+        ramp.append(plant.b_lower(20., 1.))
+    assert ramp == sorted(ramp) and ramp[-1] == 6. and 4.2 < ramp[2] < 6.
+    plant.observe(1., 4.3)
+    assert plant.b_lower(20., 1.) == 4.2
+    ego = EgoStateV6(speed_mps=20.)
+    fifo = ((.5, 0., 0.),) + ((0., 0., 0.),)*5
+    commands = (ControlCommand(0., 1., .8), ControlCommand(1., 0., 0.))
+    bank = rollout_bank(ego, fifo, commands, plant)
+    assert bank.t[6] == pytest.approx(.30)
+    np.testing.assert_allclose(bank.speed[..., 1:7], 20.075)
+    assert bank.speed[0, 0, 7] == pytest.approx(20.075 - .05 * 4.2)
+    assert bank.speed[1, 0, 7] < bank.speed[0, 0, 7] < bank.speed[0, 1, 7]
+    assert np.max(np.abs(np.diff(bank.steer)) * .7) <= 1.5 * bank.h + 1e-12
+    assert bank.speed[0, 0, 60] > 0. and np.all(bank.speed[..., -1] == 0.)
+    last_stop = bank.t[(bank.speed == 0.).argmax(axis=-1).max()]
+    assert bank.t[-1] - last_stop >= 1.3 - 1e-12
+
+
+def test_g0_bicycle_midpoint_geometry():
+    ego = EgoStateV6(speed_mps=5., steer_actual=.5)
+    bank = rollout_bank(ego, (), [ControlCommand(0., 0., .5)], BrakingPlantEnvelope(),
+                        delay_ticks=0)
+    distance = 5. * .05
+    heading = distance * math.tan(.5 * .7) / ego.wheelbase_m
+    assert bank.yaw[0, 0, 1] == pytest.approx(heading)
+    assert bank.x[0, 0, 1] == pytest.approx(distance * math.cos(heading / 2.))
+    assert bank.y[0, 0, 1] == pytest.approx(distance * math.sin(heading / 2.))
+
+
+def _vehicle(name, x, y=0., vx=0., occluder=False):
+    return TrackV6(track_id=name, center_xy=(x, y), velocity_xy=(vx, 0.),
+                   classification="vehicle", occluder_capable=occluder)
+
+
+def _frame(i, tracks=(), *, command=(.5, 0., 0.), speed=0., **kwargs):
+    return ObservationV6(capture_frame=i, decision_frame=i, decision_ns=i*50_000_000,
+                         ego=EgoStateV6(speed_mps=speed, **kwargs),
+                         native_command=command, tracks=tracks)
+
+
+def test_g0_stream_d_preventive_selection_and_base_priority():
+    obs = _frame(0, (_vehicle("lead", 16.25),), speed=8.)
+    proposal = CandidateAction("preventive_brake", ControlCommand(0., .20, 0.))
+    chain = dict(observed=True, occluder=True, conflict=True, reachable=True)
+    shield = VisibleShield()
+    safe = VisibleShield().tick(replace(obs, tracks=()), preventive=(proposal,))
+    assert safe.selected_action_id == "a_base" and not safe.overlay_override
+    assert safe.opportunity_chain["verified"] and not safe.opportunity_chain["selected"]
+    chosen = shield.tick(obs, preventive=(proposal,), opportunity_chain=chain)
+    assert all(chosen.opportunity_chain.values())
+    assert chosen.selected_action_id == proposal.action_id
+    assert chosen.u_issued == chosen.u_feedback == proposal.command
+    assert chosen.min_visible_clearance_m > 0.
+    assert chosen.first_rejection_reason_by_candidate["a_coast"].startswith("visible/")
+    with pytest.raises(ValueError):
+        shield.tick(obs)
+
+
+def test_g0_map_boundary_limits_the_swept_stop():
+    obs = _frame(0, speed=6.)
+    boundary = MapPolylineV6(((9., -3.), (9., 3.)), "boundary")
+    assert VisibleShield().tick(obs).shield_status == "BASE_PASS"
+    tick = VisibleShield().tick(replace(obs, map_polylines=(boundary,)))
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "road/boundary"
+    assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
+
+
+def test_g0_launch_cap_reserves_both_delay_and_braking_distance():
+    b, tau, free = 4.2, .30, .1
+    cap = launch_speed_cap(2., b, tau, free)
+    assert cap*tau + cap**2/(2*b) == pytest.approx(free)
+    assert launch_speed_cap(2., b, tau, -1.) == 0.
+    assert launch_speed_cap(2., b, tau, 10.) == 1.
+    assert launch_speed_cap(.4, b, tau, 10.) == .4
+
+
+def test_g0_brake_evidence_requires_the_matured_pedal():
+    shield = VisibleShield()
+    obs = _frame(0, speed=10., accel_mps2=-7., command=(0., 1., 0.))
+    for i in range(5):
+        # A newly issued brake cannot explain the current acceleration.
+        shield.tick(replace(obs, capture_frame=i, decision_frame=i, decision_ns=i*50_000_000))
+    assert shield.plant.b_lower(10., 1.) == 4.2
+    for i in range(5, 10):
+        shield.tick(replace(obs, capture_frame=i, decision_frame=i, decision_ns=i*50_000_000,
+                            applied_command_history=((0., 1., 0.),)*7))
+    assert shield.plant.b_lower(10., 1.) == 6.
+    shield.tick(replace(obs, capture_frame=10, decision_frame=10, decision_ns=500_000_000,
+                        ego=replace(obs.ego, accel_mps2=-4.3)))
+    assert shield.plant.b_lower(10., 1.) == 4.2
+
+
+def test_g0_urban_50_tick_wall_clock():
+    shield = VisibleShield()
+    samples = []
+    for i in range(55):
+        tracks = (
+            _vehicle("lead", 20. - .02*i, vx=6.6, occluder=True),
+            _vehicle("rear", -28. + .05*i, vx=8.),
+            _vehicle("parked", 13. - .35*i, -3.4, occluder=True),
+            TrackV6(track_id="walk", center_xy=(15. - .05*i, -4. + .025*i),
+                    velocity_xy=(0., .5), classification="pedestrian", length_m=.5, width_m=.5),
+            TrackV6(track_id="bike", center_xy=(17. - .05*i, 4.), velocity_xy=(6., 0.),
+                    classification="cyclist", length_m=1.8, width_m=.6),
+            _vehicle("far", 75., 3., 11.), _vehicle("opposite", 60., -17., -7.),
+        )
+        obs = _frame(i, tracks, speed=7.)
+        start = perf_counter()
+        receipt = shield.tick(obs)
+        elapsed_ms = 1000.*(perf_counter()-start)
+        assert receipt.u_verified == receipt.u_issued == receipt.u_feedback
+        if i >= 5:
+            samples.append(elapsed_ms)
+    median, p99 = np.percentile(samples, (50, 99))
+    print("V6 urban 50 ticks median=%.3f ms p99=%.3f ms" % (median, p99))
+    assert p99 <= 15.
+
+
+def _parking(i, *, blocked=False):
+    # A 1.80 m bumper gap and an open adjacent lane on the left.
+    parked = _vehicle("parked", 2.4 + 1.8 + 2.4, occluder=True)
+    tracks = (parked,)
+    if blocked:
+        tracks += (TrackV6(track_id="entering", center_xy=(3.6, -2.),
+                           velocity_xy=(0., 1.4), length_m=.5, width_m=.5,
+                           classification="pedestrian"),)
+    turn = np.arange(1, 7) * math.pi/12
+    route = np.column_stack((6.*np.sin(turn), -6.*(1.-np.cos(turn))))
+    obs = _frame(i, tracks, command=(.5, 0., -.65), left_boundary_m=-5.25)
+    return replace(obs, route_waypoints_local=route)
+
+
+def test_g1_parking_exit_cleared_pulse_full_stop_then_base():
+    shield = VisibleShield()
+    ticks = [shield.tick(_parking(i)) for i in range(6)]
+    assert [t.progress_state for t in ticks] == ["HOLD"]*2 + ["VERIFIED_PULSE"]*4
+    assert all(t.u_issued.brake > 0 and t.u_issued.throttle == 0 for t in ticks[:2])
+    for t in ticks[2:]:
+        assert t.selected_action_id == "a_creep"
+        assert t.shield_status == "VERIFIED_PULSE"
+        assert 0 < t.u_issued.throttle <= .5 and t.u_issued.brake == 0
+        assert t.u_issued.steer == -.65
+        assert t.u_verified == t.u_issued == t.u_feedback
+        assert min(t.min_visible_clearance_m, t.min_rear_clearance_m) >= 0.
+    # The applied FIFO is absent in this fixture. The internally committed
+    # controls must still drain before BASE, even if the exit clears.
+    tail = [shield.tick(_frame(i)) for i in range(6, 14)]
+    assert all(t.progress_state == "REASSESS" and t.u_issued.brake == 1. for t in tail[:-1])
+    assert tail[-1].progress_state == "BASE" and tail[-1].shield_status == "BASE_PASS"
+
+
+def test_g1_parking_exit_blocked_and_first_tick_abort():
+    blocked = VisibleShield()
+    for i in range(10):
+        obs = _parking(i, blocked=True)
+        assert replace(obs, tracks=obs.tracks[:1]) == _parking(i)
+        tick = blocked.tick(obs)
+        assert tick.progress_state == "HOLD"
+        assert tick.u_issued.throttle == 0. and tick.u_issued.brake > 0.
+    changing = VisibleShield()
+    for i in range(3):
+        tick = changing.tick(_parking(i))
+    assert tick.shield_status == "VERIFIED_PULSE"
+    abort = changing.tick(_parking(3, blocked=True))
+    assert abort.u_issued.brake == 1. and abort.u_issued.throttle == 0.
+    assert abort.progress_state == "REASSESS"
+
+
+def test_g1_straight_stationary_lead_is_not_an_exit():
+    shield = VisibleShield()
+    assert VisibleShield().tick(_frame(0)).shield_status == "BASE_PASS"
+    for i in range(12):
+        t = shield.tick(_frame(i, (_vehicle("lead", 4.8 + 2.),)))
+        assert t.progress_state == "HOLD"
+        assert t.u_issued.throttle == 0. and t.u_issued.brake > 0.
+        assert "a_base" in t.first_rejection_reason_by_candidate
+        assert t.first_rejection_reason_by_candidate["a_creep"] == "terminal/no_clearer_exit"
+
+
+@pytest.mark.parametrize("stop", [{"red_light_stop_dist_m": 1.5}, {"stop_sign_dist_m": 2.5}])
+@pytest.mark.parametrize("command", [(.5, 0., -.65), (0., .4, 0.)])
+def test_g1_legal_stop_and_native_hold(stop, command):
+    shield = VisibleShield()
+    baseline = VisibleShield().tick(_frame(0, command=command))
+    assert baseline.u_issued.as_tuple() == command
+    for i in range(6):
+        t = shield.tick(_frame(i, command=command, **stop))
+        assert t.progress_state == "HOLD"
+        assert t.u_issued.throttle == 0. and t.u_issued.brake > 0.
+        if command[0] == 0.:
+            assert t.shield_status == "BASE_HOLD" and not t.overlay_override
+        else:
+            assert t.first_rejection_reason_by_candidate["a_base"] == "terminal/legal_stop"
+
+
+def test_g1_no_elapsed_override_or_reused_capture_release():
+    shield = VisibleShield()
+    for i in range(12):
+        obs = replace(_parking(i), measurement_age_s=.16, decision_ns=(i+1)*10**9)
+        assert shield.tick(obs).progress_state == "HOLD"
+    for i in range(12, 16):
+        obs = replace(_parking(i), decision_ns=(i+1)*10**9, capture_frame=12)
+        assert shield.tick(obs).progress_state == "HOLD"
+    for i in range(16, 19):
+        t = shield.tick(replace(_parking(i), decision_ns=(i+1)*10**9))
+        assert t.progress_state == ("HOLD" if i < 18 else "VERIFIED_PULSE")
+
+
+def test_g1_moving_van_is_both_occluder_and_braking_threat():
+    boxes = [[0., 4.8 + 16.8, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
+    (van,), _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
+    assert van.occluder_capable and van.velocity_xy == (8., 0.)
+    hypotheses = motion_hypotheses(van, [0., 1., 2.])
+    assert "braking_lead" in {m.name for m in hypotheses}
+    assert all(m.name != "stationary" for m in hypotheses)
+    obs = _frame(0, (van,), speed=12.)
+    clear = VisibleShield().tick(replace(obs, tracks=()))
+    t = VisibleShield().tick(obs)
+    assert clear.shield_status == "BASE_PASS"
+    assert t.first_rejection_reason_by_candidate["a_base"].endswith("/braking_lead")
+    assert t.u_issued.brake > 0 and t.min_visible_clearance_m > 0.
+
+
+def test_g1_rear_follower_rules_out_hard_braking_but_allows_soft():
+    lead = _vehicle("lead", 16.25)
+    rear = _vehicle("follower", -21.8, vx=10.)
+    obs = _frame(0, (lead, rear), speed=8., command=(0., 1., 0.))
+    distant = replace(rear, center_xy=(-24.5, 0.))
+    assert VisibleShield().tick(replace(obs, tracks=(lead, distant))).shield_status == "BASE_PASS"
+    t = VisibleShield().tick(obs)
+    assert t.shield_status == "SHIELD_MODULATED" and t.selected_action_id == "a_soft"
+    assert t.u_issued == ControlCommand(0., .25, 0.)
+    assert min(t.min_visible_clearance_m, t.min_rear_clearance_m) > 0.
+    why = t.first_rejection_reason_by_candidate
+    assert why["a_stop"] == why["a_base"] == "rear/follower/rear_follower"
+    assert why["a_coast"] == "visible/lead/stationary"
+
+
+def test_g1_one_tick_dropout_keeps_hold_without_chatter():
+    shield = VisibleShield()
+    occluder = _vehicle("van", 6.6, occluder=True)
+    receipts = [shield.tick(_frame(i, tracks)) for i, tracks in
+                enumerate(((occluder,), (), (occluder,)))]
+    assert all(t.progress_state == "HOLD" for t in receipts)
+    assert len({t.u_issued for t in receipts}) == 1
+    assert all(t.u_issued.brake > 0 and t.u_issued.throttle == 0 for t in receipts)
+    assert receipts[1].min_visible_clearance_m == pytest.approx(1.75)
+    # Memory is one observation deep. Disappearance is never a positive
+    # launch decision by itself.
+    assert shield.tick(_frame(3)).progress_state == "HOLD"
+    absent = shield.tick(_frame(4))
+    assert absent.min_visible_clearance_m > 100. and absent.u_issued.throttle == 0.
+
+
+def test_g1_no_escape_reports_each_rejection_and_mitigates():
+    barrier = _vehicle("barrier", 4.8 + 7.5)
+    obs = _frame(0, (barrier,), speed=10.)
+    assert VisibleShield().tick(replace(obs, tracks=())).shield_status == "BASE_PASS"
+    t = VisibleShield().tick(obs)
+    assert t.shield_status == "NO_JOINT_FEASIBLE_ACTION"
+    assert t.u_verified == t.u_issued == t.u_feedback == ControlCommand(0., 1., 0.)
+    assert t.min_visible_clearance_m < 0 and t.overlay_override
+    why = t.first_rejection_reason_by_candidate
+    assert set(why) == {"a_base", "a_coast", "a_soft", "a_medium", "a_firm", "a_stop"}
+    assert set(why.values()) == {"visible/barrier/stationary"}
