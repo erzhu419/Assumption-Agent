@@ -376,30 +376,42 @@ def test_summary_rejects_rehashed_invalid_results(tmp_path, grid_runs, field):
         runner._read_runs(tmp_path, "3")
 
 
+def _development_run(root, key, arm, deadline):
+    task, = runner._tasks(SimpleNamespace(
+        arena=key, split="dev" if key == "3" else "phase1_dev", n_instances=1,
+        arms=[arm], seeds=[0], cpu_deadline=deadline, out_dir=root, num_shards=1, shard_index=0,
+        cold_start=False, backend="native", stock_controls_fixed=False, zero_existing_charge=False))
+    runner._run_one(task)
+    assert runner._resumable(task)
+    runner._read_runs(root, key)
+    return task
+
+
+def _reject_rehashed(task, record):
+    _write_with_digest(task.path, record)
+    assert runner._read_record(task.path)["config_fingerprint"] == _fingerprint(record)
+    assert not runner._resumable(task)
+    with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+        runner._read_runs(task.path.parent.parent, task.arena)
+
+
 @pytest.fixture(scope="module")
 def forensic_records(tmp_path_factory):
     """Produce genuine v7 evidence once, then mutate private copies in each test."""
-    records = {}
-    for key in ("3_30_2", "3_14s"):
-        arm = "A2_routing_cuts" if key == "3_30_2" else "A0_scheduler_only"
-        instance, = runner._instances(key, "phase1_dev", 1)
-        path = tmp_path_factory.mktemp(key) / "original.json"
-        task = runner._Task(key, "phase1_dev", instance, instance.instance_id, 0, 0, arm, 2.,
-                            {"cold_start": False, "coverage_ranking": False},
-                            {"n_instances": 1, "arms": [arm], "seeds": [0]}, path)
-        runner._run_one(task)
-        assert runner._resumable(task)
-        records[key] = task
-    return records
+    return {key: _development_run(tmp_path_factory.mktemp(key), key, arm, 2.)
+            for key, arm in (("3_30_2", "A2_routing_cuts"), ("3_14s", "A0_scheduler_only"))}
 
 
 @pytest.mark.parametrize("mutation", [
     "missing_diagnostics", "empty_logs", "zero_avoidable", "foreign_exclusion", "illegal_winner",
     "missing_mode", "partial_online", "missing_mask", "missing_order", "uncovered_exclusion",
     "unreferenced_exclusion", "missing_row", "inflated_cpu", "illegal_device_size",
+    "wrong_score", "infeasible_winner", "false_row_exclusion", "forged_coefficients",
+    "wrong_row",
 ])
 def test_v7_rejects_rehashed_forensic_mutations(tmp_path, forensic_records, mutation):
-    key = "3_14s" if mutation in ("illegal_winner", "illegal_device_size") else "3_30_2"
+    winners = ("illegal_winner", "illegal_device_size", "wrong_score", "infeasible_winner")
+    key = "3_14s" if mutation in winners else "3_30_2"
     source = forensic_records[key]
     record = _read(source.path)
     task = replace(source, path=tmp_path / "runs" / "tampered.json")
@@ -416,21 +428,52 @@ def test_v7_rejects_rehashed_forensic_mutations(tmp_path, forensic_records, muta
         metrics = record["pre_dispatch_avoidable"]
         assert metrics["avoidable_visits"] > 0 and metrics["avoidable_cpu_before_ff"] > 0
         metrics.update(avoidable_visits=0, avoidable_visits_before_ff=0, avoidable_cpu_before_ff=0.)
-    elif mutation in ("foreign_exclusion", "uncovered_exclusion", "unreferenced_exclusion"):
+    elif mutation in ("foreign_exclusion", "uncovered_exclusion", "unreferenced_exclusion",
+                      "false_row_exclusion", "forged_coefficients"):
         cut = dict(record["support_cuts"][0], cut_id="fabricated", support=["line6-8", "line27-29"])
         assert cut["proof_refs"]
         if mutation == "foreign_exclusion":
             cut.update(scope_fingerprint="foreign", proof_refs=[])
         elif mutation == "unreferenced_exclusion":
             cut["proof_refs"] = []
+        elif mutation in ("false_row_exclusion", "forged_coefficients"):
+            arena = runner._adapter(key)[0](task.instance, **task.options)
+            box = next(b for b in arena.get_boxes() if b.box_id == cut["box_id"])
+            support = tuple(cut["support"])
+            assert support in box.supports and support not in arena.static_cut_mask(box)
+            row, = [r for r in record["resource_rows"] if r["box_id"] == box.box_id
+                    and r["row_id"] in cut["proof_refs"]]
+            assert sum(row["coeffs"].get(k, 0) for k in support) == 32 > row["rhs"] > 0
+            row["excluded_supports"].append(cut["support"])
+            if mutation == "forged_coefficients":
+                # The forged inequality now agrees with the forged exclusion.
+                row["coeffs"].clear()
         record["support_cuts"].append(cut)
         record["ledger"]["n_support_cuts"] += 1
         for field in ("unaudited_support_cuts", "n_unaudited_support_cuts"):
             record[field] += 1
+    elif mutation == "wrong_row":
+        # The independent mask excludes this support, but this row does not.
+        row = record["resource_rows"][0]
+        cut = next(c for c in record["support_cuts"] if c["box_id"] == row["box_id"]
+                   and sum(row["coeffs"].get(k, 0) for k in c["support"]) > row["rhs"])
+        row["excluded_supports"].append(cut["support"])
     elif mutation == "illegal_winner":
         assert record["feasible"] and record["returned_status"] == "NUMERICAL"
         record["returned_candidate"]["x"][0] = 999.
-        record["best_numerical_value"] = record["returned_value"] = -1.
+    elif mutation in ("wrong_score", "infeasible_winner"):
+        arena = runner._adapter(key)[0](task.instance, **task.options)
+        winner = record["returned_candidate"]
+        if mutation == "infeasible_winner":
+            winner["x"] = arena.lo.tolist()
+        candidate = Candidate(winner["box_id"], tuple(winner["support"]),
+                              tuple(winner["x"]), winner["z"])
+        assert arena.is_legal_candidate(candidate)
+        ev = arena.evaluate(candidate, extract_cert=False)
+        assert ev.feasible == (mutation == "wrong_score")
+        # Give the infeasible design its actual objective to isolate feasibility.
+        score = -1. if ev.feasible else ev.objective
+        record["best_numerical_value"] = record["returned_value"] = score
         assert runner._valid_outcome(record)
     elif mutation == "illegal_device_size":
         candidate = record["returned_candidate"]
@@ -447,11 +490,98 @@ def test_v7_rejects_rehashed_forensic_mutations(tmp_path, forensic_records, muta
         record["support_cuts"][0]["proof_refs"] = ["absent"]
     elif mutation == "inflated_cpu":
         record["pre_ff_support_cpu"][0][2] += record["ledger"]["total_cpu_sec"]
-    _write_with_digest(task.path, record)
-    assert runner._read_record(task.path)["config_fingerprint"] == _fingerprint(record)
-    assert not runner._resumable(task)
-    with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
-        runner._read_runs(tmp_path, key)
+    _reject_rehashed(task, record)
+
+
+def test_v7_rescores_distinct_winners_and_rechecks_the_witness(tmp_path, monkeypatch):
+    from bound_and_lift.arenas.arena1a_rijke import RijkeArena
+
+    task = _development_run(tmp_path, "1a", "M_full", .5)
+    record = _read(task.path)
+    assert record["best_verified_candidate"] is not None
+    evaluate = RijkeArena.evaluate
+    replayed = []
+
+    def replay(self, candidate, extract_cert):
+        assert extract_cert is False and candidate not in replayed
+        replayed.append(candidate)
+        return evaluate(self, candidate, extract_cert=False)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("winner replay requested violation evidence")
+
+    monkeypatch.setattr(RijkeArena, "evaluate", replay)
+    monkeypatch.setattr(RijkeArena, "prove_resource_rows", unexpected)
+    monkeypatch.setattr(RijkeArena, "extract_violation_cert", unexpected)
+    assert runner._resumable(task)
+    assert len(replayed) == 1 + (record["returned_candidate"] != record["best_verified_candidate"])
+    monkeypatch.setattr(RijkeArena, "evaluate", evaluate)
+    for status, lower in ((CertStatus.UNKNOWN, None), (CertStatus.VERIFIED, 0.)):
+        monkeypatch.setattr(RijkeArena, "certify_witness", lambda *args: (status, lower, 0.))
+        assert not runner._resumable(task)
+        with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+            runner._read_runs(tmp_path, task.arena)
+
+
+def test_v7_rejects_deleted_opamp_visits_with_recomputed_totals(tmp_path):
+    task = _development_run(tmp_path, "2", "A0_scheduler_only", 1.)
+    record = _read(task.path)
+    assert record["feasible"] and record["support_accounting_mode"] == "complete"
+    assert record["pre_dispatch_avoidable"]["avoidable_visits_before_ff"] == 6
+    arena = runner._adapter("2")[0](task.instance)
+    masks = {b.box_id: arena.static_cut_mask(b) for b in arena.get_boxes()}
+    for key in ("visited_supports", "pre_ff_support_cpu"):
+        entries = record[key]
+        record[key] = [e for e in entries if tuple(e[1]) not in masks[e[0]]]
+        assert len(entries) - len(record[key]) == 6 and record[key]
+    record["pre_dispatch_avoidable"] = {
+        "avoidable_visits": 0, "avoidable_visits_before_ff": 0, "avoidable_cpu_before_ff": 0.}
+    overhead = sum(record["ledger"][k] for k in (
+        "relaxation_sec", "cert_sec", "proof_sec", "opt_overhead_sec"))
+    accounted = sum(dt for _, _, dt in record["pre_ff_support_cpu"]) + overhead
+    assert accounted + 1e-5 < record["first_feasible_cpu_sec"]
+    _reject_rehashed(task, record)
+
+
+def test_v7_rejects_empty_streamed_log_even_if_cpu_is_unavailable(tmp_path):
+    task = _development_run(tmp_path, "2", "P_feasible_first", .25)
+    record = _read(task.path)
+    assert record["support_accounting_mode"] == "streamed_partial"
+    assert record["ledger"]["n_evals"] > 0 and record["visited_supports"]
+    record.update(visited_supports=[], pre_ff_support_cpu=None, support_cpu_unavailable=True,
+                  pre_dispatch_avoidable={"avoidable_visits": 0, "avoidable_visits_before_ff": None,
+                                          "avoidable_cpu_before_ff": None})
+    _reject_rehashed(task, record)
+
+
+def test_v7_rejects_foreign_box_cut_scope(tmp_path):
+    task = _development_run(tmp_path, "2", "M_full", .5)
+    record = _read(task.path)
+    cut = next(c for c in record["cuts"] if not c["shadow_only"])
+    assert cut["scope_fingerprint"]
+    cut["scope_fingerprint"] = "foreign"
+    _reject_rehashed(task, record)
+
+
+@pytest.mark.parametrize("key", ["3", "3_14s", "3_30_1", "3_30_2"])
+def test_v7_interrupted_grid_warm_start(tmp_path, key):
+    task = _development_run(tmp_path, key, "A0_scheduler_only", .01)
+    record = _read(task.path)
+    assert record["initial_class_order"] == [] and record["ledger"]["n_evals"] == 0
+    arena = runner._adapter(key)[0](task.instance, **task.options)
+    warm = arena.warm_start_candidate()
+    assert record["visited_supports"] == [[warm.box_id, list(warm.support)]]
+    (box, support, cpu), = record["pre_ff_support_cpu"]
+    assert (box, support) == (warm.box_id, list(warm.support)) and cpu > 0
+
+    # A different legal box cannot borrow the interrupted warm-start exception.
+    other = next(b for b in arena.get_boxes() if b.box_id != box and warm.support in b.supports)
+    record["visited_supports"][0][0] = record["pre_ff_support_cpu"][0][0] = other.box_id
+    if "pre_dispatch_avoidable" in record:
+        record["pre_dispatch_avoidable"] = runner._pre_dispatch_avoidable(
+            arena.static_cut_mask, [other], record["visited_supports"], record["pre_ff_support_cpu"]
+        )
+    _reject_rehashed(task, record)
 
 
 def _run_cut_fixture(tmp_path, monkeypatch, *, empty_boxes=()):
@@ -703,6 +833,10 @@ def test_pair_shared_directory_resume_conflict_and_missing_ratios(tmp_path):
         runner.main([*args, "--arena", "3_30_1", "--cold-start"])
     assert all(p.read_bytes() == data for p, data in files.items())
     paired, md = _pair_summary(tmp_path, tmp_path, tmp_path)
+    assert paired["options"] == {"cold_start": False, "coverage_ranking": False}
+    assert json.dumps(paired["options"], sort_keys=True) in md
+    assert paired["split"] == "phase1_dev" and "phase1_dev split" in md
+    assert paired["cpu_deadline_sec"] == 0. and "0.0 CPU seconds per run" in md
     assert paired["n_instances"] == paired["n_matched_seeds"] == 1
     assert paired["contrasts"]["feas_rate"]["delta_I_RC"]["ci"] is None
     assert "n/a (degenerate/n<2)" in md
@@ -786,7 +920,21 @@ def test_paired_regimes_use_only_common_seeds_and_bootstrap_whole_instances(tmp_
     assert "delta_I_RC" in md and "p (+1-sided max-t)" in md and r"p (2-sided max-\|t\|)" in md
 
 
-@pytest.mark.parametrize("mismatch", ["split", "cpu_deadline_sec", "arms", "seed", "instance_id"])
+@pytest.mark.parametrize("flag", ["--cold-start", "--coverage-ranking"])
+def test_paired_regimes_reject_different_run_options(tmp_path, capsys, flag):
+    args = ["run", "--split", "phase1_dev", "--n-instances", "1",
+            "--arms", ",".join(runner._PAIR_ARMS), "--cpu-deadline", "0",
+            "--out-dir", str(tmp_path)]
+    assert runner.main([*args, "--arena", "3_30_1"]) == 0
+    assert runner.main([*args, "--arena", "3_30_2", flag]) == 0
+    with pytest.raises(SystemExit, match="1"):
+        _pair_summary(tmp_path, tmp_path, tmp_path)
+    assert "paired sweeps disagree on options" in capsys.readouterr().err
+    assert not (tmp_path / "pair.json").exists() and not (tmp_path / "pair.md").exists()
+
+
+@pytest.mark.parametrize("mismatch", ["split", "cpu_deadline_sec", "units", "no_solution_floor",
+                                      "arms", "seed", "instance_id"])
 def test_paired_regimes_reject_unmatched_designs(tmp_path, monkeypatch, mismatch):
     def read(directory, arena):
         other = arena == "3_30_2"
@@ -795,7 +943,9 @@ def test_paired_regimes_reject_unmatched_designs(tmp_path, monkeypatch, mismatch
             arms.append("D_static")
         meta = {"split": "phase1_eval" if other and mismatch == "split" else "phase1_dev",
                 "cpu_deadline_sec": 2. if other and mismatch == "cpu_deadline_sec" else 1.,
-                "units": "USD/h", "matrix": {"arms": arms}}
+                "units": "MHz" if other and mismatch == "units" else "USD/h",
+                "no_solution_floor": -1. if other and mismatch == "no_solution_floor" else 0.,
+                "options": {}, "matrix": {"arms": arms}}
         key = "foreign" if other and mismatch == "instance_id" else "shared"
         seed = int(other and mismatch == "seed")
         return meta, {(key, arm): {seed: {}} for arm in arms}
@@ -815,14 +965,14 @@ def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch
         model_version, units, no_solution_floor = "two-box", "MHz", 0.
 
         def __init__(self, instance):
-            self.mask_started = False
+            self.masked_boxes = set()
 
         def get_boxes(self):
             return [BoxSpec(b, b, 10., CertStatus.VERIFIED, ((), ("lift",))) for b in ("a", "b")]
 
         def refine(self, box, support, *args, **kwargs):
             nonlocal clock
-            assert not self.mask_started
+            assert not self.masked_boxes
             clock += .125
             c = Candidate(box.box_id, support, (0.,), {})
             ev = EvalResult("fail", 0., 0., 0., True, False, CertStatus.NUMERICAL)
@@ -840,10 +990,10 @@ def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch
 
         def static_cut_mask(self, box):
             nonlocal clock
-            self.mask_started = True
+            assert box.box_id not in self.masked_boxes
+            self.masked_boxes.add(box.box_id)
             clock += 10.  # Independent accounting after search, longer than the budget.
-            if box.box_id == "b":
-                yield ("lift",)
+            yield ("lift",) if box.box_id == "a" else ()
 
     instance = SimpleNamespace(instance_id="masked")
     monkeypatch.setattr(runner, "_adapter", lambda _: (MaskedArena, lambda *args: [instance]))
@@ -859,11 +1009,13 @@ def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch
     assert "Avoidable CPU before feasible" in md
     for arm in arms:
         count = 3 if arm == "A2_routing_cuts" else 4
+        avoidable = count - 2
         assert report["arms"][arm]["total_cpu_sec"] == .125 * count
         mask = rank["pre_dispatch_avoidable"][arm]
-        assert mask["avoidable_visits"] == mask["avoidable_visits_before_ff"] == 1
-        assert mask["avoidable_visit_fraction"] == mask["avoidable_visit_fraction_before_ff"] == 1 / count
-        assert mask["avoidable_cpu_before_ff"] == .125
+        assert mask["avoidable_visits"] == mask["avoidable_visits_before_ff"] == avoidable
+        assert mask["avoidable_visit_fraction"] == avoidable / count
+        assert mask["avoidable_visit_fraction_before_ff"] == avoidable / count
+        assert mask["avoidable_cpu_before_ff"] == .125 * avoidable
 
     path = tmp_path / "runs" / "2__masked__s0__A2_cert_routing.json"
     original = _read(path)
@@ -1018,7 +1170,7 @@ def test_resume_rejects_inflated_opamp_scores(tmp_path, monkeypatch, run_design)
     box_id = record["returned_candidate"]["box_id"]
     box = next(b for b in Arena2Adapter(task.instance).get_boxes() if b.box_id == box_id)
     assert record["returned_value"] == record["best_verified_value"] < box.initial_upper_bound
-    runner._write_json(task.path, record)
+    _write_with_digest(task.path, record)
     assert not runner._resumable(task)
 
 

@@ -355,7 +355,7 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(map(_identifier, value))
 
 
-def _valid_visits(data: dict, boxes: dict, arena) -> bool:
+def _valid_visits(data: dict, boxes: dict, arena, mask=None) -> bool:
     """Check compact logs as unique, box-scoped support keys."""
     from .core.engine import _DELEGATED_ARMS
 
@@ -417,11 +417,28 @@ def _valid_visits(data: dict, boxes: dict, arena) -> bool:
         return False
     if strict:
         if uses_classes:
-            start = int(data.get("warm_start_evaluated", False))
-            if any(boxes[b].class_id not in order for b, _ in data["visited_supports"][start:]):
-                return False
-        if ledger["n_evals"] and not visited and not unavailable:
+            outside = {(b, s) for b, s in visited if boxes[b].class_id not in order}
+            if outside:
+                # A deadline inside evaluate() charges the warm visit before
+                # the engine can mark it complete or initialize the roster.
+                completed = data.get("warm_start_evaluated") is True
+                interrupted = (not order and not ledger["n_evals"] and total > 0
+                               and ledger["overrun_cpu_sec"] > 0
+                               and "warm_start_evaluated" not in data)
+                prepare = getattr(arena, "warm_start_candidate", None)
+                if not callable(prepare) or not (completed or interrupted):
+                    return False
+                warm = prepare()
+                if (warm is None or outside != {(warm.box_id, warm.support)}
+                        or data["visited_supports"][0] != [warm.box_id, list(warm.support)]):
+                    return False
+        if ledger["n_evals"] and not visited:
             return False
+        if not delegated and data["feasible"]:
+            overhead = math.fsum(ledger[k] for k in (
+                "relaxation_sec", "cert_sec", "proof_sec", "opt_overhead_sec"))
+            if total + overhead + 1e-5 < limit:
+                return False
         if not unavailable and visited and not before:
             return False
         if total > ledger["total_cpu_sec"] + 1e-6 or (
@@ -440,7 +457,8 @@ def _valid_visits(data: dict, boxes: dict, arena) -> bool:
                 return False
         if not data["feasible"] and not unavailable and before != visited:
             return False
-        mask = getattr(arena, "static_cut_mask", None)
+        if mask is None:
+            mask = getattr(arena, "static_cut_mask", None)
         if not callable(mask):
             return "pre_dispatch_avoidable" not in data
         expected = _pre_dispatch_avoidable(mask, boxes.values(), data["visited_supports"], timings)
@@ -460,8 +478,14 @@ def _valid_visits(data: dict, boxes: dict, arena) -> bool:
             and 0 <= metrics["avoidable_cpu_before_ff"] <= total)
 
 
+def _candidate_from_record(value: dict):
+    from .core import Candidate
+
+    return Candidate(value["box_id"], tuple(value["support"]), tuple(value["x"]), value["z"])
+
+
 def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict, arena=None) -> bool:
-    from .core import Candidate, CertStatus
+    from .core import CertStatus
 
     if score is None:
         return value is None
@@ -470,8 +494,9 @@ def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict, are
             and all(map(_number, value["x"])) and isinstance(value["z"], dict)
             and all(map(_number, value["z"].values()))):
         return False
-    box = boxes.get(value["box_id"])
-    support = tuple(value["support"])
+    candidate = _candidate_from_record(value)
+    box = boxes.get(candidate.box_id)
+    support = candidate.support
     if box is None or support not in box.supports:
         return False
     if box.upper_bound_status == CertStatus.VERIFIED and score > box.initial_upper_bound:
@@ -494,7 +519,6 @@ def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict, are
         keys = set(support)
     if len(value["x"]) != size or value["z"].keys() != keys:
         return False
-    candidate = Candidate(box.box_id, support, tuple(value["x"]), value["z"])
     check = getattr(arena, "is_legal_candidate", None)
     if callable(check):
         return check(candidate)
@@ -502,6 +526,36 @@ def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict, are
         from .arenas.arena1b_wing import _devices
 
         return arena.candidate(candidate.x, _devices(candidate)) == candidate
+    return True
+
+
+def _rescore_winners(data: dict, arena) -> bool:
+    """Replay each distinct design once, keeping observations and proof bounds separate."""
+    from .core import CertStatus
+
+    returned = _candidate_from_record(data["returned_candidate"])
+    lower = data["best_verified_value"]
+    verified = _candidate_from_record(data["best_verified_candidate"]) if lower is not None else None
+    # Candidate equality compares box, support, coordinates and device settings.
+    candidates = (returned,) if verified is None or returned == verified else (returned, verified)
+    for candidate in candidates:
+        ev = arena.evaluate(candidate, extract_cert=False)
+        if not ev.feasible:
+            return False
+        if candidate == returned and not math.isclose(
+                data["returned_value"], ev.objective, rel_tol=1e-12, abs_tol=1e-9):
+            return False
+        if candidate == verified or data["returned_status"] == CertStatus.VERIFIED:
+            if ev.objective + 1e-9 < lower:
+                return False
+            if ev.status == CertStatus.NUMERICAL:
+                certify = getattr(arena, "certify_witness", None)
+                if not callable(certify):
+                    return False
+                status, bound, _ = certify(candidate, ev)
+                if (status != CertStatus.VERIFIED or bound is None or not math.isfinite(bound)
+                        or bound < lower - 1e-9):
+                    return False
     return True
 
 
@@ -592,22 +646,40 @@ def _support_coverage(data: dict, *, require_counts: bool = False) -> dict:
     return coverage
 
 
-def _scoped_support_evidence(rows: list, cuts: list, boxes: dict, arena) -> bool:
+def _row_excludes(row: dict, supports: set, arena_id: str) -> bool:
+    """Check the row itself, even if another row excludes the same support."""
+    coeffs, rhs = row["coeffs"], row["rhs"]
+    if not supports or (not coeffs and rhs <= 0):
+        return True
+    if arena_id == "1a":
+        from .arenas.arena1a_rijke import _region
+
+        cap = _region(row["box_id"]).b[1] ** 2
+        coeffs = {k: v * cap for k, v in coeffs.items()}
+    elif arena_id == "2":
+        coeffs = {k: max(0., v) * (50 if k == "If" else 3) for k, v in coeffs.items()}
+    # Grid exclusions compare exact MW before rounding the stored RHS down.
+    tol = 1e-6 if arena_id == "3" or arena_id in _PHASE1_GRID_SIZE else 1e-9
+    return all(math.fsum(coeffs.get(k, 0.) for k in s) < rhs + tol for s in supports)
+
+
+def _scoped_support_evidence(data: dict, boxes: dict, mask) -> bool:
     """Index verified row exclusions by local proof identity, in both directions."""
     catalogues = {key: set(box.supports) for key, box in boxes.items()}
     coverage = {}
-    for row in rows:
+    for row in data["resource_rows"]:
         key = row["box_id"], row["row_id"]
         box = boxes.get(key[0])
         if (box is None or row["scope_fingerprint"] != box.scope_fingerprint
                 or key in coverage):
             return False
-        coverage[key] = set(map(tuple, row["excluded_supports"]))
-        if not coverage[key] <= catalogues[box.box_id]:
+        excluded = set(map(tuple, row["excluded_supports"]))
+        if (not excluded <= catalogues[box.box_id]
+                or (excluded and mask and not excluded <= mask(box))
+                or not _row_excludes(row, excluded, data["arena"])):
             return False
-    independent_masks = {}
-    mask = getattr(arena, "static_cut_mask", None)
-    for cut in cuts:
+        coverage[key] = excluded
+    for cut in data["support_cuts"]:
         box = boxes.get(cut["box_id"])
         support = tuple(cut["support"])
         if (box is None or cut["scope_fingerprint"] != box.scope_fingerprint
@@ -616,12 +688,10 @@ def _scoped_support_evidence(rows: list, cuts: list, boxes: dict, arena) -> bool
         if any(support not in coverage.get((box.box_id, ref), ())
                for ref in cut["proof_refs"]):
             return False
-        if (callable(mask) and not cut["proof_refs"] and not cut["shadow_only"]
-                and cut["upper_bound"] == "-Infinity"):
-            if box.box_id not in independent_masks:
-                independent_masks[box.box_id] = set(mask(box))
-            if support not in independent_masks[box.box_id]:
-                return False
+        if (mask and not cut["shadow_only"]
+                and (cut["proof_refs"] or cut["upper_bound"] == "-Infinity")
+                and support not in mask(box)):
+            return False
         # A finite bound may use a repair-mass floor from a row without that
         # row excluding the support. It must beat the contemporaneous witness.
         if cut["upper_bound"] != "-Infinity" and not cut["shadow_only"]:
@@ -639,6 +709,17 @@ def _scoped_support_evidence(rows: list, cuts: list, boxes: dict, arena) -> bool
 def _complete_evidence(data: dict, boxes: dict, arena) -> bool:
     ledger, cuts, rows = data["ledger"], data["cuts"], data["resource_rows"]
     support_cuts = data["support_cuts"]
+    # Share the independent reconstruction across diagnostics and all proofs.
+    masks = {}
+
+    def mask(box):
+        if box.box_id not in masks:
+            masks[box.box_id] = frozenset(arena.static_cut_mask(box))
+        return masks[box.box_id]
+
+    lookup = mask if callable(getattr(arena, "static_cut_mask", None)) else None
+    if not _valid_visits(data, boxes, arena, lookup):
+        return False
     cut_ids = set()
     for entries in (cuts, support_cuts):
         if not isinstance(entries, list):
@@ -649,8 +730,14 @@ def _complete_evidence(data: dict, boxes: dict, arena) -> bool:
             cut_ids.add(cut["cut_id"])
     if not isinstance(rows, list) or not all(map(_valid_row, rows)):
         return False
-    if data["schema_version"] >= 7 and not _scoped_support_evidence(rows, support_cuts, boxes, arena):
-        return False
+    if data["schema_version"] >= 7:
+        for cut in cuts:
+            box = boxes.get(cut["box_id"])
+            if box is None or (box.scope_fingerprint
+                               and cut["scope_fingerprint"] != box.scope_fingerprint):
+                return False
+        if not _scoped_support_evidence(data, boxes, lookup):
+            return False
     support_pairs = {(c["box_id"], tuple(c["support"])) for c in support_cuts}
     if len(support_pairs) != len(support_cuts):
         return False
@@ -736,14 +823,15 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
     verified = data["best_verified_value"] is not None
     boxes = {box.box_id: box for box in arena.get_boxes()}
     checker = arena if data["schema_version"] >= 7 else None
-    if not (_complete_ledger(data) and _valid_visits(data, boxes, arena)
+    if not (_complete_ledger(data)
             and (data["initial_upper_bound"] is None or _number(data["initial_upper_bound"]))
             and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes, checker)
             and _valid_candidate(data["best_verified_candidate"], data["best_verified_value"],
                                  task.arena, boxes, checker)
             and (_identifier(witness) if verified else witness is None)):
         return False
-    return _complete_evidence(data, boxes, arena)
+    return (_complete_evidence(data, boxes, arena)
+            and (checker is None or not feasible or _rescore_winners(data, arena)))
 
 
 def _valid_result(data: dict, task: _Task, *, version: int = SCHEMA_VERSION) -> bool:
@@ -1323,8 +1411,9 @@ def _summarize_pair(args) -> int:
 
     meta_a, groups_a = _read_runs(args.in_dir_a, args.arena_a)
     meta_b, groups_b = _read_runs(args.in_dir_b, args.arena_b)
-    for field in ("split", "cpu_deadline_sec", "units"):
-        if meta_a[field] != meta_b[field]:
+    # Legacy sweeps can omit the floor, but it must agree when reported.
+    for field in ("options", "split", "cpu_deadline_sec", "units", "no_solution_floor"):
+        if meta_a.get(field) != meta_b.get(field):
             raise ValueError(f"paired sweeps disagree on {field}")
     arms = {arm for _, arm in groups_a}
     if (meta_a["matrix"]["arms"] != meta_b["matrix"]["arms"]
@@ -1344,6 +1433,7 @@ def _summarize_pair(args) -> int:
     report = {
         "arena_a": args.arena_a, "arena_b": args.arena_b, "split": meta_a["split"],
         "cpu_deadline_sec": meta_a["cpu_deadline_sec"], "units": meta_a["units"],
+        "options": meta_a["options"],
         "arms": sorted(arms), "n_instances": len(paired),
         "n_matched_seeds": sum(len(row["seeds"]) for row in paired.values()),
         "bootstrap": {**params, "critical_value": critical, "family_size": len(columns)},
@@ -1375,9 +1465,10 @@ def _p_values(row: dict) -> str:
 def _pair_markdown(report: dict) -> str:
     lines = [
         f"# Paired regime differences · {report['arena_b']} − {report['arena_a']}", "",
-        f"{report['split']} split, {report['cpu_deadline_sec']:g} CPU seconds per run. "
+        f"{report['split']} split, {report['cpu_deadline_sec']} CPU seconds per run. "
         f"The {report['n_instances']} instances have equal weight after averaging over "
         f"{report['n_matched_seeds']} matched instance-seed pairs.", "",
+        f"Both regimes used options `{json.dumps(report['options'], sort_keys=True)}`.", "",
         "Δ measures the change from arena A to arena B. The interaction I_RC equals "
         "(A2_routing_cuts − A2) − (A0_cuts_only − A0). "
         f"All six effects share {report['bootstrap']['n_boot']:,} max-t bootstrap draws "
