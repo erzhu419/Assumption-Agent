@@ -279,12 +279,16 @@ def _separated_losses(obs, estimates, speed, arc, offsets, b, native, reference,
     lateral = offsets[row, col]
     common = [_common_loss(obs.ego, branch, lateral, reference, rear, weights)
               for branch in (hold, brake)]
+    # A negative observation cannot rule out a later emergence at any locus.
+    # Each (wait, root) has one empty continuation, chosen from the native
+    # switches after *all* final observation ticks, including actuation.
+    empty_first = np.maximum.reduce([first[..., -1] for _, _, _, first in worlds])
+    empty = np.where(k >= empty_first[row, col], common[0][0], np.inf)
+    clear_cost = np.minimum.reduceat(empty, starts).reshape(empty_first.shape)
     for locus, enter, leave, first in worlds:
+        # A positive observation permits recourse at this world's own tick.
+        # Its options always include continuing along the shared empty path.
         allowed = k[:, None] >= first[row, col]
-        # A negative observation cannot rule out a later emergence. Resume
-        # native control in the empty world only after the last such wait.
-        empty = np.where(allowed[:, -1], common[0][0], np.inf)
-        clear_cost = np.minimum.reduceat(empty, starts).reshape(first.shape[:-1])
         hazard = np.full(allowed.shape, np.inf)
         feasible = np.zeros_like(allowed)
         for branch, (cost, violation) in zip((hold, brake), common):

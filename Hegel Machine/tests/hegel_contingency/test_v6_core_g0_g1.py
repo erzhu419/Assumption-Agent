@@ -409,6 +409,27 @@ def test_g0_native_stop_follows_the_bend_but_still_checks_transverse_walls():
     assert blocked.u_issued.brake > 0.
 
 
+def test_g0_short_bicycle_stop_checks_transverse_wall_after_prefix():
+    theta = np.linspace(0., math.pi/2, 21)
+
+    def arc(radius):
+        return np.column_stack((radius*np.sin(theta), 3.5 - radius*np.cos(theta)))
+
+    # The wall at 54 degrees clears the committed prefix. Even the longest
+    # weak-plant stop travels under 1.33 m, below the route handoff at 1.5 m.
+    wall = MapPolylineV6((arc(1.75)[12], arc(5.25)[12]), "boundary")
+    obs = replace(_frame(0, speed=1.95, command=(1., 0., .5), geometry_source="map"),
+                  route_waypoints_local=arc(3.5), map_polylines=(wall,))
+    tick = VisibleShield().tick(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "road/boundary"
+    assert "a_stop" not in tick.first_rejection_reason_by_candidate
+    assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
+
+    stationary = VisibleShield().tick(replace(obs, ego=replace(obs.ego, speed_mps=0.)))
+    assert stationary.shield_status == "BASE_PASS"
+    assert "a_stop" not in stationary.first_rejection_reason_by_candidate
+
+
 def test_g0_native_map_corridor_does_not_freeze_painted_edges_but_blocks_v6_offsets():
     # Native lane-keeping steering is not deadlocked by painted lane stripes,
     # while any V6-proposed steering offset leaving the lane is rejected.
@@ -892,6 +913,34 @@ def test_turn21_adjacent_moving_vehicle_vetoes_native_sweep(mode, sign):
 
 
 @pytest.mark.parametrize("mode", ("emg", "full"))
+def test_shallow_turn_into_adjacent_passing_vehicle_vetoes_base(mode):
+    actor = _vehicle("passing", -6., 2.4, vx=11.)
+    obs = _frame(0, (actor,), speed=4.5, command=(1., 0., .133754))
+    # Both weak-plant delays penetrate the passing vehicle at t = 1.30 s.
+    other = replace(actor, center_xy=(-6. + 11.*1.30, 2.4))
+    for delay in (0, 1):
+        bank = rollout_bank(obs.ego, (), (obs.native_command,), BrakingPlantEnvelope(),
+                            delay_ticks=delay)
+        k = round(1.30 / bank.h)
+        box = OBB((bank.x[0, 0, k], bank.y[0, 0, k]), bank.yaw[0, 0, k],
+                  obs.ego.length_m, obs.ego.width_m)
+        assert obb_signed_distance(box, other) < -.13
+    tick = V6Controller(mode).step(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/passing/")
+    assert tick.shield_status != "BASE_PASS" and tick.u_issued.as_tuple() != obs.native_command
+
+
+def test_same_lane_rear_exemption_checks_corner_displacement():
+    # At the steering tolerance, the centre shifts just 9.5 cm but the
+    # outermost corner moves 21.1 cm over the weak-plant stop.
+    actor = _vehicle("follower", -6., vx=11.)
+    obs = _frame(0, (actor,), speed=4.5, command=(1., 0., .05))
+    tick = VisibleShield().tick(obs)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "rear/follower/rear_follower"
+    assert tick.shield_status != "BASE_PASS"
+
+
+@pytest.mark.parametrize("mode", ("emg", "full"))
 @pytest.mark.parametrize("sign", (-1, 1))
 @pytest.mark.parametrize("vx", (0., .25, .35, .4))
 def test_turn21_mirrored_parked_and_moving_corner(mode, sign, vx):
@@ -925,7 +974,9 @@ def test_turn21_wholly_aft_accounts_for_rotated_extent_age_and_ego_length():
     assert not follows(actor, measurement_age_s=.11)
     assert follows(replace(actor, observation_age_s=.07), measurement_age_s=.07)
     assert not follows(actor, ego=EgoStateV6(length_m=5.1))
-    assert not follows(replace(actor, center_xy=(-4.9, 2.5)))
+    adjacent = replace(actor, center_xy=(-4.9, 2.0))
+    assert not follows(adjacent)
+    assert follows(adjacent, ego=EgoStateV6(width_m=2.2))
 
 
 @pytest.mark.parametrize("sign", (-1, 1))
@@ -935,7 +986,7 @@ def test_turn21_wholly_aft_accounts_for_rotated_extent_age_and_ego_length():
     (-8., 6., 6., .1, 0.),   # small steering input sweeps more than 35 cm
 ))
 def test_turn21_initially_aft_follower_vetoes_encroaching_candidate(sign, x, vx, speed, steer, actual):
-    actor = _vehicle("follower", x, sign*2.45, vx=vx)
+    actor = _vehicle("follower", x, sign*1.95, vx=vx)
     straight = _frame(0, (actor,), speed=speed)
     assert VisibleShield().tick(straight).shield_status == "BASE_PASS"
     obs = _frame(0, (actor,), speed=speed, command=(.5, 0., sign*steer), steer_actual=sign*actual)

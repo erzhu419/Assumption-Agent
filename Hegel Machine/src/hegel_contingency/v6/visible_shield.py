@@ -144,7 +144,7 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=4):
                     if bank.x.shape[-1] > prefix + 1:
                         moving_post = (distance[..., -1] - distance[..., prefix]).max(axis=0) > 1e-6
                         reached = distance[..., prefix:] >= 1.5
-                        if moving_post.any() and np.any(reached):
+                        if moving_post.any():
                             post_bank = replace(
                                 bank, t=bank.t[prefix:],
                                 x=np.where(reached, x[..., prefix:], bank.x[..., prefix:]),
@@ -374,8 +374,8 @@ class VisibleShield:
         for j, action in enumerate(actions):
             # A follower cannot veto a straight launch. A turning candidate
             # can sweep into that same follower even with both pedals off.
-            exempt = (action.command.brake <= .05 and abs(action.command.steer) <= .15
-                      and abs(ego.steer_actual) <= .15 and not sweep.rear_lateral_conflict[j])
+            exempt = (action.command.brake <= .05 and abs(action.command.steer) <= .05
+                      and abs(ego.steer_actual) <= .05 and not sweep.rear_lateral_conflict[j])
             rear_rej = "" if exempt else sweep.rear_reason[j]
             reason = (sweep.visible_reason[j] or rear_rej
                       or ("road/boundary" if road[j] <= 0 else "") or terminal[j])

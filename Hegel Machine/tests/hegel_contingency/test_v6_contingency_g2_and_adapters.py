@@ -25,7 +25,7 @@ from hegel_contingency.v6.contingency_bank import direct_action
 from hegel_contingency.v6.occlusion_loci import (
     EMERGENCE_GRID_S, physical_emergence_bank, signed_physical_gaps,
 )
-from hegel_contingency.v6.preparation_value import _prefix
+from hegel_contingency.v6.preparation_value import _common_loss, _prefix
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -417,6 +417,31 @@ def test_turn21_path_b_reveal_cannot_move_the_physical_crossing():
             np.testing.assert_array_equal(end, leave)
             fixed = signed_physical_gaps(t, 10.*t, 0.*t, 0.*t, locus, start, end)
             np.testing.assert_allclose(fixed, (-.215, -.565, -.315, .035, .385, .785))
+
+
+def test_path_b_two_vans_share_one_empty_continuation():
+    throttle = (1., 0., 0.)
+    obs = _obs(v=8., tracks=(_van(7.5, 3.), replace(_van(11.5, -3.), track_id="far")),
+               command=throttle, applied_command_history=(throttle,))
+    loci = extract_occlusion_loci(obs)
+    assert len(loci) == 2
+    contract, = (c for c in build_contingency_candidates(obs, loci) if c.delta_v == 6.)
+    with patch("hegel_contingency.v6.preparation_value._common_loss", wraps=_common_loss) as common, \
+            patch("hegel_contingency.v6.preparation_value.robust_cvar_loss",
+                  wraps=robust_cvar_loss) as objective:
+        evaluate_preparation(obs, loci, (contract,), separate_physical_clock=True)
+    near, far = objective.call_args_list
+    np.testing.assert_array_equal(near.args[0], far.args[0])
+    # The empty loss uniquely identifies a native switch row in this fixture.
+    # At 2.4 s the near-only switch would already have accelerated to 3.80 m/s.
+    hold = common.call_args_list[0].args
+    costs, _ = _common_loss(*hold)
+    speed, arc = hold[1]
+    for call in (near, far):
+        row, = np.flatnonzero(costs == call.args[0][0, 0])
+        np.testing.assert_allclose((speed[row, 48], arc[row, 48]), (2.15, 9.95625))
+    # Positive observations still allow locus-specific recourse.
+    assert near.args[1][0, 0] != far.args[1][0, 0]
 
 
 def test_turn21_path_b_delayed_information_never_lowers_optimal_loss():

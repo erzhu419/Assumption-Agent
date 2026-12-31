@@ -10,7 +10,9 @@ The optional --attempts JSONL is in acquisition order. Pin result_digest to
 the canonical record or the checkpoint file, and telemetry_digest to the
 sidecar file or its canonical JSON. Without a ledger, scores are descriptive
 and no first-attempt or acquisition claim is made. Only a verified /2 child
-passed via --registration-manifest can authorize a prospective report.
+passed via --registration-manifest with verified --dispatch-records can
+authorize a prospective report. For official_220, pass the completed
+Lockbox evaluation JSON via --predecessor-receipt.
 Use build-registration CONFIG --v2 first for a common parent, then for
 each track/stage child with parent_manifest set to that JSON path.
 Run preflight_prospective_campaign before acquisition. No simulator is needed.
@@ -30,6 +32,7 @@ from types import MappingProxyType
 from typing import Optional, Union
 import xml.etree.ElementTree as ET
 
+from hegel_contingency.canonical import canonical_digest as agent_config_digest
 from hegel_contingency.v6 import OPPORTUNITY_STAGES, PREPARATION_STAGES
 
 
@@ -555,7 +558,22 @@ def build_prospective_registration_v2(*, track=None, stage=None, parent_manifest
     return manifest
 
 
-def _preflight(manifest, xml_digest, routes, family_map):
+def _verify_lockbox_evaluation(manifest, predecessor):
+    if isinstance(predecessor, (str, Path)):
+        predecessor = _decode(Path(predecessor).read_bytes())
+    if (not isinstance(predecessor, dict) or "arms" not in predecessor
+            or predecessor.get("prospective_authorized") is not True):
+        raise ValueError("official_220 requires a completed, authorized Lockbox evaluation as predecessor_receipt")
+    # The evaluator stores the stage and track in the embedded preflight receipt.
+    origin = predecessor.get("preflight_receipt", predecessor)
+    if (not isinstance(origin, dict) or origin.get("stage") != "lockbox_63"
+            or origin.get("track", manifest["track"]) != manifest["track"]):
+        raise ValueError("predecessor_receipt must be a lockbox_63 evaluation for the registered track")
+    if canonical_digest(predecessor) != manifest["predecessor_receipt_digest"]:
+        raise ValueError("predecessor_receipt_digest mismatch")
+
+
+def _preflight(manifest, xml_digest, routes, family_map, predecessor_receipt=None):
     if xml_digest != manifest["route_xml_sha256"]:
         raise ValueError("route_xml_sha256 mismatch")
     if set(_registered_order(manifest)) != set(routes):
@@ -563,18 +581,20 @@ def _preflight(manifest, xml_digest, routes, family_map):
     if family_map is None or canonical_digest(family_map) != manifest["family_map_sha256"]:
         raise ValueError("missing family_map or family_map_sha256 mismatch")
     _family_ids(routes, family_map)
+    if manifest["stage"] == "official_220":
+        _verify_lockbox_evaluation(manifest, predecessor_receipt)
     receipt = {key: manifest[key] for key in ("protocol", "manifest_sha256", "track", "stage",
                                               "route_xml_sha256", "family_map_sha256")}
     receipt["receipt_sha256"] = canonical_digest(receipt)
     return MappingProxyType(receipt)
 
 
-def preflight_prospective_campaign(manifest, route_xml_path, family_map_path):
-    """Verify the child and both input snapshots before tick zero."""
+def preflight_prospective_campaign(manifest, route_xml_path, family_map_path, predecessor_receipt=None):
+    """Verify inputs before tick zero, including the pinned Lockbox report for official_220."""
     manifest = _read_registration_v2(manifest)
     raw = Path(route_xml_path).read_bytes()
     return _preflight(manifest, sha256(raw).hexdigest(), _parse_routes(raw),
-                      _decode(Path(family_map_path).read_bytes()))
+                      _decode(Path(family_map_path).read_bytes()), predecessor_receipt)
 
 
 def _routes(path):
@@ -600,7 +620,7 @@ def _parse_routes(raw):
 
 _REMOVED = re.compile(
     r"failed to (?:initialize|initialise|set ?up|create) (?:the )?scenario|removing scenario|"
-    r"couldn['’]t find|scenario setup failed|scenario .+? (?:will be|was) removed|"
+    r"couldn['’]t find|scenario setup failed|\bSETUP_FAILED\b|scenario .+? (?:will be|was) removed|"
     r"(?:skipping|ignoring) scenario .*(?:exception|fail|error)|"
     r"scenario .*(?:could not be initialized|failed to initialize)", re.I)
 _CONSTRUCTED = re.compile(r"scenario (?:constructed|initialized|setup succeeded)|"
@@ -669,6 +689,24 @@ def validate_scenario_events(events):
     return instances
 
 
+def _scored_event_types(instances, arms, routes, ledger):
+    """Only merge lifecycle evidence from the selected attempt into each audit row."""
+    by_uid = {a["attempt_uid"]: a for a in ledger["attempts"]} if ledger else {}
+    types = defaultdict(set)
+    for instance in instances:
+        arm, rid = instance["arm"], instance["route_id"]
+        if (arm not in arms or rid not in routes
+                or ledger and instance["attempt_uid"] != ledger["selected"][arm][rid]):
+            raise ValueError("scenario event does not match a scored attempt")
+        events = instance["events"]
+        if ledger:
+            attempt = by_uid[instance["attempt_uid"]]
+            if events[0]["frame"] < attempt["start_frame"] or events[-1]["frame"] > attempt["last_frame"]:
+                raise ValueError("scenario event frame outside scored attempt")
+        types[arm, rid].update(e["event_type"] for e in events)
+    return types
+
+
 def _scenario_evidence(record):
     """Read explicit scenario evidence only. Shield proposals are unrelated."""
     yield record
@@ -719,15 +757,26 @@ def _log_for(logs, arm, rid):
     return logs.get(rid, "")
 
 
-def _scenario_row(arm, rid, requested, record, log):
+def _scenario_row(arm, rid, requested, record, log, event_types=()):
     flags = _scenario_flags(record, log)
+    if event_types:
+        # Independent instances on one route can both succeed and fail at setup.
+        # Every validated lifecycle contains either CONSTRUCTED or SETUP_FAILED.
+        flags["scenario_removed_on_setup_failure"] |= "SETUP_FAILED" in event_types
+        flags["scenario_constructed"] |= "CONSTRUCTED" in event_types
+        flags["construction_unknown"] = False
+        if "TRIGGER_REACHED" in event_types:
+            flags["trigger_reached"] = True
+        elif "ROUTE_ENDED_BEFORE_TRIGGER" in event_types and flags["trigger_reached"] is None:
+            flags["trigger_reached"] = False
     status = record.get("status", record.get("terminal_status"))
     failure = record.get("failure_class")
     if status and not flags["scenario_removed_on_setup_failure"]:
         failure = classify_failure(status)
     flags["route_ended_before_trigger"] = (
-        bool(requested) and failure == "driving_failure" and flags["trigger_reached"] is False
-        and (flags["scenario_constructed"] or flags["construction_unknown"]))
+        "ROUTE_ENDED_BEFORE_TRIGGER" in event_types or
+        (bool(requested) and failure == "driving_failure" and flags["trigger_reached"] is False
+         and (flags["scenario_constructed"] or flags["construction_unknown"])))
     return dict(arm=arm, route_id=rid, scenario_requested=requested, **flags)
 
 
@@ -1185,7 +1234,18 @@ def _pool(rows, plans):
                 opportunity_chain=stages, opportunity_funnel_nested=nested, **_timings(plans, n))
 
 
-def _summarize_arm(root, arm, routes, ledger, logs, strict_schema=False):
+def _registered_config_digests(config):
+    if "config_digest" in config:
+        return (config["config_digest"],)
+    # The live agents tag binary64 values and arrays. Registration JSON uses
+    # plain numbers and arrays. Both digests here bind the same config object.
+    return canonical_digest(config), agent_config_digest(config)
+
+
+def _summarize_arm(root, arm, routes, ledger, logs, event_types, registered_config=None):
+    strict_schema = registered_config is not None
+    if strict_schema:
+        registered_digests = _registered_config_digests(registered_config)
     attempts = defaultdict(list)
     if ledger:
         for attempt in ledger["attempts"]:
@@ -1240,11 +1300,17 @@ def _summarize_arm(root, arm, routes, ledger, logs, strict_schema=False):
             continue
         if rid in rows:
             raise ValueError(f"duplicate scored telemetry for {arm}/{rid}")
+        if strict_schema:
+            observed = trace.get("config_digest")
+            if not isinstance(observed, str) or not observed.strip() or observed not in registered_digests:
+                raise ValueError(f"registered arm config_digest mismatch on {arm}/{rid}")
+            # The first scored route fixes the encoding for the whole arm.
+            registered_digests = (observed,)
         rows[rid] = dict(route_id=rid, save_name=name, **_route_metadata(routes[rid], name, trace),
                          **_route_scores(record, strict_schema=strict_schema), **metrics)
         plans.extend(samples)
         evidence.append(_scenario_row(arm, rid, routes[rid]["scenario_types"], dict(record, telemetry=trace),
-                                      _log_for(logs, arm, rid)))
+                                      _log_for(logs, arm, rid), event_types.get((arm, rid), ())))
     if rows.keys() != routes.keys():
         raise ValueError(f"missing selected telemetry on {arm}: {sorted(routes.keys() - rows.keys())}")
     if ledger and (strict_schema or ledger["reconciliation"]["dispatch_verified"]):
@@ -1280,38 +1346,54 @@ def _check_registered_acquisition(manifest, arms, ledger, B, seed):
         raise ValueError("registered analysis B or seed mismatch")
 
 
+def _sensitivity_contrasts(per_arm, paired, keep, B, seed):
+    contrasts = {}
+    if not keep:
+        return contrasts
+    for name in PRIMARY_CONTRASTS:
+        pair = paired["contrasts"][name]
+        a, b = pair["left"], pair["right"]
+        contrasts[name] = dict(left=a, right=b)
+        for metric in ("DS", "SR"):
+            if len(keep) == len(per_arm[a]):
+                stats = pair[metric]
+            else:
+                diff = {rid: per_arm[a][rid][metric] - per_arm[b][rid][metric] for rid in keep}
+                stats = paired_cluster_bootstrap(diff, paired["family_assignments"], B, seed,
+                                                 extended="two_way_iut_p" in paired)
+            contrasts[name][metric] = {k: v for k, v in stats.items() if k != "p_holm"}
+    return contrasts
+
+
 def _common_constructed_sensitivity(per_arm, scenarios, paired, B, seed):
-    """Exclude a route if any primary arm lost a scenario at setup."""
+    """Require affirmative evidence in every primary arm. Report log-only exclusions separately."""
     primary = next(group for group in TRACK_ARMS.values() if group[-1] in per_arm)
     if not set(primary) <= set(per_arm):
         return dict(available=False, reason="missing primary arms", contrasts={})
-    removed = {r["route_id"] for r in scenarios["rows"]
-               if r["arm"] in primary and r["scenario_removed_on_setup_failure"]}
-    removed.update(r["route_id"] for r in scenarios.get("instances", ())
-                   if r["arm"] in primary and r["terminal_event"] == "SETUP_FAILED")
-    keep = sorted(set(per_arm[primary[0]]) - removed)
-    contrasts = {}
-    if keep:
-        for name in PRIMARY_CONTRASTS:
-            pair = paired["contrasts"][name]
-            a, b = pair["left"], pair["right"]
-            contrasts[name] = dict(left=a, right=b)
-            for metric in ("DS", "SR"):
-                if not removed:
-                    stats = pair[metric]
-                else:
-                    diff = {rid: per_arm[a][rid][metric] - per_arm[b][rid][metric] for rid in keep}
-                    stats = paired_cluster_bootstrap(diff, paired["family_assignments"], B, seed,
-                                                     extended="two_way_iut_p" in paired)
-                contrasts[name][metric] = {k: v for k, v in stats.items() if k != "p_holm"}
-    return dict(available=bool(keep), n_routes=len(keep), route_ids=keep,
-                excluded_route_ids=sorted(removed), contrasts=contrasts)
+    rows = {(r["arm"], r["route_id"]): r for r in scenarios["rows"]}
+    routes = per_arm[primary[0]]
+    positive, no_removal = [], []
+    for rid in sorted(routes):
+        evidence = [rows[arm, rid] for arm in primary]
+        if all(r["scenario_removed_on_setup_failure"] is False for r in evidence):
+            no_removal.append(rid)
+            if all(r["scenario_constructed"] is True and r["construction_unknown"] is False for r in evidence):
+                positive.append(rid)
+    contrasts = _sensitivity_contrasts(per_arm, paired, positive, B, seed)
+    legacy = contrasts if positive == no_removal else _sensitivity_contrasts(per_arm, paired, no_removal, B, seed)
+    return dict(available=bool(positive), n_routes=len(positive), route_ids=positive,
+                excluded_route_ids=sorted(set(routes) - set(positive)), contrasts=contrasts,
+                common_positively_constructed_routes=positive,
+                common_positively_constructed_route_count=len(positive),
+                common_no_setup_removal_routes=no_removal,
+                common_no_setup_removal_route_count=len(no_removal),
+                common_no_setup_removal_contrasts=legacy)
 
 
 def summarize_campaign(campaign_dir, route_xml_path, family_map=None, *, attempt_records=None,
                        max_infra_retries=None, log_texts_by_route=None, B=4000, seed=419,
                        registration_manifest=None, extended=False, dispatch_records=None,
-                       tombstones=None, scenario_events=None):
+                       tombstones=None, scenario_events=None, predecessor_receipt=None):
     """Score complete, strictly matched B0 or VAD arms. Never drop an unmatched route."""
     root = Path(campaign_dir)
     raw = Path(route_xml_path).read_bytes()
@@ -1321,7 +1403,7 @@ def summarize_campaign(campaign_dir, route_xml_path, family_map=None, *, attempt
     receipt = None
     if registered:
         manifest = _read_registration_v2(registration_manifest)
-        receipt = _preflight(manifest, xml_digest, routes, family_map)
+        receipt = _preflight(manifest, xml_digest, routes, family_map, predecessor_receipt)
     if max_infra_retries is None:
         max_infra_retries = manifest["max_infra_retries"] if registered else 1
     arms = sorted(d.name for d in (root / "results").iterdir() if d.is_dir())
@@ -1338,27 +1420,22 @@ def summarize_campaign(campaign_dir, route_xml_path, family_map=None, *, attempt
     elif dispatch_records is not None or tombstones is not None:
         raise ValueError("dispatch and tombstone reconciliation requires attempt records")
     if registered:
+        if (dispatch_records is None or not ledger
+                or ledger["reconciliation"]["dispatch_verified"] is not True):
+            raise ValueError("prospective /2 authorization requires verified dispatch_records")
         _check_registered_acquisition(manifest, arms, ledger, B, seed)
+    instances = validate_scenario_events(scenario_events) if scenario_events is not None else []
+    event_types = _scored_event_types(instances, arms, routes, ledger)
     summaries, scenarios = {}, []
     for arm in arms:
+        config = manifest["arm_configs"][arm] if registered else None
         summary, evidence = _summarize_arm(root, arm, routes, ledger, log_texts_by_route or {},
-                                           strict_schema=registered)
+                                           event_types, config)
         summaries[arm] = summary
         scenarios.extend(evidence)
     audit = _scenario_report(scenarios)
     if scenario_events is not None:
-        audit["instances"] = validate_scenario_events(scenario_events)
-        by_uid = {a["attempt_uid"]: a for a in ledger["attempts"]} if ledger else {}
-        for instance in audit["instances"]:
-            arm, rid = instance["arm"], instance["route_id"]
-            if (arm not in summaries or rid not in routes
-                    or ledger and instance["attempt_uid"] != ledger["selected"][arm][rid]):
-                raise ValueError("scenario event does not match a scored attempt")
-            if ledger:
-                attempt = by_uid[instance["attempt_uid"]]
-                events = instance["events"]
-                if events[0]["frame"] < attempt["start_frame"] or events[-1]["frame"] > attempt["last_frame"]:
-                    raise ValueError("scenario event frame outside scored attempt")
+        audit["instances"] = instances
     per_arm = {arm: summary["per_route"] for arm, summary in summaries.items()}
     paired = paired_evaluation(per_arm, family_map, B, seed, extended=extended or registered)
     sensitivity = _common_constructed_sensitivity(per_arm, audit, paired, B, seed)
@@ -1442,12 +1519,20 @@ def markdown_report(report):
                ((k, report.get("two_way_iut_p", {}).get(k), p) for k, p in report["iut_p"].items()))
         lines.append("## Common construction sensitivity")
         sensitivity = report.get("common_constructed_sensitivity", {})
-        if sensitivity.get("available"):
-            _table(lines, ("Contrast", "Routes", "DS difference", "SR difference"),
-                   ((name, sensitivity["n_routes"], row["DS"]["estimate"], row["SR"]["estimate"])
-                    for name, row in sensitivity["contrasts"].items()))
+        if "common_positively_constructed_route_count" in sensitivity:
+            for label, count, contrasts in (
+                ("Confirmed construction in all primary arms", sensitivity["common_positively_constructed_route_count"],
+                 sensitivity["contrasts"]),
+                ("No recorded setup removal in any primary arm", sensitivity["common_no_setup_removal_route_count"],
+                 sensitivity["common_no_setup_removal_contrasts"]),
+            ):
+                lines.append(f"### {label} ({count} routes)")
+                if contrasts:
+                    _table(lines, ("Contrast", "DS difference", "SR difference"),
+                           ((name, row["DS"]["estimate"], row["SR"]["estimate"])
+                            for name, row in contrasts.items()))
         else:
-            lines.append("Unavailable with the observed primary arms and setup removals.")
+            lines.append("Construction evidence is unavailable for the full set of primary arms.")
         lines.append("## Scenario construction")
         audit = report["scenario_audit"]["by_arm"]
         keys = tuple(next(iter(audit.values())))
@@ -1477,6 +1562,7 @@ def main(argv=None):
     score.add_argument("--logs", type=Path, help="JSON logs keyed by arm then route ID")
     score.add_argument("--attempts", type=Path, help="attempt ledger JSONL")
     score.add_argument("--registration-manifest", type=Path, help="require a matching /2 child registration")
+    score.add_argument("--predecessor-receipt", type=Path, help="completed Lockbox evaluation for official_220")
     score.add_argument("--extended", action="store_true", help="include extended paired statistics")
     score.add_argument("--scenario-events", type=Path, help="scenario lifecycle JSONL")
     score.add_argument("--bootstrap-samples", "--B", type=int, default=4000)
@@ -1510,6 +1596,7 @@ def main(argv=None):
                 family_map=_decode(args.family_map.read_bytes()) if args.family_map else None,
                 attempt_records=read_attempt_ledger(args.attempts) if args.attempts else None,
                 registration_manifest=args.registration_manifest, extended=args.extended,
+                predecessor_receipt=args.predecessor_receipt,
                 dispatch_records=_read_jsonl(args.dispatch_records) if args.dispatch_records else None,
                 tombstones=_read_jsonl(args.tombstones) if args.tombstones else None,
                 scenario_events=_read_jsonl(args.scenario_events) if args.scenario_events else None,

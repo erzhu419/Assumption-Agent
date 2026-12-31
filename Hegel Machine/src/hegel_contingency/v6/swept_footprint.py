@@ -136,8 +136,9 @@ def _wholly_aft(track, ego=None, measurement_age_s=0.0):
 
 
 def _follower(track, ego=None, measurement_age_s=0.0):
+    ego_width = 2.0 if ego is None else ego.width_m
     return (_wholly_aft(track, ego, measurement_age_s)
-            and abs(track.center_xy[1]) < 1.5 + track.width_m / 2
+            and abs(track.center_xy[1]) < (ego_width + track.width_m) / 2
             and track.classification in ("vehicle", "cyclist")
             and track.velocity_valid and track.velocity_xy[0] > 0.3
             and abs(track.velocity_xy[1]) < 0.5 * track.velocity_xy[0])
@@ -297,8 +298,6 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
         raise ValueError("invalid hard buffer")
     n = bank.x.shape[1]
     front, rear = np.full(n, CLEAR), np.full(n, CLEAR)
-    rear_lateral_conflict = np.zeros(n, dtype=bool)
-    lateral_excursion = None
     impact, peak, final = np.zeros(n), np.zeros(n), np.zeros(n)
     initial = np.full(n, CLEAR)
     front_reason, rear_reason = [""]*n, [""]*n
@@ -327,13 +326,6 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
             g, lower, samples, lat_gap = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
             eval_lower = lower if follower else np.where(front_active, lower, CLEAR)
             worst = eval_lower.min(axis=(0, 2))
-            if follower and np.any(worst <= 0):
-                # Test each plant and delay through the end of its own
-                # conflicting interval, including a turn that straightens out.
-                if lateral_excursion is None:
-                    lateral_excursion = np.logical_or.accumulate(
-                        np.abs(bank.y) > 0.35, axis=-1)[..., 1:]
-                rear_lateral_conflict |= np.any((lower <= 0) & lateral_excursion, axis=(0, 2))
             hit = np.flatnonzero((worst <= 0) & (worst < minima))
             if hit.size:
                 who = track.track_id if track.track_id is not None else str(index)
@@ -354,5 +346,13 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
                     speeds = np.maximum(bank.speed[..., :-1], bank.speed[..., 1:])
                     np.maximum(impact, np.where(eval_lower <= 0, speeds, 0.0).max(axis=(0, 2)),
                                out=impact)
+    rear_lateral_conflict = rear <= 0
+    if rear_lateral_conflict.any():
+        # Max over all four corners of |dy +/- L/2 d(sin) +/- W/2 d(cos)|.
+        # A straight launch must stay within tolerance throughout every rollout.
+        excursion = (np.abs(bank.y - bank.y[..., :1])
+                     + ego.length_m/2 * np.abs(s - s[..., :1])
+                     + ego.width_m/2 * np.abs(c - c[..., :1]))
+        rear_lateral_conflict &= np.any(excursion > 0.20, axis=(0, 2))
     return SweepResult(front, rear, impact, initial, peak, final,
                        tuple(front_reason), tuple(rear_reason), rear_lateral_conflict)
