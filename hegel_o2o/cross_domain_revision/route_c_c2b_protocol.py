@@ -43,10 +43,20 @@ FROZEN_C2_ADAPTER_SHA256S = dict(
     G="3d01f4d5ff4d4ea4994de333938c9123727ccbb4b373acdb540eaaee216b5bd9",
 )
 FROZEN_C_ORDINARY_UTILITY = Fraction(7, 1)
+ARCHIVED_C2B_CAP_STOP_LEDGER_ID = "5602be8c31bb4c45818d12bfd33c6d60"
+ARCHIVED_C2B_CAP_STOP_OUTER_WALL_SECONDS = Decimal("390.434715")
+ARCHIVED_C2B_CAP_STOP_GPU_H = Decimal("0.216908175")
+ARCHIVED_C2B_CAP_STOP_OUTER_LOG_SHA256 = "af944bf55faaed209bfbc2965ff5b13f862e029119bcf83e08db9c6b50e9979b"
+ARCHIVED_C2B_CAP_STOP_CLASSIFICATION = "CANARY_REPRICING_STOP_PRESERVED"
 ROUTE_C_C2B_CAMPAIGN_CAPS = dict(
-    a0_total=.60, a0_per_pass=.15, a0_per_phase=.30,
-    H=dict(canary=.22, train=1.88, diag_eval=.72, exec_eval=.73, total=3.55),
-    G=dict(canary=.24, train=1.92, diag_eval=.69, exec_eval=1.10, total=3.95),
+    a0_total=.38, a0_per_pass=.10, a0_per_phase=.20,
+    H=dict(canary=.22, train=1.88, diag_eval=.72, exec_eval=1.50, total=3.55),
+    G=dict(canary=.24, train=1.92, diag_eval=.69, exec_eval=1.60, total=3.95),
+    active_campaign_total=7.88,
+    archived_cap_stop_gpu_h=float(ARCHIVED_C2B_CAP_STOP_GPU_H),
+    archived_cap_stop_outer_wall_seconds=float(ARCHIVED_C2B_CAP_STOP_OUTER_WALL_SECONDS),
+    archived_cap_stop_outer_log_sha256=ARCHIVED_C2B_CAP_STOP_OUTER_LOG_SHA256,
+    archived_cap_stop_classification=ARCHIVED_C2B_CAP_STOP_CLASSIFICATION,
     campaign_total=8.10, prior_route_b_c_settled=39.054607, prior_route_b_c_with_residual=39.136067,
     revised_route_b_c_ceiling=47.3000,
 )
@@ -253,14 +263,22 @@ def estimate_c2b_cpu_budget_repricing(per_cell_stats):
         passes[cell] = round(float(setup + a0 / rate / 1800), 9)
     a0_total = round(2 * math.fsum(passes.values()), 9)
     estimate = round(a0_total + math.fsum(p["total_gpu_h"] for p in prices.values()), 9)
-    at_cap = c2._cost(caps["prior_route_b_c_with_residual"]) + c2._cost(caps["campaign_total"])
-    if (sum(c2._cost(caps[k]["total"]) for k in C2B_CELLS) + c2._cost(caps["a0_total"])
-            != c2._cost(caps["campaign_total"]) or at_cap > c2._cost(caps["revised_route_b_c_ceiling"])):
+    active_cap = sum(c2._cost(caps[k]["total"]) for k in C2B_CELLS) + c2._cost(caps["a0_total"])
+    combined_cap = active_cap + ARCHIVED_C2B_CAP_STOP_GPU_H
+    at_cap = c2._cost(caps["prior_route_b_c_with_residual"]) + combined_cap
+    if (active_cap != c2._cost(caps["active_campaign_total"])
+            or combined_cap > c2._cost(caps["campaign_total"])
+            or at_cap > c2._cost(caps["revised_route_b_c_ceiling"])):
         raise ValueError("Inconsistent C2b allocation")
     return dict(
         hardware="2 x RTX 3080 Ti", world_size=2, anchor=deepcopy(C2_BENCHMARK_ANCHOR),
         c2_measured_gpu_h=round(math.fsum(published[k]["total_spent"] for k in C2B_CELLS), 6),
         per_cell=prices, caps=caps, campaign_total_gpu_h=estimate,
+        archived_cap_stop_gpu_h=float(ARCHIVED_C2B_CAP_STOP_GPU_H),
+        archived_cap_stop_gpu_h_exact=str(ARCHIVED_C2B_CAP_STOP_GPU_H),
+        active_campaign_cap_gpu_h=float(active_cap), combined_campaign_cap_gpu_h=float(combined_cap),
+        combined_campaign_cap_gpu_h_exact=str(combined_cap),
+        campaign_total_with_archived_gpu_h=round(float(Decimal(str(estimate)) + ARCHIVED_C2B_CAP_STOP_GPU_H), 9),
         a0=dict(prompts=1920, prompts_per_pass=480, passes=4, per_pass_gpu_h=passes, total_gpu_h=a0_total,
                 setup_seconds_assumed=setup_seconds, setup_source="C2 certificate planning anchor",
                 decode_work_units_per_second=throughput, work_units="actor_tokens + turns + prompt_tokens / 32",
@@ -547,13 +565,13 @@ class RouteCC2bA0Ledger(_CampaignLog):
     record_key = "events"
     filename = "xpsr96_route_c_c2b_a0_gpu_hours.json"
 
-    def __init__(self, path=None, *, synthetic=False, total_cap=.60):
+    def __init__(self, path=None, *, synthetic=False, total_cap=.38):
         if type(synthetic) is not bool:
             raise ValueError("Expected boolean A0 rehearsal flag")
         self.synthetic = synthetic
         self.total_cap = _positive_decimal(total_cap)
         if self.total_cap > c2._cost(ROUTE_C_C2B_CAMPAIGN_CAPS["a0_total"]):
-            raise ValueError("A0 total cap exceeds 0.6000 GPU-h")
+            raise ValueError("A0 total cap exceeds 0.3800 GPU-h")
         super().__init__(path, self.filename,
                          [f"{p}_{c}" for p in A0_PHASES for c in C2B_CELLS])
 
@@ -674,6 +692,11 @@ class RouteCC2bA0Ledger(_CampaignLog):
                     raise TimeoutError("A0 GPU-hour limit reached")
 
 
+def _check_infra_ledger_id(ledger_id):
+    if ledger_id == ARCHIVED_C2B_CAP_STOP_LEDGER_ID:
+        raise ValueError("Archived C2b cap stop cannot be an infrastructure incident")
+
+
 class RouteCC2bInfraContingencyLedger(_CampaignLog):
     """Independent pre-checkpoint incident records with one immutable entry per cell."""
 
@@ -711,6 +734,7 @@ class RouteCC2bInfraContingencyLedger(_CampaignLog):
         record = _read_record(path, archive)
         if record.get("protocol") != ROUTE_C_C2B_PROTOCOL or record.get("cell") != cell:
             raise ValueError("Wrong archived protocol or cell")
+        _check_infra_ledger_id(record.get("ledger_id"))
         ledger = RouteCC2bLedger(path, cell=cell, synthetic=record.get("synthetic"),
                                  stage_caps=record.get("caps_exact"))
         state = ledger.read()
@@ -977,9 +1001,12 @@ def _settled_amount(state, key):
 
 def verify_c2b_campaign_budget(*, a0_state, h_state, g_state=None, contingency_state=None,
                                pre_reservation_validation_seconds=None, world_size=2,
-                               pending_validation_seconds=0.):
-    """Reconcile active stage reports and archived validation against both shared ceilings."""
+                               pending_validation_seconds=0., archived_cap_stop_gpu_h=None):
+    """Charge the preserved cap stop once alongside active and contingency spending."""
     c2._seconds_per_gpu_h(world_size)
+    archived = ARCHIVED_C2B_CAP_STOP_GPU_H
+    if archived_cap_stop_gpu_h is not None and c2._cost(archived_cap_stop_gpu_h) != archived:
+        raise ValueError("Incorrect archived C2b cap stop charge")
     states = [a0_state, h_state]
     if g_state is not None:
         states.append(g_state)
@@ -1008,28 +1035,34 @@ def verify_c2b_campaign_budget(*, a0_state, h_state, g_state=None, contingency_s
                 or not isinstance(contingency_state.get("incidents", []), list)):
             raise ValueError("Missing or malformed C2b contingency evidence")
         contingency = _settled_amount(contingency_state, "total_gpu_h")
-        archived = _settled_amount(contingency_state, _VALIDATION)
+        contingency_seconds = _settled_amount(contingency_state, _VALIDATION)
         if "incidents" in contingency_state:
             observed = Decimal(0)
             for incident in contingency_state["incidents"]:
+                _check_infra_ledger_id(incident.get("archived_ledger_id"))
                 elapsed = _settled_amount(incident, _VALIDATION)
                 if (incident.get("world_size") != world_size
                         or _settled_amount(incident, "pre_reservation_validation_gpu_h")
                         != elapsed * world_size / Decimal(3600)):
                     raise ValueError("Invalid archived C2b validation charge")
                 observed += elapsed
-            if observed != archived:
+            if observed != contingency_seconds:
                 raise ValueError("Inconsistent archived C2b validation time")
-        seconds += archived
-    total = active + contingency
+        seconds += contingency_seconds
+    active_and_contingency = active + contingency
+    total = active_and_contingency + archived
     validation = seconds * world_size / Decimal(3600)
     cumulative = Decimal("39.136067") + total + validation
     remaining = Decimal("47.3000") - cumulative
+    if active_and_contingency > Decimal("7.88"):
+        raise ValueError("C2b active campaign cap exceeded (7.88 GPU-h)")
     if total > Decimal("8.10"):
         raise ValueError("C2b campaign cap exceeded (8.10 GPU-h)")
     if remaining < 0:
         raise ValueError("Revised Route B+C ceiling exceeded (47.3000 GPU-h)")
-    amounts = dict(active_c2b_spent=active, contingency_spent=contingency, total_c2b_spent=total,
+    amounts = dict(archived_cap_stop_gpu_h=archived, active_c2b_spent=active, contingency_spent=contingency,
+                   active_plus_contingency_spent=active_and_contingency, total_c2b_spent=total,
+                   remaining_campaign_cap_gpu_h=Decimal("8.10") - total,
                    pre_reservation_validation_seconds=seconds, pre_reservation_validation_gpu_h=validation,
                    cumulative_with_residual_and_val=cumulative, remaining_ceiling_margin_gpu_h=remaining)
     return dict(within_campaign_cap=True, within_revised_ceiling=True,

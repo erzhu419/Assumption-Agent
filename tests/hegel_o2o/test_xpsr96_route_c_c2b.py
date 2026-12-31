@@ -635,8 +635,22 @@ def test_measured_repricing_and_ceiling(certified):
     actual = certified.report["budget_repricing"]
     assert actual["gpu_execution_authorized"] is False and actual["world_size"] == 2
     assert actual["c2_measured_gpu_h"] == 6.101929 and actual["a0"]["prompts"] == 1920
-    assert Decimal("39.136067") + Decimal("8.1000") == Decimal(str(actual["cumulative_at_cap_gpu_h"])) <= Decimal("47.3000")
-    assert actual["within_ceiling"] and actual["caps"]["campaign_total"] == 8.1
+    caps = actual["caps"]
+    assert caps == protocol.ROUTE_C_C2B_CAMPAIGN_CAPS
+    assert (caps["a0_total"], caps["a0_per_pass"], caps["a0_per_phase"]) == (.38, .10, .20)
+    assert caps["archived_cap_stop_outer_wall_seconds"] == 390.434715
+    assert caps["archived_cap_stop_outer_log_sha256"] == (
+        "af944bf55faaed209bfbc2965ff5b13f862e029119bcf83e08db9c6b50e9979b")
+    assert caps["archived_cap_stop_classification"] == "CANARY_REPRICING_STOP_PRESERVED"
+    assert caps["archived_cap_stop_gpu_h"] == actual["archived_cap_stop_gpu_h"] == .216908175
+    assert actual["archived_cap_stop_gpu_h_exact"] == "0.216908175"
+    assert actual["active_campaign_cap_gpu_h"] == caps["active_campaign_total"] == 7.88
+    assert actual["combined_campaign_cap_gpu_h"] == 8.096908175
+    assert actual["combined_campaign_cap_gpu_h_exact"] == "8.096908175"
+    assert Decimal(str(actual["campaign_total_with_archived_gpu_h"])) == (
+        Decimal(str(actual["campaign_total_gpu_h"])) + Decimal("0.216908175"))
+    assert actual["cumulative_at_cap_gpu_h"] == 47.232975175
+    assert actual["within_ceiling"] and caps["campaign_total"] == 8.10 and caps["revised_route_b_c_ceiling"] == 47.30
     stats = {c: dict(protocol.frozen_c2_certificate()["cells"][c]["token_stats"],
                      a0_prompt_tokens=250000, a0_actor_tokens=7000) for c in CELLS}
     baseline = protocol.estimate_c2b_cpu_budget_repricing(stats)
@@ -647,6 +661,35 @@ def test_measured_repricing_and_ceiling(certified):
     changed = protocol.estimate_c2b_cpu_budget_repricing(stats)
     assert changed["per_cell"]["H"]["train"] > baseline["per_cell"]["H"]["train"]
     assert changed["a0"]["total_gpu_h"] > baseline["a0"]["total_gpu_h"]
+
+
+def test_non_additive_stage_caps_and_measured_h_canary():
+    caps = protocol.ROUTE_C_C2B_CAMPAIGN_CAPS
+    assert caps["H"] == dict(canary=.22, train=1.88, diag_eval=.72, exec_eval=1.50, total=3.55)
+    assert caps["G"] == dict(canary=.24, train=1.92, diag_eval=.69, exec_eval=1.60, total=3.95)
+    measured = (.11949038875111001, 1.0515725194466965, .5088122565872012, 1.1234037540938515)
+    price = protocol.c2b_repricing(*measured, cell="H")
+    assert price["repricing_passed"] is True and price["total_proj_gpu_h"] == pytest.approx(2.803278918878859)
+    over_stage = protocol.c2b_repricing(*measured[:3], 1.51, cell="H")
+    assert over_stage["repricing_passed"] is False and over_stage["total_proj_gpu_h"] < 3.55
+    over_total = protocol.c2b_repricing(.20, 1.70, .65, 1.05, cell="H")
+    assert over_total["repricing_passed"] is False and over_total["total_proj_gpu_h"] == 3.60
+    assert protocol.check_c2b_budget("exec_eval", prior_gpu_hours=0, cell="H") == 1.50
+    assert protocol.check_c2b_budget("exec_eval", prior_gpu_hours=0, cell="G") == 1.60
+    assert protocol.check_c2b_budget("exec_eval", prior_gpu_hours=2.50, cell="H") == 1.05
+    with pytest.raises(ValueError, match="budget exceeded"):
+        protocol.check_c2b_budget("exec_eval", prior_gpu_hours=2.50, pending=1.051, cell="H")
+
+
+@pytest.mark.parametrize("cell", CELLS)
+@pytest.mark.parametrize("key", (*STAGES, "total"))
+def test_reject_raised_cell_caps(cell, key):
+    caps = dict(protocol.ROUTE_C_C2B_CAMPAIGN_CAPS[cell])
+    caps[key] += .01
+    with pytest.raises(ValueError, match="cell allocation"):
+        protocol.c2b_repricing(.1, 1., .3, .4, cell=cell, stage_caps=caps)
+    with pytest.raises(ValueError, match="cell allocation"):
+        protocol.check_c2b_budget("exec_eval", 0, cell=cell, stage_caps=caps)
 
 
 @pytest.mark.parametrize("name", [
@@ -691,29 +734,54 @@ def test_cell_caps_binding_and_consumption(tmp_path, cell, cap):
         pytest.fail("Repeated failed training")
 
 
-def test_a0_slot_ledger_and_overrun(tmp_path, monkeypatch):
-    with pytest.raises(ValueError):
-        protocol.RouteCC2bA0Ledger(tmp_path / "extra.json", total_cap=Decimal(".60001"))
-    ledger = protocol.RouteCC2bA0Ledger(tmp_path / "slots.json", synthetic=True)
+@pytest.mark.parametrize("third_seconds,fourth_seconds", [(180, 144), (177, 147)])
+def test_a0_slot_ledger_and_fourth_pass_allowance(tmp_path, monkeypatch, third_seconds, fourth_seconds):
+    ledger = protocol.RouteCC2bA0Ledger(tmp_path / "slots.json", synthetic=True, total_cap=.38)
     clock = [0.]
     monkeypatch.setattr(protocol.time, "perf_counter", lambda: clock[0])
     binding = dict(adapter_sha256="d" * 64, cpu_certificate_sha256="b" * 64, world_size=2)
     with pytest.raises(ValueError), ledger.stage("post_c2b", "H", **binding):
         pytest.fail("Post-screen reserved before the pre-screen")
-    for phase, cell in product(protocol.A0_PHASES, CELLS):
+    for index, (phase, cell) in enumerate(product(protocol.A0_PHASES, CELLS)):
         if phase == "pre_c2b" and cell == "G":
             with pytest.raises(ValueError), ledger.stage("post_c2b", "G", **binding):
                 pytest.fail("H pre-screen authorized G")
+        if index == 3:
+            cells = dict(H=dict(total_spent=3.55), G=dict(total_spent=3.95))
+            runner._check_launch_budget(ledger.read(), cells, None, 2, 1.5, a0_pending_seconds=fourth_seconds)
+            with pytest.raises(ValueError, match="active campaign cap exceeded"):
+                runner._check_launch_budget(ledger.read(), cells, None, 2, 1.5, a0_pending_seconds=fourth_seconds + 1)
         with ledger.stage(phase, cell, **binding, pre_reservation_validation_seconds=1.5) as ticket:
-            assert ticket["remaining"] == .15
+            assert ticket["remaining"] == (.10 if index < 3 else fourth_seconds / 1800)
+            assert ticket["wall_allowance"] == (180 if index < 3 else fourth_seconds)
             assert ledger.read()["events"][-1]["pre_reservation_validation_seconds"] == 1.5
-            clock[0] += 270.
+            clock[0] += third_seconds if index == 2 else ticket["wall_allowance"]
             ticket["metadata"] = dict(HARDWARE)
         with pytest.raises(ValueError), ledger.stage(phase, cell, **binding):
             pytest.fail("Duplicate A0 slot")
     state = ledger.read()
-    assert state["total_spent"] == .6 and len(state["events"]) == 4
+    assert state["total_spent"] == .38 and len(state["events"]) == 4
+    assert state["events"][-1]["status"] == "completed"
     assert all(e["pre_reservation_validation_seconds"] == 1.5 for e in state["events"])
+
+    # Three legal passes can spend at most 0.30. Inject 0.37 only into the reservation
+    # calculation to exercise the 18-second remainder without accepting an invalid ledger.
+    prior = state["events"][:3]
+    prior[2] = dict(prior[2], wall_seconds=306., gpu_hours=.17)
+    with pytest.raises(ValueError, match="Insufficient A0 time for settlement"):
+        ledger._reservation(prior, "post_c2b", "G", binding["adapter_sha256"], binding["cpu_certificate_sha256"],
+                            protocol.current_c2b_implementation_files_sha256(), 2, 0.)
+
+
+def test_a0_default_cap_and_overrun(tmp_path, monkeypatch):
+    assert protocol.RouteCC2bA0Ledger(tmp_path / "default.json").total_cap == Decimal(".38")
+    assert runner._a0_state(tmp_path / "slots.json", synthetic=True)["total_cap"] == .38
+    for cap in (Decimal(".38001"), .60):
+        with pytest.raises(ValueError, match="A0 total cap exceeds 0.3800 GPU-h"):
+            protocol.RouteCC2bA0Ledger(tmp_path / "extra.json", total_cap=cap)
+    clock = [0.]
+    monkeypatch.setattr(protocol.time, "perf_counter", lambda: clock[0])
+    binding = dict(adapter_sha256="d" * 64, cpu_certificate_sha256="b" * 64, world_size=2)
     failed = protocol.RouteCC2bA0Ledger(tmp_path / "failed" / "a0.json", synthetic=True)
     with pytest.raises(RuntimeError), failed.stage("pre_c2b", "H", **binding, pre_reservation_validation_seconds=2):
         raise RuntimeError("Interrupted A0")
@@ -836,6 +904,25 @@ def test_contingency_rejects_checkpoint_and_evaluation(tmp_path, monkeypatch):
     assert not ledger.read()["incidents"]
 
 
+def test_archived_cap_stop_cannot_be_an_infrastructure_incident(tmp_path, monkeypatch):
+    uid = "5602be8c31bb4c45818d12bfd33c6d60"
+    assert protocol.ARCHIVED_C2B_CAP_STOP_LEDGER_ID == uid
+    # Give an otherwise eligible failed attempt the preserved canary's identity.
+    with monkeypatch.context() as patch:
+        patch.setattr(frozen, "uuid4", lambda: SimpleNamespace(hex=uid))
+        archive = _failed_archive(tmp_path / "failed", "H", 180, patch)
+    log = protocol.RouteCC2bInfraContingencyLedger(tmp_path / "incidents.json", contingency_cap_gpu_h=.1)
+    with pytest.raises(ValueError, match="cap stop"):
+        log.record_incident("H", archived_ledger_path=archive, failure_reason="Interrupted canary")
+    assert not log.read()["incidents"]
+    incident = dict(archived_ledger_id=uid, world_size=2, pre_reservation_validation_seconds=0,
+                    pre_reservation_validation_gpu_h=0)
+    contingency = dict(total_gpu_h=.1, pre_reservation_validation_seconds=0, incidents=[incident])
+    with pytest.raises(ValueError, match="cap stop"):
+        protocol.verify_c2b_campaign_budget(a0_state=dict(total_spent=0), h_state=dict(total_spent=0),
+                                            contingency_state=contingency)
+
+
 def test_interrupted_canary_validation_counts_against_campaign_ceiling(tmp_path, monkeypatch):
     archive = _failed_archive(tmp_path / "failed", "H", 180, monkeypatch, validation_seconds=20.0)
     assert not runner._artifact(archive.parent, "H", "canary_report").exists()
@@ -849,15 +936,15 @@ def test_interrupted_canary_validation_counts_against_campaign_ceiling(tmp_path,
     def active(spent, *times):
         return dict(total_spent=spent, events=[dict(pre_reservation_validation_seconds=t) for t in times])
 
-    # Hold total stage charges fixed at 8.10 GPU-h for both rows of the audit table.
-    args = dict(a0_state=active(.6, 10, 15), h_state=active(3.55, 30), g_state=active(3.95, 45), world_size=2)
+    # Hold active plus contingency spending at 7.88 while adding the interrupted validation.
+    args = dict(a0_state=active(.38, 10, 15), h_state=active(3.55, 30), g_state=active(3.95, 46), world_size=2)
     budget = protocol.verify_c2b_campaign_budget(**args)
-    assert budget["pre_reservation_validation_seconds"] == 100
+    assert budget["pre_reservation_validation_seconds"] == 101
     before = Decimal(budget["cumulative_with_residual_and_val_exact"])
-    assert round(before, 6) == Decimal("47.291623")
+    assert before == Decimal("47.232975175") + Decimal(101) / 1800
     args["h_state"]["total_spent"] = 3.45
     assert incident["gpu_hours"] == .1
-    assert round(before + Decimal(20) * 2 / 3600, 6) == Decimal("47.302734")
+    assert before + Decimal(20) / 1800 > Decimal("47.3000")
     with pytest.raises(ValueError, match="ceiling"):
         protocol.verify_c2b_campaign_budget(**args, contingency_state=contingency)
 
@@ -888,24 +975,53 @@ def test_interrupted_train_charges_both_archived_reservations(tmp_path):
     assert incident["pre_reservation_validation_gpu_h"] == pytest.approx(21.25 * 2 / 3600)
 
 
+def test_archived_cap_stop_debit_and_dual_card_ceiling():
+    archived = Decimal("0.216908175")
+    assert protocol.ARCHIVED_C2B_CAP_STOP_OUTER_WALL_SECONDS == Decimal("390.434715")
+    assert protocol.ARCHIVED_C2B_CAP_STOP_GPU_H == Decimal("390.434715") / 1800 == archived
+    args = dict(a0_state=dict(total_spent=.38), h_state=dict(total_spent=3.55), g_state=dict(total_spent=3.95),
+                world_size=2)
+    budget = protocol.verify_c2b_campaign_budget(**args)
+    assert budget["archived_cap_stop_gpu_h_exact"] == "0.216908175"
+    assert budget["active_plus_contingency_spent_exact"] == "7.88"
+    assert budget["total_c2b_spent_exact"] == "8.096908175"
+    assert budget["remaining_campaign_cap_gpu_h_exact"] == "0.003091825"
+    assert budget["cumulative_with_residual_and_val_exact"] == "47.232975175"
+    assert budget["remaining_ceiling_margin_gpu_h_exact"] == "0.067024825"
+    assert protocol.verify_c2b_campaign_budget(**args, archived_cap_stop_gpu_h=archived) == budget
+    for override in (0., .216908, Decimal("0.216908176")):
+        with pytest.raises(ValueError, match="cap stop charge"):
+            protocol.verify_c2b_campaign_budget(**args, archived_cap_stop_gpu_h=override)
+    assert protocol.verify_c2b_campaign_budget(
+        **args, pre_reservation_validation_seconds=120.644)["within_revised_ceiling"]
+    with pytest.raises(ValueError, match="ceiling"):
+        protocol.verify_c2b_campaign_budget(**args, pre_reservation_validation_seconds=120.646)
+
+
 @pytest.mark.parametrize("size", (2, 4))
 def test_campaign_budget_includes_contingency_and_allocation_overhead(size):
-    args = dict(a0_state=dict(total_spent=.6), h_state=dict(total_spent=3.45), g_state=dict(total_spent=3.95),
+    args = dict(a0_state=dict(total_spent=.38), h_state=dict(total_spent=3.45), g_state=dict(total_spent=3.95),
                 contingency_state=dict(total_gpu_h=.1, pre_reservation_validation_seconds=1), world_size=size)
     # Exactly exhaust both the active + contingency limit and residual-inclusive ceiling.
-    seconds = Decimal("0.063933") * 3600 / size - 1
+    seconds = Decimal("0.067024825") * 3600 / size - 1
     budget = protocol.verify_c2b_campaign_budget(**args, pre_reservation_validation_seconds=seconds)
     assert budget["within_campaign_cap"] and budget["within_revised_ceiling"]
-    assert budget["active_c2b_spent"] == 8 and budget["contingency_spent"] == .1
-    assert budget["total_c2b_spent"] == 8.1 and budget["pre_reservation_validation_gpu_h"] == .063933
-    assert budget["cumulative_with_residual_and_val"] == 47.3 and budget["remaining_ceiling_margin_gpu_h"] == 0
+    expected = dict(active_c2b_spent=7.78, contingency_spent=.1, active_plus_contingency_spent=7.88,
+                    archived_cap_stop_gpu_h=.216908175, total_c2b_spent=8.096908175,
+                    remaining_campaign_cap_gpu_h=.003091825, pre_reservation_validation_seconds=seconds + 1,
+                    pre_reservation_validation_gpu_h=.067024825, cumulative_with_residual_and_val=47.30,
+                    remaining_ceiling_margin_gpu_h=0)
+    for field, value in expected.items():
+        assert budget[field] == float(value)
+        assert Decimal(budget[field + "_exact"]) == Decimal(str(value))
     for invalid in (seconds + Decimal("0.000001"), -1, float("nan"), float("inf")):
         with pytest.raises(ValueError):
             protocol.verify_c2b_campaign_budget(**args, pre_reservation_validation_seconds=invalid)
-    # The campaign cap must still bind even when there is room under the revised ceiling.
-    args["h_state"]["total_spent"] = 3.450001
-    with pytest.raises(ValueError):
-        protocol.verify_c2b_campaign_budget(**args)
+    # At 7.880001 the combined charge still fits under 8.10. At 7.8831 it exceeds both caps.
+    for spent in (3.450001, 3.4531):
+        args["h_state"]["total_spent"] = spent
+        with pytest.raises(ValueError, match="active campaign cap exceeded"):
+            protocol.verify_c2b_campaign_budget(**args)
 
 
 def test_cli_contract_and_clean_optimization():
@@ -918,7 +1034,7 @@ def test_cli_contract_and_clean_optimization():
         assert parsed.a0_ledger_path.name == "screens" and parsed.contingency_ledger_path.name == "incidents"
         assert not getattr(parsed, "require_g1_pass", False)
     parsed = parser.parse_args(["eval-a0-c2b", *args, "--adapter", "model", "--phase", "pre_c2b"])
-    assert parsed.a0_cap_gpu_h == .6 and parsed.expected_adapter_sha256 is None
+    assert parsed.a0_cap_gpu_h == .38 and parsed.expected_adapter_sha256 is None
     for command in (["canary-c2b", *args, "--source-adapter", "source", "--parent-ledger", "ledger"],
                     ["eval-a0-c2b", *args, "--adapter", "model", "--phase", "pre_c2b"]):
         with pytest.raises(SystemExit):
@@ -1209,7 +1325,11 @@ def test_distributed_campaign_and_authenticated_gates(rehearsal):
     assert budget["within_campaign_cap"] and budget["within_revised_ceiling"]
     assert budget["active_c2b_spent"] == pytest.approx(sum(e["gpu_hours"] for e in events))
     assert budget["contingency_spent"] == (.1 if r.size == 2 else 0)
-    assert budget["total_c2b_spent"] == pytest.approx(budget["active_c2b_spent"] + budget["contingency_spent"])
+    assert budget["archived_cap_stop_gpu_h_exact"] == "0.216908175"
+    active = Decimal(budget["active_c2b_spent_exact"]) + Decimal(budget["contingency_spent_exact"])
+    assert Decimal(budget["active_plus_contingency_spent_exact"]) == active
+    assert Decimal(budget["total_c2b_spent_exact"]) == active + Decimal("0.216908175")
+    assert budget["total_c2b_spent"] == float(active + Decimal("0.216908175"))
     assert budget["pre_reservation_validation_gpu_h"] == pytest.approx(float(seconds * r.size / 3600))
 
 

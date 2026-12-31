@@ -179,7 +179,7 @@ def _settled_cell(directory, cell, synthetic):
 
 
 def _a0_state(path, synthetic):
-    cap = _read_record(path).get("total_cap_exact") if path.exists() else .60
+    cap = _read_record(path).get("total_cap_exact") if path.exists() else .38
     return RouteCC2bA0Ledger(path, synthetic=synthetic, total_cap=cap).read()
 
 
@@ -289,15 +289,18 @@ def _active_cells(root, directory, binding, contingency, *, paths=None):
     return states
 
 
-def _check_launch_budget(a0, states, contingency, size, elapsed, *, cell=None, cap=None, a0_pending=0):
+def _check_launch_budget(a0, states, contingency, size, elapsed, *, cell=None, cap=None, a0_pending_seconds=0):
     # Reserve the active cell's entire remaining allowance. Count peer and A0
     # charges once, including validation before their reservations.
     balances = dict(states)
     if cell is not None:
         balances[cell] = dict(states.get(cell, {}), total_spent=cap)
+    if a0_pending_seconds:
+        # Add the fourth pass before converting to GPU-hours to avoid rounding past the cap.
+        wall = sum((Decimal(str(e["wall_seconds"])) for e in a0["events"]), Decimal(str(a0_pending_seconds)))
+        a0 = dict(a0, total_spent=wall * size / Decimal(3600))
     verify_c2b_campaign_budget(
-        a0_state=dict(a0, total_spent=Decimal(str(a0["total_spent"])) + Decimal(str(a0_pending))),
-        h_state=balances.get("H", dict(total_spent=0)), g_state=balances.get("G"),
+        a0_state=a0, h_state=balances.get("H", dict(total_spent=0)), g_state=balances.get("G"),
         contingency_state=contingency, pending_validation_seconds=elapsed, world_size=size)
 
 
@@ -362,7 +365,8 @@ def _campaign_reservation(stage, *, out_dir, registry_dir, a0_ledger_path, conti
                 raise ValueError("Unregistered C2b training attempt")
             preflight(ticket, a0, states)
             elapsed = time.perf_counter() - validation_start
-            pending = dict(a0_pending=ticket["remaining"]) if screen else dict(cell=cell, cap=ledger.stage_caps["total"])
+            pending = (dict(a0_pending_seconds=ticket["wall_allowance"]) if screen
+                       else dict(cell=cell, cap=ledger.stage_caps["total"]))
             _check_launch_budget(a0, states, contingency, size, elapsed, **pending)
             registry.reserve(ledger, stage, ticket)
             if stage == "canary":
@@ -590,7 +594,7 @@ def summarize_a0(predictions, *, settlement):
 
 
 def run_a0_c2b(*, cell, phase, out_dir, datasets_dir, adapter, model=None,
-                expected_adapter_sha256=None, prior_gpu_hours=0., a0_cap_gpu_h=.60, ledger_path=None,
+                expected_adapter_sha256=None, prior_gpu_hours=0., a0_cap_gpu_h=.38, ledger_path=None,
                 synthetic=False, bundle=None, contingency_ledger_path=None, campaign_registry_dir=None,
                 a0_ledger_path=None, _launch_start=None):
     """Run one single-use A0 slot. The adapter hash override can only tighten custody."""
@@ -1340,7 +1344,7 @@ def _parser():
             sub.add_argument("--phase", choices=A0_PHASES, required=True)
             sub.add_argument("--adapter", type=_path, required=True)
             sub.add_argument("--expected-adapter-sha256")
-            sub.add_argument("--a0-cap-gpu-h", type=float, default=.60)
+            sub.add_argument("--a0-cap-gpu-h", type=float, default=.38)
             sub.add_argument("--ledger-path", "--a0-ledger-path", type=_path)
         else:
             sub.add_argument("--a0-ledger-path", type=_path)

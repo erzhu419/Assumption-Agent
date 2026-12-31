@@ -3,12 +3,12 @@
 - **Protocol**: `xpsr96_route_c_c2b_v1`
 - **Active Branch**: `feat/hegel-o2o-universal`
 - **Published CPU Certificate**: `docs/hegel_o2o/xpsr96_route_c_c2b_cpu_certificate.json`
-  - **On-disk SHA-256**: `6a096654cfcbd73f14440828bbe3f1d889739babb97bc3fdb712adb5e5f2ad8f`
-  - **Canonical `evidence_sha256`**: `73c7c13c8cd1d31905fbe19889e2a4d3586aa3adc839584bfc5e81aee5e3ee2a`
+  - **On-disk SHA-256 (Option A Caps-Only Amendment)**: `5f70841cd7a07408bf0c39ca5bc971807a9835a0f896e363b8e97013b73416a3` (prior pre-amendment SHA-256 `6a096654cfcbd73f14440828bbe3f1d889739babb97bc3fdb712adb5e5f2ad8f`, `26/26` dataset SHA-256s bit-for-bit identical)
+  - **Canonical `evidence_sha256`**: `38c2588adae48e9563a7ec8b2559bf0ea68ca32fbb38d0b5b0e79b6414ced4d1`
   - **Frozen Parent `C2` Certificate SHA-256**: `ed245c4306f608bd14cf0afc2afbc98e92a3f34c919855d2cadd0011fb201b9c`
   - **Implementation Closure**: `21 / 21` module SHA-256 digests (`17` frozen pre-C2b modules unchanged with `0` bytes diff + `4` strictly additive new modules: `check_grammar_v2.py`, `route_c_c2b_protocol.py`, `route_c_c2b_data.py`, `route_c_c2b_runner.py`)
 - **Custody, Isolation & Authorization**: `dev_openings = 0`, `rloo_updates = 0`, `confirm_worlds_generated = 0`, `gpu_execution_authorized = false` (CPU certification alone never self-authorizes live GPU execution); `DEV-128`, `SEALED_CONFIRM`, `LOCKED_PILOT`, `xpsr96_dev`, `xpsr_confirm`, and `D4` remain **100% untouched (`0` runs)**.
-- **Remote CPU Test Verification**: `117 / 117` passed (`0` failures, `0` warnings, `0` skipped) via remote Slurm CPU `pytest -W error` (`115 / 115` in `tests/hegel_o2o/test_xpsr96_route_c_c2b.py` covering `world_size = 2` and `world_size = 4` full Gloo rehearsals + `2 / 2` frozen C2 matrix/implementation checks; raw log archived locally in `workflow/22_xpsr96_route_c_c2b/12_hpc_pytest_log.txt`).
+- **Remote CPU Test Verification**: `132 / 132` passed (`0` failures, `0` warnings, `0` skipped) via remote Slurm CPU `pytest -W error` (`130 / 130` in `tests/hegel_o2o/test_xpsr96_route_c_c2b.py` covering non-additive stage caps, archived cap-stop debit enforcement, `world_size = 2` and `world_size = 4` full Gloo rehearsals + `2 / 2` frozen C2 matrix/implementation checks; raw log archived locally in `workflow/22_xpsr96_route_c_c2b/20_hpc_pytest_amended_log.txt`).
 
 ---
 
@@ -90,11 +90,15 @@ Anchored on measured `C2` `2 × RTX 3080 Ti` (`world_size = 2`) settled charges 
 
 | Component | Projected GPU-h | Prospective Hard Cap | Headroom | Notes |
 |---|---:|---:|---:|---|
-| **`A0` Pre + Post (`4` passes × `480` prompts)** | `0.323095` | **`0.6000`** | `+0.276905` | `H = 0.082887/pass`, `G = 0.078660/pass` (44 s setup assumed) |
-| **`H` Complete `C2b` (`canary/train/diag/exec`)** | `2.875058` | **`3.5500`** | `+0.674942` | Subcaps: `0.22 / 1.88 / 0.72 / 0.73` |
-| **`G` Complete `C2b` (`canary/train/diag/exec`)** | `3.228519` | **`3.9500`** | `+0.721481` | Subcaps: `0.24 / 1.92 / 0.69 / 1.10` |
-| **Total `C2b` Campaign** | **`6.426672`** | **`8.1000`** | **`+1.673328`** | Active + contingency combined cap `<= 8.1000` |
-| **Cumulative Route B+C (at cap, incl. `39.136067` prior total [`39.054607` settled + `0.012036` val + `0.069424` residual])** | `45.562739` (est.) | **`47.236067 <= 47.3000`** | `+0.063933` at cap | Exact `Decimal` ceiling leaves `115.0794` dual-card seconds for pre-reservation validation |
+| **Archived Cap-Stop Debit (`CANARY_REPRICING_STOP_PRESERVED`)** | `0.216908175` (actual outer) | **`0.216908175`** (immutable) | `0.000000` | `390.434715 s` outer (`pre_c2b A0 H/G` + `03_canary_H` ledger `5602be8c...`, outer log SHA-256 `af944bf5...`); zero production training updates/checkpoints |
+| **`A0` Pre + Post (`4` passes × `480` prompts)** | `0.323095` (CPU est.; `0.175` live) | **`0.3800`** | `+0.056905` (`+0.205` live) | `0.1000/pass` (`180 s`); `H = 0.082887/pass`, `G = 0.078660/pass` CPU est. (`~0.044/pass` measured) |
+| **`H` Complete `C2b` (`canary/train/diag/exec`)** | `2.875058` | **`3.5500`** | `+0.674942` | Non-additive subcaps: `0.22 / 1.88 / 0.72 / 1.50` (`exec_eval` matches frozen `C2` pre-train canary design; cell total cap unchanged at `3.55`) |
+| **`G` Complete `C2b` (`canary/train/diag/exec`)** | `3.228519` | **`3.9500`** | `+0.721481` | Non-additive subcaps: `0.24 / 1.92 / 0.69 / 1.60` (`exec_eval` matches frozen `C2` pre-train canary design; cell total cap unchanged at `3.95`) |
+| **Active `C2b` Allocation** | **`6.426672`** | **`7.8800`** | **`+1.453328`** | Active + contingency combined cap `<= 7.8800` |
+| **Combined `C2b` Campaign (Active + Archived Debit)** | **`6.643580`** | **`8.096908175 <= 8.1000`** | **`+1.453328`** | Zero extra GPU budget beyond `8.1000 GPU-h`; remaining strict outer dual-card wall cap `14,189.565 s` |
+| **Cumulative Route B+C (at cap, incl. `39.136067` prior total [`39.054607` settled + `0.012036` val + `0.069424` residual])** | `45.779647` (est.) | **`47.232975175 <= 47.3000`** | `+0.067025` at cap | Exact `Decimal` ceiling leaves `120.644685` dual-card seconds for pre-reservation validation at cap |
+
+> **Option A Caps-Only Operational Amendment Note**: During the initial launch at `1010bf22852db96292995c002aaaa09c487006e3`, `pre_c2b A0` (`H` and `G`, `0` integrity errors) and `03_canary_H` (`total_proj = 2.803279 <= 3.5500`, `0` overflow/integrity errors, `0` production training updates/checkpoints) stopped cleanly solely because `H`'s tightened additive `exec_eval` cap (`0.73`) rejected the untrained Route B source adapter's `exec_eval_proj = 1.123404` (consistent with frozen `C2_H = 1.0929` and `C2_G = 1.1182`, which passed under non-additive `1.60/1.70` stage caps). This amendment updates ONLY the cap table and budget reconciliation in `route_c_c2b_protocol.py` / `route_c_c2b_runner.py` (`0` changes to any dataset, curriculum row, seed, training hyperparameter, or scientific exit gate; all `26/26` datasets bit-for-bit identical) while permanently charging the archived `0.216908175 GPU-h` outer debit inside `verify_c2b_campaign_budget` and prohibiting ledger `5602be8c31bb4c45818d12bfd33c6d60` from ever masquerading as an infrastructure replacement.
 
 **Prospective `C2b` Exit Criteria (Frozen in `evaluate_c2b_exit_gates` & `evaluate_saved_gates`)**:
 1. Original `H` `C2-G1`, `C2-G2` standard, and `C2-G2` reordered all `PASS` unchanged.
