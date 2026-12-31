@@ -90,6 +90,18 @@ _STATIC_METHODS = {
     "D_static": "run_static_rival",
     "D_static_routed": "run_static_routed_rival",
 }
+_DELEGATED_ARMS = ("P_feasible_first", "D_domain_rival", *_STATIC_METHODS)
+
+
+def _optional_kwargs(method: Callable[..., Any], **kwargs: Any) -> dict[str, Any]:
+    """Pass optional policy inputs only to adapters that accept them."""
+    params = inspect.signature(method).parameters
+    if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    return {
+        p.name: kwargs[p.name] for p in params.values()
+        if p.name in kwargs and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+    }
 
 
 class _Deadline(Exception):
@@ -264,13 +276,14 @@ class _Box:
             return self.numerical
         return self.verified
 
-    def route(self, cert: ViolationCert, *, update_scores: bool = True) -> tuple[Support, ...] | None:
+    def route(self, cert: ViolationCert, *, update_scores: bool = True,
+              apply_exclusions: bool = True) -> tuple[Support, ...] | None:
         """Return new exclusions, or None for a foreign certificate."""
         if not self.accepts(cert):
             return None
         if update_scores:
             self.scores.update(cert.ranking_scores)
-        if cert.status != CertStatus.VERIFIED:
+        if not apply_exclusions or cert.status != CertStatus.VERIFIED:
             return ()
         excluded = set(cert.excluded_supports)
         if cert.compatible_supports is not None:
@@ -324,8 +337,8 @@ class _ClassState:
             score += 1.0 - 1.0 / (1.0 + gap_rate)
         return score
 
-    def next_pair(self, instance_id: str, seed: int,
-                  arena: ArenaAdapter | None = None) -> tuple[_Box, Support]:
+    def next_pair(self, instance_id: str, seed: int, arena: ArenaAdapter | None = None,
+                  *, routing: bool = True) -> tuple[_Box, Support]:
         """Alternate learned rankings with a random permutation without replacement."""
         # Stale entries must consume neither a turn nor a draw.
         live = {(b.spec.box_id, s) for b in self.boxes if not b.closed for s in b.supports}
@@ -343,8 +356,8 @@ class _ClassState:
             key = null
         else:
             key = next(reversed(self.pending))
-            if self.ranked_turn and any(b.scores for b in self.boxes):
-                key = max(self.pending, key=lambda k: _score_support(
+            if routing and self.ranked_turn and any(b.scores for b in self.boxes):
+                key = max(reversed(self.pending), key=lambda k: _score_support(
                     arena, self.pending[k].spec, k[1], self.pending[k].scores
                 ))
             self.ranked_turn = not self.ranked_turn
@@ -766,7 +779,8 @@ class _Search:
         return True
 
     def route_certificate(self, box: _Box, cert: ViolationCert, stamp: float) -> bool:
-        excluded = box.route(cert, update_scores=self.policy.routing)
+        excluded = box.route(cert, update_scores=self.policy.routing,
+                             apply_exclusions=self.policy.feedback)
         if excluded is None:
             self.result.ledger.n_rejected_foreign_rows += 1
             return False
@@ -850,6 +864,7 @@ class _Search:
             if callable(extract):
                 cert, stamp = self.budget.call(
                     "cert_sec", extract, candidate, ev, res.derivative_cache,
+                    **_optional_kwargs(extract, include_scores=self.policy.routing),
                 )
             elif not eager:
                 key = (candidate.box_id, candidate.support)
@@ -942,7 +957,9 @@ class _Search:
             first = len(result.trace)
             while group.live:
                 self.budget.check()
-                if self.visit(*group.next_pair(result.instance_id, result.seed, self.arena)) != "screened":
+                pair = group.next_pair(result.instance_id, result.seed, self.arena,
+                                       routing=self.policy.routing)
+                if self.visit(*pair) != "screened":
                     break
             elapsed = max(self.budget.elapsed() - start, 1e-6)
             group.cpu += elapsed
@@ -1314,13 +1331,7 @@ class _Search:
         if self.arm in _STATIC_METHODS:
             # Charge signature inspection before the origin of the delegate's cut timestamps.
             static = getattr(self.arena, _STATIC_METHODS[self.arm])
-            params = inspect.signature(static).parameters
-            kwargs = {"instance_id": self.result.instance_id, "seed": self.result.seed}
-            if not any(p.kind == p.VAR_KEYWORD for p in params.values()):
-                kwargs = {
-                    p.name: kwargs[p.name] for p in params.values()
-                    if p.name in kwargs and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
-                }
+            kwargs = _optional_kwargs(static, instance_id=self.result.instance_id, seed=self.result.seed)
         start = budget.check()
         remaining = ledger.cpu_deadline_sec - start
         interrupted = False
@@ -1426,7 +1437,7 @@ class _Search:
                     # already proved infeasible, even without a warm start.
                     if self.arm != "D_domain_rival" or self.result.extra.get("warm_start_evaluated"):
                         self.compare(box)
-            if self.arm in ("P_feasible_first", "D_domain_rival", *_STATIC_METHODS):
+            if self.arm in _DELEGATED_ARMS:
                 self.delegate()
             elif self.scheduler_mode == "two_level" and self.arm != "B2_flat_joint":
                 self.search_classes()
@@ -1456,11 +1467,17 @@ class _Search:
             b.spec.box_id: tuple(b.supports) for b in self.boxes if not b.closed and b.supports
         })
         result.extra.setdefault("returned_status", CertStatus.UNKNOWN)
+        # Streamed observations omit interrupted work and solver time between yields.
+        result.extra["support_accounting_mode"] = (
+            "streamed_partial" if self.arm in _DELEGATED_ARMS else "complete"
+        )
         result.extra["visited_supports"] = self._visited_list
         if self._pre_ff_cpu_complete:
             result.extra["pre_ff_support_cpu"] = [
                 [box_id, list(support), cpu] for (box_id, support), cpu in self.pre_ff_support_cpu.items()
             ]
+        else:
+            result.extra["support_cpu_unavailable"] = True
         self.budget.finish()
         return result
 

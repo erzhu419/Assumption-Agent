@@ -11,9 +11,11 @@ import numpy as np
 import pytest
 
 from bound_and_lift import runner
+from bound_and_lift.arenas import arena1a_rijke as rijke, arena2_opamp as opamp
 from bound_and_lift.arenas.arena1a_rijke import RijkeArena, RijkeBox, RijkeInstance
 from bound_and_lift.arenas.arena2_opamp import Arena2Adapter
 from bound_and_lift.arenas.arena3_grid import GridArena
+from bound_and_lift.arenas.arena3_multitopology import Arena3MultiTopology
 from bound_and_lift.core import engine
 from bound_and_lift.core.stats import factorial_2x2x2
 from bound_and_lift.core.types import (
@@ -135,6 +137,88 @@ def test_feedback_does_not_enable_ranking_or_bounds(monkeypatch, arm):
     assert len(result.extra["visited_supports"]) * 2 == ledger.n_evals
 
 
+@pytest.mark.parametrize("arm", ["A0_scheduler_only", "A0_cuts_only", "A1_bound_cuts"])
+def test_nonrouting_arms_never_read_scores(monkeypatch, arm):
+    def forbidden(box):
+        raise AssertionError(f"{arm} read the ranking scores")
+
+    # Permit only the dataclass initializer's assignment.
+    monkeypatch.setattr(engine._Box, "scores", property(forbidden, lambda box, value: None),
+                        raising=False)
+    search, result = _catalogue_search(monkeypatch, arm)
+    assert result.ledger.n_lift_evals and all(hint is None for hint in search.arena.hints)
+
+
+def test_zero_scores_preserve_random_draw_order_across_passes():
+    spec = BoxSpec("tile", "class", 10., VERIFIED, (("a",), ("b",), ("c",), ("d",)))
+
+    def draw(scores):
+        box = engine._Box(spec, list(spec.supports), scores=scores)
+        group = engine._ClassState([box], class_id=spec.class_id)
+        return [group.next_pair("finite", 19)[1] for _ in range(2 * len(spec.supports))]
+
+    canonical = []
+    for index in range(2):
+        order = list(spec.supports)
+        _shuffle(order, "class_order", spec.class_id, index)
+        canonical.extend(reversed(order))
+    assert draw({}) == draw(dict.fromkeys("abcd", 0.)) == canonical
+    static = engine._StaticRouting(lambda *_: None, {"tile": dict.fromkeys("abcd", 0.)})
+    for default in spec.supports:
+        assert static.choose("tile", spec.supports, default) == default
+
+
+def _failure_fixture(arena_id):
+    if arena_id == "1A":
+        tile = RijkeBox(1., .06, (.7, .9), (.2, .3), max_ports=1)
+        return RijkeArena(RijkeInstance(), [tile]), tile.candidate(.7, .25)
+    if arena_id == "2":
+        return Arena2Adapter(), opamp.make_candidate((10, 100))
+    if arena_id == "3":
+        arena = GridArena(cold_start=True, stock_controls_fixed=True)
+    else:
+        arena = Arena3MultiTopology("3_30_2", cold_start=True, coverage_ranking=True)
+    arena.prewarm()
+    return arena, arena.candidate()
+
+
+@pytest.mark.parametrize("arena_id", ["1A", "2", "3", "3_30_2"])
+def test_cuts_only_extracts_proof_trigger_without_ranking(monkeypatch, arena_id):
+    arena, candidate = _failure_fixture(arena_id)
+    ev = arena.evaluate(candidate, extract_cert=False)
+    reference = arena.extract_violation_cert(candidate, ev)
+    assert any(reference.ranking_scores.values())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("A0_cuts_only computed a ranking")
+
+    monkeypatch.setattr(rijke, "_rank_ports", forbidden)
+    monkeypatch.setattr(opamp, "_adjoint_scores", forbidden)
+    monkeypatch.setattr(Arena3MultiTopology, "_outage_scores", forbidden)
+    if arena_id == "3":
+        # Iterating the native branch loading vector would compute routing scores.
+        ev.extra["loading"] = None
+    spec = next(b for b in arena.get_boxes() if b.box_id == candidate.box_id)
+    box = engine._Box(spec, list(spec.supports))
+    seen = []
+
+    def prove(point, cert):
+        assert point == candidate
+        seen.append(cert)
+        return ()
+
+    monkeypatch.setattr(arena, "prove_resource_rows", prove)
+    search = engine._Search(arena, "A0_cuts_only", "anchor", 0, engine._Budget(10.),
+                            None, None, 2, "two_level")
+    search.route_endpoint(box, RefinementResult(candidate, ev), {}, 0., eager=False)
+    trigger, = seen
+    assert trigger.ranking_scores == {}
+    assert trigger.box_id == candidate.box_id and trigger.support == candidate.support
+    assert trigger.mode == reference.mode and trigger.status == reference.status
+    assert trigger.scope_fingerprint == spec.scope_fingerprint
+    assert trigger.unstable_values == pytest.approx(reference.unstable_values)
+
+
 @pytest.mark.parametrize("ranked", [False, True])
 def test_stale_support_consumes_no_ranked_or_random_turn(ranked):
     spec = BoxSpec("tile", "class", 10., VERIFIED, (("best",), ("last",), ("stale",)))
@@ -199,6 +283,83 @@ def test_static_scores_reorder_pending_lifts_only_and_keep_original_ties():
     routing.observe(point, ev, "local")
     assert list(visits) == [("a", "b"), ("b",), ("a",), ("z",)]
     assert list(routing.ordered("other", original)) == original
+
+
+@pytest.mark.parametrize("arena_id", ["1A", "3", "3_30_2"])
+def test_static_restarts_match_bit_for_bit_with_nonzero_rankings(monkeypatch, arena_id):
+    arena, anchor = _failure_fixture(arena_id)
+    box = next(b for b in arena.get_boxes() if b.box_id == anchor.box_id)
+    monkeypatch.setattr(arena, "get_boxes", lambda: [box])
+    # Stop each local solver at its initial point. Keep the physical evaluations,
+    # violation scores, exchange decisions and eager support screening intact.
+    if arena_id == "1A":
+        monkeypatch.setattr(rijke, "_sqp", lambda inst, b, s, x, *_: rijke._unpack(b, s, x))
+    else:
+        def evaluate_start(c, active, end):
+            yield c, arena.evaluate(c, extract_cert=False)
+
+        monkeypatch.setattr(arena, "_active_search", evaluate_start)
+
+    extract = arena.extract_violation_cert
+    scores = []
+
+    def observe(c, ev):
+        cert = extract(c, ev)
+        if cert is not None:
+            scores.extend(cert.ranking_scores.values())
+        return cert
+
+    monkeypatch.setattr(arena, "extract_violation_cert", observe)
+
+    def bits(candidate):
+        return np.asarray((*candidate.x, *(candidate.z[k] for k in sorted(candidate.z))),
+                          dtype=np.float64).tobytes()
+
+    def run(arm, method):
+        delegate = getattr(arena, method)
+        counts, starts = Counter(), {}
+
+        @wraps(delegate)
+        def stream(*args, **kwargs):
+            for item in delegate(*args, **kwargs):
+                if not isinstance(item, DelegateEvent):
+                    c, _ = item
+                    key = (c.box_id, c.support)
+                    idx = counts[key]
+                    counts[key] += 1
+                    starts[(*key, idx)] = bits(c)
+                    rng = engine._keyed_rng("restart", 0, *key, idx)
+                    assert bits(c) == bits(arena.sample_candidate(box, c.support, rng))
+                yield item
+                if len(starts) == 18:
+                    return
+
+        monkeypatch.setattr(arena, method, stream)
+        result = engine.run_arm(arena, arm, instance_id="restart", seed=0, cpu_deadline_sec=30.)
+        assert result.ledger.n_evals == len(starts) == 18
+        return starts
+
+    static = run("D_static", "run_static_rival")
+    assert not scores
+    routed = run("D_static_routed", "run_static_routed_rival")
+    assert any(scores) and list(static) != list(routed)
+    common = static.keys() & routed.keys()
+    assert any(support and idx > 0 for _, support, idx in common)
+    assert all(static[key] == routed[key] for key in common)
+
+
+def test_keyed_grid_exchange_uses_support_stream_even_at_the_warm_center(monkeypatch):
+    arena = GridArena()
+    arena.prewarm()
+    neighbor = arena.candidate(parallel=10, shunt=(14, 5))
+    spec = next(b for b in arena.get_boxes() if b.box_id == neighbor.box_id)
+    rng = engine._keyed_rng("warm", 9, spec.box_id, neighbor.support, 0)
+    expected = arena.sample_candidate(spec, neighbor.support, rng)
+    monkeypatch.setattr(arena, "_exchange", lambda *args: neighbor)
+    for method in (arena.run_static_rival, arena.run_static_routed_rival):
+        stream = method(3., np.random.default_rng(3), {}, instance_id="warm", seed=9)
+        start, _ = next(item for item in stream if not isinstance(item, DelegateEvent))
+        assert start == expected
 
 
 @pytest.mark.parametrize("arena_id", ["1a", "2", "3"])

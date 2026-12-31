@@ -376,6 +376,84 @@ def test_summary_rejects_rehashed_invalid_results(tmp_path, grid_runs, field):
         runner._read_runs(tmp_path, "3")
 
 
+@pytest.fixture(scope="module")
+def forensic_records(tmp_path_factory):
+    """Produce genuine v7 evidence once, then mutate private copies in each test."""
+    records = {}
+    for key in ("3_30_2", "3_14s"):
+        arm = "A2_routing_cuts" if key == "3_30_2" else "A0_scheduler_only"
+        instance, = runner._instances(key, "phase1_dev", 1)
+        path = tmp_path_factory.mktemp(key) / "original.json"
+        task = runner._Task(key, "phase1_dev", instance, instance.instance_id, 0, 0, arm, 2.,
+                            {"cold_start": False, "coverage_ranking": False},
+                            {"n_instances": 1, "arms": [arm], "seeds": [0]}, path)
+        runner._run_one(task)
+        assert runner._resumable(task)
+        records[key] = task
+    return records
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing_diagnostics", "empty_logs", "zero_avoidable", "foreign_exclusion", "illegal_winner",
+    "missing_mode", "partial_online", "missing_mask", "missing_order", "uncovered_exclusion",
+    "unreferenced_exclusion", "missing_row", "inflated_cpu", "illegal_device_size",
+])
+def test_v7_rejects_rehashed_forensic_mutations(tmp_path, forensic_records, mutation):
+    key = "3_14s" if mutation in ("illegal_winner", "illegal_device_size") else "3_30_2"
+    source = forensic_records[key]
+    record = _read(source.path)
+    task = replace(source, path=tmp_path / "runs" / "tampered.json")
+    logs = ("visited_supports", "pre_ff_support_cpu", "initial_class_order")
+    assert all(record[field] for field in logs)
+    if mutation == "missing_diagnostics":
+        for field in (*logs, "pre_dispatch_avoidable"):
+            del record[field]
+    elif mutation == "empty_logs":
+        record.update(dict.fromkeys(logs, []))
+        record["pre_dispatch_avoidable"] = dict.fromkeys(runner._AVOIDABLE_FIELDS, 0)
+        record["pre_dispatch_avoidable"]["avoidable_cpu_before_ff"] = 0.
+    elif mutation == "zero_avoidable":
+        metrics = record["pre_dispatch_avoidable"]
+        assert metrics["avoidable_visits"] > 0 and metrics["avoidable_cpu_before_ff"] > 0
+        metrics.update(avoidable_visits=0, avoidable_visits_before_ff=0, avoidable_cpu_before_ff=0.)
+    elif mutation in ("foreign_exclusion", "uncovered_exclusion", "unreferenced_exclusion"):
+        cut = dict(record["support_cuts"][0], cut_id="fabricated", support=["line6-8", "line27-29"])
+        assert cut["proof_refs"]
+        if mutation == "foreign_exclusion":
+            cut.update(scope_fingerprint="foreign", proof_refs=[])
+        elif mutation == "unreferenced_exclusion":
+            cut["proof_refs"] = []
+        record["support_cuts"].append(cut)
+        record["ledger"]["n_support_cuts"] += 1
+        for field in ("unaudited_support_cuts", "n_unaudited_support_cuts"):
+            record[field] += 1
+    elif mutation == "illegal_winner":
+        assert record["feasible"] and record["returned_status"] == "NUMERICAL"
+        record["returned_candidate"]["x"][0] = 999.
+        record["best_numerical_value"] = record["returned_value"] = -1.
+        assert runner._valid_outcome(record)
+    elif mutation == "illegal_device_size":
+        candidate = record["returned_candidate"]
+        candidate["z"][next(iter(candidate["z"]))] = 999.
+    elif mutation == "missing_mode":
+        del record["support_accounting_mode"]
+    elif mutation == "partial_online":
+        record["support_accounting_mode"] = "streamed_partial"
+    elif mutation == "missing_mask":
+        del record["pre_dispatch_avoidable"]
+    elif mutation == "missing_order":
+        record["initial_class_order"] = []
+    elif mutation == "missing_row":
+        record["support_cuts"][0]["proof_refs"] = ["absent"]
+    elif mutation == "inflated_cpu":
+        record["pre_ff_support_cpu"][0][2] += record["ledger"]["total_cpu_sec"]
+    _write_with_digest(task.path, record)
+    assert runner._read_record(task.path)["config_fingerprint"] == _fingerprint(record)
+    assert not runner._resumable(task)
+    with pytest.raises(ValueError, match="incomplete or inconsistent run result"):
+        runner._read_runs(tmp_path, key)
+
+
 def _run_cut_fixture(tmp_path, monkeypatch, *, empty_boxes=()):
     from bound_and_lift.core.types import DelegateEvent
 
@@ -580,6 +658,154 @@ def test_phase1_draws_are_salted_and_replayable(arena):
     assert len({runner._canonical_sha256(draw) for draw in draws}) == len(draws)
 
 
+@pytest.mark.parametrize("split,n", [("phase1_dev", 8), ("phase1_eval", 24)])
+def test_paired_phase1_filenames_and_opamp_deadlines(tmp_path, monkeypatch, split, n):
+    tasks = []
+
+    def collect(args):
+        tasks.extend(runner._tasks(args))
+        return 0
+
+    monkeypatch.setattr(runner, "_run", collect)
+    for arena in ("3_30_1", "3_30_2"):
+        assert runner.main(["run", "--arena", arena, "--split", split, "--n-instances", str(n),
+                            "--arms", "phase1", "--seeds", "0,1", "--out-dir", str(tmp_path)]) == 0
+    assert len({t.path for t in tasks}) == len(tasks) == n * 2 * 11 * 2
+    for a, b in zip(tasks[:len(tasks)//2], tasks[len(tasks)//2:]):
+        assert a.instance_id == b.instance_id
+        for t in (a, b):
+            assert t.path.name == f"{t.arena}__{t.instance_id}__s{t.seed}__{t.arm}.json"
+
+    for stream, deadline in ((split, 30.), (split.removeprefix("phase1_"), 180.)):
+        args = ["run", "--arena", "2", "--split", stream, "--n-instances", "1",
+                "--arms", "A0_scheduler_only", "--out-dir", str(tmp_path)]
+        assert runner.main(args) == 0 and tasks[-1].deadline == deadline
+        assert runner.main([*args, "--cpu-deadline", "7"]) == 0 and tasks[-1].deadline == 7
+
+
+def _pair_summary(root, directory_a, directory_b):
+    out, md = root / "pair.json", root / "pair.md"
+    assert runner.main(["summarize-pair", "--in-dir-a", str(directory_a), "--arena-a", "3_30_1",
+                        "--in-dir-b", str(directory_b), "--arena-b", "3_30_2",
+                        "--out-json", str(out), "--out-md", str(md)]) == 0
+    return _read(out), md.read_text()
+
+
+def test_pair_shared_directory_resume_conflict_and_missing_ratios(tmp_path):
+    arms = [*runner._PAIR_ARMS, "D_static", "D_static_routed", "D_domain_rival", "P_feasible_first"]
+    args = ["run", "--split", "phase1_dev", "--n-instances", "1", "--arms", ",".join(arms),
+            "--cpu-deadline", "0", "--out-dir", str(tmp_path), "--resume"]
+    for key in ("3_30_1", "3_30_2"):
+        assert runner.main([*args, "--arena", key]) == 0
+    files = {p: p.read_bytes() for p in (tmp_path / "runs").glob("*.json")}
+    assert len(files) == 2 * len(arms)
+    with pytest.raises(SystemExit, match="1"):
+        runner.main([*args, "--arena", "3_30_1", "--cold-start"])
+    assert all(p.read_bytes() == data for p, data in files.items())
+    paired, md = _pair_summary(tmp_path, tmp_path, tmp_path)
+    assert paired["n_instances"] == paired["n_matched_seeds"] == 1
+    assert paired["contrasts"]["feas_rate"]["delta_I_RC"]["ci"] is None
+    assert "n/a (degenerate/n<2)" in md
+    report, md = _summary(tmp_path, "3_30_2")
+    rank = report["rank_overlap_diagnostics"]
+    assert rank["rho_trap"] is None and rank["n_matched_seeds"] == rank["n_missing"] == 1
+    assert rank["n_eligible"] == 0 and "0 eligible pairs" in md
+    for arm in arms:
+        online = arm in runner._PAIR_ARMS
+        mode = "complete" if online else "streamed_partial"
+        assert report["arms"][arm]["support_accounting_counts"] == {mode: 1}
+        row = rank["pre_dispatch_avoidable"][arm]
+        for field in ("avoidable_visit_fraction", "avoidable_visit_fraction_before_ff"):
+            assert row[field] is None
+            assert row["eligibility"][field] == {"n_eligible": 0, "n_missing": 1}
+        assert row["avoidable_cpu_before_ff"] == (0. if online else None)
+        assert row["eligibility"]["avoidable_cpu_before_ff"] == {
+            "n_eligible": int(online), "n_missing": int(not online)}
+
+
+def test_overlap_means_exclude_empty_exposures_and_partial_cpu():
+    visited = {("box", ("lift",))}
+
+    def sample(visits, cpu, mode="complete"):
+        return {"visited": visits, "support_accounting_mode": mode, "pre_dispatch_avoidable": {
+            "avoidable_visits": len(visits), "avoidable_visits_before_ff": len(visits),
+            "avoidable_cpu_before_ff": cpu, "avoidable_visit_fraction": 1. if visits else None,
+            "avoidable_visit_fraction_before_ff": 1. if visits else None,
+        }}
+
+    report = runner._rank_overlap_diagnostics({
+        ("one", "A2_cert_routing"): {0: sample(set(), 0.), 1: sample(visited, 1.)},
+        ("one", "A2_routing_cuts"): {0: {"excluded": visited}, 1: {"excluded": visited}},
+        ("one", "D_static"): {0: sample(visited, 3., "streamed_partial")},
+    })
+    assert report["n_eligible"] == report["n_missing"] == report["rho_trap"] == 1
+    online = report["pre_dispatch_avoidable"]["A2_cert_routing"]
+    assert online["avoidable_visit_fraction"] == online["avoidable_visit_fraction_before_ff"] == 1
+    assert online["avoidable_cpu_before_ff"] == .5
+    partial = report["pre_dispatch_avoidable"]["D_static"]
+    assert partial["avoidable_cpu_before_ff"] is None and partial["avoidable_visit_fraction"] == 1
+    assert partial["eligibility"]["avoidable_cpu_before_ff"] == {"n_eligible": 0, "n_missing": 1}
+
+
+def test_paired_regimes_use_only_common_seeds_and_bootstrap_whole_instances(tmp_path):
+    # One seed is incomplete on odd instances. Large unpaired scores must drop out.
+    for regime, arena in enumerate(("3_30_1", "3_30_2")):
+        for i, seed, arm in product(range(24), range(2), runner._PAIR_ARMS):
+            if regime and i % 2 and seed and arm == "A0_scheduler_only":
+                continue
+            value = 0.
+            ok = True
+            if regime and arm == "A2_cert_routing":
+                value = (.5 if not seed else 1000.) if i % 2 else 2. * seed
+            if regime and arm == "A0_cuts_only":
+                ok = bool(i % 2)
+                value = .25 if ok else 0.
+            row = {
+                "schema_version": 5, "arena": arena, "model_version": "fixture", "options": {},
+                "split": "phase1_dev", "instance_id": str(i), "instance_index": i,
+                "instance_parameters": {}, "arm": arm, "seed": seed, "units": "USD/h",
+                "cpu_deadline_sec": 1., "returned_value": value, "best_verified_value": None,
+                "feasible": ok, "first_feasible_cpu_sec": .1 if ok else None, "oracle_audit": None,
+                "ledger": {**asdict(BudgetLedger(1.)), "total_cpu_sec": 0.},
+            }
+            _write_with_fingerprint(tmp_path / arena / "runs" / f"{i}-{seed}-{arm}.json", row)
+    report, md = _pair_summary(tmp_path, tmp_path / "3_30_1", tmp_path / "3_30_2")
+    assert report["n_instances"] == 24 and report["n_matched_seeds"] == 36
+    assert report["per_instance"]["0"]["seeds"] == [0, 1]
+    assert report["per_instance"]["1"]["seeds"] == [0]
+    assert report["per_instance"]["1"]["returned_value"]["delta_I_RC"] == -.75
+    values = report["contrasts"]["returned_value"]
+    assert values["delta_A2_minus_A0"]["mean_diff"] == .75
+    assert values["delta_A2_routing_cuts_minus_A2"]["mean_diff"] == -.75
+    assert report["contrasts"]["feas_rate"]["delta_I_RC"]["mean_diff"] == .5
+    rc = values["delta_I_RC"]
+    assert rc["mean_diff"] == -.875 and rc["ci"][1] < 0
+    assert rc["p_max_t"] == rc["p_one_sided_pos"] == rc["p_max_t_one_sided_pos"] == 1.
+    assert 0 < rc["p_two_sided"] == rc["p_max_t_two_sided"] < .05
+    assert rc["p_sign"] == {"one_sided": 1., "two_sided": 2. ** -23}
+    assert "delta_I_RC" in md and "p (+1-sided max-t)" in md and r"p (2-sided max-\|t\|)" in md
+
+
+@pytest.mark.parametrize("mismatch", ["split", "cpu_deadline_sec", "arms", "seed", "instance_id"])
+def test_paired_regimes_reject_unmatched_designs(tmp_path, monkeypatch, mismatch):
+    def read(directory, arena):
+        other = arena == "3_30_2"
+        arms = list(runner._PAIR_ARMS)
+        if other and mismatch == "arms":
+            arms.append("D_static")
+        meta = {"split": "phase1_eval" if other and mismatch == "split" else "phase1_dev",
+                "cpu_deadline_sec": 2. if other and mismatch == "cpu_deadline_sec" else 1.,
+                "units": "USD/h", "matrix": {"arms": arms}}
+        key = "foreign" if other and mismatch == "instance_id" else "shared"
+        seed = int(other and mismatch == "seed")
+        return meta, {(key, arm): {seed: {}} for arm in arms}
+
+    monkeypatch.setattr(runner, "_read_runs", read)
+    with pytest.raises(SystemExit, match="1"):
+        _pair_summary(tmp_path, tmp_path, tmp_path)
+    assert not (tmp_path / "pair.json").exists()
+
+
 def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch):
     from bound_and_lift.core.types import RefinementResult, ViolationCert
 
@@ -639,7 +865,7 @@ def test_rank_overlap_and_independent_masks_are_box_scoped(tmp_path, monkeypatch
         assert mask["avoidable_visit_fraction"] == mask["avoidable_visit_fraction_before_ff"] == 1 / count
         assert mask["avoidable_cpu_before_ff"] == .125
 
-    path = tmp_path / "runs" / "masked__s0__A2_cert_routing.json"
+    path = tmp_path / "runs" / "2__masked__s0__A2_cert_routing.json"
     original = _read(path)
     assert sorted(original["initial_class_order"]) == ["a", "b"]
     visits, cpu = original["visited_supports"], original["pre_ff_support_cpu"]
@@ -778,7 +1004,7 @@ def test_resume_rejects_changed_opamp_coordinates(tmp_path, monkeypatch, field):
     assert record[field]["x"] == [150.0]
     record[field]["x"] = [0]
     assert not Arena2Adapter(task.instance).evaluate(make_candidate((0,)), False).feasible
-    runner._write_json(task.path, record)
+    _write_with_digest(task.path, record)
     assert not runner._resumable(task)
 
 

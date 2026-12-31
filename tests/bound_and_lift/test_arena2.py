@@ -399,6 +399,35 @@ def test_deferred_rows_and_hard_caps():
     assert not arena.evaluate(over).h_ok
 
 
+def test_static_cut_mask_rebuilds_verified_local_contours(monkeypatch):
+    arena = Arena2Adapter()
+    boxes = arena.get_boxes()
+    calls = []
+    contour = arena._contour_row
+
+    def fresh(box_id):
+        calls.append(box_id)
+        return contour(box_id)
+
+    monkeypatch.setattr(arena, "_contour_row", fresh)
+    state = vars(arena).copy()
+    for _ in range(2):
+        for box in boxes:
+            expected = frozenset({()}) if box.metadata["n"] > 1 else frozenset()
+            assert arena.static_cut_mask(box) == expected
+    assert calls == [box.box_id for box in boxes] * 2
+    assert vars(arena) == state
+
+    # Require actual cover, including non-null exclusions absent from the row list.
+    box = boxes[-1]
+    row = replace(contour(box.box_id), coeffs={"If": 1.}, rhs=1.)
+    monkeypatch.setattr(arena, "_contour_row", lambda _: row)
+    assert arena.static_cut_mask(box) == frozenset(s for s in box.supports if "If" not in s)
+    foreign = Arena2Adapter(Arena2Instance(load_scale=1.2)).get_boxes()[-1]
+    with pytest.raises(ValueError, match="foreign"):
+        arena.static_cut_mask(foreign)
+
+
 def test_one_pf_verified_contour_cannot_be_replayed_at_six_pf():
     rng = np.random.default_rng(0)
     light = Arena2Adapter(Arena2Instance(load_corners_pf=(1.,)))

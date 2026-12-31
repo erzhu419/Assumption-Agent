@@ -240,6 +240,8 @@ def test_all_sixteen_equal_budget_arms():
                               "A2_routing_cuts", "D_static_routed")
     for name, result in runs.items():
         assert result.arm == name and result.instance_id == "grid" and result.seed == 12
+        delegated = name in {"D_static", "D_static_routed", "D_domain_rival", "P_feasible_first"}
+        assert result.extra["support_accounting_mode"] == ("streamed_partial" if delegated else "complete")
         ledger = result.ledger
         assert 0 < ledger.total_cpu_sec <= ledger.cpu_deadline_sec == OPTIONS["cpu_deadline_sec"]
         assert ledger.total_wall_sec > 0 and not result.extra["timed_out"]
@@ -329,8 +331,12 @@ def test_ablation_switches_and_sampler_stream(arm):
     assert arena.draws == list(sampler.random(len(arena.draws)))
     repairs = [s for key, s, _ in arena.hints if key == "repair" and s]
     if route:
-        assert repairs[:2] == [CENTER, SIDE]
-        assert set(repairs) == {CENTER, SIDE}
+        if feedback:
+            assert repairs[:2] == [CENTER, SIDE]
+            assert set(repairs) == {CENTER, SIDE}
+        else:
+            assert repairs[:3] == [WEAK, CENTER, SIDE]
+            assert set(repairs) == {WEAK, CENTER, SIDE, BLIND}
         assert any(hint and hint["center"] == 10 for _, _, hint in arena.hints)
     elif feedback:
         assert set(repairs) == {CENTER, SIDE}
@@ -342,6 +348,11 @@ def test_ablation_switches_and_sampler_stream(arm):
         assert not result.cuts
     if not feedback:
         assert not any(rows for _, rows in arena.bound_calls)
+        assert not result.support_cuts and result.ledger.n_support_cuts == 0
+    else:
+        assert {(cut.box_id, cut.support) for cut in result.support_cuts} == {
+            ("empty", WEAK), ("repair", WEAK), ("repair", BLIND),
+        }
 
 
 def test_bound_scheduler_and_rival_use_distinct_role_seeds():
@@ -424,12 +435,8 @@ def test_oracle_catches_false_support_cut_only_with_its_own_optimum():
     _assert_false_center_cut(run)
 
 
-@pytest.mark.parametrize("arm,source", [
-    ("M_no_res_fb", "certificate"),
-    ("M_no_res_fb", "compatible"),
-    ("M_full", "row"),
-])
-def test_oracle_catches_verified_exclusion_of_optimal_support(arm, source, clock):
+@pytest.mark.parametrize("source", ["certificate", "compatible", "row"])
+def test_oracle_catches_verified_exclusion_of_optimal_support(source, clock):
     class Faulty(Grid):
         upper = {"repair": 80}
 
@@ -449,10 +456,12 @@ def test_oracle_catches_verified_exclusion_of_optimal_support(arm, source, clock
             return ev
 
         def prove_resource_rows(self, candidate, cert):
+            if source != "row":
+                return ()
             row, _ = super().prove_resource_rows(candidate, cert)
             return (replace(row, scope_fingerprint="local", excluded_supports=(CENTER,)),)
 
-    run = run_arm(Faulty(), arm, **OPTIONS)
+    run = run_arm(Faulty(), "M_full", **OPTIONS)
     assert run.ledger.n_resource_rows == int(source == "row")
     assert run.trace[0]["excluded_supports"] == (CENTER,)
     _assert_false_center_cut(run)
@@ -728,6 +737,7 @@ def test_blacklist_radius_distinguishes_nearby_and_separate_bases():
 def test_certified_support_exhaustion_and_unverified_hints():
     class Exclusions(Grid):
         upper = {"empty": 100, "repair": 80}
+        prove_resource_rows = None
 
         def evaluate(self, candidate, extract_cert=True):
             ev = super().evaluate(candidate, extract_cert)
@@ -739,7 +749,7 @@ def test_certified_support_exhaustion_and_unverified_hints():
                 )
             return ev
 
-    run = run_arm(Exclusions(), "M_no_res_fb", **OPTIONS)
+    run = run_arm(Exclusions(), "M_full", **OPTIONS)
     assert run.pruned_box_ids == ["empty"] and run.returned_value == 12
     assert run.cuts[0].notes.startswith("Certified infeasible")
     assert run.cuts[0].incumbent_witness_id is None
@@ -772,7 +782,7 @@ def test_foreign_certificate_cannot_exclude_null_or_restrict_lifts(scope):
     assert run.returned_value == 12
 
 
-@pytest.mark.parametrize("arm", ["M_full", "M_frozen_inc", "M_no_res_fb"])
+@pytest.mark.parametrize("arm", ["M_full", "M_frozen_inc", "M_no_res_fb", "A2_cert_routing"])
 def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
     class Cached(Grid):
         upper = {"repair": 80}
@@ -798,15 +808,15 @@ def test_precomputed_rows_are_scoped_and_remove_live_supports(arm):
             return ev
 
     arena = Cached()
-    run = run_arm(arena, arm, **OPTIONS)
+    run = run_arm(arena, arm, scheduler_mode="two_level", **OPTIONS)
     assert run.returned_value == 12
     supports = [t["support"] for t in run.trace]
     excluded = {cut.support for cut in run.support_cuts}
     assert run.ledger.n_support_cuts == len(excluded)
-    if arm == "M_no_res_fb":
-        assert excluded == {WEAK, BLIND}
-        assert not run.resource_rows and arena.bound_calls == [("repair", ())]
-        assert supports.count(()) == 2 and SIDE in supports
+    if arm in ("M_no_res_fb", "A2_cert_routing"):
+        assert not excluded and not run.resource_rows
+        assert arena.bound_calls == ([("repair", ())] if arm == "M_no_res_fb" else [])
+        assert supports.count(()) == 2 and set(supports) == {(), WEAK, BLIND, CENTER, SIDE}
     else:
         assert run.ledger.n_rejected_foreign_rows == 3
         assert run.ledger.n_resource_rows == len(run.resource_rows) == 1
@@ -1381,6 +1391,7 @@ def test_atomic_delegate_merges_warm_start_and_completed_observations(
     else:
         # The legacy delegate reports an aggregate ledger only.
         assert "pre_ff_support_cpu" not in result.extra
+        assert result.extra["support_cpu_unavailable"] is True
     assert [row["cpu_sec"] for row in result.trace] == [1 / 16, 3 / 16 + proof]
     assert result.first_feasible_cpu_sec == (1 / 16 if ok else 3 / 16 + proof)
     assert result.best_verified_value == verified and result.best_numerical_value == numerical
@@ -1522,6 +1533,8 @@ def test_paired_max_t_common_draws_and_signs():
         assert row["mean_diff"] == mean[j] and row["se"] == pytest.approx(se[j])
         assert row["ci"] == pytest.approx((mean[j] - critical * se[j], mean[j] + critical * se[j]))
         assert row["p_max_t"] == (1 + sum(t >= mean[j] / se[j] for t in one_sided)) / 201
+        assert row["p_max_t_one_sided_pos"] == row["p_max_t"]
+        assert row["p_max_t_two_sided"] == (1 + sum(t >= abs(mean[j] / se[j]) for t in maxima)) / 201
     assert result["contrasts"]["a", "b"]["p_sign"] == {"one_sided": 1 / 32, "two_sided": 1 / 16}
 
 
@@ -1532,6 +1545,7 @@ def test_single_pair_has_only_descriptive_and_exact_sign_results():
         assert row["mean_diff"] == 1
         assert row["inferential_valid"] is False
         assert row["ci"] is row["p_max_t"] is None
+        assert row["p_max_t_one_sided_pos"] is row["p_max_t_two_sided"] is None
         assert row["p_sign_one_sided"] == 0.5 and row["p_sign_two_sided"] == 1
 
 
@@ -1929,6 +1943,7 @@ def test_box_cut_uses_complete_cover_of_verified_supports(exclude_null, ceiling)
         upper = {"repair": 80, "covered": 50}
         scores = {"repair": {CENTER: 12},
                   "covered": {(): None, WEAK: None, SIDE: 9 if ceiling == 9 else None}}
+        prove_resource_rows = None
 
         def warm_start_candidate(self):
             return FROZEN.candidate
@@ -1941,7 +1956,7 @@ def test_box_cut_uses_complete_cover_of_verified_supports(exclude_null, ceiling)
             return ViolationCert("failure", "covered", (), (), {}, None, ((),), (), VERIFIED, 0.)
 
     arena = Cover()
-    run = run_arm(arena, "M_no_res_fb", **OPTIONS)
+    run = run_arm(arena, "M_full" if exclude_null else "M_no_res_fb", **OPTIONS)
     assert run.ledger.n_support_cuts == 3
     assert all(cut.incumbent_value == 12 and cut.incumbent_witness_id == run.best_verified_witness_id
                for cut in run.support_cuts)

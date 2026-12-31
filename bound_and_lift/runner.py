@@ -16,7 +16,7 @@ import sys
 import time
 import traceback
 import warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache, partial
@@ -32,6 +32,7 @@ DEADLINES = {"1a": 180, "1b": 600, "2": 180, "3": 2400,
 # Continuous dispatch coordinates followed by one setpoint per generator.
 _PHASE1_GRID_SIZE = {"3_14s": 2 + 5, "3_30_1": 4 + 6, "3_30_2": 4 + 6}
 SCHEMA_VERSION = 7
+_PHASE1_SPLITS = ("phase1_dev", "phase1_eval")
 INSTANCE_SEED = 0  # Search seeds vary independently of the physical draw.
 # Fixed reference scales in native units, shared by every arm and split.
 NORMALIZATION = {
@@ -269,7 +270,7 @@ def _instance_id(instance, split: str, index: int) -> str:
 def _instances(arena: str, split: str, n: int):
     """Replay the same salted physical stream during generation and validation."""
     _, generate = _adapter(arena)
-    if split not in ("phase1_dev", "phase1_eval"):
+    if split not in _PHASE1_SPLITS:
         return generate(split, n, INSTANCE_SEED)
     salt = _split_salt(split)
     if arena == "1a":
@@ -289,7 +290,8 @@ def _tasks(args):
         if index % args.num_shards != args.shard_index:
             continue
         key = _instance_id(instance, args.split, i)
-        path = args.out_dir / "runs" / f"{key}__s{seed}__{arm}.json"
+        prefix = f"{args.arena}__" if args.split in _PHASE1_SPLITS else ""
+        path = args.out_dir / "runs" / f"{prefix}{key}__s{seed}__{arm}.json"
         yield _Task(args.arena, args.split, instance, key, i, seed, arm,
                     args.cpu_deadline, options, design, path)
 
@@ -353,9 +355,34 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(map(_identifier, value))
 
 
-def _valid_visits(data: dict, boxes: dict) -> bool:
+def _valid_visits(data: dict, boxes: dict, arena) -> bool:
     """Check compact logs as unique, box-scoped support keys."""
+    from .core.engine import _DELEGATED_ARMS
+
+    strict = data["schema_version"] >= 7
     order = data.get("initial_class_order", [])
+    ledger = data["ledger"]
+    if strict:
+        delegated = data["arm"] in _DELEGATED_ARMS
+        mode = "streamed_partial" if delegated else "complete"
+        order_available = not delegated
+        if (not all(k in data for k in _VISIT_FIELDS)
+                or data.get("support_accounting_mode") != mode
+                or data.get("initial_class_order_available") is not order_available
+                or (order is None) != delegated):
+            return False
+        if delegated:
+            order = []
+        uses_classes = (not delegated and data["arm"] != "B2_flat_joint"
+                        and callable(getattr(arena, "refine", None)))
+        # A warm start can consume the budget before the scheduler runs.
+        scheduled = ledger["n_evals"] > int(data.get("warm_start_evaluated", False))
+        if (uses_classes and scheduled and not order) or (not uses_classes and order):
+            return False
+        unavailable = data["pre_ff_support_cpu"] is None
+        if (data.get("support_cpu_unavailable", False) is not unavailable
+                or (unavailable and not delegated)):
+            return False
     if not (_strings(order) and len(set(order)) == len(order)
             and set(order) <= {b.class_id for b in boxes.values()}):
         return False
@@ -363,6 +390,8 @@ def _valid_visits(data: dict, boxes: dict) -> bool:
     keys = {}
     for field, width in (("visited_supports", 2), ("pre_ff_support_cpu", 3)):
         entries = data.get(field, [])
+        if strict and field == "pre_ff_support_cpu" and entries is None:
+            entries = []
         if not isinstance(entries, list):
             return False
         seen = set()
@@ -381,10 +410,42 @@ def _valid_visits(data: dict, boxes: dict) -> bool:
     before, visited = keys["pre_ff_support_cpu"], keys["visited_supports"]
     if "visited_supports" in data and not before <= visited:
         return False
-    total = math.fsum(item[2] for item in data.get("pre_ff_support_cpu", []))
+    timings = data.get("pre_ff_support_cpu", [])
+    total = math.fsum(item[2] for item in timings or ())
     limit = data["first_feasible_cpu_sec"] if data["feasible"] else data["cpu_deadline_sec"]
     if total > limit and not math.isclose(total, limit, rel_tol=1e-12, abs_tol=1e-9):
         return False
+    if strict:
+        if uses_classes:
+            start = int(data.get("warm_start_evaluated", False))
+            if any(boxes[b].class_id not in order for b, _ in data["visited_supports"][start:]):
+                return False
+        if ledger["n_evals"] and not visited and not unavailable:
+            return False
+        if not unavailable and visited and not before:
+            return False
+        if total > ledger["total_cpu_sec"] + 1e-6 or (
+                data["feasible"] and limit > ledger["total_cpu_sec"] + 1e-6):
+            return False
+        if not unavailable:
+            for field in ("returned_candidate", "best_verified_candidate"):
+                candidate = data[field]
+                if candidate and (candidate["box_id"], tuple(candidate["support"])) not in visited:
+                    return False
+        for lift, field in ((False, "eval_base_sec"), (True, "eval_lift_sec")):
+            charged = math.fsum(dt for _, s, dt in timings or () if bool(s) == lift)
+            if charged > ledger[field] + 1e-6:
+                return False
+            if not delegated and not data["feasible"] and abs(charged - ledger[field]) > 1e-6:
+                return False
+        if not data["feasible"] and not unavailable and before != visited:
+            return False
+        mask = getattr(arena, "static_cut_mask", None)
+        if not callable(mask):
+            return "pre_dispatch_avoidable" not in data
+        expected = _pre_dispatch_avoidable(mask, boxes.values(), data["visited_supports"], timings)
+        metrics = data.get("pre_dispatch_avoidable")
+        return metrics == expected and all(type(metrics[k]) is type(v) for k, v in expected.items())
     if "pre_dispatch_avoidable" not in data:
         return True
     if "visited_supports" not in data or "pre_ff_support_cpu" not in data:
@@ -399,8 +460,8 @@ def _valid_visits(data: dict, boxes: dict) -> bool:
             and 0 <= metrics["avoidable_cpu_before_ff"] <= total)
 
 
-def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict) -> bool:
-    from .core import CertStatus
+def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict, arena=None) -> bool:
+    from .core import Candidate, CertStatus
 
     if score is None:
         return value is None
@@ -431,7 +492,17 @@ def _valid_candidate(value, score: float | None, arena_id: str, boxes: dict) -> 
     else:  # Grid dispatch and voltage setpoints.
         size = _PHASE1_GRID_SIZE.get(arena_id, 7)
         keys = set(support)
-    return len(value["x"]) == size and value["z"].keys() == keys
+    if len(value["x"]) != size or value["z"].keys() != keys:
+        return False
+    candidate = Candidate(box.box_id, support, tuple(value["x"]), value["z"])
+    check = getattr(arena, "is_legal_candidate", None)
+    if callable(check):
+        return check(candidate)
+    if arena_id == "1b" and arena is not None:
+        from .arenas.arena1b_wing import _devices
+
+        return arena.candidate(candidate.x, _devices(candidate)) == candidate
+    return True
 
 
 def _complete_ledger(data: dict) -> bool:
@@ -521,7 +592,51 @@ def _support_coverage(data: dict, *, require_counts: bool = False) -> dict:
     return coverage
 
 
-def _complete_evidence(data: dict) -> bool:
+def _scoped_support_evidence(rows: list, cuts: list, boxes: dict, arena) -> bool:
+    """Index verified row exclusions by local proof identity, in both directions."""
+    catalogues = {key: set(box.supports) for key, box in boxes.items()}
+    coverage = {}
+    for row in rows:
+        key = row["box_id"], row["row_id"]
+        box = boxes.get(key[0])
+        if (box is None or row["scope_fingerprint"] != box.scope_fingerprint
+                or key in coverage):
+            return False
+        coverage[key] = set(map(tuple, row["excluded_supports"]))
+        if not coverage[key] <= catalogues[box.box_id]:
+            return False
+    independent_masks = {}
+    mask = getattr(arena, "static_cut_mask", None)
+    for cut in cuts:
+        box = boxes.get(cut["box_id"])
+        support = tuple(cut["support"])
+        if (box is None or cut["scope_fingerprint"] != box.scope_fingerprint
+                or support not in catalogues[box.box_id]):
+            return False
+        if any(support not in coverage.get((box.box_id, ref), ())
+               for ref in cut["proof_refs"]):
+            return False
+        if (callable(mask) and not cut["proof_refs"] and not cut["shadow_only"]
+                and cut["upper_bound"] == "-Infinity"):
+            if box.box_id not in independent_masks:
+                independent_masks[box.box_id] = set(mask(box))
+            if support not in independent_masks[box.box_id]:
+                return False
+        # A finite bound may use a repair-mass floor from a row without that
+        # row excluding the support. It must beat the contemporaneous witness.
+        if cut["upper_bound"] != "-Infinity" and not cut["shadow_only"]:
+            inputs = cut.get("bound_input_refs", [])
+            if (not _strings(inputs) or any((box.box_id, ref) not in coverage for ref in inputs)
+                    or cut["incumbent_witness_id"] is None
+                    or cut["incumbent_value"] == "-Infinity"
+                    or cut["upper_bound"] >= cut["incumbent_value"]):
+                return False
+        elif "bound_input_refs" in cut:
+            return False
+    return True
+
+
+def _complete_evidence(data: dict, boxes: dict, arena) -> bool:
     ledger, cuts, rows = data["ledger"], data["cuts"], data["resource_rows"]
     support_cuts = data["support_cuts"]
     cut_ids = set()
@@ -533,6 +648,8 @@ def _complete_evidence(data: dict) -> bool:
                 return False
             cut_ids.add(cut["cut_id"])
     if not isinstance(rows, list) or not all(map(_valid_row, rows)):
+        return False
+    if data["schema_version"] >= 7 and not _scoped_support_evidence(rows, support_cuts, boxes, arena):
         return False
     support_pairs = {(c["box_id"], tuple(c["support"])) for c in support_cuts}
     if len(support_pairs) != len(support_cuts):
@@ -617,16 +734,16 @@ def _complete_result(data: dict, task: _Task, arena) -> bool:
     feasible, witness = data["feasible"], data["best_verified_witness_id"]
     returned = data["returned_value"] if feasible else None
     verified = data["best_verified_value"] is not None
-    need_boxes = feasible or any(data.get(k) for k in _VISIT_FIELDS)
-    boxes = {box.box_id: box for box in arena.get_boxes()} if need_boxes else {}
-    if not (_valid_visits(data, boxes)
+    boxes = {box.box_id: box for box in arena.get_boxes()}
+    checker = arena if data["schema_version"] >= 7 else None
+    if not (_complete_ledger(data) and _valid_visits(data, boxes, arena)
             and (data["initial_upper_bound"] is None or _number(data["initial_upper_bound"]))
-            and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes)
+            and _valid_candidate(data["returned_candidate"], returned, task.arena, boxes, checker)
             and _valid_candidate(data["best_verified_candidate"], data["best_verified_value"],
-                                 task.arena, boxes)
+                                 task.arena, boxes, checker)
             and (_identifier(witness) if verified else witness is None)):
         return False
-    return _complete_ledger(data) and _complete_evidence(data)
+    return _complete_evidence(data, boxes, arena)
 
 
 def _valid_result(data: dict, task: _Task, *, version: int = SCHEMA_VERSION) -> bool:
@@ -648,8 +765,33 @@ def _resumable(task: _Task) -> bool:
         return False
 
 
-def _cut_record(cut) -> dict:
+def _check_resume_sweep(tasks: list[_Task]) -> None:
+    """Check the whole Phase-1 namespace before writing any shard of a sweep."""
+    if not tasks or tasks[0].split not in _PHASE1_SPLITS:
+        return
+    first = tasks[0]
+    constructor, _ = _adapter(first.arena)
+    model_version = constructor(first.instance, **first.options).model_version
+    config = _config(first, model_version)
+    expected = _canonical_sha256({k: config[k] for k in _SWEEP_FIELDS})
+    by_path = {task.path: task for task in tasks}
+    for path in first.path.parent.glob(f"{first.arena}__*.json"):
+        try:
+            row = _read_record(path)
+        except (FileNotFoundError, IsADirectoryError, ValueError, KeyError, TypeError, OverflowError):
+            # A truncated or corrupt result can still be retried.
+            continue
+        if (_canonical_sha256({k: row[k] for k in _SWEEP_FIELDS}) != expected
+                or (path in by_path and row["config_fingerprint"] !=
+                    _canonical_sha256(_config(by_path[path], model_version)))):
+            raise ValueError(f"conflicting sweep fingerprint at {path}")
+
+
+def _cut_record(cut, *, support_cut: bool = False) -> dict:
     data = asdict(cut)
+    if support_cut and math.isfinite(cut.upper_bound) and not cut.shadow_only and cut.proof_refs:
+        # Preserve relaxation inputs separately from direct exclusion proofs.
+        data["bound_input_refs"], data["proof_refs"] = cut.proof_refs, ()
     # Preserve certified emptiness and the no-incumbent sentinel in strict JSON.
     for key in ("upper_bound", "incumbent_value"):
         if data[key] == -math.inf:
@@ -690,6 +832,9 @@ def _pre_dispatch_avoidable(mask, boxes, visits, before) -> dict:
     needed = {box for box, _ in visits}
     masks = {b.box_id: set(mask(b)) for b in boxes if b.box_id in needed}
     avoidable = {(b, tuple(s)) for b, s in visits if tuple(s) in masks[b]}
+    if before is None:
+        return {"avoidable_visits": len(avoidable), "avoidable_visits_before_ff": None,
+                "avoidable_cpu_before_ff": None}
     cpu = [dt for b, s, dt in before if (b, tuple(s)) in avoidable]
     return {"avoidable_visits": len(avoidable), "avoidable_visits_before_ff": len(cpu),
             "avoidable_cpu_before_ff": math.fsum(cpu)}
@@ -709,6 +854,7 @@ def _run_one(task: _Task) -> None:
     audit = _audit_cuts(arena, boxes, result)
     audited = audit["n_checked"] if audit is not None else 0
     config = _config(task, arena.model_version)
+    delegated = result.extra["support_accounting_mode"] == "streamed_partial"
     record = {
         **config, "config_fingerprint": _canonical_sha256(config), **setup,
         "units": arena.units, "instance_index": task.instance_index, "design": task.design,
@@ -722,18 +868,24 @@ def _run_one(task: _Task) -> None:
         "best_verified_witness_id": result.best_verified_witness_id,
         "best_numerical_value": result.best_numerical_value, "feasible": result.feasible,
         "first_feasible_cpu_sec": result.first_feasible_cpu_sec,
-        **{k: result.extra[k] for k in (*_EXTRA_DIAGNOSTICS, *_VISIT_FIELDS) if k in result.extra},
+        **{k: result.extra[k] for k in _EXTRA_DIAGNOSTICS if k in result.extra},
+        "visited_supports": result.extra["visited_supports"],
+        "pre_ff_support_cpu": result.extra.get("pre_ff_support_cpu"),
+        "support_cpu_unavailable": result.extra.get("support_cpu_unavailable", False),
+        "support_accounting_mode": result.extra["support_accounting_mode"],
+        "initial_class_order": None if delegated else result.extra.get("initial_class_order", []),
+        "initial_class_order_available": not delegated,
         "ledger": {**asdict(result.ledger), "total_cpu_sec": result.ledger.total_cpu_sec},
         "pruned_box_ids": result.pruned_box_ids,
         "counterfactual_pruned_box_ids": result.counterfactual_pruned_box_ids,
         "cuts": [_cut_record(c) for c in result.cuts],
-        "support_cuts": [_cut_record(c) for c in result.support_cuts],
+        "support_cuts": [_cut_record(c, support_cut=True) for c in result.support_cuts],
         "resource_rows": [asdict(row) for row in result.resource_rows], "oracle_audit": audit,
         "oracle_audited_cuts": audited,
         "unaudited_cuts": sum(not c.shadow_only for c in result.cuts) - audited,
     }
     mask = getattr(arena, "static_cut_mask", None)
-    if callable(mask) and "visited_supports" in record and "pre_ff_support_cpu" in record:
+    if callable(mask):
         record["pre_dispatch_avoidable"] = _pre_dispatch_avoidable(
             mask, boxes, record["visited_supports"], record["pre_ff_support_cpu"])
     for key, count in _support_coverage(record).items():
@@ -752,6 +904,8 @@ def _progress(done: int, total: int) -> None:
 def _run(args) -> int:
     (args.out_dir / "runs").mkdir(parents=True, exist_ok=True)
     tasks = list(_tasks(args))
+    if args.resume:
+        _check_resume_sweep(tasks)
     pending = [task for task in tasks if not (args.resume and _resumable(task))]
     total = len(tasks)
     done = total - len(pending)
@@ -822,6 +976,10 @@ def _read_runs(directory: Path, arena: str):
     expected_n = 0
     metadata = None
     for path in sorted((directory / "runs").glob("*.json")):
+        # Paired Phase-1 regimes can share a directory and RNG identities.
+        namespace, _, _ = path.name.partition("__")
+        if namespace in DEADLINES and namespace != arena and path.name.count("__") >= 3:
+            continue
         try:
             row = _read_record(path)
             version = row["schema_version"]
@@ -896,19 +1054,22 @@ def _read_runs(directory: Path, arena: str):
             run.update({k: row[k] for k in _EXTRA_DIAGNOSTICS if k in row})
             # Keep only the two sets needed for the matched observed overlap.
             if version >= 7:
-                if arm == "A2_cert_routing" and "visited_supports" in row:
+                run["support_accounting_mode"] = row["support_accounting_mode"]
+                if arm == "A2_cert_routing":
                     run["visited"] = {(b, tuple(s)) for b, s in row["visited_supports"]}
                 if arm == "A2_routing_cuts":
                     run["excluded"] = {(c["box_id"], tuple(c["support"]))
                                        for c in row["support_cuts"] if not c["shadow_only"]}
                 if "pre_dispatch_avoidable" in row:
                     metrics = row["pre_dispatch_avoidable"]
+                    visited = len(row["visited_supports"])
+                    before = len(row["pre_ff_support_cpu"] or ())
                     run["pre_dispatch_avoidable"] = {
                         **metrics,
                         "avoidable_visit_fraction": (
-                            metrics["avoidable_visits"] / max(1, len(row["visited_supports"]))),
+                            metrics["avoidable_visits"] / visited if visited else None),
                         "avoidable_visit_fraction_before_ff": (
-                            metrics["avoidable_visits_before_ff"] / max(1, len(row["pre_ff_support_cpu"]))),
+                            metrics["avoidable_visits_before_ff"] / before if before else None),
                     }
             run["prewarm_sec"] = row.get("prewarm_sec")
             groups[key, arm][seed] = run
@@ -969,6 +1130,10 @@ def _arm_summary(instances: list[dict], normalization: dict) -> dict:
     }
     for key in _COVERAGE_FIELDS:
         metrics[key] = sum(r[key] for runs in instances for r in runs.values())
+    modes = Counter(r["support_accounting_mode"] for runs in instances for r in runs.values()
+                    if "support_accounting_mode" in r)
+    if modes:
+        metrics["support_accounting_counts"] = dict(modes)
     # Count warm starts and proof skips only where the engine reported them.
     for key in _EXTRA_DIAGNOSTICS:
         values = [r[key] for runs in instances for r in runs.values() if key in r]
@@ -1002,7 +1167,7 @@ def _paired(groups, arms, *, metric="returned_value"):
 def _rank_overlap_diagnostics(groups) -> dict:
     """Average visit fractions within each instance before averaging instances."""
     overlaps = []
-    n_pairs = 0
+    n_pairs = n_eligible = 0
     avoidable = defaultdict(list)
     for (key, arm), runs in groups.items():
         if arm == "A2_cert_routing":
@@ -1011,22 +1176,39 @@ def _rank_overlap_diagnostics(groups) -> dict:
             for seed, run in runs.items():
                 if "visited" in run and "excluded" in cuts.get(seed, {}):
                     visits = run["visited"]
-                    ratios.append(len(visits & cuts[seed]["excluded"]) / max(1, len(visits)))
+                    n_pairs += 1
+                    if visits:
+                        ratios.append(len(visits & cuts[seed]["excluded"]) / len(visits))
             if ratios:
                 overlaps.append(fmean(ratios))
-                n_pairs += len(ratios)
-        samples = [r["pre_dispatch_avoidable"] for r in runs.values() if "pre_dispatch_avoidable" in r]
+                n_eligible += len(ratios)
+        samples = []
+        for run in runs.values():
+            if "pre_dispatch_avoidable" in run:
+                sample = run["pre_dispatch_avoidable"].copy()
+                if run["support_accounting_mode"] != "complete":
+                    sample["avoidable_cpu_before_ff"] = None
+                samples.append(sample)
         if samples:
             avoidable[arm].append(samples)
     summaries = {}
     for arm, instances in avoidable.items():
-        summaries[arm] = {
-            "n_instances": len(instances), "n_runs": sum(map(len, instances)),
-            **{k: fmean(fmean(row[k] for row in runs) for runs in instances)
-               for k in (*_AVOIDABLE_FIELDS, "avoidable_visit_fraction",
-                         "avoidable_visit_fraction_before_ff")},
-        }
+        n_runs = sum(map(len, instances))
+        summary = {"n_instances": len(instances), "n_runs": n_runs, "eligibility": {}}
+        for field in (*_AVOIDABLE_FIELDS, "avoidable_visit_fraction",
+                      "avoidable_visit_fraction_before_ff"):
+            means = []
+            eligible = 0
+            for runs in instances:
+                values = [r[field] for r in runs if r[field] is not None]
+                if values:
+                    means.append(fmean(values))
+                    eligible += len(values)
+            summary[field] = fmean(means) if means else None
+            summary["eligibility"][field] = {"n_eligible": eligible, "n_missing": n_runs - eligible}
+        summaries[arm] = summary
     return {"n_instances": len(overlaps), "n_matched_seeds": n_pairs,
+            "n_eligible": n_eligible, "n_missing": n_pairs - n_eligible,
             "rho_trap": fmean(overlaps) if overlaps else None, "pre_dispatch_avoidable": summaries}
 
 
@@ -1105,6 +1287,73 @@ def _summarize(args) -> int:
     return 0
 
 
+_PAIR_ARMS = ("A0_scheduler_only", "A0_cuts_only", "A2_cert_routing", "A2_routing_cuts")
+_PAIR_METRICS = {"returned_value": "returned_value", "feas_rate": "feasible"}
+_PAIR_EFFECTS = ("delta_I_RC", "delta_A2_routing_cuts_minus_A2", "delta_A2_minus_A0")
+
+
+def _paired_regime_differences(groups_a, groups_b) -> dict:
+    """Match all eight cells before averaging over the common seeds of an instance."""
+    paired = {}
+    for key in sorted({key for key, _ in groups_a} & {key for key, _ in groups_b}):
+        cells = [[groups.get((key, arm), {}) for arm in _PAIR_ARMS]
+                 for groups in (groups_a, groups_b)]
+        seeds = sorted(set.intersection(*(set(runs) for regime in cells for runs in regime)))
+        if not seeds:
+            continue
+        paired[key] = {"seeds": seeds}
+        for metric, field in _PAIR_METRICS.items():
+            # Compute B minus A for each arm first. These linear contrasts
+            # commute with seed averaging and preserve the paired covariance.
+            a0, a0c, a2, a2c = (
+                fmean(b[s][field] - a[s][field] for s in seeds)
+                for a, b in zip(*cells)
+            )
+            paired[key][metric] = dict(zip(_PAIR_EFFECTS, (
+                (a2c - a2) - (a0c - a0), a2c - a2, a2 - a0,
+            )))
+    if not paired:
+        raise ValueError("no shared instance_id and seed with all four routing and cut arms")
+    return paired
+
+
+def _summarize_pair(args) -> int:
+    import numpy as np
+    from .core.stats import _max_t
+
+    meta_a, groups_a = _read_runs(args.in_dir_a, args.arena_a)
+    meta_b, groups_b = _read_runs(args.in_dir_b, args.arena_b)
+    for field in ("split", "cpu_deadline_sec", "units"):
+        if meta_a[field] != meta_b[field]:
+            raise ValueError(f"paired sweeps disagree on {field}")
+    arms = {arm for _, arm in groups_a}
+    if (meta_a["matrix"]["arms"] != meta_b["matrix"]["arms"]
+            or arms != {arm for _, arm in groups_b} or not arms.issuperset(_PAIR_ARMS)):
+        raise ValueError("paired sweeps require matched arms including the four routing and cut arms")
+    paired = _paired_regime_differences(groups_a, groups_b)
+    columns = list(product(_PAIR_METRICS, _PAIR_EFFECTS))
+    differences = np.array([[row[m][k] for m, k in columns] for row in paired.values()])
+    params = {"n_boot": 10_000, "alpha": .05, "seed": 0}
+    critical, results = _max_t(differences, **params)
+    contrasts = {metric: {} for metric in _PAIR_METRICS}
+    for (metric, name), row in zip(columns, results):
+        contrasts[metric][name] = {
+            **_inference(row), "p_one_sided_pos": row["p_max_t_one_sided_pos"],
+            "p_two_sided": row["p_max_t_two_sided"],
+        }
+    report = {
+        "arena_a": args.arena_a, "arena_b": args.arena_b, "split": meta_a["split"],
+        "cpu_deadline_sec": meta_a["cpu_deadline_sec"], "units": meta_a["units"],
+        "arms": sorted(arms), "n_instances": len(paired),
+        "n_matched_seeds": sum(len(row["seeds"]) for row in paired.values()),
+        "bootstrap": {**params, "critical_value": critical, "family_size": len(columns)},
+        "per_instance": paired, "contrasts": contrasts,
+    }
+    _write_json(args.out_json, report)
+    _atomic_write(args.out_md, _pair_markdown(report))
+    return 0
+
+
 def _fmt(value) -> str:
     return "—" if value is None else f"{value:.6g}"
 
@@ -1114,6 +1363,36 @@ def _interval(stats: dict) -> str:
         return stats.get("inference_note", "n/a (degenerate/n<2)")
     lo, hi = stats["ci"]
     return f"[{lo:.6g}, {hi:.6g}]"
+
+
+_P_HEADERS = r"p (2-sided max-\|t\|) | p (+1-sided max-t)"
+
+
+def _p_values(row: dict) -> str:
+    return f"{_fmt(row['p_max_t_two_sided'])} | {_fmt(row['p_max_t_one_sided_pos'])}"
+
+
+def _pair_markdown(report: dict) -> str:
+    lines = [
+        f"# Paired regime differences · {report['arena_b']} − {report['arena_a']}", "",
+        f"{report['split']} split, {report['cpu_deadline_sec']:g} CPU seconds per run. "
+        f"The {report['n_instances']} instances have equal weight after averaging over "
+        f"{report['n_matched_seeds']} matched instance-seed pairs.", "",
+        "Δ measures the change from arena A to arena B. The interaction I_RC equals "
+        "(A2_routing_cuts − A2) − (A0_cuts_only − A0). "
+        f"All six effects share {report['bootstrap']['n_boot']:,} max-t bootstrap draws "
+        "of whole instances. Exact sign tests omit ties and are unadjusted.", "",
+        f"| Outcome | Contrast | Difference | SE | 95% CI | {_P_HEADERS} | "
+        "Sign p (2-sided) | Sign p (+1-sided) |",
+        "|:---|:---|---:|---:|:---|---:|---:|---:|---:|",
+    ]
+    for metric, effects in report["contrasts"].items():
+        title = f"Returned value ({report['units']})" if metric == "returned_value" else "Feasibility"
+        for name, row in effects.items():
+            lines.append(f"| {title} | `{name}` | {_fmt(row['mean_diff'])} | {_fmt(row['se'])} | "
+                         f"{_interval(row)} | {_p_values(row)} | {_fmt(row['p_sign_two_sided'])} | "
+                         f"{_fmt(row['p_sign_one_sided'])} |")
+    return "\n".join(lines) + "\n"
 
 
 def _phase1_markdown(report: dict) -> list[str]:
@@ -1128,37 +1407,44 @@ def _phase1_markdown(report: dict) -> list[str]:
             f"instance-seed pairs. The {result['n_boot']:,} max-t resamples cover all effects "
             "in this table. `B_given_R1C0` measures the bundled bound-policy effect of "
             "initial class sorting and the post-feasibility bonus.", "",
-            "| Effect | Contrast | Difference | SE | 95% CI | Adjusted p | Two-sided sign p |",
-            "|:---|:---|---:|---:|:---|---:|---:|",
+            f"| Effect | Contrast | Difference | SE | 95% CI | {_P_HEADERS} | Two-sided sign p |",
+            "|:---|:---|---:|---:|:---|---:|---:|---:|",
         ])
         for group, label in (("conditional_effects", "Conditional"), ("main_effects", "Main"),
                              ("interactions", "Interaction")):
             for name, row in result[group].items():
                 lines.append(f"| {label} | `{name}` | {_fmt(row['mean_diff'])} | {_fmt(row['se'])} | "
-                             f"{_interval(row)} | {_fmt(row['p_max_t'])} | {_fmt(row['p_sign_two_sided'])} |")
+                             f"{_interval(row)} | {_p_values(row)} | {_fmt(row['p_sign_two_sided'])} |")
     rank = report.get("rank_overlap_diagnostics")
     if rank and (rank["n_matched_seeds"] or rank["pre_dispatch_avoidable"]):
         lines.extend(["", "## Rank overlap diagnostics", ""])
         if rank["n_matched_seeds"]:
             lines.append(f"Observed `rho_trap` = {_fmt(rank['rho_trap'])} across "
-                         f"{rank['n_matched_seeds']} matched instance-seed pairs. "
+                         f"{rank['n_eligible']} eligible pairs out of {rank['n_matched_seeds']} "
+                         f"matched instance-seed pairs ({rank['n_missing']} missing). "
                          "This is the mean fraction of unique `A2_cert_routing` visits excluded by "
                          "`A2_routing_cuts` in the same box.")
         if rank["pre_dispatch_avoidable"]:
             lines.extend([
                 "", "Independent pre-dispatch masks give the following means across instances. "
                 "Visits count unique box and support pairs. The first-feasible window ends at "
-                "the deadline for unsuccessful runs.", "",
+                "the deadline for unsuccessful runs. Parentheses show eligible / missing runs. "
+                "Empty visit sets have undefined fractions. CPU means exclude streamed delegates "
+                "with partial support accounting.", "",
                 "| Arm | Runs | Avoidable visits | Fraction | Before feasible | Fraction before "
                 "feasible | Avoidable CPU before feasible (s) |",
                 "|:---|---:|---:|---:|---:|---:|---:|",
             ])
             for arm, row in rank["pre_dispatch_avoidable"].items():
+                def estimate(field):
+                    counts = row["eligibility"][field]
+                    return f"{_fmt(row[field])} ({counts['n_eligible']} / {counts['n_missing']})"
+
                 lines.append(f"| `{arm}` | {row['n_runs']} | {_fmt(row['avoidable_visits'])} | "
-                             f"{_fmt(row['avoidable_visit_fraction'])} | "
+                             f"{estimate('avoidable_visit_fraction')} | "
                              f"{_fmt(row['avoidable_visits_before_ff'])} | "
-                             f"{_fmt(row['avoidable_visit_fraction_before_ff'])} | "
-                             f"{_fmt(row['avoidable_cpu_before_ff'])} |")
+                             f"{estimate('avoidable_visit_fraction_before_ff')} | "
+                             f"{estimate('avoidable_cpu_before_ff')} |")
     return lines
 
 
@@ -1217,13 +1503,12 @@ def _markdown(report: dict) -> str:
             f"Where available, simultaneous max-t intervals use {boot['n_boot']:,} resamples "
             f"with seed {boot['seed']} (matched instances = {boot['n_instances']}, "
             f"matched instance-seed pairs = {boot['n_matched_seeds']}).", "",
-            "| Contrast | Difference | SE | 95% CI | Adjusted p |",
-            "|:---|---:|---:|:---|---:|",
+            f"| Contrast | Difference | SE | 95% CI | {_P_HEADERS} |",
+            "|:---|---:|---:|:---|---:|---:|",
         ])
         for pair, row in report["contrasts"].items():
-            p = _fmt(row["p_max_t"]) if row["inferential_valid"] else row["inference_note"]
             lines.append(f"| `{pair}` | {row['mean_diff']:.6g} | {row['se']:.6g} | "
-                         f"{_interval(row)} | {p} |")
+                         f"{_interval(row)} | {_p_values(row)} |")
     else:
         lines.append("No matched contrast is available.")
     lines.extend(_phase1_markdown(report))
@@ -1314,8 +1599,14 @@ def main(argv: list[str] | None = None) -> int:
 
     summary.set_defaults(action=_summarize)
     summary.add_argument("--in-dir", type=Path, required=True)
-    summary.add_argument("--out-json", type=Path, required=True)
-    summary.add_argument("--out-md", type=Path, required=True)
+    pair = commands.add_parser("summarize-pair", help="compare paired routing and cut regimes")
+    pair.set_defaults(action=_summarize_pair)
+    for side in ("a", "b"):
+        pair.add_argument(f"--in-dir-{side}", type=Path, required=True)
+        pair.add_argument(f"--arena-{side}", required=True, choices=DEADLINES)
+    for command in (summary, pair):
+        command.add_argument("--out-json", type=Path, required=True)
+        command.add_argument("--out-md", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.action == _run:
         try:
@@ -1325,7 +1616,8 @@ def main(argv: list[str] | None = None) -> int:
         if not 0 <= args.shard_index < args.num_shards:
             parser.error("require 0 <= shard-index < num-shards")
         if args.cpu_deadline is None:
-            args.cpu_deadline = float(DEADLINES[args.arena])
+            args.cpu_deadline = (30.0 if args.arena == "2" and args.split in _PHASE1_SPLITS
+                                 else float(DEADLINES[args.arena]))
         if not 0 <= args.cpu_deadline < math.inf:
             parser.error("cpu-deadline must be finite and nonnegative")
     if args.action == _timing and args.seed < 0:

@@ -18,6 +18,7 @@ are numerical.
 from __future__ import annotations
 
 import warnings
+from collections import Counter
 from dataclasses import FrozenInstanceError, dataclass, replace
 from fractions import Fraction
 from functools import cache
@@ -33,7 +34,7 @@ import numpy as np
 from numpy.random import Generator
 from scipy.optimize import OptimizeWarning, linprog, minimize
 
-from bound_and_lift.core.engine import _StaticRouting
+from bound_and_lift.core.engine import _keyed_rng, _StaticRouting
 from bound_and_lift.core.interval import _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, DelegateEvent, EvalResult, RefinementResult,
@@ -729,6 +730,13 @@ class GridArena:
             if v not in sizes:
                 raise ValueError(f"invalid device size for {k}")
 
+    def is_legal_candidate(self, candidate: Candidate) -> bool:
+        try:
+            self._check(candidate)
+        except (ValueError, TypeError, OverflowError):
+            return False
+        return True
+
     def _pss(self, c):
         return STOCK if self.stock_controls_fixed else tuple(c.z.get(k, 0.) for k in PSS)
 
@@ -1028,13 +1036,14 @@ class GridArena:
         return ev
 
     def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
-                               derivative_cache: dict | None = None) -> ViolationCert | None:
+                               derivative_cache: dict | None = None, *,
+                               include_scores: bool = True) -> ViolationCert | None:
         """Local stresses guide routing only. They never exclude a support."""
         if ev.feasible:
             return None
         tick = process_time()
         data, scores = ev.extra, {}
-        if "loading" in data:
+        if include_scores and "loading" in data:
             scores.update(zip(COPY, data["loading"]))
             outage = data["worst_outage"]
             if outage in OUTAGES:
@@ -1209,20 +1218,25 @@ class GridArena:
         live = {box.box_id: box.supports for box in self.get_boxes()}
         yield from self._run_rival(end, rng, initial_bounds, live)
 
-    def run_static_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterable[Observation | DelegateEvent]:
-        """Report each timed separation before local search. All arms share prewarmed topology."""
-        return self._run_static_rival(deadline_sec, rng, initial_bounds)
+    def run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
+    ) -> Iterable[Observation | DelegateEvent]:
+        """Report each timed separation before local search."""
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed)
 
     def run_static_routed_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
     ) -> Iterable[Observation | DelegateEvent]:
         """Rank non-null restart supports while retaining all exchange opportunities."""
-        return self._run_static_rival(deadline_sec, rng, initial_bounds, routed=True)
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed, routed=True)
 
     def _run_static_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
-        *, routed: bool = False,
+        *, instance_id: str | None, seed: int | None, routed: bool = False,
     ) -> Iterable[Observation | DelegateEvent]:
         end = process_time() + deadline_sec - _CPU_MARGIN
         live = {}
@@ -1243,8 +1257,12 @@ class GridArena:
                                 box_scopes={box_id: self._scopes[box_id]})
         # Use the charged design only as an exchange center, never as a trial.
         center = None if self.cold_start else self._start()
+        base_id = self.arena_id if instance_id is None else instance_id
+        base_seed = int(rng.integers(0, 2**31)) if seed is None else seed
         routing = _StaticRouting(self.extract_violation_cert) if routed else None
-        for c, ev in self._run_rival(end, rng, initial_bounds, live, center, routing):
+        for c, ev in self._run_rival(end, rng, initial_bounds, live, center, routing,
+                                     restart_key=(base_id, base_seed),
+                                     warm_neighbor=instance_id is None and seed is None):
             yield c, ev
             if routing is not None and not ev.feasible:
                 yield routing.observe(c, ev, self._scopes[c.box_id])
@@ -1252,22 +1270,42 @@ class GridArena:
     def _run_rival(self, end: float, rng: Generator, initial_bounds: dict[str, float],
                    live: dict[str, tuple[Support, ...]],
                    center: Candidate | None = None,
-                   routing: _StaticRouting | None = None) -> Iterable[Observation]:
+                   routing: _StaticRouting | None = None,
+                   *, restart_key: tuple[str, int] | None = None,
+                   warm_neighbor: bool = False) -> Iterable[Observation]:
         boxes = sorted((b for b in self.get_boxes() if b.box_id in live),
                        key=lambda b: initial_bounds.get(b.box_id, b.initial_upper_bound), reverse=True)
+        by_id = {box.box_id: box for box in boxes}
+        restarts = Counter()
+        exchange_rng = rng if restart_key is None else np.random.default_rng(rng.integers(2**63))
+
+        def sample(box, support):
+            if restart_key is None:
+                return self.sample_candidate(box, support, rng)
+            key = (box.box_id, support)
+            keyed = _keyed_rng(*restart_key, box.box_id, support, restarts[key])
+            restarts[key] += 1
+            return self.sample_candidate(box, support, keyed)
+
         best, restart = self.no_solution_floor, 0
         warm = center  # A later exchange could undo the first move.
         exchange = center is not None
         while boxes and process_time() < end:
-            c = self._exchange(center, rng) if exchange else None
+            c = self._exchange(center, exchange_rng) if exchange else None
             if c is None or c == center or c == warm or c.support not in live.get(c.box_id, ()):
                 box = boxes[restart % len(boxes)]
                 supports = live[box.box_id]
                 support = supports[rng.integers(len(supports))]
                 if routing is not None:
-                    support = routing.choose(box.box_id, supports, support)
-                c = self.sample_candidate(box, support, rng)
+                    support = routing.choose(box.box_id, supports, support,
+                                             arena=self, box_spec=box)
+                c = sample(box, support)
                 restart += 1
+            elif restart_key is not None and not warm_neighbor:
+                # Exchanges select supports. Only standalone calls without a
+                # search identity retain the original first warm neighbor.
+                c = sample(by_id[c.box_id], c.support)
+            warm_neighbor = False
             exchange = not exchange
             if center is None:
                 center = c

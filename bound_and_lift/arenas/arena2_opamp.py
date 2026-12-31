@@ -16,7 +16,7 @@ import math
 import time
 import warnings
 from collections import Counter
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import FrozenInstanceError, dataclass, replace
 from fractions import Fraction as F
 from functools import lru_cache
 from itertools import combinations, islice, permutations
@@ -727,7 +727,7 @@ def _worst_corner(corners):
                                        min(r.pm_deg / 60, r.gm_db / 10)))
 
 
-def _diagnostic(arena, c, corners, gain_ok):
+def _diagnostic(arena, c, corners, gain_ok, *, include_scores: bool = True):
     started = time.process_time()
     scope = arena._scope(c.box_id, _supports(len(c.x)))
     worst = _worst_corner(corners)
@@ -745,10 +745,11 @@ def _diagnostic(arena, c, corners, gain_ok):
         mode = "gain margin"
     else:
         return None
-    try:
-        scores = _adjoint_scores(c, worst.load_pf, worst.fu_mhz)
-    except (ArithmeticError, np.linalg.LinAlgError):
-        pass  # Ranking is optional, and never excludes a support.
+    if include_scores:
+        try:
+            scores = _adjoint_scores(c, worst.load_pf, worst.fu_mhz)
+        except (ArithmeticError, np.linalg.LinAlgError):
+            pass  # Ranking is optional, and never excludes a support.
     return ViolationCert(mode, c.box_id, c.support, poles, scores, None, (), (),
                          CertStatus.NUMERICAL, time.process_time() - started,
                          notes=f"load {worst.load_pf} pF", scope_fingerprint=scope)
@@ -784,6 +785,20 @@ class Arena2Adapter:
                            _VERIFIED, _supports(n), metadata={"n": n, "cell": cell},
                            scope_fingerprint=self._scope(key, _supports(n)))
                 for key, (n, cell) in _CLASSES.items()]
+
+    def is_legal_candidate(self, candidate: Candidate) -> bool:
+        return _legal(candidate)
+
+    def static_cut_mask(self, box: BoxSpec) -> frozenset[Support]:
+        """Rebuild the independent contour mask without consulting search state."""
+        if (box.box_id not in _CLASSES
+                or box.scope_fingerprint != self._scope(box.box_id, box.supports)):
+            raise ValueError("foreign op-amp proof scope")
+        row = self._contour_row(box.box_id)
+        if (row.status != _VERIFIED or row.box_id != box.box_id
+                or row.scope_fingerprint != box.scope_fingerprint):
+            return frozenset()
+        return frozenset(s for s in box.supports if not _can_cover(s, (row,)))
 
     def compute_box_bound(self, box: BoxSpec, resource_rows: Sequence[ResourceCutRow],
                           rng: Generator) -> BoxBound:
@@ -884,15 +899,20 @@ class Arena2Adapter:
         return _meets_gain(gain, self.instance.gain_floor_db)
 
     def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
-                               derivative_cache: dict[str, Any] | None = None) -> ViolationCert | None:
+                               derivative_cache: dict[str, Any] | None = None, *,
+                               include_scores: bool = True) -> ViolationCert | None:
         if ev.feasible or not ev.h_ok or ev.status != _VERIFIED:
             return None
         if ev.violation_cert is not None:
-            return ev.violation_cert
+            return ev.violation_cert if include_scores else replace(ev.violation_cert, ranking_scores={})
         corners = ev.extra.get("corners")
         if not corners:
-            return self.evaluate(candidate, extract_cert=True).violation_cert
-        return _diagnostic(self, candidate, corners, self._gain_ok(candidate))
+            ev = self.evaluate(candidate, extract_cert=False)
+            if ev.feasible or not ev.h_ok or ev.status != _VERIFIED:
+                return None
+            corners = ev.extra["corners"]
+        return _diagnostic(self, candidate, corners, self._gain_ok(candidate),
+                           include_scores=include_scores)
 
     def refine(self, box: BoxSpec, support: Support, start: Candidate | None,
                deadline_sec: float, active_constraints: Sequence[str] = (),

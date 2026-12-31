@@ -3,6 +3,8 @@
 Buses are one-based. An original outage indexes the branch table from zero.
 Copy outages index the appended circuits in support order. PF, continuation
 and modal results are numerical. Only the passive cuts and bounds are proofs.
+All buses use the native benchmark's widened [0.90, 1.10] pu operating
+voltage bounds, including case30 buses with tighter MATPOWER limits.
 """
 
 from __future__ import annotations
@@ -28,7 +30,6 @@ from bound_and_lift.arenas.arena3_grid import (
     _CPU_MARGIN, _Deadline, _FailedTrial, _GridBox, _GridRow, _immutable, _init_highs,
     _screen, _slacks,
 )
-from bound_and_lift.core.engine import _StaticRouting
 from bound_and_lift.core.interval import Scalar, _down, _exact, verified_conic_lower_bound
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, EvalResult, RefinementResult,
@@ -284,9 +285,11 @@ def generate_instances(split: str, n: int, seed: int, *, arena: str) -> list[Gri
             regions = map(float, rng.uniform(.85, 1.15, 3))
             draws.append(GridInstance(arena, identity, s, *regions))
         else:
-            # An extra 20-30% of the (29, 30) nominal pocket. Q follows P.
-            draws.append(GridInstance(arena, identity, m1=float(rng.uniform(1.06, 1.18)),
-                                      dp2=float(rng.uniform(2.60, 3.90))))
+            # After an outage, bus 8 needs at least 32.4 MW across a 32 MW
+            # cut. Placing the extra load at 29-30 likewise forces 16.12 MW
+            # across a 16 MW cut. Q follows P in either placement.
+            draws.append(GridInstance(arena, identity, m1=float(rng.uniform(1.08, 1.14)),
+                                      dp2=float(rng.uniform(3.12, 3.90))))
     return draws
 
 
@@ -685,10 +688,15 @@ class Arena3MultiTopology(grid.GridArena):
         _init_highs()
         _branch_stamps(self.table)
 
+    def reset_proof_cache(self) -> None:
+        """Start each timed arm with the same empty lazy topology cache."""
+        super().reset_proof_cache()
+        _network_template.cache_clear()
+
     def get_boxes(self):
         return [_GridBox(k, k, 0., CertStatus.VERIFIED, self.supports,
                          metadata={"dispatch": schedule, "model_version": self.model_version,
-                                   "n_cont": len(self.lo)},
+                                   "n_cont": len(self.lo), "voltage_bounds": (.90, VMAX)},
                          scope_fingerprint=self._scopes[k])
                 for k, schedule in self.classes.items()]
 
@@ -937,12 +945,19 @@ class Arena3MultiTopology(grid.GridArena):
         ev.wall_sec, ev.cpu_sec = perf_counter() - wall, process_time() - start
         return ev
 
-    def extract_violation_cert(self, candidate, ev, derivative_cache=None):
+    def extract_violation_cert(self, candidate, ev, derivative_cache=None, *,
+                               include_scores: bool = True):
         """Use every violated contingency. No routing score has proof status."""
         if ev.feasible:
             return None
         tick = process_time()
         data = ev.extra
+        scores = self._outage_scores(data) if include_scores else {}
+        return ViolationCert(data["mode"], candidate.box_id, candidate.support, data["bad_modes"],
+                             scores, None, (), (), ev.status, process_time() - tick,
+                             scope_fingerprint=self._scopes[candidate.box_id])
+
+    def _outage_scores(self, data):
         keys = list(self.copy.values())
         if not self.stock_controls_fixed:
             keys.extend((*PSS, *CAP.values()))
@@ -964,9 +979,7 @@ class Arena3MultiTopology(grid.GridArena):
                 scores[k] += value
                 if self.coverage_ranking:
                     scores[f"__cov__:{e}:{k}"] = value
-        return ViolationCert(data["mode"], candidate.box_id, candidate.support, data["bad_modes"],
-                             scores, None, (), (), ev.status, process_time() - tick,
-                             scope_fingerprint=self._scopes[candidate.box_id])
+        return scores
 
     def score_support(self, box_spec: BoxSpec, support: Support, scores: dict[str, float]) -> float:
         if not self.coverage_ranking:
@@ -1056,34 +1069,6 @@ class Arena3MultiTopology(grid.GridArena):
         else:
             pss[edit-2] = float(rng.choice((0., .5, 1., 1.5)))
         return self.candidate(c.box_id, c.x, copies=copies, pss=pss, shunt=shunt)
-
-    def _run_rival(self, end: float, rng: Generator, initial_bounds: dict[str, float],
-                   live: dict[str, tuple[Support, ...]],
-                   center: Candidate | None = None,
-                   routing: _StaticRouting | None = None) -> Iterable[Observation]:
-        boxes = sorted((b for b in self.get_boxes() if b.box_id in live),
-                       key=lambda b: initial_bounds.get(b.box_id, b.initial_upper_bound), reverse=True)
-        best, restart = self.no_solution_floor, 0
-        warm = center  # A later exchange could undo the first move.
-        exchange = center is not None
-        while boxes and process_time() < end:
-            c = self._exchange(center, rng) if exchange else None
-            if c is None or c == center or c == warm or c.support not in live.get(c.box_id, ()):
-                box = boxes[restart % len(boxes)]
-                supports = live[box.box_id]
-                support = supports[rng.integers(len(supports))]
-                if routing is not None:
-                    support = routing.choose(box.box_id, supports, support,
-                                             arena=self, box_spec=box)
-                c = self.sample_candidate(box, support, rng)
-                restart += 1
-            exchange = not exchange
-            if center is None:
-                center = c
-            for point, ev in self._active_search(c, [None], end):
-                if ev.feasible and ev.objective > best:
-                    center, best = point, ev.objective
-                yield point, ev
 
     def _sqp(self, c, active, reserve, end):
         """Propose a preventive dispatch. The inherited active search fully rescores it."""

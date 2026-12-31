@@ -55,6 +55,8 @@ def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
             "inferential_valid": bool(valid[j]),
             "ci": None,
             "p_max_t": None,
+            "p_max_t_one_sided_pos": None,
+            "p_max_t_two_sided": None,
             "p_sign": sign,
             "p_sign_one_sided": sign["one_sided"],
             "p_sign_two_sided": sign["two_sided"],
@@ -82,9 +84,13 @@ def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
     critical = float(np.partition(absolute, rank)[rank])
     for j in np.flatnonzero(valid):
         estimate, error = float(mean[j]), float(se[j])
-        exceed = int(np.count_nonzero(signed >= estimate / error))
+        observed = estimate / error
+        exceed_signed = int(np.count_nonzero(signed >= observed))
+        exceed_abs = int(np.count_nonzero(absolute >= abs(observed)))
         results[j]["ci"] = (estimate - critical * error, estimate + critical * error)
-        results[j]["p_max_t"] = (exceed + 1) / (n_boot + 1)
+        results[j]["p_max_t_one_sided_pos"] = (exceed_signed + 1) / (n_boot + 1)
+        results[j]["p_max_t_two_sided"] = (exceed_abs + 1) / (n_boot + 1)
+        results[j]["p_max_t"] = results[j]["p_max_t_one_sided_pos"]  # Phase-0 alias.
     return critical, results
 
 
@@ -98,7 +104,9 @@ def paired_max_t_bootstrap(
     """Compare a minus b on paired instances after averaging seeds per instance.
 
     Simultaneous two-sided intervals use the empirical quantile of max |t*|.
-    One-sided adjusted p-values use max t* with a plus-one Monte Carlo correction.
+    The positive one-sided adjusted p-value uses max t* and the two-sided
+    value uses max |t*|. Both use a plus-one Monte Carlo correction.
+    The legacy p_max_t field aliases p_max_t_one_sided_pos.
     Each centered draw is studentized with its own SE. A constant draw uses
     the observed SE. Contrasts with fewer than two instances or a degenerate
     SE are excluded from the maxima and have inferential_valid=False, with

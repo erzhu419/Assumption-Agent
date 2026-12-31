@@ -1,12 +1,10 @@
 """Exact transfer cuts, physical witnesses and Phase 1 grid integration."""
 
 import json
-import runpy
 from dataclasses import asdict, replace
 from fractions import Fraction
 from itertools import combinations
 from math import inf, isfinite, lcm, nextafter
-from pathlib import Path
 from types import SimpleNamespace
 
 import networkx as nx
@@ -20,6 +18,37 @@ from bound_and_lift.core import engine
 from bound_and_lift.core.types import CertStatus, PHASE1_ARM_NAMES
 
 ARENAS = ("3_14s", "3_30_1", "3_30_2")
+
+# Independent case30 reference in original MATPOWER circuit order. The net
+# demands subtract nameplate generation and are expressed in tenths of MW.
+NET10 = (
+    -800, -583, 24, 76, 0, 0, 228, 300, 0, 58, 0, 112, -400, 62, 82,
+    35, 90, 32, 95, 22, 175, -500, -268, 87, 0, 35, -550, 0, 24, 106,
+)
+BRANCHES = (
+    (1, 2, 130), (1, 3, 130), (2, 4, 65), (3, 4, 130),
+    (2, 5, 130), (2, 6, 65), (4, 6, 90), (5, 7, 70),
+    (6, 7, 130), (6, 8, 32), (6, 9, 65), (6, 10, 32),
+    (9, 11, 65), (9, 10, 65), (4, 12, 65), (12, 13, 65),
+    (12, 14, 32), (12, 15, 32), (12, 16, 32), (14, 15, 16),
+    (16, 17, 16), (15, 18, 16), (18, 19, 16), (19, 20, 32),
+    (10, 20, 32), (10, 17, 32), (10, 21, 32), (10, 22, 32),
+    (21, 22, 32), (15, 23, 16), (22, 24, 16), (23, 24, 16),
+    (24, 25, 16), (25, 26, 16), (25, 27, 16), (28, 27, 65),
+    (27, 29, 16), (27, 30, 16), (29, 30, 16), (8, 28, 32),
+    (6, 28, 32),
+)
+
+
+def _anchor_net_demand(two_pockets):
+    w = {i: Fraction(v, 10) for i, v in enumerate(NET10, 1)}
+    w[8] += 3
+    if two_pockets:
+        for bus in (29, 30):
+            w[bus] *= Fraction(5, 4)
+    else:
+        w[10] += Fraction(13, 4)
+    return w
 
 
 def test_exact_rational_parallel_circuits_and_trivial_partitions():
@@ -149,6 +178,11 @@ def test_matpower_integrity_and_lazy_templates():
         with pytest.raises(ValueError):
             array.setflags(write=True)
     assert info.maxsize * sum(x.nbytes for x in (net.stamps, net.ybus, net.ends, net.ratings)) < 5e6
+    other = multi.Arena3MultiTopology("3_30_2")
+    other.prewarm()
+    assert multi._network_template.cache_info().currsize == 1
+    other.reset_proof_cache()
+    assert multi._network_template.cache_info() == info
     for lines in ((12,), (35,), (9, 9), (9, 36, 37)):
         with pytest.raises(ValueError):
             a.candidate(copies=lines)
@@ -161,11 +195,9 @@ def _area_totals(arena):
                  for area in (1, 2, 3) for values in (arena._mw, arena._mvar))
 
 
-def test_matched_anchors_and_paired_draws():
+def test_matched_anchors():
     one, two = (multi.Arena3MultiTopology(k) for k in ARENAS[1:])
-    fixture = runpy.run_path(str(Path(__file__).resolve().parents[2] /
-                             "workflow/07_phase1_blueprint/attachments/phase1_cut_checks.py"))
-    assert one.table.edges == tuple(fixture["BRANCHES"])
+    assert one.table.edges == BRANCHES
     assert one.supports == two.supports and len(set(one.supports)) == 562
     assert one.classes == two.classes and set(one.classes.values()) == {
         (40, 20), (40, 35), (60, 20), (60, 35)}
@@ -182,7 +214,7 @@ def test_matched_anchors_and_paired_draws():
         w = dict(enumerate(a._mw, 1))
         for bus, p in zip(a.table.gen_buses, a.table.pmax):
             w[bus] -= p
-        assert w == fixture["fixture"](a is two)
+        assert w == _anchor_net_demand(a is two)
         null = a.evaluate(a.candidate(), extract_cert=False)
         assert not null.h_ok and not null.feasible and not null.extra["errors"]
         assert {9, 39} <= {r["outage"] for r in null.extra["cases"] if r["min_slack"] < 0}
@@ -196,14 +228,37 @@ def test_matched_anchors_and_paired_draws():
             if a is two:
                 assert live == {tuple(a.copy[k] for k in sorted((i, j)))
                                 for i in (9, 39) for j in (36, 37)}
-    for split in ("phase1_dev", "phase1_eval"):
-        paired = [runner._instances(k, split, 3) for k in ARENAS[1:]]
-        for left, right in zip(*paired):
-            assert left == replace(right, arena="3_30_1")
-            assert 1.06 <= left.m1 <= 1.18 and 2.6 <= left.dp2 <= 3.9
-            a, b = map(multi.Arena3MultiTopology, (left, right))
-            assert _area_totals(a) == _area_totals(b)
-            assert {i for i, (p, q) in enumerate(zip(a._mw, b._mw), 1) if p != q} == {10, 29, 30}
+
+
+@pytest.mark.parametrize("split,n", [("phase1_dev", 8), ("phase1_eval", 24)])
+def test_all_paired_draws_activate_the_intended_cut_pockets(split, n):
+    paired = [runner._instances(k, split, n) for k in ARENAS[1:]]
+    assert all(len(draws) == n for draws in paired)
+    for left, right in zip(*paired, strict=True):
+        assert left == replace(right, arena="3_30_1")
+        assert 1.08 <= left.m1 <= 1.14 and 3.12 <= left.dp2 <= 3.90
+        a, b = map(multi.Arena3MultiTopology, (left, right))
+        assert _area_totals(a) == _area_totals(b)
+        assert {i for i, (p, q) in enumerate(zip(a._mw, b._mw), 1) if p != q} == {10, 29, 30}
+        for arena, count in ((a, 65), (b, 4)):
+            for box in arena.get_boxes():
+                assert len(box.supports) == 562
+                assert len(set(box.supports) - arena.static_cut_mask(box)) == count
+
+
+@pytest.mark.parametrize("key", ARENAS[1:])
+@pytest.mark.parametrize("m1", [1.08, 1.14])
+@pytest.mark.parametrize("dp2", [3.12, 3.90])
+def test_case30_corner_ac_cpf_dae_witness(key, m1, dp2):
+    a = multi.Arena3MultiTopology(multi.GridInstance(key, m1=m1, dp2=dp2))
+    # Supply more of bus 8 via 27-28 at high demand. This fixed witness
+    # changes only P27 from the anchor and is never passed to the search.
+    x = (44., 35., 12., 37., 1.078, 1.074, 1.055, 1.070, 1.090, 1.090)
+    ev = a.evaluate(a.candidate(copies=(9, 37), x=x))
+    assert ev.status is CertStatus.NUMERICAL and ev.feasible and not ev.extra["errors"]
+    assert len(ev.extra["cases"]) == 36
+    assert all(not case["violated"] and case["mu"] >= .05 and case["min_zeta"] >= .05
+               and case["alpha"] < 0 for case in ev.extra["cases"])
 
 
 @pytest.mark.parametrize("key", ARENAS)
@@ -213,6 +268,7 @@ def test_ac_cpf_dae_witness_and_bound(key):
     a = multi.Arena3MultiTopology(instance)
     c = a._start() if key == "3_14s" else a.candidate(copies=(9, 37))
     box = next(b for b in a.get_boxes() if b.box_id == c.box_id)
+    assert box.metadata["voltage_bounds"] == (.90, 1.10)
     ev = a.evaluate(c)
     assert ev.status is CertStatus.NUMERICAL and ev.feasible and isfinite(ev.objective)
     assert ev.violation_cert is None and not ev.extra["errors"]
@@ -406,8 +462,6 @@ def test_runner_options_and_rival_hooks(key):
 @pytest.mark.parametrize("arm", PHASE1_ARM_NAMES)
 def test_full_phase1_runner_and_cut_isolation(key, arm, tmp_path, monkeypatch):
     assert len(PHASE1_ARM_NAMES) == 11
-    # The second paired draw has positive cuts in both pockets. The first
-    # has 30*m1 < 32 and cannot exercise bus 8 exclusions or their JSON cost.
     index = 0 if key == "3_14s" else 1
     instance = runner._instances(key, "phase1_dev", index + 1)[index]
     options = {"cold_start": False, "coverage_ranking": False}

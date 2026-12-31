@@ -12,6 +12,7 @@ import json
 import math
 import time
 import warnings
+from collections import Counter
 from dataclasses import FrozenInstanceError, dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
@@ -26,7 +27,7 @@ from scipy import linalg, optimize
 from scipy.integrate import solve_ivp
 
 from bound_and_lift.core import interval as iv
-from bound_and_lift.core.engine import _StaticRouting
+from bound_and_lift.core.engine import _keyed_rng, _StaticRouting
 from bound_and_lift.core.interval import S, Z, frac, root
 from bound_and_lift.core.types import (
     BoxBound, BoxSpec, Candidate, CertStatus, CutLogEntry, DelegateEvent, EvalResult,
@@ -608,6 +609,10 @@ class RijkeArena:
         self._proofs.clear()
         self._rows.clear()
 
+    def is_legal_candidate(self, candidate: Candidate) -> bool:
+        box = self._boxes.get(candidate.box_id)
+        return box is not None and box.contains(candidate)
+
     def get_boxes(self) -> list[BoxSpec]:
         return [
             _ScopedBox(
@@ -680,7 +685,7 @@ class RijkeArena:
         return BoxBound(enclosure[1], CertStatus.VERIFIED,
                         "heater cap + Rouché fractional-knapsack support floor", enclosure, 0.0)
 
-    def sample_candidate(self, box: BoxSpec, support: Support, rng: Generator,
+    def sample_candidate(self, box: BoxSpec | RijkeBox, support: Support, rng: Generator,
                          ranking_hint: dict[str, float] | None = None) -> Candidate:
         region = self._boxes[box.box_id]
         if support not in region.supports:
@@ -815,8 +820,8 @@ class RijkeArena:
         return ev
 
     def extract_violation_cert(self, candidate: Candidate, ev: EvalResult,
-                               derivative_cache: dict[str, Any] | None = None
-                               ) -> ViolationCert | None:
+                               derivative_cache: dict[str, Any] | None = None, *,
+                               include_scores: bool = True) -> ViolationCert | None:
         """Route an unstable endpoint without initiating a contour proof."""
         then = time.process_time()
         box = self._boxes.get(candidate.box_id)
@@ -828,15 +833,19 @@ class RijkeArena:
         if (cache is None or cache.get("candidate_id") != ev.candidate_id
                 or cache.get("scope_fingerprint") != scope):
             cache = {}
-        A = cache.get("A")
-        if A is None:
-            A = _matrix(self.instance, c)
+        ranking = {}
         try:
-            ranking = _rank_ports(A, box, cache)
+            if include_scores or "values" not in cache:
+                A = cache.get("A")
+                if A is None:
+                    A = _matrix(self.instance, c)
+                if include_scores:
+                    ranking = _rank_ports(A, box, cache)
+                else:
+                    cache["values"] = np.linalg.eigvals(A)
         except np.linalg.LinAlgError:
             if "values" not in cache:
                 return None
-            ranking = {}
         unstable = tuple(complex(s) for s in cache["values"] if s.real > LIMIT)
         rows = self._rows.get(scope, ())
         proof = None
@@ -955,20 +964,25 @@ class RijkeArena:
         stop = time.process_time() + deadline_sec
         yield from self._exchange(stop, rng, initial_bounds)
 
-    def run_static_rival(self, deadline_sec: float, rng: Generator,
-                         initial_bounds: dict[str, float]) -> Iterator[Observation | DelegateEvent]:
+    def run_static_rival(
+        self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
+    ) -> Iterator[Observation | DelegateEvent]:
         """Screen supports before device exchange, independently of observed failures."""
-        return self._run_static_rival(deadline_sec, rng, initial_bounds)
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed)
 
     def run_static_routed_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
+        *, instance_id: str | None = None, seed: int | None = None,
     ) -> Iterator[Observation | DelegateEvent]:
         """Use live violation scores to order the same screened device exchanges."""
-        return self._run_static_rival(deadline_sec, rng, initial_bounds, routed=True)
+        return self._run_static_rival(deadline_sec, rng, initial_bounds,
+                                      instance_id=instance_id, seed=seed, routed=True)
 
     def _run_static_rival(
         self, deadline_sec: float, rng: Generator, initial_bounds: dict[str, float],
-        *, routed: bool = False,
+        *, instance_id: str | None, seed: int | None, routed: bool = False,
     ) -> Iterator[Observation | DelegateEvent]:
         t0 = time.process_time()
         stop = t0 + deadline_sec
@@ -1049,8 +1063,11 @@ class RijkeArena:
                 return
 
         verified = -math.inf
+        base_id = self.arena_id if instance_id is None else instance_id
+        base_seed = int(rng.integers(0, 2**31)) if seed is None else seed
         routing = _StaticRouting(self.extract_violation_cert) if routed else None
-        for c, ev in self._exchange(stop, rng, initial_bounds, skipped, routing):
+        for c, ev in self._exchange(stop, rng, initial_bounds, skipped, routing,
+                                    restart_key=(base_id, base_seed)):
             yield c, ev
             if routing is not None and not ev.feasible:
                 yield routing.observe(c, ev, self._scopes[c.box_id])
@@ -1074,8 +1091,10 @@ class RijkeArena:
     def _exchange(self, stop: float, rng: Generator, initial_bounds: dict[str, float],
                   skipped: set[tuple[str, Support]] | None = None,
                   routing: _StaticRouting | None = None,
+                  *, restart_key: tuple[str, int] | None = None,
                   ) -> Iterator[Observation]:
         boxes = sorted(self._boxes.values(), key=lambda b: initial_bounds[b.box_id], reverse=True)
+        restarts = Counter()
         first = True
         while time.process_time() < stop:
             attempted = False
@@ -1096,22 +1115,29 @@ class RijkeArena:
                     if skipped is not None and (box.box_id, support) in skipped:
                         continue
                     attempted = True
-                    # Keep shared devices, move the others, initialize new slots
-                    # close to the fundamental. Later passes are random restarts.
-                    x = [box.q_frac[0], box.xi_f[1]] if best is None else list(best.x)
-                    displaced = [] if best is None else [j for j in best.support if j not in support]
-                    for j in support:
-                        source = j if best and j in best.support else None
-                        if source is None and displaced:
-                            source = displaced.pop()
-                        if source:
-                            x.extend(best.z[f"{key}_{source}"] for key in PARAMS)
-                        else:
-                            x.extend((1.05, .12, .45))
                     bounds = [box.q_frac, box.xi_f] + list(box.ranges[2:])*len(support)
-                    warm = first or (best is not None and rng.random() < .75)
-                    start = [_clip(v, b) if warm else rng.uniform(*b)
-                             for v, b in zip(x, bounds)]
+                    if restart_key is not None:
+                        # A previous support's best design depends on the routed order.
+                        key = (box.box_id, support)
+                        keyed = _keyed_rng(*restart_key, box.box_id, support, restarts[key])
+                        restarts[key] += 1
+                        seed = self.sample_candidate(box, support, keyed)
+                        start = [*seed.x, *(seed.z[f"{p}_{j}"] for j in support for p in PARAMS)]
+                    else:
+                        # The domain rival keeps shared devices and moves displaced ones.
+                        x = [box.q_frac[0], box.xi_f[1]] if best is None else list(best.x)
+                        displaced = [] if best is None else [j for j in best.support if j not in support]
+                        for j in support:
+                            source = j if best and j in best.support else None
+                            if source is None and displaced:
+                                source = displaced.pop()
+                            if source:
+                                x.extend(best.z[f"{p}_{source}"] for p in PARAMS)
+                            else:
+                                x.extend((1.05, .12, .45))
+                        warm = first or (best is not None and rng.random() < .75)
+                        start = [_clip(v, b) if warm else rng.uniform(*b)
+                                 for v, b in zip(x, bounds)]
                     # Reserve rescoring time and a fair share for each untried
                     # support. Later sweeps can spend the remaining time freely.
                     share = .85*(stop-now)/(len(order)-index)
