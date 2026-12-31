@@ -541,12 +541,12 @@ def test_zoo_backend_preprocessing_and_inference(monkeypatch, tmp_path):
     module("torch", device=str, no_grad=nullcontext, is_tensor=lambda x: True, cuda=Mock())
     module("cv2", IMWRITE_JPEG_QUALITY=7, IMREAD_COLOR=2, COLOR_BGR2RGB=1,
            cvtColor=lambda bgr, flag: bgr[..., ::-1], imencode=encode, imdecode=decode)
-    module("mmcv", Config=SimpleNamespace(fromfile=lambda path: cfg))
-    module("mmcv.models", build_model=build)
-    module("mmcv.utils", load_checkpoint=checkpoint)
-    module("mmcv.datasets.pipelines", Compose=compose)
-    module("mmcv.core.bbox", get_box_type=lambda name: (name, None))
-    module("mmcv.parallel.collate", collate=Mock(return_value=batch))
+    module("bench2driveMMCV", Config=SimpleNamespace(fromfile=lambda path: cfg))
+    module("bench2driveMMCV.models", build_model=build)
+    module("bench2driveMMCV.utils", load_checkpoint=checkpoint)
+    module("bench2driveMMCV.datasets.pipelines", Compose=compose)
+    module("bench2driveMMCV.core.bbox", get_box_type=lambda name: (name, None))
+    module("bench2driveMMCV.parallel.collate", collate=Mock(return_value=batch))
 
     backend = agent._ZooBackend(dict(bench2drive_zoo_root=str(tmp_path / "Bench2DriveZoo"),
                                      vad_config_path="vad.py", vad_ckpt_path="vad.pth"))
@@ -567,8 +567,8 @@ def test_zoo_backend_preprocessing_and_inference(monkeypatch, tmp_path):
     frame = pipeline.call_args.args[0]
     assert frame["img_shape"] == frame["ori_shape"] == frame["pad_shape"] == (1, 1, 3, 6)
     np.testing.assert_array_equal(np.array(frame["img"])[:, 0, 0], [[41, 21, i + 1] for i in range(6)])
-    np.testing.assert_array_equal(frame["can_bus"], [3, 5, 0, 1, 0, 0, 0, 6, -.25, 0, 1, -2, 3, -4, -5, -6, 0, 0])
-    np.testing.assert_array_equal(frame["ego_lcf_feat"], [6, 0, 1, -2, -6, 4.89238167, 1.83671331, 6, -.25])
+    np.testing.assert_array_equal(frame["can_bus"], [3, 5, 0, 1, 0, 0, 0, 6, 0, 0, 1, -2, 3, -4, -5, -6, 0, 0])
+    np.testing.assert_allclose(frame["ego_lcf_feat"], [3, 5, 1, -2, 0, 4.89238167, 1.83671331, np.hypot(3, 5), -.25])
     np.testing.assert_array_equal(frame["ego_fut_cmd"], [0, 1, 0, 0, 0, 0])
     np.testing.assert_allclose(frame["l2g_t"], [2.61, 5, 1.84])
     np.testing.assert_array_equal(frame["l2g_r_mat"], [[0, 1, 0], [-1, 0, 0], [0, 0, 1]])

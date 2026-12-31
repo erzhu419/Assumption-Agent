@@ -310,6 +310,14 @@ def _jpeg_images(sensors):
     return images
 
 
+def _zoo_mmcv_prefix():
+    try:
+        importlib.import_module("bench2driveMMCV")
+        return "bench2driveMMCV"
+    except ImportError:
+        return "mmcv"
+
+
 class _ZooBackend:
     """Inference through the pinned Zoo model, stopping before its PID and logging."""
 
@@ -317,10 +325,12 @@ class _ZooBackend:
         root = Path(config["bench2drive_zoo_root"]).resolve()
         sys.path[:0] = [str(p) for p in (root.parent, root) if str(p) not in sys.path]
         import torch
-        from mmcv import Config
-        from mmcv.datasets.pipelines import Compose
-        from mmcv.models import build_model
-        from mmcv.utils import load_checkpoint
+        prefix = _zoo_mmcv_prefix()
+        self._mmcv_prefix = prefix
+        Config = importlib.import_module(prefix).Config
+        Compose = importlib.import_module(prefix + ".datasets.pipelines").Compose
+        build_model = importlib.import_module(prefix + ".models").build_model
+        load_checkpoint = importlib.import_module(prefix + ".utils").load_checkpoint
 
         self.device = config.get("device", "cuda:0")
         self.planner_type = importlib.import_module(root.name + ".team_code.planner").RoutePlanner
@@ -344,8 +354,8 @@ class _ZooBackend:
 
     def infer(self, sensors, timestamp_ns, ego_lcf_feat_8):
         import torch
-        from mmcv.core.bbox import get_box_type
-        from mmcv.parallel.collate import collate
+        get_box_type = importlib.import_module(self._mmcv_prefix + ".core.bbox").get_box_type
+        collate = importlib.import_module(self._mmcv_prefix + ".parallel.collate").collate
         from pyquaternion import Quaternion
 
         images = _jpeg_images(sensors)
@@ -357,17 +367,17 @@ class _ZooBackend:
         compass = imu[-1]
         theta = -compass + np.pi / 2.
         rotation = Quaternion(axis=[0, 0, 1], radians=theta)
+        rot_list = list(rotation)
         can_bus = np.zeros(18)
         can_bus[:2] = pos[0], -pos[1]
-        can_bus[3:7] = list(rotation)
+        can_bus[3:7] = rot_list
         can_bus[7] = speed
-        can_bus[8] = ego_lcf_feat_8
         can_bus[10:13] = imu[:3]
         can_bus[11] *= -1
         can_bus[13:16] = -imu[3:6]
         can_bus[16:18] = theta, theta / np.pi * 180.
-        ego_lcf_feat = np.array([speed, 0., can_bus[10], can_bus[11], can_bus[15],
-                                 4.89238167, 1.83671331, speed, ego_lcf_feat_8])
+        ego_lcf_feat = np.array([can_bus[0], can_bus[1], can_bus[10], can_bus[11], rot_list[-1],
+                                 4.89238167, 1.83671331, math.hypot(can_bus[0], can_bus[1]), ego_lcf_feat_8])
         ego_fut_cmd = np.zeros(6)
         ego_fut_cmd[index] = 1.
         c, s = np.cos(compass), np.sin(compass)
