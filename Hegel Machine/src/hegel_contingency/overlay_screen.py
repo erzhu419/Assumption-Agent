@@ -549,7 +549,7 @@ def _check_attempt_v44(matrix, item, pins):
         raise ValueError("v4/4 grouped scene contact count mismatch")
     label = item["attempt_class"]
     if item["status"] == "PASS":
-        if label != "PASS" or frame <= 0:
+        if label != "PASS" or frame <= 0 or type(item.get("rescue_eligible", True)) is not bool:
             raise ValueError("invalid v4/4 PASS")
         _digest(item.get("applied_without_gear_digest"))
         _digest(item.get("observation_feedback_digest"))
@@ -619,7 +619,8 @@ def _endpoint_callbacks_v44(arm, *, archived=False):
     profile = arm["contact_profile"]
     if isinstance(profile, Mapping):
         profile = ContactProfile.from_dict(profile)
-    if (profile.raw_events is None or canonical_digest(events) != arm["physical_callbacks_digest"]
+    if (profile.raw_events is None or any(actor == arm.get("ego_actor_id") for _, _, actor, _ in profile.raw_events)
+            or canonical_digest(events) != arm["physical_callbacks_digest"]
             or profile.first_tick is not None and profile.followup_ticks != max(0, arm["ticks"] - profile.first_tick - 1)
             or events != sorted(events)):
         raise ValueError("changed v4/4 compact physical callbacks")
@@ -714,9 +715,9 @@ def _verify_pre_divergence_references_v44(matrix, inventory, accepted):
             raise ValueError("uncited v4/4 pre-divergence commitments")
 
 
-def _verify_inventory_prefixes_v44(inventory):
-    """Every live actor prefix includes the ego command, even across different final tapes."""
-    proofs, commands = {}, {}
+def _verify_inventory_prefixes_v44(inventory, episodes=None):
+    """Bind actor, command and gear-free commitments across the entire receipt."""
+    proofs, commands, projections = {}, {}, {}
     for item in inventory:
         final = item["checkpoint"]
 
@@ -740,8 +741,27 @@ def _verify_inventory_prefixes_v44(inventory):
         for frame, reference in item.get("referenced_prefix_digests", {}).items():
             bind("applied_commands_digest", int(frame), reference["applied_commands_prefix_digest"])
 
+        if item["status"] == "PASS":
+            # Identical command tapes have one projection without gear, even
+            # across roots or regimes that never have a direct comparison.
+            end = final["last_confirmed_frame"]
+            tape = end, final["applied_commands_digest"]
+            shared = projections.setdefault(tape, {})
+            terminal = "compact_non_gear_prefixes", str(end)
+            digest = item["applied_without_gear_digest"]
+            if shared.setdefault(terminal, digest) != digest:
+                raise ValueError("inconsistent applied_without_gear_digest for equal command tapes")
+            if episodes is not None:
+                key = f"{item['root_id']}/{item['regime']}/exogenous"
+                arm = episodes[key]["arms"][item["arm"]]
+                for field in ("compact_non_gear_prefixes", "compact_non_gear_ticks"):
+                    for index, value in arm.get(field, {}).items():
+                        if shared.setdefault((field, index), value) != value:
+                            raise ValueError(f"inconsistent shared {field} at {index}")
 
-def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None):
+
+def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None,
+                                   episodes=None):
     """Every logical cell must have its first complete PASS and all recovered prefixes."""
     matrix = _scripts().matrix
     pins = dict(protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION, protocol_digest=OVERLAY_PROTOCOL_V4_4_DIGEST,
@@ -809,7 +829,7 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
                     raise ValueError("contradictory v4/4 PASS recovery at the same frame")
             accepted[cell] = success
         _verify_pre_divergence_references_v44(matrix, inventory, accepted)
-        _verify_inventory_prefixes_v44(inventory)
+        _verify_inventory_prefixes_v44(inventory, episodes)
         _verify_attempt_order_v44(matrix, inventory)
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT") from exc
@@ -975,11 +995,11 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
 
 
 def validate_attempt_inventory_v4(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None,
-                                  protocol_version=None):
+                                  protocol_version=None, episodes=None):
     """Replay the same cross-attempt checks on a bound DEV or stage inventory."""
     if (protocol_pins or {}).get("protocol_version", protocol_version) == OVERLAY_PROTOCOL_V4_4_VERSION:
         return validate_attempt_inventory_v44(inventory, expected_cells, follower_cohort=follower_cohort,
-                                               protocol_pins=protocol_pins)
+                                               protocol_pins=protocol_pins, episodes=episodes)
     fields = {"root_id", "regime", "arm", "attempt_uid", "status", "collisions",
               "scene_contacts", "row_digest", "discarded_retry_attempts", "attempt_index",
               "previous_attempt_uid", "follower_cohort"}
@@ -1947,7 +1967,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
             error = "unmatched_primary"
         elif kind != "policy_command_divergence" or s is None:
             error = error or _UNEXPLAINED
-    elif policy is not None and clipped_tick is None and len(left) == len(right):
+    elif policy is not None and clipped_tick is None:
         # A selection still in the FIFO at termination has no measured effect.
         # Only verified symmetric clipping can discharge a policy difference
         # on otherwise matching tapes.
@@ -1959,6 +1979,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
     elif first is not None and (common is None or first < common or contact is not None and contact <= common):
         error = "unmatched_end" if first == end and len(left) != len(right) else "unmatched_prefix"
 
+    horizon = min(len(left), len(right))
     post = False
     if error:
         outcome = EpisodeCouplingOutcome(False, False, None, first if first is not None else 0, error)
@@ -1970,11 +1991,15 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         outcome = EpisodeCouplingOutcome(True, True, first, None, "applied_divergence", f)
     elif first is None:
         outcome = EpisodeCouplingOutcome(True, False, None, None, "no_divergence")
-    elif len(left) != len(right) and first == min(len(left), len(right)):
+    elif len(left) != len(right) and first == horizon:
         outcome = EpisodeCouplingOutcome(False, False, None, first, "unmatched_end")
-    else:
+    elif common is not None and any(t is not None and common <= t <= horizon
+                                    for t in (obs, drift, contact, raw_contact)):
         kind = "post_contact_numerical_divergence"
         outcome = EpisodeCouplingOutcome(False, False, None, first, kind)
+    else:
+        error = "unmatched_prefix"
+        outcome = EpisodeCouplingOutcome(False, False, None, first, error)
     receipt = dict(asdict(outcome), schema="direct-edge-v4/4", divergence_kind=kind,
                    selection_tick=s, actuation_source_tick=s, fifo_delay=q,
                    applied_decision_tick=p, effective_state_frame=f, contact_frame=c,
@@ -1988,7 +2013,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
     if post_drift_gear is not None:
         receipt["post_drift_gear_divergence_tick"] = post_drift_gear
     if outcome.reason == "post_contact_numerical_divergence":
-        receipt["matched_horizon"] = min(len(left), len(right))
+        receipt["matched_horizon"] = horizon
     return build_direct_edge_evidence_v44(
         strict_receipt=receipt, ref_contact=ref, cand_contact=cand,
         ref_safe=ref_row["safe"], cand_safe=cand_row["safe"],

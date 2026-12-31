@@ -73,13 +73,19 @@ class ContactProfile:
             raw = self.raw_events
             if type(raw) is not tuple or len(raw) != self.event_count:
                 raise ValueError("inconsistent raw contact count")
-            onsets = {}
+            onsets, by_role, by_actor = {}, {}, {}
             for row in raw:
                 if (type(row) is not tuple or len(row) != 4 or type(row[0]) is not int or row[0] < 0
                         or not _role(row[1]) or type(row[2]) is not int
                         or row[3] is not None and (type(row[3]) is not float or not isfinite(row[3]) or row[3] < 0)):
                     raise ValueError("invalid raw contact")
-                onsets.setdefault(row[1], row[0])
+                tick, role, actor, _ = row
+                # IDs are local to this spawn. Multiple unregistered actors
+                # may share the external label, but never a known actor's ID.
+                if (role == "ego" or by_actor.setdefault(actor, role) != role
+                        or role != "external" and by_role.setdefault(role, actor) != actor):
+                    raise ValueError("inconsistent collision partner identity")
+                onsets.setdefault(role, tick)
             if (tuple(sorted(raw, key=_event_key)) != raw or tuple(sorted(onsets.items())) != pairs
                     or make_packet_digest(raw) != self.raw_events_digest):
                 raise ValueError("inconsistent raw contact evidence")
@@ -283,7 +289,7 @@ def physical_callbacks_v44(run, *, archived_diagnostic=False):
                     or type(actor_id) is not int or actor is None or type(other_id) is not int
                     or actor != hit.get("actor_role", actor) or other != hit.get("other_role", other)
                     or (actor == "ego") != (channel == "ego") or type(count) is not int
-                    or count < 1 or channel == "ego" and count != 1):
+                    or count < 1 or channel == "ego" and (count != 1 or other_id == actor_id)):
                 raise ValueError("invalid callback clock, roles or count")
             for impulse in _callback_impulses_v44(hit, count, archived_diagnostic):
                 events.append([frame - start, channel, actor, other, impulse])

@@ -191,7 +191,7 @@ def drain_collision_logs(logs, *, quiet_s=.25, timeout_s=3.):
 def _live_ego_contact_checkpoint(e, start_frame):
     """Wait for dispatched callbacks without stopping or consuming the sensor."""
     e.log.drain()
-    frames = [hit["frame"] - start_frame for hit in e.log.snapshot() if hit["frame"] >= start_frame]
+    frames = [hit["frame"] - start_frame for hit in e.log.snapshot() if start_frame <= hit["frame"] <= e.frame]
     return min(frames, default=None), e.frame, len(frames)
 
 
@@ -615,6 +615,7 @@ class _WorkerHistoryV44:
         self.replay = replay
         self.prefix = None
         self.linked = require_prefix
+        self.historical = historical
         self.front = []
         self.extended = arm != "B0"
         if arm == "B0_emg":
@@ -653,7 +654,7 @@ class _WorkerHistoryV44:
         if reply["front_history_digest"] != front:
             raise ValueError("worker front history differs from committed observations")
         if self.arm == "B0":
-            if live_offer or "worker_prefix_digest" in reply:
+            if live_offer or (self.linked and not self.historical) or "worker_prefix_digest" in reply:
                 _check_worker_prefix_v44(reply, self.prefix)
             if self.settings is not None and reply["decision_state_digest"] != canonical_digest(
                     dict(schema=SCHEMA_VERSION, settings=self.settings, memory_before=self.b0_memory)):

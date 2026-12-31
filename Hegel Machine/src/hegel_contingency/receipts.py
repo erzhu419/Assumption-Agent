@@ -536,11 +536,17 @@ def _validate_direct_edge_v44(edge, outcome, flags, data):
             or edge.common_primary_tick != (c if boundary else None)
             or bool(edge.common_primary_roles) != boundary):
         raise ValueError("inconsistent v4/4 FIFO receipt")
+    gear = data["first_gear_divergence_tick"]
     if edge.classification == "UNRESOLVED":
         if any(flags) or post or outcome.coupled_through_divergence or data["prefix_verified"]:
             raise ValueError("unresolved v4/4 evidence cannot grant permissions")
+        # Post-drift ticks are exclusive to COMMON_PRIMARY_ONLY. Even an
+        # unattributed command change ends the shared applied prefix.
+        earliest = min((t for t in (p, gear) if t is not None), default=None)
+        if (first is not None and first != outcome.coupling_failure_tick
+                or earliest is not None and any(t is not None and t > earliest for t in (end, first))):
+            raise ValueError("unresolved v4/4 mismatch outside matched command prefix")
         return
-    gear = data["first_gear_divergence_tick"]
     if (not data["prefix_verified"] or data["missing_gear_tick"] is not None
             or end is None or q is None or gear is not None and (p is None or gear < p)
             or p is not None and (s is None or end != p or kind != "policy_command_divergence"

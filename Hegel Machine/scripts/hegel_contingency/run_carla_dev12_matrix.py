@@ -821,10 +821,46 @@ def _panel_stack(row):
             row["root"].get("source_manifest_digest"), row["root"].get("partition"))
 
 
+def _panel_protocol_version(row, requested):
+    """Resolve exact trace semantics before replay, including unstamped legacy DEV rows."""
+    from hegel_contingency import tree_promotion as protocols
+
+    versions = {
+        protocols.OVERLAY_PROTOCOL_V2_DIGEST: "v2",
+        protocols.OVERLAY_PROTOCOL_V3_DIGEST: "v3",
+        protocols.OVERLAY_PROTOCOL_V4_DIGEST: protocols.OVERLAY_PROTOCOL_V4_VERSION,
+        protocols.OVERLAY_PROTOCOL_V4_2_DIGEST: protocols.OVERLAY_PROTOCOL_V4_2_VERSION,
+        protocols.OVERLAY_PROTOCOL_V4_3_DIGEST: protocols.OVERLAY_PROTOCOL_V4_3_VERSION,
+        protocols.OVERLAY_PROTOCOL_V4_4_DIGEST: _V44,
+    }
+    run = row["run"]
+    version = requested
+    for source in (row, run, row.get("root", {})):
+        for key in ("protocol_version", "protocol_digest"):
+            if key not in source:
+                continue
+            value = source[key]
+            if key == "protocol_digest" and isinstance(value, str):
+                value = versions.get(value)
+            if (not isinstance(value, str) or value not in _PROTOCOL_FAMILIES
+                    or version is not None and version != value):
+                raise ValueError("invalid or inconsistent panel protocol_version or protocol_digest")
+            version = value
+    if version is not None:
+        return version
+    if ("checkpoint" in row or "scene_sensor_roles" in run
+            or any("task_terminal_tick" in source for source in (row.get("metrics", {}), run.get("timeline", {})))
+            or any("worker_prefix_digest" in source for tick in run["decisions"] for source in (tick, tick["receipt"]))):
+        return _V44
+    # /2 and /3 authenticated feedback without requiring a frozen base proposal.
+    return protocols.OVERLAY_PROTOCOL_V4_2_VERSION
+
+
 def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_traces=False,
                  allow_sealed_replication=False, allow_certification=False, engineering_screen=False,
                  attempt_audit=None, normalize_contacts=False, require_decision_frames=False, legacy_partition=None,
-                 diagnostic_only=False, legacy_role_only=False, prepublish_candidate=None, require_fifo=False):
+                 diagnostic_only=False, legacy_role_only=False, prepublish_candidate=None, require_fifo=False,
+                 protocol_version=None):
     """Stream shards, discarding snapshots, rays and paired candidate traces."""
     from hegel_contingency.certification import REGIMES
     from hegel_contingency.receipts import ActuationFIFOV4
@@ -978,9 +1014,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                     or any(d["receipt"].get(k, False) is not run.get(k, False) for k in _V52_OPT_INS)
                     or d["receipt"].get("continuation_policy") is not None for d in decisions):
                 raise ValueError("tree receipt disagrees with sealed policy")
-            version = row.get("protocol_version", run.get("protocol_version"))
-            if run.get("protocol_version", version) != version:
-                raise ValueError("inconsistent panel protocol_version")
+            version = _panel_protocol_version(row, protocol_version)
             if version == _V44:
                 fifo = _verify_attempt_fifo_v44(row)
             else:
@@ -1703,7 +1737,7 @@ def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
             if (not isinstance(event, list) or len(event) != 5 or type(event[0]) is not int or event[0] < 0
                     or (event[0] <= end) != confirmed or not all(type(v) is str and v for v in event[1:4])
                     or event[1] not in ("ego", "scene") or (event[1] == "ego") != (event[2] == "ego")
-                    or not canonical_impulse(event[4])):
+                    or event[1] == "ego" and event[3] == "ego" or not canonical_impulse(event[4])):
                 return False
         if events != sorted(events):
             return False
@@ -2245,7 +2279,8 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
     decisions = run["decisions"]
     # A server confirmation proves drive() issued an RPC after reset, even
     # when the first command never reached an observed frame.
-    no_reset = not run.get("server_confirmed_rpc_timeouts") and not {"prior_sha256", "settings_digest"} & run.keys()
+    reset_fields = {"native_backend", "prior_sha256", "settings_digest", "tree_sha256"}
+    no_reset = not run.get("server_confirmed_rpc_timeouts") and reset_fields.isdisjoint(run)
     if no_reset and not decisions:
         return
     if sys.version_info < (3, 10):
@@ -2274,11 +2309,17 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
             and all(set(t["receipt"]) == {"u_applied", "u_selected"}
                     and "offered_trace" not in t and "worker_prefix_digest" not in t for t in decisions)):
         return
+    seal = row.get("seal", {})
+    backend = seal.get("native_backend")
+    if "seal" not in row:
+        # Standalone worker replays without a policy manifest use the scorer's backend.
+        backend = _worker_native_backend_seal()
+    if not isinstance(backend, dict) or run.get("native_backend") != backend:
+        raise ValueError("worker native_backend disagrees with registered attempt backend")
     arm = fixtures._worker_arm_v44(run)
     if arm != row["arm"]:
         raise ValueError("worker reset arm disagrees with attempt")
     pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
-    seal = row.get("seal", {})
     settings = seal.get("settings")
     # Resume has a registered plan per arm. Three distinct roles share the
     # tree arm, so resolve the role from that plan, never from the claimed reset.
@@ -2293,12 +2334,6 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
     _verify_v43_tree_settings(worker_role, run.get("config", {}), sealed_settings=settings)
     if arm == "HEGEL_TREE":
         _verify_tree_reset_artifacts(pins, run)
-    backend = seal.get("native_backend")
-    if "native_backend" not in seal and "sources" not in seal:
-        # Standalone worker replays without a policy manifest use the scorer's backend.
-        backend = _worker_native_backend_seal()
-    if not isinstance(backend, dict) or run.get("native_backend") != backend:
-        raise ValueError("worker native_backend disagrees with registered attempt backend")
     if not decisions:
         return
     if row["status"] == "PASS" and not resume:
@@ -2307,6 +2342,8 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
         for tick in decisions:
             fixtures._verify_worker_identity_v44(run, tick["receipt"])
             fixtures._check_worker_prefix_v44(tick, prefix)
+            if arm == "B0":
+                fixtures._check_worker_prefix_v44(tick["receipt"], prefix)
             prefix = fixtures._next_worker_prefix_v44(prefix, tick["receipt"])
         return
     server = _frozen_replay_v44(arm, run["settings_digest"])
@@ -4729,11 +4766,19 @@ def _stamp_task_v44(run, metrics, live_tick, drained_frame, snapshot_count):
     return a if live_tick is None else max(a, live_tick + 40)
 
 
+def _live_snapshot_count_ok_v44(count, first, task_tick, event_ticks):
+    """Late delivery can add earlier callbacks, but a task snapshot cannot see future frames."""
+    return (type(count) is int and (count == 0) == (first is None)
+            and 0 <= count <= sum(tick <= task_tick for tick in event_ticks))
+
+
 def _reconcile_terminal_callback_v44(run, metrics):
     """Keep late callbacks and an honest observed horizon even on disagreement."""
     start = run["timeline"]["observation_start_frame"]
-    final = min((h["frame"] - start for h in run["collisions"] if h["frame"] >= start), default=None)
-    ok = final == metrics["live_ego_contact_first_tick"]
+    ticks = [h["frame"] - start for h in run["collisions"] if h["frame"] >= start]
+    final = min(ticks, default=None)
+    ok = (final == metrics["live_ego_contact_first_tick"] and _live_snapshot_count_ok_v44(
+        metrics["live_ego_snapshot_count"], final, metrics["task_terminal_tick"], ticks))
     metrics["terminal_callback_reconciliation_ok"] = run["timeline"]["terminal_callback_reconciliation_ok"] = ok
     return ok
 
@@ -6191,7 +6236,8 @@ def _terminal_actor_clock_ok(arm, profile, regime):
     if (len(expected) < 3 + int(regime in REAR_DELAYS)
             or type(arm.get("ego_actor_id")) is not int or arm["ego_actor_id"] not in present
             or present & missing or present.union(missing) != expected
-            or any((actor in expected) != (role != "external") for _, role, actor, _ in profile.raw_events)
+            or any(actor == arm["ego_actor_id"] or (actor in expected) != (role != "external")
+                   for _, role, actor, _ in profile.raw_events)
             or bool(missing) != (reason == "missing_actor")
             or not missing.issubset(event[2] for event in profile.raw_events)):
         return False
@@ -6377,7 +6423,7 @@ def _completion_timeline_v43(row, applied):
     return timeline
 
 
-def _terminal_inputs(row):
+def _terminal_inputs(row, profile):
     """Validate the raw trajectory and inventory every spawned and missing actor."""
     run, metrics = row["run"], row["metrics"]
     end = _verify_physical_trajectory(row)
@@ -6409,6 +6455,11 @@ def _terminal_inputs(row):
     spawned = _spawned_actor_run_v43(run)["actors"]
     if not required.issubset(spawned):
         raise ValueError("missing required terminal actor role")
+    roles = {actor: role for role, actor in spawned.items()}
+    if (len(roles) != len(spawned) or profile.raw_events is None
+            or any(actor == spawned["ego"] or roles.get(actor, "external") != role
+                   for _, role, actor, _ in profile.raw_events)):
+        raise ValueError("collision partner contradicts spawned actor roles")
     ego = actors.get(spawned["ego"])
     expected = set(spawned.values())
     # Losing an actor ends the rollout immediately. Earlier IDs cannot be
@@ -6438,7 +6489,7 @@ def _terminal_inputs(row):
 def _terminal_evidence_v43(row, profile, *, projections=None):
     """Replay the writer's completed, timeout and drained collision stop paths."""
     run, metrics = row["run"], row["metrics"]
-    end, actors, ego, expected, missing, exited, geometry, forward, position, lateral, lane = _terminal_inputs(row)
+    end, actors, ego, expected, missing, exited, geometry, forward, position, lateral, lane = _terminal_inputs(row, profile)
     ticks, snapshots = metrics["ticks"], run["snapshots"]
     start, terminal = run["timeline"]["observation_start_frame"], snapshots[-1]
     if (type(exited) is not bool or exited != ("post_collision_route_exit_frame" in run)
@@ -6597,9 +6648,9 @@ def _verify_terminal_clock_v44(arm, profile, regime=None, cohort=None, *, cruise
             or ticks < required and not (exited or missing)
             or arm["task_burden_ticks"] != a or arm["evidence_terminal_tick"] != ticks
             or arm["post_contact_extension_ticks"] != ticks - a or arm["last_applied_frame"] != start + ticks
-            or arm["live_ego_drained_frame"] != start + a or arm["live_ego_snapshot_count"] < 0
-            or (arm["live_ego_snapshot_count"] == 0) != (c is None)
-            or arm["live_ego_snapshot_count"] > profile.event_count
+            or arm["live_ego_drained_frame"] != start + a or profile.raw_events is None
+            or not _live_snapshot_count_ok_v44(arm["live_ego_snapshot_count"], c, a,
+                                               (event[0] for event in profile.raw_events))
             or c is not None and c > a or arm.get("terminal_callback_reconciliation_ok") is not True
             or "live_ego_contact_first_tick" not in arm or arm["live_ego_contact_first_tick"] != c
             or type(arm["live_ego_contact_first_tick"]) is not type(c)
@@ -6647,7 +6698,7 @@ def _verify_terminal_clock_v44(arm, profile, regime=None, cohort=None, *, cruise
 def _terminal_evidence_v44(row, profile):
     """Reconstruct the first task stop independently of the continued evidence tape."""
     run, metrics = row["run"], row["metrics"]
-    end, actors, ego, expected, missing, exited, _, forward, position, lateral, _ = _terminal_inputs(row)
+    end, actors, ego, expected, missing, exited, _, forward, position, lateral, _ = _terminal_inputs(row, profile)
     ticks, a = metrics["ticks"], metrics["task_terminal_tick"]
     start = run["timeline"]["observation_start_frame"]
     if (type(a) is not int or not 1 <= a <= min(ticks, _max_ticks(run["prehistory_s"]))
