@@ -392,6 +392,9 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
 
     if not decisions:
         raise ValueError("empty episode")
+    if protocol_version is not None and (not isinstance(protocol_version, str)
+                                         or protocol_version not in _PROTOCOL_FAMILIES):
+        raise ValueError("unknown worker trace protocol_version")
     trace, seen, last_ns = [], set(), -1
     # Three roles share HEGEL_TREE. Resolve the reset by digest to recover
     # both the PID brake calibration and the front-window rules for each.
@@ -416,6 +419,7 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
             role = next(k for k, v in pins["settings_digest"].items() if v == digest)
             _verify_v43_tree_settings(role, causal_config)
     history = fixtures._WorkerHistoryV44(arm, settings_digest, history_config, historical=historical,
+                                        require_prefix=protocol_version == _V44,
                                         replay=replay.handle if replay is not None else None)
     authority = None
     for tick in decisions:
@@ -974,7 +978,13 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                     or any(d["receipt"].get(k, False) is not run.get(k, False) for k in _V52_OPT_INS)
                     or d["receipt"].get("continuation_policy") is not None for d in decisions):
                 raise ValueError("tree receipt disagrees with sealed policy")
-            fifo = ActuationFIFOV4.from_row(row) if require_fifo or stage == "selection_v4" else None
+            version = row.get("protocol_version", run.get("protocol_version"))
+            if run.get("protocol_version", version) != version:
+                raise ValueError("inconsistent panel protocol_version")
+            if version == _V44:
+                fifo = _verify_attempt_fifo_v44(row)
+            else:
+                fifo = ActuationFIFOV4.from_row(row) if require_fifo or stage == "selection_v4" else None
             trial = panel[arm] = dict(safe=row["safe"], contacts=contacts, legal=metrics.get("legal"),
                                       family_uid=row["root"].get("family_uid", root),
                                       crossed="variant_uid" in row["root"],
@@ -982,6 +992,7 @@ def _load_panels(paths, *, raw_harms=None, on_row=None, iter_rows=None, retain_t
                                           source.get("rescue_eligible", True) is True for source in (row, run, metrics))),
                                       trace=_trace(decisions, worker_arm, run["prior_sha256"], run.get("tree_sha256"),
                                                    settings_digest=run.get("settings_digest"),
+                                                   protocol_version=version,
                                                    fifo=fifo, legacy_feedback_only=fifo is None,
                                                    wait_mode=run["config"].get("wait_mode", "full_wait")))
             if diagnostic_only:
@@ -2225,6 +2236,7 @@ def _verify_attempt_fifo_v44(row):
     if fifo != registered:
         raise ValueError("FIFO disagrees with the registered scenario or measured launch")
     fifo.verify(decisions)
+    return fifo
 
 
 def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=None):
@@ -2249,7 +2261,7 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
 
     from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
 
-    if decisions and (row["status"] != "PASS" or resume):
+    if decisions:
         try:
             _verify_attempt_fifo_v44(row)
         except ValueError as exc:
@@ -2266,7 +2278,8 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
     if arm != row["arm"]:
         raise ValueError("worker reset arm disagrees with attempt")
     pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
-    settings = row.get("seal", {}).get("settings")
+    seal = row.get("seal", {})
+    settings = seal.get("settings")
     # Resume has a registered plan per arm. Three distinct roles share the
     # tree arm, so resolve the role from that plan, never from the claimed reset.
     if worker_role in (None, "HEGEL_TREE"):
@@ -2280,12 +2293,21 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
     _verify_v43_tree_settings(worker_role, run.get("config", {}), sealed_settings=settings)
     if arm == "HEGEL_TREE":
         _verify_tree_reset_artifacts(pins, run)
+    backend = seal.get("native_backend")
+    if "native_backend" not in seal and "sources" not in seal:
+        # Standalone worker replays without a policy manifest use the scorer's backend.
+        backend = _worker_native_backend_seal()
+    if not isinstance(backend, dict) or run.get("native_backend") != backend:
+        raise ValueError("worker native_backend disagrees with registered attempt backend")
     if not decisions:
         return
     if row["status"] == "PASS" and not resume:
         # PASS gets full replay in _arm_evidence.
+        prefix = None
         for tick in decisions:
             fixtures._verify_worker_identity_v44(run, tick["receipt"])
+            fixtures._check_worker_prefix_v44(tick, prefix)
+            prefix = fixtures._next_worker_prefix_v44(prefix, tick["receipt"])
         return
     server = _frozen_replay_v44(arm, run["settings_digest"])
     history = fixtures._WorkerHistoryV44(arm, run["settings_digest"], history_config, replay=server.handle)
@@ -3563,12 +3585,35 @@ def _tree_worker():
     return TreeWorker()
 
 
+def _b0_worker_v44():
+    """Attach the committed prefix inside the isolated B0 process, before transport."""
+    from hegel_contingency.contingency_arms import UnifiedPolicyWorkerServer
+
+    class B0Worker(UnifiedPolicyWorkerServer):
+        def handle(self, message):
+            reply = super().handle(message)
+            if message["cmd"] == "reset":
+                self.prefix = None
+            elif message["cmd"] in ("step", "feedback"):
+                # Distinct observations can leave exactly the same frozen PID.
+                reply["worker_prefix_digest"] = self.prefix
+                if message["cmd"] == "feedback":
+                    self.prefix = fixtures._next_worker_prefix_v44(self.prefix, reply)
+            return reply
+
+    return B0Worker()
+
+
 def _serve_tree_worker():
     sys.modules["carla"] = None
-    worker = _tree_worker()
+    worker = None
     for line in sys.stdin:
         try:
             message = decode_msg(line)
+            if message["cmd"] == "reset":
+                worker = _b0_worker_v44() if message["config"].get("arm") == "B0" else _tree_worker()
+            if worker is None:
+                raise ValueError("worker reset required")
             reply = worker.handle(message)
         except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
             reply = dict(ok=False, error=str(exc))
@@ -3750,7 +3795,9 @@ class _Episode(fixtures.Episode):
 
     def policy(self, mode, config):
         with _worker_phase(self):
-            script = Path(__file__).resolve() if config["arm"] == "HEGEL_TREE" else WORKER_SCRIPT
+            extended = config["arm"] == "HEGEL_TREE" or (
+                config["arm"] == "B0" and getattr(self, "instrument_all_scene_actors", False))
+            script = Path(__file__).resolve() if extended else WORKER_SCRIPT
             self.worker_script = script
             pool = getattr(self, "worker_pool", None)
             self.worker = (pool.acquire(self.worker_python, script) if pool is not None
@@ -6785,7 +6832,8 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
         return None
     reference = ref_row["run"]
 
-    decisions = []
+    version = ref_row.get("protocol_version", reference.get("protocol_version"))
+    decisions, prefix = [], None
     run = dict(name=name, mode="contingency", config=copy.deepcopy(plan.config), decisions=decisions,
                physx_t0_retries=0)
     script = Path(__file__).resolve() if plan.arm == "HEGEL_TREE" else WORKER_SCRIPT
@@ -6809,6 +6857,10 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
                 raise ValueError("shared prefix worker feedback mismatch")
             actuation = {k: copy.deepcopy(tick[k]) for k in
                          ("actuation_delay_ticks", "launch_control", "u_queued", "u_clipped") if k in tick}
+            if version == _V44:
+                # The reused physics has an independently executed policy history.
+                actuation["worker_prefix_digest"] = prefix
+                prefix = fixtures._next_worker_prefix_v44(prefix, final)
             decisions.append(dict(frame=tick["frame"], applied_frame=tick["applied_frame"],
                                   observation=copy.deepcopy(observation), policy_ns=latency,
                                   offered_trace=offer["trace_digest"], receipt=final, **actuation))
@@ -6836,6 +6888,8 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
         raise ValueError("shared prefix safety disagrees with " + ref_arm)
     row = dict(root_id=root["root_id"], regime=regime, timing=timing, arm=plan.arm, mechanism=root["mechanism"],
                root=root, run=run, seal=plan.seal, safe=safe, status="PASS", metrics=metrics)
+    if version is not None:
+        row["protocol_version"] = version
     request = dict(rows=[ref_row, row], ref_arm=ref_arm, cand_arm=plan.arm,
                    allow_certification=getattr(entry, "partition", None) == "certification",
                    allow_sealed_replication=getattr(entry, "allow_sealed_replication", False))
@@ -6848,10 +6902,13 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
         request["protocol_version"] = "v4"
     if sys.version_info < (3, 10):
         # Receipt classes require 3.10+. Keep this offline check separate from the policy process.
-        # Retain the terminal snapshot so the isolated verifier also checks the physical end.
-        request["rows"] = [dict(r, run={k: v[-1:] if k == "snapshots" else v for k, v in r["run"].items()
-                                       if k not in ("rays", "verified_transparent_triggers")})
-                           for r in request["rows"]]
+        # Retain the terminal snapshot and the measured /4 launch command.
+        for i, original in enumerate(request["rows"]):
+            trimmed = {k: v for k, v in original["run"].items() if k not in ("rays", "verified_transparent_triggers")}
+            snapshots = trimmed["snapshots"]
+            initial = trimmed["timeline"]["observation_start_frame"]
+            launch = [s for s in snapshots[:-1] if s["frame"] == initial] if version == _V44 else []
+            request["rows"][i] = dict(original, run=dict(trimmed, snapshots=launch + snapshots[-1:]))
         subprocess.run([entry.worker_python, "-I", "-B", str(Path(__file__).resolve()), "--verify-shared-prefix"],
                        input=encode_msg(request), text=True, check=True)
     else:

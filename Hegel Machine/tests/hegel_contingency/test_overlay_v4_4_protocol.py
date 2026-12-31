@@ -156,6 +156,10 @@ def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure
         run["scene_contacts"] = [dict(frame=start+37, actor_id=2, other_actor_id=4,
                                       normal_impulse=[14., 0., 0.], impulse_norm=14., raw_event_count=1)]
     historical._delay(row, delay)
+    if delay:
+        root.update(partition="certification", criticality_stratum="S0",
+                    criticality_profile=dict(matrix.criticality.STRATA["S0"], actuation_delay_s=delay * .05))
+        run.update(criticality_stratum="S0", criticality_profile=root["criticality_profile"])
     for s in changes:
         run["decisions"][s]["receipt"]["u_selected"]["brake"] = .4
         historical._brake(row, s+delay, selected=False)
@@ -287,7 +291,7 @@ def _edge_arms_v44(edge, left, right):
                          if edge.coupling.reason == "post_contact_numerical_divergence" else None)
         for trace, arm in zip(traces, arms):
             trace.bind_non_gear_prefixes(arm, horizon, tick, prefix_verified=edge.strict_receipt["prefix_verified"],
-                                         numerical_end=numerical_end)
+                                         numerical_end=numerical_end, gear=v4._first_gear_diff_v44(edge.strict_receipt))
     return arms
 
 
@@ -717,6 +721,21 @@ def test_tierl_p1_05_registration_requires_signed_exposure_bounds(diagnostic):
         target[field] = original
 
 
+def _synthetic_producer_clock():
+    """Keep sequential producer events ordered across host wall-clock corrections."""
+    from datetime import datetime, timedelta
+    from itertools import count
+
+    events = count()
+
+    class ProducerClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, tzinfo=tz) + timedelta(seconds=next(events))
+
+    return patch.object(matrix, "datetime", ProducerClock)
+
+
 def _compact_certificate(case, *, stage="certification", censored=False, emergency=None, retry=False):
     """Build a single-root receipt through producer reconciliation, without invoking the worker backend."""
     spec = promotion.OVERLAY_PROTOCOL_V4_4_SPEC
@@ -748,7 +767,8 @@ def _compact_certificate(case, *, stage="certification", censored=False, emergen
                 row["run"]["decisions"][i]["observation"] = _wire_step_v44(i)
         discarded = _tierl_discard(rows[E][B5], rows[E][M])
         raw.insert(0, (B5, discarded))
-    attempts = [_attempts(row for name, row in raw if name == n) for n in roster]
+    with _synthetic_producer_clock():
+        attempts = [_attempts(row for name, row in raw if name == n) for n in roster]
 
     def synthetic_arm(matrix, reg, name, row, root, regime, *, physical_prefix, attempt_pins):
         trace = screen._physical_trace_v44(row, physical_prefix=physical_prefix)
@@ -920,6 +940,90 @@ def _r15_worker_row(name, contact, *, speed=13., delay=0, perturb=0., terminal_f
     return row
 
 
+def test_r16_p0_01_b0_worker_prefix_survives_transport_wrapper_reuse():
+    def step(t, offset=0.):
+        ego = dict(_wire_step_v44(t)["ego"], lateral_offset_m=offset)
+        front = [dict(kind="pedestrian", lateral_m=3., gap_m=15. - .65*t, speed_mps=2.4)]
+        return make_step(t * 50_000_000, ego, front, [], [], [[10., 0.]], [])
+
+    left, right, replay = (_r13_worker_episode(B)[0] for _ in range(3))
+    a, b = left.drive(step(0)), right.drive(step(0, .1))
+    assert a["controller_memory_digest"] == b["controller_memory_digest"]
+    assert a["observation_digest"] != b["observation_digest"]
+    left.worker.request.side_effect = right.worker.request.side_effect
+    with pytest.raises(ValueError, match="controller memory prefix"):
+        left.drive(step(1))
+    assert left.client.apply_batch_sync.call_count == 1
+    replay.drive(step(0, .1))
+    replay.drive(step(1))
+    tape = replay.run["decisions"]
+
+    def verify(ticks):
+        return matrix._trace(ticks, B, settings_digest=replay.run["settings_digest"], protocol_version=VERSION)
+
+    assert len(verify(tape)) == 2
+    splice = left.run["decisions"] + tape[1:]
+    for invalid in (splice, tape):
+        with pytest.raises(ValueError, match="controller memory prefix"):
+            verify([{k: v for k, v in d.items() if k != "worker_prefix_digest"} for d in invalid])
+    with pytest.raises(ValueError, match="controller memory prefix"):
+        verify(splice)
+
+
+@pytest.mark.parametrize("startup", [True, False])
+def test_r16_p0_02_attempt_backend_matches_reset_on_reconciliation_and_resume(tmp_path, startup):
+    passed = _timeout_worker_row_v44(B)
+    if startup:
+        failed, _ = _startup_attempt_v44(passed, TimeoutError("CARLA RPC timeout"))
+        failed["run"]["server_confirmed_rpc_timeouts"] = [
+            dict(prev_frame=1000, observed_frame=1000, effect="not_applied")]
+    else:
+        failed = _tierl_discard(passed, None, kind="infra")
+    failed["seal"] = dict(native_backend=deepcopy(passed["run"]["native_backend"]))
+    failed["run"]["native_backend"]["compiled_binary_sha256"] = "0" * 64
+    rows = [deepcopy(failed), passed]
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="native_backend"):
+        screen.reconcile_attempt_history_v4(rows, {(1, "E", B)}, attempt_manifest=_attempts(rows),
+                                            protocol_version=VERSION)
+    with pytest.raises(ValueError, match="native_backend"):
+        _r15_resume_one(tmp_path / "resume.jsonl", failed)
+
+
+def test_r16_p0_03_pass_fifo_binds_observation_start_ego_command():
+    episode, row, _ = _r13_worker_episode(B)
+    run = row["run"]
+    launch = run["snapshots"][0]["actors"][0]["command"]
+    episode.actuation_queue = matrix.deque([launch])
+    for tick in range(3):
+        episode.drive(_wire_step_v44(tick))
+    run["decisions"][0]["launch_control"] = dict(launch)
+    run["timeline"].update(actuation_delay_ticks=1, actuation_delay_s=.05)
+    run["criticality_profile"] = row["root"]["criticality_profile"] = dict(actuation_delay_s=.05)
+    matrix._verify_attempt_fifo_v44(row)
+    launch["throttle"] = .875
+    assert run["decisions"][0]["receipt"]["u_applied"]["throttle"] == .2
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="FIFO"):
+        screen.reconcile_attempt_history_v4([row], {(1, "E", B)}, attempt_manifest=_attempts([row]),
+                                            protocol_version=VERSION)
+
+
+@pytest.mark.parametrize("version", [promotion.OVERLAY_PROTOCOL_V4_2_VERSION, historical.V43])
+def test_r16_p0_11_load_panels_replays_historical_worker_without_v44_prefix(version):
+    run, seal, _ = historical._v43_worker(M, ticks=2)
+    start = run["decisions"][0]["frame"]
+    run.update(seed=1, collisions=[], timeline=dict(observation_start_frame=start, follower_cohort=COHORT))
+    row = dict(root_id=1, root={}, arm=M, regime="E", timing="exogenous", mechanism="lead_hard_brake",
+               status="PASS", safe=True, run=run, seal=seal, protocol_version=version)
+
+    def load():
+        return matrix._load_panels([[row]], iter_rows=iter, require_fifo=True)[0]
+
+    assert len(load()[("1", "E", "exogenous")][M]["trace"]) == 2
+    row["protocol_version"] = "unknown"
+    with pytest.raises(ValueError, match="protocol_version"):
+        load()
+
+
 def test_r15_p0_08_distinct_float32_responses_follow_observation_drift():
     left, right = _r15_worker_row(M, 4, speed=12.), _r15_worker_row(V, 4, speed=12., perturb=2**-20)
     a, b = (row["run"]["decisions"][6]["receipt"]["u_applied"] for row in (left, right))
@@ -944,17 +1048,33 @@ def test_r15_p0_09_pending_terminal_offer_is_unresolved():
     assert v4._replay_edge(edge.to_dict(), *_edge_arms_v44(edge, left, right), v44=True) == edge
 
 
-def test_r15_p0_13_impact_interval_binds_primary_impulse(impact_pair_v44):
+def test_r15_p0_13_impact_interval_allows_actuated_primary_impulse_and_binds_common_primary(impact_pair_v44):
     left, right = impact_pair_v44
     edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "IMPACT_INTERVAL_AMBIGUITY"
     assert v4._replay_edge(edge.to_dict(), *_edge_arms_v44(edge, left, right), v44=True) == edge
+    # At f == common (115), ego already applied a different control during
+    # [114, 115], so the collision impulse at frame 115 legitimately differs.
     with patch.dict(right["run"]["collisions"][0], normal_impulse=[0., 125., 0.]):
         changed = screen.reconstruct_direct_edge_v44(left, right)
-        assert changed.classification == "UNRESOLVED"
-        assert changed.coupling.reason == "pre_divergence_contact_mismatch"
-        arms = _edge_arms_v44(edge, left, right)
+        assert changed.classification == "IMPACT_INTERVAL_AMBIGUITY"
+        assert v4._replay_edge(changed.to_dict(), *_edge_arms_v44(changed, left, right), v44=True) == changed
+    # Any callback mismatch strictly before f (e.g., frame 114) is still rejected.
+    pre_hit = dict(frame=right["run"]["timeline"]["observation_start_frame"] + 114,
+                   actor_id=2, other_actor_id=4, raw_event_count=1,
+                   normal_impulse=[14., 0., 0.], impulse_norm=14.)
+    with patch.dict(right["run"], scene_contacts=[pre_hit]):
+        assert screen.reconstruct_direct_edge_v44(left, right).classification == "UNRESOLVED"
+    # On COMMON_PRIMARY_ONLY (f > common), frame common precedes ego actuation
+    # and its 3D impulse vector MUST still match on both raw and compact paths.
+    post_left, post_right = _row(M, [(4, 2)]), _row(V, [(4, 2)], changes=(4,))
+    post_edge = screen.reconstruct_direct_edge_v44(post_left, post_right)
+    assert post_edge.classification == "COMMON_PRIMARY_ONLY"
+    with patch.dict(post_right["run"]["collisions"][0], normal_impulse=[0., 125., 0.]):
+        assert screen.reconstruct_direct_edge_v44(post_left, post_right).classification == "UNRESOLVED"
+        arms = _edge_arms_v44(post_edge, post_left, post_right)
         with pytest.raises(ValueError, match="physical callback"):
-            v4._replay_edge(edge.to_dict(), *arms, v44=True)
+            v4._replay_edge(post_edge.to_dict(), *arms, v44=True)
 
 
 @pytest.mark.parametrize("ticks", (157, 158))
@@ -1532,12 +1652,9 @@ def test_t17_14_stress_family_8fc33634_receives_no_episode_specific_exception():
 
 def _acquire(workers, doc, partition, reg=None):
     """Reuse frozen worker offers and generate distinct prospective /4 episode records."""
-    from datetime import datetime, timedelta
-    from itertools import count
-
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
         episodes = historical._worker_episodes(workers, doc, partition, registration=reg or dict(protocol_version=VERSION))
-    walker_frames, pose_cache = {}, {}
+    walker_frames, pose_cache, linked_tapes = {}, {}, {}
     current_root = None
     for key, panel in episodes.items():
         for name, row in panel.items():
@@ -1553,6 +1670,16 @@ def _acquire(workers, doc, partition, reg=None):
                 run.update(decisions=twin["run"]["decisions"], snapshots=twin["run"]["snapshots"])
                 metrics.update(ticks=157, completed=True, geometric_completed=True,
                                timeout=False, horizon_seconds=157*.05)
+            # Keep historical worker tapes immutable while sharing the linked /4 copies.
+            tape = run["decisions"]
+            if id(tape) not in linked_tapes:
+                linked, prefix = [], None
+                for tick in tape:
+                    linked.append(dict(tick, worker_prefix_digest=prefix))
+                    prefix = canonical_digest([prefix, tick["receipt"]["trace_digest"]])
+                linked_tapes[id(tape)] = linked
+                linked_tapes[id(linked)] = linked
+            run["decisions"] = linked_tapes[id(tape)]
             metrics.update(progress_m=57., min_rear_gap_m=21.5 if row["regime"] in matrix.REAR_DELAYS else None,
                            peak_decel_mps2=0., peak_jerk_mps3=0.)
             if "pedestrian" in run["actors"]:
@@ -1560,16 +1687,7 @@ def _acquire(workers, doc, partition, reg=None):
             for hit in run["collisions"]:
                 hit.update(actor_id=run["actors"]["ego"], normal_impulse=[90., 0., 0.], impulse_norm=90.)
             _finalize(row, pose_cache=pose_cache)
-    # The synthetic ladder has no CARLA clock. Stamp its sequential producer
-    # events deterministically, independent of host clock corrections.
-    events = count()
-
-    class ProducerClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return cls(2026, 1, 1, tzinfo=tz) + timedelta(seconds=next(events))
-
-    with patch.object(matrix, "datetime", ProducerClock):
+    with _synthetic_producer_clock():
         return episodes, [_attempts((panel[n] for panel in episodes.values()), shared_tapes=True)
                           for n in next(iter(episodes.values()))]
 
@@ -3753,9 +3871,7 @@ def _r8_server_snapshot(episode, frame):
 
 def _drive_pair_v44(decision, run):
     """Obtain both command/1 receipts for the control seen by the mock CARLA actor."""
-    from hegel_contingency.contingency_arms import UnifiedPolicyWorkerServer
-
-    worker = UnifiedPolicyWorkerServer()
+    worker = matrix._b0_worker_v44()
     config = dict(matrix.fixtures.F08_CONFIG, arm=B, follower_tail=True)
     run.update(worker.handle(dict(cmd="reset", episode_id="drive", mode="contingency", config=config)),
                config=config)
@@ -3763,7 +3879,8 @@ def _drive_pair_v44(decision, run):
         step = _wire_step_v44(t)
         offer = worker.handle(step)
         final = worker.handle(dict(cmd="feedback", applied=prior["receipt"]["u_applied"]))
-        prior.update(observation=step, receipt=final, offered_trace=offer["trace_digest"])
+        prior.update(observation=step, receipt=final, offered_trace=offer["trace_digest"],
+                     worker_prefix_digest=offer["worker_prefix_digest"])
     step = _wire_step_v44(decision["observation"]["decision_ns"] // 50_000_000)
     offer = worker.handle(step)
     final = worker.handle(dict(cmd="feedback", applied=decision["receipt"]["u_applied"]))
@@ -3989,6 +4106,77 @@ def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, tim
     if applied:
         with patch.dict(passed["run"], collisions=[]), pytest.raises(ValueError, match="prefix"):
             ledger.verify_recovery(passed)
+
+
+def test_r16_p1_01_readiness_reconciles_retained_arm_with_producer_pass():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    arms = summary["episodes"][E]["arms"]
+    for field, value in (("trajectory_digest", "f"*64), ("rescue_eligible", True),
+                         ("first_scene_contact_frame", 1), ("rear_first_scene_contact_frame", 1001)):
+        with patch.dict(arms[B], {field: value}):
+            assert _r14_readiness(panels, deepcopy(summary)) == (False, ["discover.attempt_inventory"])
+
+    def replace_pass(row):
+        _, (item,), _ = screen.reconcile_attempt_history_v4(
+            [(B5, row)], {(1, "E", B5)}, attempt_manifest=_attempts([row]), protocol_version=VERSION)
+        inventory = summary["attempt_inventory"]
+        inventory[next(i for i, old in enumerate(inventory) if old["arm"] == B5)] = item
+        summary["attempt_inventory_digest"] = canonical_digest(inventory)
+        arm = arms[B5] = dict(_arm(row), trajectory_digest=item["row_digest"])
+        arm["contact_profile"] = arm["contact_profile"].to_dict()
+        return arm
+
+    arm = replace_pass(_row(B5, [(75, 2)], scene=True))
+    assert _r14_readiness(panels, deepcopy(summary)) == (True, [])
+    van = extract_contact_profile(_row(B5, [(75, 4)])["run"]).to_dict()
+    for field, value in (("contact_profile", van), ("scene_contact_events", [[1037, "van", "lead"]]),
+                         ("safe", True), ("rescue_eligible", False), ("first_ego_contact_frame", 74),
+                         ("first_illegal_applied_frame", 30), ("compact_non_gear_ticks", {"2": "f"*64})):
+        with patch.dict(arm, {field: value}):
+            assert _r14_readiness(panels, deepcopy(summary)) == (False, ["discover.attempt_inventory"]), field
+    # A source may explicitly veto rescue credit despite a tracked contact.
+    arm = replace_pass(dict(_row(B5, [(75, 2)]), rescue_eligible=False))
+    arm["rescue_eligible"] = False
+    assert _r14_readiness(panels, deepcopy(summary)) == (True, [])
+    arm["rescue_eligible"] = True
+    assert _r14_readiness(panels, summary) == (False, ["discover.attempt_inventory"])
+
+
+def test_r16_p1_02_readiness_derives_family_counts_exposure_and_nested_harm():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    roster = v4.ROSTER_V4_4
+    rows = {(i, "E", n): _row(n, ticks=2, family=f"F{i}", root_id=i)
+            for i in range(1, 13) for n in roster}
+    _, inventory, digest = screen.reconcile_attempt_history_v4(
+        [(n, row) for (_, _, n), row in rows.items()], set(rows),
+        attempt_manifest=[_attempts([row]) for row in rows.values()], protocol_version=VERSION)
+    edge = screen.reconstruct_direct_edge_v44(rows[1, "E", M], rows[1, "E", V])
+    cells = {}
+    for i in range(1, 13):
+        arms = {n: dict(attempt_uid=rows[i, "E", n]["attempt_uid"], censoring=dict(right_censored=False))
+                for n in roster}
+        cells[f"{i}/E/exogenous"] = dict(family_uid=f"F{i}", regime="E", arms=arms,
+                                        edges={"emergency_to_candidate": edge.to_dict()})
+    summary.update(episodes=cells, attempt_inventory=inventory, attempt_inventory_digest=digest,
+                   n_families=12, n_exposure_failure_families=0,
+                   exposure_failure_ucb_95=cert.clopper_pearson_upper(0, 12))
+    assert _r14_readiness(panels, deepcopy(summary)) == (True, [])
+    collapsed = deepcopy(summary)
+    for cell in collapsed["episodes"].values():
+        cell["family_uid"] = "F1"
+    assert _r14_readiness(panels, collapsed) == (False, ["discover.summary_counts"])
+    post = _comparison_rows("post")
+    failed = screen.reconstruct_direct_edge_v44(post[M], post[V])
+    assert failed.classification == "COMMON_PRIMARY_ONLY"
+    with patch.dict(cells[E]["edges"], emergency_to_candidate=failed.to_dict()):
+        assert _r14_readiness(panels, deepcopy(summary)) == (False, ["discover.summary_counts"])
+    for report in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
+        for field, value in (("n_exposed_harm", 1), ("exposed_harm_families", ["F1"]),
+                             ("n_coupling_failures", 1), ("n_coupled_exposed", 1)):
+            with patch.dict(summary[report], {field: value}):
+                assert _r14_readiness(panels, deepcopy(summary)) == (False, ["discover.summary_counts"]), field
 
 
 @pytest.mark.parametrize("failure", ["finish", "row", "partial_row"])
@@ -4312,7 +4500,7 @@ def _r13_worker_episode(name, ticks=3, *, root_id=1):
             del config[key]
         config.update(tree_json_path=str(folder / "empty_v3_T1_tree.json"),
                       leaf_support_path=str(folder / "empty_v3_T1_support.json"))
-    server = matrix._tree_worker() if tree else UnifiedPolicyWorkerServer()
+    server = matrix._tree_worker() if tree else matrix._b0_worker_v44() if name == B else UnifiedPolicyWorkerServer()
     reset = dict(cmd="reset", config=config, episode_id="r13", mode="contingency")
     episode, row = _fake_episode(), _row(name, ticks=ticks, root_id=root_id)
     run = episode.run = row["run"]
@@ -4587,6 +4775,106 @@ def test_r15_p0_01_historical_synthetic_brake_is_not_a_frozen_offer():
     assert len(matrix._trace(*args, settings_digest=run["settings_digest"], protocol_version=historical.V43)) == 2
     with pytest.raises(ValueError, match="controller memory"):
         matrix._trace(*args, settings_digest=run["settings_digest"], protocol_version=VERSION)
+
+
+@pytest.mark.parametrize("observed,moved", [(6, 8), (8, 6)])
+def test_r16_p0_05_intermediate_observation_constrains_numerical_boundary(observed, moved):
+    left, right = (_row(name, [(4, 2)]) for name in (M, V))
+    _r9_feedback(right, obs=observed, policy=9)
+    right["run"]["snapshots"][4]["actors"][1]["vy"] = .002
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.first_mismatch_tick == 4 and edge.prefix_end_applied_frame == observed
+    arms = _edge_arms_v44(edge, left, right)
+    for row, arm in zip((left, right), arms):
+        screen._physical_trace_v44(row).bind_non_gear_prefixes(arm, 157, 7, numerical_end=moved)
+    assert v4._replay_edge(edge.to_dict(), *arms, v44=True) == edge
+    forged = dict(edge.to_dict(), prefix_end_applied_frame=moved)
+    with pytest.raises(ValueError, match="observation prefixes"):
+        v4._replay_edge(historical._redigest(forged), *arms, v44=True)
+
+
+@pytest.mark.parametrize("ticks", (157, 158))
+def test_r16_p0_06_equal_commands_extend_sparse_prefix_to_matched_horizon(ticks):
+    arms = {}
+    for row in (_row(B5), _row(M, changes=(156,), ticks=ticks)):
+        if row["metrics"]["ticks"] > 157:
+            row["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+        trace = screen._physical_trace_v44(row)
+        arm = arms[row["arm"]] = _arm(row, trace)
+        for tick in (155, 156):
+            trace.bind_non_gear_prefixes(arm, 157, tick)
+        # The proof at 156 must be inferred before extending to 157.
+        del arm["compact_non_gear_prefixes"]["156"], arm["compact_applied_prefixes"]["156"]
+    v4._verify_shared_commitments_v44(arms, {})
+    arms[M]["compact_non_gear_ticks"]["156"] = arms[B5]["compact_non_gear_ticks"]["156"]
+    with pytest.raises(ValueError, match="compact_non_gear_prefixes"):
+        v4._verify_shared_commitments_v44(arms, {})
+
+
+@pytest.mark.parametrize("field", ("compact_applied_prefixes", "compact_non_gear_prefixes"))
+def test_r16_p0_07_empty_command_prefix_is_canonical(field):
+    left, right = _row(M), _row(V, changes=(0,))
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    arms = _edge_arms_v44(edge, left, right)
+    assert v4._replay_edge(edge.to_dict(), *arms, v44=True) == edge
+    for arm in arms:
+        assert arm[field]["0"] == v4.make_packet_digest([])
+        arm[field]["0"] = "a" * 64
+        with pytest.raises(ValueError, match="empty command prefix"):
+            screen._compact_non_gear_digest_v44(arm)
+    with pytest.raises(ValueError, match="empty command prefix"):
+        v4._replay_edge(edge.to_dict(), *arms, v44=True)
+
+
+def test_r16_p0_08_identical_applied_tapes_agree_on_gear_against_third_arm(identity_certificate_v44):
+    report = deepcopy(identity_certificate_v44[1])
+    edges = report["episodes"][E]["edges"]
+    forged = edges["native_to_emergency"]
+    forged["strict_receipt"]["first_gear_divergence_tick"] = 120
+    edges["native_to_emergency"] = historical._redigest(forged)
+    report.pop("signature")
+    v4._sign_receipt(dict(selection_public_key=PUBLIC), report, KEY)
+    with pytest.raises(ValueError, match="gear"):
+        _replay_certificate_v44(report)
+
+
+def test_r16_p0_08_gear_chronology_across_three_distinct_tapes():
+    rows = {name: _row(name) for name in (B, M, B5, V)}
+    for name, tick in ((M, 9), (V, 11)):
+        run = rows[name]["run"]
+        run["decisions"][tick]["receipt"]["u_applied"]["gear"] = 2
+        _stamp_ego_commands_v44(run)
+    cell = _cell(rows)
+    edge = cell["edges"]["native_to_emergency"]
+    a, b = cell["arms"][B], cell["arms"][M]
+    assert edge.classification == "UNRESOLVED"
+    assert v4._replay_edge(edge.to_dict(), a, b, v44=True) == edge
+    with pytest.raises(ValueError, match="gear"):
+        v4._replay_edge(edge.to_dict(), a, dict(b, applied_commands_digest=a["applied_commands_digest"]), v44=True)
+    forged = edge.to_dict()
+    forged["strict_receipt"]["first_gear_divergence_tick"] = 10
+    cell["edges"]["native_to_emergency"] = historical._redigest(forged)
+    with pytest.raises(ValueError, match="three command tapes"):
+        v4.evaluate_episode_joint_containment_v44(E, cell)
+
+
+def test_r16_p0_08_unmatched_end_requires_gear_inclusive_prefix():
+    left, right = _row(M, [(4, 2)]), _row(V, [(4, 2)], ticks=158)
+    right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    unmatched = screen.reconstruct_direct_edge_v44(left, right)
+    assert unmatched.coupling.reason == "unmatched_end" and unmatched.classification == "COMMON_PRIMARY_ONLY"
+    assert v4._replay_edge(unmatched.to_dict(), *_edge_arms_v44(unmatched, left, right), v44=True) == unmatched
+    right["run"]["decisions"][8]["receipt"]["u_applied"]["gear"] = 2
+    _stamp_ego_commands_v44(right["run"])
+    gear = screen.reconstruct_direct_edge_v44(left, right)
+    a, b = _edge_arms_v44(gear, left, right)
+    assert gear.classification == "UNRESOLVED" and v4._replay_edge(gear.to_dict(), a, b, v44=True) == gear
+    assert a["compact_applied_prefixes"]["9"] != b["compact_applied_prefixes"]["9"]
+    with pytest.raises(ValueError, match="gear"):
+        v4._replay_edge(unmatched.to_dict(), a, b, v44=True)
+    b["compact_applied_prefixes"]["157"] = a["compact_applied_prefixes"]["157"]
+    with pytest.raises(ValueError, match="compact_applied_prefixes"):
+        v4._replay_edge(unmatched.to_dict(), a, b, v44=True)
 
 
 @pytest.mark.parametrize("phase", ["step", "feedback"])
@@ -4934,6 +5222,101 @@ def test_r14_p0_14_scene_groups_cover_distinct_clocks_and_roles():
         screen.validate_attempt_inventory_v44(inventory, cells)
 
 
+def test_r16_p0_04_terminal_missing_lead_is_role_aligned_across_carla_spawns():
+    rows = {n: _row(n, [(155, 2)], ticks=195) for n in (B, M, B5, V)}
+    for name, row in rows.items():
+        _latch_earlier_task(row, 157)
+        run = row["run"]
+        offset = 50 if name == V else 0
+        run["actors"] = {role: actor + offset for role, actor in run["actors"].items()}
+        for snapshot in run["snapshots"]:
+            for state in snapshot["actors"]:
+                state["actor_id"] += offset
+        hit, = run["collisions"]
+        hit.update(actor_id=1 + offset, other_actor_id=2 + offset)
+        last = run["snapshots"][-1]
+        last["actors"].pop(1)
+        last["missing_actor_ids"] = run["missing_actor_ids"] = [2 + offset]
+    assert screen.reconstruct_direct_edge_v44(rows[M], rows[V]).coupling.reason == "no_divergence"
+    live, report = _compact_certificate("identity", emergency=rows)
+    for cell in (live[E], _replay_certificate_v44(report)[E]):
+        left, right = (cell["arms"][name] for name in (M, V))
+        assert left["missing_actor_ids"] == [2] and right["missing_actor_ids"] == [52]
+        assert left["missing_actor_roles"] == right["missing_actor_roles"] == ["lead"]
+        assert left["physical_evidence_digest"] == right["physical_evidence_digest"]
+        assert not cell["emergency_candidate_identity_witness"]["verified"]
+        with patch.dict(right, missing_actor_roles=["van"]), pytest.raises(ValueError, match="missing actor"):
+            v4.evaluate_episode_joint_containment_v44(E, cell)
+
+
+@pytest.mark.parametrize("source", ["terminal", "recovery", "reference"])
+def test_r16_p0_09_actor_prefix_implies_commands_across_different_terminal_tapes(source):
+    left = _retry_row_v44(B, ticks=5)
+    right = _retry_row_v44(B5, ticks=5, changes=(4,))
+    first = (_retry_row_v44(M, ticks=2) if source == "reference"
+             else _tierl_discard(left, None, kind="infra", uid="first"))
+    rows = [first, left]
+    if source == "terminal":
+        rows.append(_retry_row_v44(M, ticks=2))
+    else:
+        ref = left if source == "reference" else None
+        rows.append(_tierl_discard(right, ref, kind="physx" if ref else "infra", uid="second"))
+    rows.append(right)
+    cells = {(1, "E", r["arm"]) for r in rows}
+    _, inventory, _ = screen.reconcile_attempt_history_v4(
+        rows, cells, attempt_manifest=_attempts(rows), protocol_version=VERSION)
+    items = {i["attempt_uid"]: i for i in inventory}
+    a, b = items[left["attempt_uid"]], items[right["attempt_uid"]]
+    assert a["checkpoint"]["applied_commands_digest"] != b["checkpoint"]["applied_commands_digest"]
+    other = items[rows[2]["attempt_uid"]]
+    cp = other["checkpoint"]
+    states = items[first["attempt_uid"]]["checkpoint"]["actor_states_digest"]
+    if source == "reference":
+        # The reference and discard agree. A third tape retains the same
+        # actor states as the discard at the mismatch frame.
+        cp["actor_states_digest"] = states
+        a["referenced_prefix_digests"]["2"]["applied_commands_prefix_digest"] = "f" * 64
+    assert cp["actor_states_digest"] == states
+    _reseal_attempt(cp, applied_commands_digest="f" * 64)
+    _reseal_attempt(other["finish"], checkpoint_digest=cp["sha256"])
+    if source == "recovery":
+        _reseal_attempt(b["recovered_prefixes"]["second"], applied_commands_digest="f" * 64)
+    with pytest.raises(ValueError, match="same frame"):
+        screen.validate_attempt_inventory_v44(inventory, cells)
+
+
+@pytest.mark.parametrize("flag", [dict(diagnostic_only=True), dict(archived_scene_sensor_coverage=["rear"])])
+def test_r16_p0_10_live_arm_cannot_select_archived_replay(identity_certificate_v44, flag):
+    live, report = deepcopy(identity_certificate_v44)
+    report["episodes"][E]["arms"][B5].update(flag)
+    report.pop("signature")
+    v4._sign_receipt(dict(selection_public_key=PUBLIC), report, KEY)
+    with pytest.raises(ValueError, match="archived diagnostic"):
+        _replay_certificate_v44(report)
+    arms = live[E]["arms"]
+    arms[B5].update(flag, actor_states_digest=arms[B]["actor_states_digest"])
+    with pytest.raises(ValueError, match="archived diagnostic"):
+        v4.evaluate_episode_joint_containment_v44(E, live[E])
+
+
+def test_r16_p0_10_archived_comparison_requires_explicit_diagnostic_mode():
+    panel = {}
+    for name in (B, M, B5, V):
+        row = _row(name)
+        arm = _arm(row)
+        coverage = dict(diagnostic_only=True, archived_scene_sensor_coverage=["rear"])
+        row["run"].update(protocol_version=historical.V43, **coverage)
+        trace = screen._physical_trace_v44(row, archived_diagnostic=True)
+        arm.update(coverage, **trace.compact_evidence(arm["observation_start_frame"]))
+        panel[name] = row, trace, arm
+    spec = promotion.OVERLAY_PROTOCOL_V4_4_SPEC
+    cell = v4._matched_cell_v4(panel, "family", "E", spec["downstream_roster"],
+                               v4._pairs("certification", V), spec, archived=True)
+    assert not v4.evaluate_episode_joint_containment_v44(E, cell, archived=True)["identity_verified"]
+    with pytest.raises(ValueError, match="archived diagnostic"):
+        v4.evaluate_episode_joint_containment_v44(E, cell)
+
+
 def test_r14_p0_15_pass_recovery_and_referenced_prefix_share_commands_at_same_frame():
     ref, passed = (_retry_row_v44(n, ticks=5) for n in (B, B5))
     failure = _tierl_discard(ref, None, kind="infra", uid="failed")
@@ -5026,7 +5409,8 @@ def test_r14_p1_03_optional_comparator_seal_must_match_across_dev_panels():
 
 
 def _r15_resume_one(path, row, name=B):
-    plan = dict(settings=promotion.OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]["settings"][name])
+    plan = dict(settings=promotion.OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]["settings"][name],
+                native_backend=matrix._worker_native_backend_seal())
     row["seal"] = plan
     start, finish = _attempts([row])
     chain = finish.pop("checkpoints")

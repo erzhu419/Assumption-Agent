@@ -254,7 +254,7 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, ph
             or run["native_backend"] != _worker_backend(reg)):
         raise ValueError("unregistered v4 arm seal")
     decisions = run["decisions"]
-    fifo = ActuationFIFOV4.from_row(row)
+    fifo = matrix._verify_attempt_fifo_v44(row) if v44 else ActuationFIFOV4.from_row(row)
     delay = (root.get("criticality_profile") or {}).get("actuation_delay_s", 0.)
     if abs(fifo.delay * matrix.fixtures.DT - delay) > 1e-9:
         raise ValueError("FIFO delay disagrees with the registered scenario")
@@ -644,16 +644,32 @@ def _first_applied_diff_v44(receipt):
     return receipt.get("post_drift_applied_decision_tick") if tick is None else tick
 
 
-def _verify_shared_commitments_v44(arms, matched):
+def _first_gear_diff_v44(receipt):
+    gear = receipt["first_gear_divergence_tick"]
+    if "post_drift_gear_divergence_tick" in receipt:
+        measured = receipt["post_drift_gear_divergence_tick"]
+        if (gear is not None or receipt["reason"] != "post_contact_numerical_divergence"
+                or type(measured) is not int or not 0 <= measured < receipt["matched_horizon"]):
+            raise ValueError("invalid post-drift gear difference")
+        return measured
+    return gear
+
+
+def _verify_shared_commitments_v44(arms, matched, *, archived=False):
     """Propagate prefix equality through all arms, including sparse comparator proofs."""
     physical = ("ticks", "task_terminal_tick", "evidence_terminal_tick", "completed", "timeout",
                 "legal_full", "legal_pre_contact", "censoring", "actor_states_digest", "applied_commands_digest",
-                "physical_callbacks_digest", "diagnostic_only", "missing_actor_ids")
-    for left, right in combinations(arms.values(), 2):
+                "physical_callbacks_digest")
+    missing = {}
+    for name, arm in arms.items():
+        screen._check_compact_mode_v44(arm, archived=archived)
+        missing[name] = screen._missing_actor_roles_v44(arm)
+    for a, b in combinations(arms, 2):
+        left, right = arms[a], arms[b]
         if (left["physical_evidence_digest"] == right["physical_evidence_digest"]
-                and any(left.get(k) != right.get(k) for k in physical)):
+                and (missing[a] != missing[b] or any(left.get(k) != right.get(k) for k in physical))):
             raise ValueError("physical digest contradicts compact endpoint evidence")
-        if (left["ticks"] == right["ticks"] and not left.get("diagnostic_only") and not right.get("diagnostic_only")
+        if (not archived and left["ticks"] == right["ticks"]
                 and left["actor_states_digest"] == right["actor_states_digest"]
                 and left["applied_commands_digest"] != right["applied_commands_digest"]):
             raise ValueError("live actor states contradict applied command commitments")
@@ -663,6 +679,7 @@ def _verify_shared_commitments_v44(arms, matched):
     levels = defaultdict(lambda: defaultdict(dict))
     prefixes = ("compact_applied_prefixes", "compact_non_gear_prefixes", "compact_observation_prefixes")
     for name, arm in arms.items():
+        screen._check_empty_prefixes_v44(arm)
         end = arm["ticks"]
         for field in (*prefixes, "compact_non_gear_ticks"):
             proofs = arm.get(field, {})
@@ -702,52 +719,77 @@ def _verify_shared_commitments_v44(arms, matched):
             if seen.setdefault(groups[name], digest) != digest:
                 raise ValueError(f"inconsistent shared {field} at {tick}")
 
-    applied, non_gear, observations = ({name: name for name in arms} for _ in range(3))
-    for tick, level in sorted(levels.items(), reverse=True):
-        # A length-k command prefix excludes the individual command at k.
-        check(non_gear, level["compact_non_gear_ticks"], "compact_non_gear_ticks", tick)
-        for a, b in level["matched"]:
-            join(non_gear, a, b)
-        for groups, fields in ((applied, ("applied_commands_digest", "compact_applied_prefixes")),
-                               (non_gear, ("compact_non_gear_prefixes",)),
-                               (observations, ("observation_feedback_digest", "compact_observation_prefixes"))):
-            for field in fields:
-                connect(groups, level[field])
-            for field in fields:
-                check(groups, level[field], field, tick)
-            if groups is applied:
-                connect(non_gear, applied)
+    changed = True
+    while changed:
+        changed = False
+        applied, non_gear, observations = ({name: name for name in arms} for _ in range(3))
+        for tick, level in sorted(levels.items(), reverse=True):
+            # A length-k command prefix excludes the individual command at k.
+            commands = level["compact_non_gear_ticks"]
+            check(non_gear, commands, "compact_non_gear_ticks", tick)
+            for a, b in level["matched"]:
+                join(non_gear, a, b)
+            for groups, fields in ((applied, ("applied_commands_digest", "compact_applied_prefixes")),
+                                   (non_gear, ("compact_non_gear_prefixes",)),
+                                   (observations, ("observation_feedback_digest", "compact_observation_prefixes"))):
+                for field in fields:
+                    connect(groups, level[field])
+                for field in fields:
+                    check(groups, level[field], field, tick)
+                if groups is applied:
+                    connect(non_gear, applied)
+            # Equal prefixes followed by equal commands also agree one tick
+            # later. Feed those facts into the next sweep until closure.
+            for a, b in combinations(commands, 2):
+                if non_gear[a] == non_gear[b] and commands[a] == commands[b]:
+                    following = levels[tick + 1]["matched"]
+                    if (a, b) not in following:
+                        following[a, b] = True
+                        changed = True
 
 
-def _verify_command_chronology_v44(arms, edges):
+def _verify_command_chronology_v44(arms, edges, *, archived=False):
     """Every pairwise first difference must be consistent with shared prefixes."""
     tapes = {name: (arm["ticks"], arm["applied_without_gear_digest"]) for name, arm in arms.items()}
+    applied = {name: (arm["ticks"], arm["applied_commands_digest"]) for name, arm in arms.items()}
     pairs = _direct_pairs(_CANDIDATE_44)
-    differences, by_pair = {}, {}
+    differences, gears, by_pair = {}, {}, {}
     for label, edge in edges.items():
         left, right = pairs[label]
+        receipt = edge.strict_receipt
         key = frozenset((tapes[left], tapes[right]))
-        tick = _first_applied_diff_v44(edge.strict_receipt)
+        tick, gear = _first_applied_diff_v44(receipt), _first_gear_diff_v44(receipt)
         if differences.setdefault(key, tick) != tick:
             raise ValueError("inconsistent first applied decision across identical command commitments")
-        by_pair[frozenset((left, right))] = tick
+        key = frozenset((applied[left], applied[right]))
+        if gears.setdefault(key, gear) != gear or len(key) == 1 and gear is not None:
+            raise ValueError("inconsistent first gear difference across identical command commitments")
+        horizon = min(arms[left]["ticks"], arms[right]["ticks"])
+        plain = horizon if tick is None else tick
+        transmission = horizon if gear is None else gear
+        by_pair[frozenset((left, right))] = (plain, transmission, min(plain, transmission))
     for triple in combinations(arms, 3):
         horizon = min(arms[name]["ticks"] for name in triple)
-        ticks = []
-        for pair in combinations(triple, 2):
-            if frozenset(pair) not in by_pair:
-                break
-            tick = by_pair[frozenset(pair)]
-            ticks.append(horizon if tick is None else min(tick, horizon))
-        # If two pairs still agree at t, the third must agree there too.
-        if len(ticks) == 3 and ticks.count(min(ticks)) == 1:
-            raise ValueError("inconsistent first applied decision across three command tapes")
-    matched = {tuple(pair): tick if tick is not None else min(arms[n]["ticks"] for n in pair)
-               for pair, tick in by_pair.items()}
-    _verify_shared_commitments_v44(arms, matched)
+        triangle = [frozenset(pair) for pair in combinations(triple, 2)]
+        if all(pair in by_pair for pair in triangle):
+            # If two pairs still agree at t, the third must agree there too.
+            for times in zip(*(by_pair[pair] for pair in triangle)):
+                ticks = [min(t, horizon) for t in times]
+                if ticks.count(min(ticks)) == 1:
+                    raise ValueError("inconsistent first applied decision or gear across three command tapes")
+    matched = {tuple(pair): times[0] for pair, times in by_pair.items()}
+    _verify_shared_commitments_v44(arms, matched, archived=archived)
+    # Joint containment can also be evaluated directly on a serialized cell.
+    # A missing policy difference alone does not prove a shared physical prefix.
+    for label, edge in edges.items():
+        receipt = edge.strict_receipt
+        if (receipt["reason"] in ("post_contact_numerical_divergence", "unmatched_end")
+                or receipt["first_gear_divergence_tick"] is not None):
+            left, right = pairs[label]
+            _verify_command_commitments_v44(receipt, arms[left], arms[right], edge.prefix_end_applied_frame)
 
 
-def evaluate_episode_joint_containment_v44(episode_id, cell, *, registered_fifo_delay=None):
+def evaluate_episode_joint_containment_v44(episode_id, cell, *, registered_fifo_delay=None, archived=False):
     """Admit only harm supported in this episode's joint evidence.
 
     Identity cancels a duplicated comparison. It cannot change any edge,
@@ -762,12 +804,12 @@ def evaluate_episode_joint_containment_v44(episode_id, cell, *, registered_fifo_
         delays.append(registered_fifo_delay)
     if any(type(t) is not int or t < 0 for t in delays) or len(set(delays)) != 1:
         raise ValueError("inconsistent v4/4 episode FIFO delay")
-    _verify_command_chronology_v44(arms, edges)
+    _verify_command_chronology_v44(arms, edges, archived=archived)
     candidate = _CANDIDATE_44
     reference = edges["native_to_emergency"]
     trial = edges["emergency_to_candidate"]
     identical = screen.verify_physical_identity_witness_v44(
-        cell["emergency_candidate_identity_witness"], arms[_M], arms[candidate], trial)
+        cell["emergency_candidate_identity_witness"], arms[_M], arms[candidate], trial, archived=archived)
 
     def harms(left, right):
         a, b = arms[left], arms[right]
@@ -881,7 +923,7 @@ def _exposure_v44(ledger, incremental=(), *, certification_gate=False):
                 exposure_bound_compatible=cert_ok if certification_gate else dev_ok)
 
 
-def _diagnose_edges_v44(ledger, expected_episode_ids, candidate, roster):
+def _diagnose_edges_v44(ledger, expected_episode_ids, candidate, roster, *, archived=False):
     """Evaluate direct comparisons, episode-local containment and family exposure."""
     issues = {k: [] for k in ("invalid_evidence", "out_of_horizon_edges", "binding_edge_failures",
                               "unresolved_native_containment", "common_primary_only_edges", "impact_interval_edges")}
@@ -910,12 +952,12 @@ def _diagnose_edges_v44(ledger, expected_episode_ids, candidate, roster):
                 edge = edges[label]
                 if not _edge_within_matched_horizon(edge, arms[left], arms[right]):
                     issues["out_of_horizon_edges"].append([key, label])
-                _verify_edge_endpoints(edge, arms[left], arms[right], v44=True)
+                _verify_edge_endpoints(edge, arms[left], arms[right], v44=True, archived=archived)
                 if edge.classification == "COMMON_PRIMARY_ONLY":
                     issues["common_primary_only_edges"].append([key, label])
                 elif edge.classification == "IMPACT_INTERVAL_AMBIGUITY":
                     issues["impact_interval_edges"].append([key, label])
-            joint = decisions[key] = evaluate_episode_joint_containment_v44(key, cell)
+            joint = decisions[key] = evaluate_episode_joint_containment_v44(key, cell, archived=archived)
             valid[key] = cell
             incremental.update(joint["incremental_atoms"])
             if joint["status"] == "UNRESOLVED":
@@ -1076,7 +1118,7 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
         if _P in arms and arms[_P]["safe"] and not arms[candidate]["safe"]:
             lost.append(key)
         if v44:
-            joint = decisions[key] = evaluate_episode_joint_containment_v44(key, cell)
+            joint = decisions[key] = evaluate_episode_joint_containment_v44(key, cell, archived=archived)
             if joint["status"] == "UNRESOLVED":
                 uncertain.append(key)
             binding.extend([key, n] for n in _binding_edges_v44(cell, joint))
@@ -1218,7 +1260,7 @@ def _score(ledger, partition=_SELECT, *, expected_roots=None, protocol_version=O
         if amended and any("V4.2" in cell["arms"] for cell in ledger.values()):
             roster += ("V4.2",)
         if v44:
-            rehearsal = _diagnose_edges_v44(ledger, expected, candidate, roster)
+            rehearsal = _diagnose_edges_v44(ledger, expected, candidate, roster, archived=archived)
             diagnostics["common_primary_cert_compatibility"] = rehearsal[0]
             diagnostics["final_panel_compatibility_v4_4"] = _diagnose_trajectories_v44(*rehearsal, archived=archived)
         else:
@@ -1372,22 +1414,50 @@ def _dev_panels_v44(panels):
 
 def _check_readiness_arm_v44(arm, attempt):
     """A summary can omit trajectory fields. Every retained field must describe its PASS."""
+    screen._check_compact_mode_v44(arm)
     checkpoint = attempt["checkpoint"]
     events = checkpoint["observed_contacts"]
+    ticks = checkpoint["last_confirmed_frame"]
     first = min((e[0] for e in events if e[1] == "ego"), default=None)
-    expected = dict(ticks=checkpoint["last_confirmed_frame"], first_ego_contact_frame=first,
+    scene = [(t, actor, other) for t, channel, actor, other, _ in events if channel == "scene"]
+    rear = attempt.get("rear_first_scene_contact_frame")
+    censored = first is not None and ticks - first < 40
+    eligible = attempt.get("rescue_eligible", True)
+    if (type(eligible) is not bool or arm["censoring"]["right_censored"] is not censored
+            or any(type(arm[k]) is not bool for k in ("completed", "timeout", "legal") if k in arm)
+            or arm.get("completed") and arm.get("timeout")):
+        raise ValueError("invalid prospective DEV arm")
+    expected = dict(ticks=ticks, trajectory_digest=attempt["row_digest"], first_ego_contact_frame=first,
+                    first_scene_contact_frame=min((t for t, _, _ in scene), default=None),
+                    rear_first_scene_contact_frame=rear, first_scene_collision_frame=rear,
+                    follower_tracking_ok=True, rescue_eligible=eligible and first is not None and not censored,
                     applied_commands_digest=checkpoint["applied_commands_digest"],
                     actor_states_digest=checkpoint["actor_states_digest"],
                     physical_callbacks_digest=canonical_digest(events), physical_callbacks=events,
                     applied_without_gear_digest=attempt["applied_without_gear_digest"],
-                    observation_feedback_digest=attempt["observation_feedback_digest"])
+                    observation_feedback_digest=attempt["observation_feedback_digest"],
+                    referenced_prefix_digests=attempt.get("referenced_prefix_digests", {}))
+    if "scene_contact_events" in arm or "contact_profile" in arm:
+        expected["scene_contact_events"] = [[arm["observation_start_frame"] + t, a, b] for t, a, b in scene]
+        if min((f for f, a, b in expected["scene_contact_events"] if "rear" in (a, b)), default=None) != rear:
+            raise ValueError("DEV rear contact contradicts producer PASS")
     if (arm["attempt_uid"] != attempt["attempt_uid"] or any(
             type(arm[k]) is not type(value) or arm[k] != value for k, value in expected.items() if k in arm)):
         raise ValueError("DEV episode does not match its producer PASS")
-    if "contact_profile" in arm:
-        profile = ContactProfile.from_dict(arm["contact_profile"])
-        if profile.event_count != attempt["collisions"] or profile.first_tick != first:
-            raise ValueError("DEV contacts contradict producer PASS")
+    if "contact_profile" in arm or "physical_evidence_digest" in arm:
+        if arm["trajectory_digest"] != attempt["row_digest"]:
+            raise ValueError("DEV trajectory contradicts producer PASS")
+        arm = dict(arm, contact_profile=ContactProfile.from_dict(arm["contact_profile"]))
+        screen.verify_attempt_contacts_v44(arm, attempt)
+        censoring = contact_censoring_metadata(arm["contact_profile"], last_applied_frame=ticks)
+        if any(arm["censoring"][k] != v for k, v in censoring.items() if k in arm["censoring"]):
+            raise ValueError("DEV censoring contradicts producer PASS")
+    elif screen._compact_non_gear_digest_v44(arm) not in (None, attempt.get("compact_non_gear_digest")):
+        raise ValueError("DEV prefixes contradict producer PASS")
+    if any(k in arm for k in ("legal_full", "legal_pre_contact", "contact_legality_class",
+                              "first_illegal_applied_frame", "max_lane_excess_pre_contact_m",
+                              "max_lane_excess_post_contact_m")):
+        _legality_decision_v44(arm, attempt["regime"])
     if "safe" in arm:
         safe = first is None and arm.get("completed", True) is True and arm.get("legal", True) is True
         if arm["safe"] is not safe:
@@ -1431,6 +1501,29 @@ def _check_readiness_inventory_v44(panel, receipt):
     return len(accepted) // len(roster)
 
 
+def _readiness_exposure_v44(receipt):
+    """Resolve the denominator and replay retained emergency-to-candidate comparisons."""
+    cells = receipt.get("episodes", {})
+    roots = dict(receipt.get("root_families", {}))
+    ledger = {}
+    for key, cell in cells.items():
+        uid = key.split("/")[0]
+        if "family_uid" in cell:
+            family = cell["family_uid"]
+            if roots.setdefault(uid, family) != family:
+                raise ValueError("inconsistent DEV family assignment")
+        if "edges" in cell:
+            edge = DirectEdgeEvidenceV4.from_dict(cell["edges"]["emergency_to_candidate"])
+            if edge.strict_receipt.get("schema") != "direct-edge-v4/4" or edge.classification == "UNRESOLVED":
+                raise ValueError("invalid DEV exposure edge")
+            ledger[key] = dict(family_uid=roots[uid], edges={"emergency_to_candidate": edge})
+    if (any(type(f) is not str or not f.strip() for f in roots.values())
+            or roots and cells and {k.split("/")[0] for k in cells} != roots.keys()
+            or ledger and ledger.keys() != cells.keys()):
+        raise ValueError("incomplete DEV family or exposure coverage")
+    return set(roots.values()) if roots else None, _exposure_v44(ledger) if ledger else {}
+
+
 def _check_readiness_counts_v44(receipt, episodes, reports):
     """Bind any retained direct comparison counts to the verified producer coverage."""
     pairs = _direct_pairs(_CANDIDATE_44)
@@ -1449,11 +1542,29 @@ def _check_readiness_counts_v44(receipt, episodes, reports):
     # The two diagnostics and the qualification use the same families. The
     # nested factorized bound has the same counts but its own confidence split.
     totals, failures, zero = set(), set(), set()
-    families = set(receipt["root_families"].values()) if "root_families" in receipt else None
+    families, exposure = _readiness_exposure_v44(receipt)
     if families is not None:
         totals.add(len(families))
+    if exposure:
+        failures.add(len(exposure["exposure_failure_families"]))
+        zero.add(exposure["zero_exposure_failures"])
+        if "direct_pair_couplings" in receipt:
+            counts = receipt["direct_pair_couplings"]["emergency_to_candidate"]
+            if (counts["COMMON_PRIMARY_ONLY"] != len(exposure["common_primary_exposure_failures"])
+                    or counts["IMPACT_INTERVAL_AMBIGUITY"] != len(exposure["impact_interval_exposure_failures"])):
+                raise ValueError("DEV coupling counts contradict retained edges")
     for report in reports:
         for source in (report, report.get("exposure_bound", {})):
+            for field in ("exposure_failure_families", "common_primary_exposure_failures",
+                          "impact_interval_exposure_failures"):
+                if exposure and field in source and source[field] != exposure[field]:
+                    raise ValueError("DEV exposure failures contradict retained edges")
+            harm = source.get("n_exposed_harm", 0)
+            if type(harm) is not int or harm or source.get("exposed_harm_families", []) != []:
+                raise ValueError("DEV exposed harm contradicts zero incremental harm")
+            if exposure and any(type(source[k]) is not type(value) or source[k] != value
+                                for k, value in exposure["exposure_bound"].items() if k in source):
+                raise ValueError("DEV factorized bound contradicts retained edges")
             for counts, fields in ((totals, ("total_families", "n_families", "n_total")),
                                    (failures, ("n_exposure_failure_families", "n_coupling_failures"))):
                 for field in fields:
@@ -1519,7 +1630,7 @@ def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READI
             _verify_signature(receipt, receipt)
             if (receipt.get("protocol_version") != OVERLAY_PROTOCOL_V4_4_VERSION
                     or receipt.get("protocol_digest") != OVERLAY_PROTOCOL_V4_4_DIGEST
-                    or receipt.get("diagnostic_only", False) is not False):
+                    or receipt.get("diagnostic_only", False) is not False or "archived_scene_sensor_coverage" in receipt):
                 reasons.append(panel + ".protocol")
             for field in fields:
                 if (not receipt.get(field)
@@ -1792,11 +1903,12 @@ def _raw_rows(episodes):
 
 
 def _needs_non_gear_prefixes_v44(receipt, left, right):
-    return (_first_applied_diff_v44(receipt) is not None or left["ticks"] != right["ticks"]
+    return (_first_applied_diff_v44(receipt) is not None or _first_gear_diff_v44(receipt) is not None
+            or left["ticks"] != right["ticks"]
             or receipt["reason"] == "post_contact_numerical_divergence")
 
 
-def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
+def _matched_cell_v4(panel, family, regime, roster, pairs, spec, *, archived=False):
     """Match complete named arms before reconstructing any decision endpoint."""
     candidate = spec.get("candidate", _V)
     if set(panel) != set(roster):
@@ -1825,11 +1937,11 @@ def _matched_cell_v4(panel, family, regime, roster, pairs, spec):
                 for name in (a, b):
                     _, trace, arm = panel[name]
                     trace.bind_non_gear_prefixes(arm, horizon, tick, prefix_verified=receipt["prefix_verified"],
-                                                 numerical_end=numerical_end)
+                                                 numerical_end=numerical_end, gear=_first_gear_diff_v44(receipt))
         cell["emergency_candidate_identity_witness"] = screen._identity_witness_from_traces_v44(
             panel[_M][0], panel[candidate][0], panel[_M][1], panel[candidate][1])
         key = f"{panel[_B][0]['root_id']}/{regime}/exogenous"
-        joint = evaluate_episode_joint_containment_v44(key, cell)
+        joint = evaluate_episode_joint_containment_v44(key, cell, archived=archived)
         cell.update(_departure_v44(cell, joint))
         cell["joint_harm_containment"] = joint["status"]
     if regime in ("N", "R"):
@@ -2001,15 +2113,16 @@ def _replay_edge(data, left, right, *, v44=False, observed_contacts=None):
 
 
 def _verify_command_commitments_v44(receipt, left, right, end):
-    """Bind the first non-gear difference even when causal attribution failed."""
+    """Bind the first command and gear differences even when causal attribution failed."""
     for arm in (left, right):
+        screen._check_empty_prefixes_v44(arm)
         _digest(arm.get("applied_commands_digest"))
         _digest(arm.get("applied_without_gear_digest"))
     same_commands = left["applied_commands_digest"] == right["applied_commands_digest"]
     same_non_gear = left["applied_without_gear_digest"] == right["applied_without_gear_digest"]
     same_length = left["ticks"] == right["ticks"]
     numerical = receipt["reason"] == "post_contact_numerical_divergence"
-    tick = _first_applied_diff_v44(receipt)
+    tick, gear = _first_applied_diff_v44(receipt), _first_gear_diff_v44(receipt)
     if receipt["prefix_verified"] and receipt["reason"] == "no_divergence":
         for arm in (left, right):
             _digest(arm.get("observation_feedback_digest"))
@@ -2023,6 +2136,9 @@ def _verify_command_commitments_v44(receipt, left, right, end):
     error = "post-drift or applied decision contradicts matched command commitments"
     if tick is None and same_length and not same_non_gear:
         raise ValueError(error)
+    if (gear is not None and same_commands or same_length and tick is None and gear is None and not same_commands
+            or receipt["reason"] == "unmatched_end" and (gear is not None or tick is not None)):
+        raise ValueError("gear divergence contradicts matched command commitments")
     if not _needs_non_gear_prefixes_v44(receipt, left, right):
         return
 
@@ -2044,6 +2160,19 @@ def _verify_command_commitments_v44(receipt, left, right, end):
         matched.append(digest)
     if (matched[0] == matched[1]) != (tick is None):
         raise ValueError(error)
+    # The complete command commitment uses the streaming checkpoint encoding.
+    # Compare the two packet prefixes to each other on their common clock.
+    first = min(t for t in (tick, gear, horizon) if t is not None)
+    required = {str(first), str(horizon)}
+    if gear == first:
+        required.add(str(gear + 1))
+    applied_a, applied_b = (arm.get("compact_applied_prefixes", {}) for arm in (left, right))
+    shared = applied_a.keys() & applied_b.keys()
+    if not required <= shared:
+        raise ValueError(error)
+    for key in shared:
+        if (applied_a[key] == applied_b[key]) != (int(key) <= first):
+            raise ValueError("gear-inclusive compact_applied_prefixes contradict matched command commitments")
     if numerical:
         for arm in (left, right):
             _digest(arm.get("observation_feedback_digest"))
@@ -2056,8 +2185,15 @@ def _verify_command_commitments_v44(receipt, left, right, end):
                         left[k] == right[k] for k in ("actor_states_digest", "physical_callbacks_digest"))):
                 raise ValueError("numerical divergence boundary contradicts the retained evidence")
         applied_before_end = [proof(arm, "compact_applied_prefixes", end) for arm in (left, right)]
-        if applied_before_end[0] != applied_before_end[1] or same_length and end == horizon and not same_commands:
+        if applied_before_end[0] != applied_before_end[1] or end > first:
             raise ValueError("earlier gear difference contradicts numerical divergence boundary")
+        # A proof at k includes the observation at k but stops before its
+        # feedback. At end itself either part may be the first mismatch.
+        obs_a, obs_b = (arm.get("compact_observation_prefixes", {}) for arm in (left, right))
+        for key in obs_a.keys() & obs_b.keys():
+            k = int(key)
+            if k != end and (obs_a[key] == obs_b[key]) != (k < end):
+                raise ValueError("observation prefixes contradict numerical divergence boundary")
     if tick is not None:
         before = [proof(arm, "compact_non_gear_prefixes", tick) for arm in (left, right)]
         at = [proof(arm, "compact_non_gear_ticks", tick) for arm in (left, right)]
@@ -2074,7 +2210,7 @@ def _verify_command_commitments_v44(receipt, left, right, end):
             raise ValueError("earlier gear difference contradicts verified applied divergence")
 
 
-def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=None):
+def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=None, archived=False):
     """Check the permissions and contact clock against this episode's two arms."""
     from .receipts import build_direct_edge_evidence_v44
 
@@ -2082,7 +2218,7 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
     if (receipt.get("schema") == "direct-edge-v4/4") != v44:
         raise ValueError("mixed direct edge version")
     if v44:
-        callbacks = [screen._endpoint_callbacks_v44(arm) for arm in (left, right)]
+        callbacks = [screen._endpoint_callbacks_v44(arm, archived=archived) for arm in (left, right)]
         expected_missing = any(len(e[4]) != 3 for tape in callbacks for e in tape)
         if receipt["missing_contact_impulse"] is not expected_missing:
             raise ValueError("missing_contact_impulse contradicts retained callbacks")
@@ -2095,7 +2231,7 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
             # Signed episode replay checks all pairs together in chronology order.
             tick = _first_applied_diff_v44(receipt)
             limit = min(left["ticks"], right["ticks"]) if tick is None else tick
-            _verify_shared_commitments_v44({0: left, 1: right}, {(0, 1): limit})
+            _verify_shared_commitments_v44({0: left, 1: right}, {(0, 1): limit}, archived=archived)
     if v44 and receipt["prefix_verified"]:
         effect = receipt["effective_state_frame"]
         reason = edge.coupling.reason
@@ -2225,6 +2361,9 @@ def _replay_ledger(report, partition, families, roster, limits):
     spec, digest = _protocol(version)
     amended = spec is not _SPEC
     v44 = spec is _SPEC_4
+    if v44:
+        # Signed prospective panels always require live scene coverage.
+        screen._check_compact_mode_v44(report)
     candidate = spec.get("candidate", _V)
     pairs = _pairs(partition, candidate)
     if (report.get("schema") != _receipt_schema(partition, version) or report.get("protocol_digest") != digest
@@ -2588,7 +2727,8 @@ def diagnose_archived_dev_v44(panel, manifest, archived_rows, *, source_acquisit
             trace = screen._physical_trace_v44(tape, observation, archived_diagnostic=True)
             reconstructed[n] = tape, trace, dict(
                 endpoint, **facts, **coverage, **trace.compact_evidence(endpoint["observation_start_frame"]))
-        amended[key] = _matched_cell_v4(reconstructed, root["family_uid"], regime, roster, pairs, _SPEC_4)
+        amended[key] = _matched_cell_v4(reconstructed, root["family_uid"], regime, roster, pairs, _SPEC_4,
+                                        archived=True)
         del pending[key]
     if producer is not None:
         producer.finish()

@@ -596,14 +596,25 @@ def _local_replay_server_v44(arm):
     return UnifiedPolicyWorkerServer()
 
 
+def _next_worker_prefix_v44(prefix, final):
+    # The verified feedback trace commits both observation_digest and the
+    # offered trace, including the decision state. Keep the original link format.
+    return canonical_digest([prefix, final["trace_digest"]])
+
+
+def _check_worker_prefix_v44(record, prefix):
+    if "worker_prefix_digest" not in record or record["worker_prefix_digest"] != prefix:
+        raise ValueError("worker controller memory prefix missing or changed within trace")
+
+
 class _WorkerHistoryV44:
     """Advance an independent executor on observations and measured feedback only."""
 
-    def __init__(self, arm, settings_digest, config=None, *, replay=None, historical=False):
+    def __init__(self, arm, settings_digest, config=None, *, replay=None, historical=False, require_prefix=True):
         self.arm, self.settings = arm, settings_digest
         self.replay = replay
         self.prefix = None
-        self.linked = False
+        self.linked = require_prefix
         self.front = []
         self.extended = arm != "B0"
         if arm == "B0_emg":
@@ -615,6 +626,7 @@ class _WorkerHistoryV44:
         self.pid = dict(speed_integral=0., prev_speed_error=0., steer_integral=0., prev_steer_error=0.,
                         tick_count=0, last_applied=dict(throttle=0., steer=0., brake=0., gear=0,
                                                        hand_brake=False, reverse=False, manual_gear_shift=False))
+        self.b0_memory = canonical_digest(self.pid) if arm == "B0" else None
 
     def _memory(self, pid, front):
         if self.extended:
@@ -625,8 +637,7 @@ class _WorkerHistoryV44:
         # B0 can have identical PID and commands after different observations.
         # New acquisitions retain the entire preceding feedback chain as well.
         if self.linked or "worker_prefix_digest" in tick:
-            if tick.get("worker_prefix_digest") != self.prefix:
-                raise ValueError("worker controller memory prefix changed within trace")
+            _check_worker_prefix_v44(tick, self.prefix)
             self.linked = True
 
     def observe(self, step, reply, *, live_offer=False):
@@ -641,6 +652,12 @@ class _WorkerHistoryV44:
         front = canonical_digest(self.front)
         if reply["front_history_digest"] != front:
             raise ValueError("worker front history differs from committed observations")
+        if self.arm == "B0":
+            if live_offer or "worker_prefix_digest" in reply:
+                _check_worker_prefix_v44(reply, self.prefix)
+            if self.settings is not None and reply["decision_state_digest"] != canonical_digest(
+                    dict(schema=SCHEMA_VERSION, settings=self.settings, memory_before=self.b0_memory)):
+                raise ValueError("worker B0 decision does not continue previous controller memory")
         if self.replay is not None:
             # previous_front includes the prior *ego* state, absent from the
             # PID and rolling front channel. Only the executor can reproduce
@@ -657,14 +674,13 @@ class _WorkerHistoryV44:
         pid = canonical_digest(self.pid)
         if live_offer and reply.get("controller_memory_digest") != self._memory(pid, front):
             raise ValueError("worker offer does not continue previous controller memory")
-        if self.arm == "B0" and self.settings is not None and reply["decision_state_digest"] != canonical_digest(
-                dict(schema=SCHEMA_VERSION, settings=self.settings, memory_before=pid)):
-            raise ValueError("worker B0 decision does not continue previous controller memory")
 
     def feedback(self, step, final):
         if not _worker_digest_v44(final.get("controller_memory_digest")):
             raise ValueError("invalid worker controller memory digest")
-        self.prefix = canonical_digest([self.prefix, final["trace_digest"]])
+        self.prefix = _next_worker_prefix_v44(self.prefix, final)
+        if self.arm == "B0":
+            self.b0_memory = final["controller_memory_digest"]
         if self.replay is not None:
             expected = self.replay(dict(cmd="feedback", applied=final["u_applied"]))
             if any(final[k] != expected[k] for k in ("controller_memory_digest", "trace_digest")):
@@ -771,6 +787,8 @@ def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     if getattr(episode, "instrument_all_scene_actors", False):
         _verify_drive_trace_v44(episode.run, step, offer, final)
         link["worker_prefix_digest"] = episode._worker_history_v44.prefix
+        if offer["arm"] == "B0":
+            _check_worker_prefix_v44(final, link["worker_prefix_digest"])
         episode._worker_history_v44.feedback(step, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
     episode.worker_request_pending = False
