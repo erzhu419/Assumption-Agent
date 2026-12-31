@@ -978,8 +978,8 @@ class CohortTests(unittest.TestCase):
             excluded = ["external-dev-family"]
             pins = dict(selection=data["excluded_dev_v2_sha256"], dev_criticality=criticality["sha256"],
                         excluded_family_uids=canonical_digest(excluded))
-            registration = loop._write(Path(tmp) / "registered.json",
-                                       dict(before_selection=dict(stage_specific_manifest_digests=pins)))
+            registration = loop._write(Path(tmp) / "registered.json", dict(
+                protocol_version="v2", before_selection=dict(stage_specific_manifest_digests=pins)))
             exclusions = loop._write(Path(tmp) / "excluded.json", excluded)
             critical_path = loop._write(Path(tmp) / "criticality.json", criticality)
             with self.assertRaisesRegex(RuntimeError, "stop before CARLA"):

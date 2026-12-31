@@ -861,6 +861,7 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
 
     matrix = _scripts().matrix
     inventory, accepted, recoveries = [], {}, {}
+    root_digests = {}
     try:
         producer = matrix._AttemptManifestV4(attempt_manifest)
         # FINISH declarations precede raw replay. Retain only the cited PASS
@@ -888,6 +889,12 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
                 raise ValueError("v4/4 attempt identity or pin mismatch")
             if validate_attempt is not None:
                 validate_attempt(name, row)
+            else:
+                # Standalone reconciliation has no registration. Retries and their
+                # PASS must still describe the same scenario in any arrival order.
+                root_digest = make_packet_digest(row["root"])
+                if root_digests.setdefault(row["root_id"], root_digest) != root_digest:
+                    raise ValueError("inconsistent v4/4 attempt scenario")
             digest = make_packet_digest(row)
             prefix = PhysicalPrefixV44(run, retain_trace=True) if status == "PASS" else None
             recovered = {}
@@ -911,7 +918,6 @@ def _reconcile_attempt_history_v44(raw_rows, expected_cells, *, attempt_manifest
             elif status == "DISCARDED":
                 if item["attempt_class"] == matrix._PRE_DIV_CLASS_V44:
                     item.update({key: row.get(key) for key in matrix._PRE_DIV_FIELDS_V44})
-                    matrix._validate_pre_divergence_discard_v44(row, finish)
                     discarded_traces[uid] = _pre_divergence_trace_v44(
                         run, item["pre_divergence_mismatch_tick"], discarded=True)
                 elif item["attempt_class"] == "STARTUP_BEFORE_EXPOSURE":

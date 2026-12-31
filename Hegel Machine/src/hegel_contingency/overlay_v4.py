@@ -230,10 +230,13 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, ph
         raise ValueError("unexpected v4 registration_digest before registration")
     run, metrics = row["run"], row["metrics"]
     arm = name if name in (_B, _M, _B5) else "HEGEL_TREE"
+    v44 = pins["protocol_version"] == OVERLAY_PROTOCOL_V4_4_VERSION
+    if v44:
+        matrix._verify_registered_root_v44(row, root)
     if (row["status"] != "PASS" or row["arm"] != arm or row["regime"] != regime
             or row["timing"] != "exogenous" or type(row["root_id"]) is not int
             or row["root_id"] != root["root_id"] or row["mechanism"] != root["mechanism"]
-            or make_packet_digest({k: row["root"][k] for k in root}) != make_packet_digest(root)
+            or not v44 and make_packet_digest({k: row["root"][k] for k in root}) != make_packet_digest(root)
             or any(run.get(k) != root.get(k) for k in ("criticality_profile", "criticality_stratum"))
             or "probe" in row or "probe" in row["root"]
             or run["source_manifest_digest"] != root["source_manifest_digest"]
@@ -245,7 +248,6 @@ def _arm_evidence(matrix, reg, name, row, root, regime, *, attempt_pins=None, ph
             or run["follower_cohort"] != run["timeline"]["follower_cohort"]):
         raise ValueError("incomplete or mismatched v4 trajectory")
     amended = reg.get("protocol_version") in _FROZEN_PROTOCOLS
-    v44 = pins["protocol_version"] == OVERLAY_PROTOCOL_V4_4_VERSION
     if amended:
         artifacts = matrix._verify_v43_tree_settings(name, run["config"], receipt_or_seal=run,
                                                      sealed_settings=row["seal"]["settings"])
@@ -1863,10 +1865,9 @@ def _collect(reg, partition, roots, episodes, *, attempt_manifest=None):
             raise ValueError("unexpected v4 registration_digest before registration")
         matrix._check_follower_v4(row, reg["follower_cohort"])
         root = roots[str(row["root_id"])]
-        if spec is _SPEC_4 and row["status"] != "PASS":
-            if row.get("root", {}).get("criticality_profile") != root.get("criticality_profile"):
-                raise ValueError("unregistered v4/4 attempt scenario")
-            if (row["run"]["decisions"] and name in reg.get("active_seals", {})
+        if spec is _SPEC_4:
+            matrix._verify_registered_root_v44(row, root)
+            if (row["status"] != "PASS" and row["run"]["decisions"] and name in reg.get("active_seals", {})
                     and "sources" not in row.get("seal", {})):
                 raise ValueError("missing worker plan on interrupted v4/4 trajectory")
         for source in (row, row.get("root", {}), row.get("run") or {}):

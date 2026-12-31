@@ -1529,6 +1529,7 @@ def _validate_pre_divergence_discard_v44(item, finish=None):
                     ref["mismatch_observation"], tick)
                 or item["pre_divergence_ref_obs_digest"] != ref.get("ref_obs_digest")):
             raise ValueError("changed v4/4 pre-divergence raw observations or controls")
+        _verify_interrupted_observations_v44(item)
     _require_zero_contact_v44(item)
     if finish is not None and (type(finish.get("pre_divergence_mismatch_tick")) is not int
                                or any(finish.get(k) != item[k] for k in _PRE_DIV_FIELDS_V44)):
@@ -1640,6 +1641,11 @@ def _failed_attempt_v44(row, exc, episode, writer, *, worker_failed=False, ledge
             return False
         row.update(discard)
     elif infra and start is not None and run["decisions"]:
+        try:
+            _verify_interrupted_observations_v44(row)
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            row["attempt_class"] = "CONTROLLER_OR_MODEL_EXCEPTION"
+            return False
         row.update(infra_failure_class=infra, attempt_class=(
             "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"))
     else:
@@ -2004,6 +2010,10 @@ def _attempt_event_v44(row, event, total, directory, checkpoints=(), *, manifest
             else:
                 _validate_startup_discard_v44(row)
                 body.update(startup_discard_reason=row["startup_discard_reason"], error=row["error"])
+        elif row["status"] == "FAIL" and ("FAIL", row["attempt_class"]) in _RETRY_BUDGETS_V44:
+            # A retryable FINISH needs verified observations. Preserve durable failure
+            # records even when an unobserved RPC left no complete tape to replay.
+            _verify_interrupted_observations_v44(row)
         try:
             row_digest = make_packet_digest(row)
         except ValueError:
@@ -2438,6 +2448,10 @@ class _AttemptManifestV4:
             _verify_calibration_v44(row, self.calibrations.pop(row["attempt_uid"]))
             _verify_attempt_worker_v44(row, worker_role, resume=resume, worker_python=worker_python)
             run = row["run"]
+            if row.get("attempt_class") == _PRE_DIV_CLASS_V44:
+                _validate_pre_divergence_discard_v44(row, entry)
+            elif row["status"] != "PASS":
+                _verify_interrupted_observations_v44(row)
             if not resume and run.get("decisions"):
                 # Standalone reconciliation can skip the arm scorer.
                 _verify_ego_brake_frame_v44(row)
@@ -2504,6 +2518,13 @@ def _check_follower_v4(row, cohort):
         profile = extract_contact_profile(_spawned_actor_run_v43(run))
         if not _follower_evidence_v43(row, profile)["follower_tracking_ok"]:
             raise ValueError("unverified_follower_tracking")
+
+
+def _verify_registered_root_v44(row, expected_root):
+    """Bind every attempt to the full scenario on the wire, including optional extensions."""
+    if (type(row.get("root_id")) is not int or not isinstance(expected_root, Mapping)
+            or make_packet_digest(row.get("root")) != make_packet_digest(expected_root)):
+        raise ValueError("unregistered v4/4 attempt scenario")
 
 
 def _bind_attempt_protocol_v4(row, pins, *, stamp=False):
@@ -4967,18 +4988,23 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             targets.append((e.actors["rear"], rear_target))
         if launch_control is not None:
             queued = e.actuation_queue[0]
+        receipt = None
         try:
             receipt = e.drive(step, target_velocities=targets)
         finally:
             # A timed-out drive can confirm and append the applied tick before re-raising.
-            if len(e.run["decisions"]) == i + 1:
-                decision = e.run["decisions"][-1]
-                if decision["receipt"]["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
-                    timeline["ego_brake_frame"] = decision["frame"]
-                if launch_control is not None:
-                    decision["u_queued"] = queued
-                    if i == 0:
-                        decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
+            decisions = e.run.get("decisions")
+            decision = decisions[-1] if isinstance(decisions, list) and len(decisions) == i + 1 else None
+            if decision is not None and launch_control is not None:
+                decision["u_queued"] = queued
+                if i == 0:
+                    decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
+            # Legacy drives may return only a receipt, or log a frame without it.
+            recorded = decision is not None and "receipt" in decision
+            confirmed = decision["receipt"] if recorded else receipt
+            if (confirmed is not None and timeline["ego_brake_frame"] is None
+                    and confirmed["u_applied"]["brake"] > .01):
+                timeline["ego_brake_frame"] = decision["frame"] if recorded else e.frame - 1
         if checkpoint_writer is not None:
             checkpoint_writer.confirm(i + 1)
         if active_refs:
@@ -5271,11 +5297,8 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 if amended:
                     if row.get("arm") not in seals or row.get("seal") != seals[row["arm"]]:
                         raise ValueError("invalid v4/4 retry or mismatched resume plan")
-                    if expected_roots is not None and (
-                            row["root_id"] not in expected_roots
-                            or row["root"].get("criticality_profile")
-                            != expected_roots[row["root_id"]].get("criticality_profile")):
-                        raise ValueError("unregistered v4/4 attempt scenario on resume")
+                    if expected_roots is not None:
+                        _verify_registered_root_v44(row, expected_roots.get(row["root_id"]))
                 manifest.verify(row, make_packet_digest(row), worker_role=row["arm"],
                                 resume=True, worker_python=worker_python)
                 attempt_ledger.total += 1
@@ -5293,9 +5316,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                         _verify_resumed_pass_v44(row)
                         attempt_ledger.verify_recovery(row)
                     elif row["status"] == "DISCARDED":
-                        if row["attempt_class"] == _PRE_DIV_CLASS_V44:
-                            _validate_pre_divergence_discard_v44(row, records[position])
-                        else:
+                        if row["attempt_class"] != _PRE_DIV_CLASS_V44:
                             _validate_startup_discard_v44(row, records[position])
                     else:
                         _validate_infra_failure_v44(row)
@@ -6411,7 +6432,7 @@ def _observation_lane_ok_v43(decisions):
     return box_yaw, inside
 
 
-def _verify_observed_route_v44(recorded, state, points, frame):
+def _verify_observed_route_v44(recorded, state, points, frame, curvature):
     """Replay Episode.observe's ordered forward window in the ego frame."""
     x, y = state["x"], state["y"]
     yaw = math.radians(state["yaw"])
@@ -6429,9 +6450,20 @@ def _verify_observed_route_v44(recorded, state, points, frame):
                 or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
                 or not (abs(point[0] - lx) <= 1e-9 and abs(point[1] - ly) <= 1e-9)):
             raise ValueError("observed route waypoint disagrees with snapshot at frame %d" % frame)
+    # Episode.observe computes the bend from the IPC points themselves.
+    bend = 0.
+    if len(recorded) >= 3:
+        p, q, r = recorded[:3]
+        a = math.atan2(q[1] - p[1], q[0] - p[0])
+        b = math.atan2(r[1] - q[1], r[0] - q[0])
+        bend = math.atan2(math.sin(b - a), math.cos(b - a)) / 5.
+    if (type(curvature) not in (int, float) or not math.isfinite(curvature)
+            or abs(curvature - bend) > 1e-12):
+        raise ValueError("observed curvature disagrees with route at frame %d" % frame)
 
 
-def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None, *, points=None, box_yaw=None):
+def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None, *, points=None, box_yaw=None,
+                              speed_limit=None):
     """Replay Episode.observe against the same pre-drive pose and nearest 3-D waypoint."""
     ego = decision["observation"]["ego"]
     heading = math.radians(fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
@@ -6439,6 +6471,12 @@ def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None, *, p
     if not abs(ego["relative_heading_rad"] - heading) <= tolerance:
         raise ValueError("lane footprint heading disagrees with snapshot at frame %d" % snapshot["frame"])
     if offset is not None:
+        yaw = ego.get("yaw_rad")
+        if (type(yaw) not in (int, float) or not math.isfinite(yaw)
+                or abs(yaw - math.radians(state["yaw"])) > tolerance):
+            raise ValueError("observed yaw disagrees with snapshot at frame %d" % snapshot["frame"])
+        if ego.get("geometry_source") != "map" or ego.get("geometry_valid") is not True:
+            raise ValueError("invalid observed map geometry at frame %d" % snapshot["frame"])
         width = ego["lane_width_m"]
         if not (abs(ego["lateral_offset_m"] - offset) <= tolerance
                 and abs(width - float(lane.lane_width)) <= tolerance
@@ -6462,7 +6500,12 @@ def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None, *, p
             if not abs(ipc_extent - snap_extent) <= tolerance or ipc_inside is not snap_inside:
                 raise ValueError("observed lane footprint disagrees with snapshot at frame %d" % snapshot["frame"])
     if points is not None:
-        _verify_observed_route_v44(decision["observation"].get("route_waypoints_local"), state, points, snapshot["frame"])
+        _verify_observed_route_v44(decision["observation"].get("route_waypoints_local"), state, points,
+                                   snapshot["frame"], ego.get("curvature_inv_m"))
+    if speed_limit is not None:
+        limit = ego.get("speed_limit_mps")
+        if type(limit) not in (int, float) or not math.isfinite(limit) or abs(limit - float(speed_limit)) > 1e-12:
+            raise ValueError("observed speed limit disagrees with scenario at frame %d" % snapshot["frame"])
     if _observed_ego_speed(snapshot, state["actor_id"], decision) is None:
         raise ValueError("ego speed disagrees with snapshot at frame %d" % snapshot["frame"])
 
@@ -6656,8 +6699,10 @@ def _terminal_evidence_v43(row, profile, *, projections=None):
                 terminal_actor_evidence_ok=True, horizon_seconds=metrics["horizon_seconds"], **facts)
 
 
-def _applied_poses_v44(row, *, projections=None, geometry=None):
-    run, ticks = row["run"], row["metrics"]["ticks"]
+def _applied_poses_v44(row, *, projections=None, geometry=None, ticks=None):
+    run = row["run"]
+    if ticks is None:
+        ticks = row["metrics"]["ticks"]
     if geometry is None and projections is None:
         geometry = _route_geometry_v43(row)
     start = run["timeline"]["observation_start_frame"]
@@ -6672,6 +6717,32 @@ def _applied_poses_v44(row, *, projections=None, geometry=None):
             raise ValueError("missing ego on applied snapshot clock")
         projection = _snapshot_route_v43(geometry, states[0]) if projections is None else projections[tick]
         yield (tick, snapshot, states[0], *projection)
+
+
+def _verify_interrupted_observations_v44(row):
+    """Replay the retained pre-drive packets without requiring a completed task."""
+    run = row["run"]
+    decisions = run.get("decisions")
+    if not decisions:
+        return
+    start, ticks = run["timeline"]["observation_start_frame"], len(decisions)
+    if type(start) is not int or not _snapshot_clock_ok_v43(run["snapshots"], start, start + ticks):
+        raise ValueError("incomplete interrupted snapshot history")
+    if not _rigid_boxes_ok_v43(run):
+        raise ValueError("missing or inconsistent rigid vehicle snapshot geometry")
+    geometry = _route_geometry_v43(row)
+    speed_limit = _root_physics(row["root"])["ego_speed_mps"]
+    if row.get("attempt_class") == _PRE_DIV_CLASS_V44:
+        # The rejected observation is at the last confirmed pose, before another drive.
+        ref = run["pre_divergence_ref"]
+        decisions = decisions + [dict(frame=start + ref["mismatch_tick"], observation=ref["mismatch_observation"])]
+    box_yaw, _ = _observation_lane_ok_v43(decisions)
+    poses = _applied_poses_v44(row, geometry=geometry, ticks=ticks)
+    for decision, (_, snapshot, state, count, _, offset, near) in zip(decisions, poses):
+        if not count:
+            raise ValueError("empty forward window at frame %d" % snapshot["frame"])
+        _verify_observed_pose_v43(decision, snapshot, state, near, offset,
+                                  points=geometry[0], box_yaw=box_yaw, speed_limit=speed_limit)
 
 
 def _contact_aware_legality_v44(row, profile=None, *, poses=None):
@@ -6822,12 +6893,13 @@ def _terminal_evidence_v44(row, profile):
             or any(metrics["task_" + k] != metrics[k] or type(metrics["task_" + k]) is not type(metrics[k])
                    for k in _TASK_FIELDS_V44)):
         raise ValueError("task outcomes disagree with latched measurements")
+    physics = _root_physics(row["root"])
     for i, snapshot, state, count, station, offset, near in poses:
         if i < ticks:
             if not count:
                 raise ValueError("recording continued after empty forward window")
             _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near, offset,
-                                      points=geometry[0], box_yaw=box_yaw)
+                                      points=geometry[0], box_yaw=box_yaw, speed_limit=physics["ego_speed_mps"])
         if not 0 < i <= a:
             continue
         completed = (not (missing and i == ticks)
@@ -6875,7 +6947,7 @@ def _terminal_evidence_v44(row, profile):
                    rear_stop_speed_mps=_rear_snapshot_speed(run, run["timeline"].get("rear_stop_frame")),
                    censoring=contact_censoring_metadata(profile, last_applied_frame=ticks))
     if not _verify_terminal_clock_v44(compact, profile, row["regime"], run["follower_cohort"],
-                                      cruise=_root_physics(row["root"])["rear_speed_mps"]):
+                                      cruise=physics["rear_speed_mps"]):
         raise ValueError("invalid dual-clock or terminal callback evidence")
     return facts
 

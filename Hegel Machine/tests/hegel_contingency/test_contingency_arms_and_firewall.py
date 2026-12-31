@@ -872,10 +872,10 @@ class MatrixTests(unittest.TestCase):
     def test_resume_and_unmatched_coupling(self):
         rows = self.panel()
         retry = dict(rows[0], status="FAIL")
-        with patch.object(Path, "exists", return_value=True), \
-                patch.object(Path, "stat", return_value=SimpleNamespace(st_size=10)), \
-                patch.object(self.runner, "iter_jsonl", return_value=[retry, rows[1]]):
-            done, _ = self.runner._completed(Path("dev.jsonl"), True, {"G6": rows[1]["seal"]})
+        with TemporaryDirectory() as tmp:
+            shard = Path(tmp) / "dev.jsonl"
+            shard.write_text(encode_msg(retry) + encode_msg(rows[1]))
+            done, _ = self.runner._completed(shard, True, {"G6": rows[1]["seal"]})
         self.assertEqual(done, {(0, "N", "exogenous", "G6")})
         rows[0]["run"]["decisions"] = [logged_step(worker("G6"), step(gap=26.))]
         rows = [r for r in rows if (r["arm"], r["regime"]) != ("B5", "R")]

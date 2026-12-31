@@ -8,7 +8,7 @@ from copy import deepcopy
 from functools import lru_cache, partial
 import gzip
 import json
-from math import cos, hypot, radians, sin
+from math import atan2, cos, hypot, radians, sin
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -169,6 +169,7 @@ def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure
             obs = run["decisions"][i]["observation"]
             obs["decision_ns"] = i * 50_000_000
             obs["ego"].update(lane_width_m=3.5, left_boundary_m=-1.75, right_boundary_m=1.75,
+                              geometry_source="map", geometry_valid=True, speed_limit_mps=13., curvature_inv_m=0.,
                               relative_heading_rad=0., yaw_rad=0., ego_box_yaw_rad=0.,
                               ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_half_width_m=1., ego_half_length_m=2.)
     for hit in run["collisions"]:
@@ -364,7 +365,8 @@ def test_t17_05_mutating_secondary_contact_or_onset_invalidates_identity_witness
 
 
 def _panel(emergency):
-    rows = {f"1/{r}/exogenous": {n: _row(n, regime=r) for n in emergency}
+    delay = emergency[B]["run"]["timeline"]["actuation_delay_ticks"]
+    rows = {f"1/{r}/exogenous": {n: _row(n, regime=r, delay=delay) for n in emergency}
             for r in cert.REGIMES if r != "E"}
     rows[E] = emergency
     return rows
@@ -692,9 +694,10 @@ def _dev_template_v44(regime, variant=None):
         else:
             row = _row(name, regime=regime)
         rows[name] = row
+    with _synthetic_producer_clock():
+        manifests = [_attempts([r]) for r in rows.values()]
     _, inventory, _ = screen.reconcile_attempt_history_v4(
-        rows.items(), {(1, regime, n) for n in rows},
-        attempt_manifest=[_attempts([r]) for r in rows.values()], protocol_version=VERSION)
+        rows.items(), {(1, regime, n) for n in rows}, attempt_manifest=manifests, protocol_version=VERSION)
     panel = {}
     for name, row in rows.items():
         trace = screen._physical_trace_v44(row)
@@ -1265,7 +1268,7 @@ def test_r16_p0_11_load_panels_replays_historical_worker_without_v44_prefix(vers
 
 
 def test_r15_p0_08_distinct_float32_responses_follow_observation_drift():
-    left, right = _r15_worker_row(M, 4, speed=12.), _r15_worker_row(V, 4, speed=12., perturb=2**-20)
+    left, right = _r15_worker_row(M, 4, speed=10.), _r15_worker_row(V, 4, speed=10., perturb=2**-20)
     a, b = (row["run"]["decisions"][6]["receipt"]["u_applied"] for row in (left, right))
     assert (a["throttle"], b["throttle"]) == (.9800000190734863, .9799995422363281)
     assert not telemetry.control_diverged(a, b)
@@ -1277,7 +1280,7 @@ def test_r15_p0_08_distinct_float32_responses_follow_observation_drift():
 
 
 def test_r15_p0_09_pending_terminal_offer_is_unresolved():
-    front = [dict(kind="pedestrian", gap_m=20., lateral_m=2.1, speed_mps=2.4)]
+    front = [dict(kind="pedestrian", gap_m=19., lateral_m=2.1, speed_mps=2.4)]
     left, right = (_r15_worker_row(name, 115, delay=1, terminal_front=front) for name in (B, M))
     a, b = (row["run"]["decisions"][-1]["receipt"] for row in (left, right))
     assert (a["u_selected"]["brake"], b["u_selected"]["brake"]) == (0., .25)
@@ -1899,6 +1902,15 @@ def _observed_route_v44(geometry, state):
     return [[x, y] for x, y in projected if 0. < x <= 30.]
 
 
+def _observed_curvature_v44(route):
+    if len(route) < 3:
+        return 0.
+    p, q, r = route[:3]
+    a = atan2(q[1] - p[1], q[0] - p[0])
+    b = atan2(r[1] - q[1], r[0] - q[0])
+    return atan2(sin(b - a), cos(b - a)) / 5.
+
+
 def _acquire(workers, doc, partition, reg=None):
     """Issue worker receipts for each distinct /4 approach on the registered geography."""
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
@@ -1929,7 +1941,9 @@ def _acquire(workers, doc, partition, reg=None):
 
                 def corridor_step(ns, ego, front, rear, side, route, cues):
                     state = run["snapshots"][ns // 50_000_000]["actors"][0]
-                    return make_step(ns, ego, front, rear, side, _observed_route_v44(geometry, state), cues)
+                    route = _observed_route_v44(geometry, state)
+                    ego = dict(ego, yaw_rad=radians(state["yaw"]), curvature_inv_m=_observed_curvature_v44(route))
+                    return make_step(ns, ego, front, rear, side, route, cues)
 
                 with patch.object(historical.historical, "make_step", corridor_step):
                     tape = historical._v43_worker(name, ticks=len(states), ego_at=states.__getitem__)[0]["decisions"]
@@ -3631,7 +3645,7 @@ def test_r7_foreign_sensor_thread_nonblocking_and_v44_post_exposure_prefix_guard
 
 
 def _wire_step_v44(tick, speed=13.):
-    ego = dict(speed_mps=speed, accel_mps2=0., yaw_rad=0., lateral_offset_m=0., speed_limit_mps=15.,
+    ego = dict(speed_mps=speed, accel_mps2=0., yaw_rad=0., lateral_offset_m=0., speed_limit_mps=13.,
                curvature_inv_m=0., red_light_stop_dist_m=None, ego_box_yaw_rad=0., lane_width_m=3.5,
                left_boundary_m=-1.75, right_boundary_m=1.75, relative_heading_rad=0.,
                ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_half_width_m=1., ego_half_length_m=2.,
@@ -4871,11 +4885,11 @@ def _r13_worker_episode(name, ticks=3, *, root_id=1):
     return episode, row, reset
 
 
-def _timeout_worker_row_v44(name, ticks=3, *, root_id=1):
+def _timeout_worker_row_v44(name, ticks=3, *, root_id=1, step_at=_wire_step_v44):
     # A confirmed drive RPC requires a genuine reset, including at tick zero.
     episode, row, _ = _r13_worker_episode(name, ticks, root_id=root_id)
     for tick in range(ticks):
-        episode.drive(_wire_step_v44(tick))
+        episode.drive(step_at(tick))
     return row
 
 
@@ -4895,8 +4909,9 @@ def _r20_lose_lead(row):
     _finalize(row)
 
 
-def _sealed_worker_row_v44(name, ticks):
-    row = _timeout_worker_row_v44(name, ticks)
+def _sealed_worker_row_v44(name, ticks, *, step_at=_wire_step_v44):
+    row = _timeout_worker_row_v44(name, ticks, step_at=step_at)
+    row["run"]["timeline"]["ego_brake_frame"] = matrix._first_applied_brake_frame(row["run"])
     # A short PASS needs a real stopping event before it can be resumed.
     if ticks < matrix._history_ticks(row["run"]["prehistory_s"]) + 87:
         run = row["run"]
@@ -4908,9 +4923,7 @@ def _sealed_worker_row_v44(name, ticks):
     return row
 
 
-@pytest.mark.parametrize("field", ["worker_reply", "brake_frame"])
-def test_r22_p0_02_p0_04_frozen_pass_rejects_inconsistent_feedback_and_onset(tmp_path, field):
-    row = _sealed_worker_row_v44(B, 157)
+def _register_b0_pass_v44(row):
     run, root = row["run"], row["root"]
     run["source_manifest_digest"] = root["source_manifest_digest"] = "a"*64
     run["seed"] = matrix.fixtures.SEED + root["root_id"]
@@ -4918,6 +4931,14 @@ def test_r22_p0_02_p0_04_frozen_pass_rejects_inconsistent_feedback_and_onset(tmp
     reg = dict(protocol_version=VERSION, follower_cohort=COHORT, executable_commit=seal["code_commit"],
                native_backend_seal=seal["native_backend"], active_seals={B: matrix._recorded_seal(B, run, seal).digest()})
     _attempts([row])
+    return reg
+
+
+@pytest.mark.parametrize("field", ["worker_reply", "brake_frame"])
+def test_r22_p0_02_p0_04_frozen_pass_rejects_inconsistent_feedback_and_onset(tmp_path, field):
+    row = _sealed_worker_row_v44(B, 157)
+    run, root = row["run"], row["root"]
+    reg = _register_b0_pass_v44(row)
     _, arm, _ = v4._arm_evidence(matrix, reg, B, row, root, "E")
     assert arm["ego_brake_frame"] is None
     if field == "worker_reply":
@@ -5472,8 +5493,8 @@ def test_r14_p0_02_b0_requires_registered_reset_on_failure_and_pass(failed):
 def test_r14_p0_03_46_tick_drive_and_trace_reject_same_age_splice(name):
     left, _, _ = _r13_worker_episode(name)
     right, _, _ = _r13_worker_episode(name, ticks=46)
-    left.drive(_wire_step_v44(0, speed=10.))
-    right.drive(_wire_step_v44(0, speed=11.))
+    left.drive(_wire_step_v44(0, speed=8.))
+    right.drive(_wire_step_v44(0, speed=9.))
     # Both PID outputs saturate on tick 0. Only the derivative exposes the
     # discarded speed error once tick 1's feedback overwrites it.
     worker = right.worker.request.side_effect
@@ -6034,17 +6055,18 @@ def test_r17_p0_03_panel_resolves_root_run_digest_and_unstamped_history():
             load()
 
 
-def _r15_resume_one(path, row, name=B):
+def _r15_resume_one(path, row, name=B, *, events=None, expected_roots=None):
     plan = _worker_plan_v44(name)
     row["seal"] = plan
-    start, finish = _attempts([row])
+    start, finish = events or _attempts([row])
+    finish = dict(finish)
     chain = finish.pop("checkpoints")
     path.write_text(matrix.encode_msg(row))
     matrix._checkpoint_path_v44(path).write_text("".join(map(matrix.encode_msg, chain)))
     matrix._attempt_manifest_path_v4(path).write_text(matrix.encode_msg(start) + matrix.encode_msg(finish))
     return matrix._completed(path, True, {row["arm"]: plan}, cohort=COHORT, protocol_version=VERSION,
                              protocol_pins=v4._attempt_pins(dict(protocol_version=VERSION)),
-                             attempt_ledger=matrix._AttemptLedgerV44())
+                             attempt_ledger=matrix._AttemptLedgerV44(), expected_roots=expected_roots)
 
 
 def _confirmed_braking_timeout_v44():
@@ -6285,7 +6307,10 @@ def test_r15_p0_05_failed_worker_feedback_requires_registered_fifo_and_launch():
     with pytest.raises(screen.InvalidAttemptHistoryV4, match="FIFO"):
         reconcile()
     for row in (failed, passed):
-        row["run"]["criticality_profile"] = row["root"]["criticality_profile"] = dict(actuation_delay_s=.05)
+        profile = dict(matrix.criticality.STRATA["S0"], actuation_delay_s=.05)
+        row["root"].update(partition="certification", criticality_stratum="S0", criticality_profile=profile)
+        row["run"].update(criticality_stratum="S0", criticality_profile=profile)
+        row["registration_digest"] = row["run"]["registration_digest"] = canonical_digest(row["root"])
     reconcile()
     with patch.dict(tape["timeline"], actuation_limits=dict(brake=.5)), pytest.raises(
             screen.InvalidAttemptHistoryV4, match="FIFO"):
@@ -6922,8 +6947,11 @@ def test_r22_p0_05_no_divergence_across_nearest_waypoint_transition():
             _, (px, py, pz) = matrix._ego_station(points, station)
             state = run["snapshots"][i]["actors"][0]
             state.update(x=px, y=py, z=pz+.5, yaw=yaw, vx=speed*cos(heading), vy=speed*sin(heading))
-            step["observation"]["ego"].update(_observed_lane_v44(geometry, state), speed_mps=speed, yaw_rad=heading)
-            step["observation"]["route_waypoints_local"] = _observed_route_v44(geometry, state)
+            route = _observed_route_v44(geometry, state)
+            step["observation"]["ego"].update(_observed_lane_v44(geometry, state), speed_mps=speed,
+                                              yaw_rad=heading, speed_limit_mps=speed,
+                                              curvature_inv_m=_observed_curvature_v44(route))
+            step["observation"]["route_waypoints_local"] = route
         terminal = run["snapshots"][-1]["actors"][0]
         terminal.update(x=x, y=5080.3837890625, z=370.2488708496094, yaw=yaw,
                         vx=speed*cos(heading), vy=speed*sin(heading))
@@ -7066,3 +7094,156 @@ def test_r21_f8_short_comparator_pays_missing_speed_penalty_beyond_paired_progre
     v4._replay_burden(stopped, base, trial, True, v44=True, v_ref=16.)
     with pytest.raises(ValueError, match="mandatory penalty"):
         v4._replay_burden(stopped, base, trial, True, v44=True)
+
+
+@pytest.mark.parametrize("kind,fault,error", [
+    ("physx", "retained", "observed route waypoint disagrees with snapshot at frame 1001"),
+    ("physx", "mismatch", "observed route waypoint disagrees with snapshot at frame 1002"),
+    ("physx", "empty", "empty forward window"),
+    ("physx", "ego_box_yaw_rad", "invalid observed lane or ego box geometry"),
+    ("physx", "curvature_inv_m", "observed curvature disagrees with route at frame 1002"),
+    ("physx", "speed_limit_mps", "observed speed limit disagrees with scenario at frame 1002"),
+    ("infra", "retained", "observed route waypoint disagrees with snapshot at frame 1001"),
+])
+def test_r24_p0_01_interrupted_observations_bind_snapshots(tmp_path, kind, fault, error):
+    ref, passed = (_sealed_worker_row_v44(name, 3) for name in (B, M))
+    row, exc = _r8_interruption(passed, ref, kind)
+    row["attempt_index"] = 1
+    assert matrix._failed_attempt_v44(row, exc, None, SimpleNamespace(failed=False))
+    with _synthetic_producer_clock():
+        reference, records = _attempts([ref]), _attempts([row, passed])
+    finish, run = records[1], row["run"]
+    if fault in ("retained", "mismatch"):
+        tick = 1 if fault == "retained" else 2
+        run["snapshots"][tick]["actors"][0]["x"] += .2
+    else:
+        evidence = run["pre_divergence_ref"]
+        obs = evidence["mismatch_observation"]
+        ego = obs["ego"] if fault == "empty" else dict(obs["ego"], **{fault: .2})
+        route = [] if fault == "empty" else obs["route_waypoints_local"]
+        altered = make_step(obs["decision_ns"], ego, [], [], [], route, [])
+        evidence["mismatch_observation"] = altered
+        key = "pre_divergence_mismatch_obs_digest"
+        row[key] = finish[key] = canonical_digest(altered)
+    rejected = deepcopy(row)
+    assert not matrix._failed_attempt_v44(rejected, exc, None, SimpleNamespace(failed=False))
+    assert rejected["status"] == "FAIL" and ("FAIL", rejected["attempt_class"]) not in matrix._RETRY_BUDGETS_V44
+
+    # Rebuild all commitments so replay has to check the observations independently.
+    chain = matrix._tape_checkpoints_v44(run)
+    row["checkpoint"] = chain[-1]
+    with pytest.raises(ValueError, match=error):
+        _attempts([row])
+    _reseal_attempt(finish, checkpoints=chain, checkpoint_digest=chain[-1]["sha256"],
+                    checkpoint_chain_digest=canonical_digest([cp["sha256"] for cp in chain]),
+                    row_digest=matrix.make_packet_digest(row))
+    with pytest.raises(ValueError, match=error):
+        matrix._AttemptManifestV4(records).verify(row, finish["row_digest"], worker_role=M)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match=error):
+        screen.reconcile_attempt_history_v4([ref, row, passed], {(1, "E", B), (1, "E", M)},
+                                            attempt_manifest=[reference, records], protocol_version=VERSION)
+    with pytest.raises(ValueError, match=error):
+        _r15_resume_one(tmp_path / "resume.jsonl", row, M, events=records[:2])
+
+
+@pytest.mark.parametrize("kind", ["physx", "infra", "startup"])
+def test_r24_p0_01_nonpass_registered_root_on_resume_and_aggregation(tmp_path, kind):
+    ref, passed = (_sealed_worker_row_v44(name, 3) for name in (B, M))
+    row = _tierl_discard(passed, ref, kind=kind)
+    root = passed["root"]
+    path = tmp_path / "resume.jsonl"
+    assert not _r15_resume_one(path, row, M, expected_roots={1: root})[0]
+    if kind == "startup":
+        row["root"].update(criticality_stratum="S1", criticality_profile=dict(matrix.criticality.STRATA["S1"]))
+    else:
+        # Keep every observed forward window identical while substituting the registered corridor.
+        row["root"]["route"][-1][1] += .2
+    with pytest.raises(ValueError, match="unregistered v4/4 attempt scenario"):
+        _r15_resume_one(path, row, M, expected_roots={1: root})
+    reg = dict(protocol_version=VERSION, follower_cohort=COHORT,
+               active_seals={n: canonical_digest(n) for n in v4.ROSTER_V4_4})
+    with _synthetic_producer_clock():
+        manifests = [_attempts([ref]), _attempts([row, passed])]
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="unregistered v4/4 attempt scenario"):
+        v4._collect(reg, "discover", {"1": root}, [row, ref, passed], attempt_manifest=manifests)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="inconsistent v4/4 attempt scenario"):
+        screen.reconcile_attempt_history_v4([passed, row, ref], {(1, "E", B), (1, "E", M)},
+                                            attempt_manifest=manifests, protocol_version=VERSION)
+
+
+@pytest.mark.parametrize("window,change,error", [
+    ("straight", dict(curvature_inv_m=.2), "observed curvature"),
+    ("short", dict(curvature_inv_m=.2), "observed curvature"),
+    ("straight", dict(speed_limit_mps=5.), "observed speed limit"),
+    ("straight", dict(yaw_rad=.2), "observed yaw"),
+    ("straight", dict(geometry_source="perception"), "observed map geometry"),
+    ("straight", dict(geometry_valid=False), "observed map geometry"),
+    ("short", {}, None),
+    ("curved", dict(red_light_stop_dist_m=25.), None),
+])
+def test_r24_frozen_pass_binds_producer_fields(tmp_path, window, change, error):
+    # The frozen worker authenticates the changed packet and its actual command.
+    step = _wire_step_v44(0)
+    route = step["route_waypoints_local"]
+    if window == "short":
+        route = route[:2]
+    elif window == "curved":
+        route[2][1] = .5
+        step["ego"]["curvature_inv_m"] = atan2(.5, 5.) / 5.
+    packet = make_step(0, dict(step["ego"], **change), [], [], [], route, [])
+    row = _sealed_worker_row_v44(B, 1, step_at=lambda tick: packet)
+    root = row["root"]
+    if window == "short":
+        for key in ("route", "rotations", "lane_widths"):
+            root[key] = root[key][:12]  # End at x=10 m, leaving two points ahead of launch.
+    elif window == "curved":
+        root["route"][12][1] = .5
+    reg = _register_b0_pass_v44(row)
+    with pytest.raises(ValueError, match=error + ".*1000") if error else nullcontext():
+        v4._arm_evidence(matrix, reg, B, row, root, "E")
+    with pytest.raises(ValueError, match=error + ".*1000") if error else nullcontext():
+        _r15_resume_one(tmp_path / "resume.jsonl", row, expected_roots={1: root})
+
+
+def test_r24_raw_pass_cannot_add_an_unregistered_speed_profile(tmp_path):
+    step = _wire_step_v44(0)
+    packet = make_step(0, dict(step["ego"], speed_limit_mps=15.), [], [], [], step["route_waypoints_local"], [])
+    row = _sealed_worker_row_v44(B, 1, step_at=lambda tick: packet)
+    reg = _register_b0_pass_v44(row)
+    registered = deepcopy(row["root"])
+    row["root"].update(criticality_stratum="S1", criticality_profile=dict(matrix.criticality.STRATA["S1"]))
+    assert matrix._root_physics(row["root"])["ego_speed_mps"] == packet["ego"]["speed_limit_mps"]
+    with pytest.raises(ValueError, match="unregistered v4/4 attempt scenario"):
+        v4._arm_evidence(matrix, reg, B, row, registered, "E")
+    with pytest.raises(ValueError, match="unregistered v4/4 attempt scenario"):
+        _r15_resume_one(tmp_path / "resume.jsonl", row, expected_roots={1: registered})
+
+
+def test_r24_observation_numbers_are_typed_and_finite():
+    row = _row(B)
+    profile = extract_contact_profile(row["run"])
+    ego = row["run"]["decisions"][0]["observation"]["ego"]
+    for key in ("yaw_rad", "curvature_inv_m", "speed_limit_mps"):
+        for value in (None, False, float("nan"), float("inf"), ego[key] + 2e-12):
+            with patch.dict(ego, {key: value}), pytest.raises(ValueError, match="observed .*1000"):
+                matrix._terminal_evidence_v44(row, profile)
+
+
+def test_r24_receipt_only_and_confirmed_timeout_keep_pre_drive_brake_clock():
+    van, lead = SimpleNamespace(id=4), SimpleNamespace(id=2)
+    episode = SimpleNamespace(run=dict(origin_m=0.), frame=1000, ego=SimpleNamespace(), path=[],
+                              observe=lambda: (_wire_step_v44(0), {2}), position=lambda actor: (78., 0.))
+
+    def drive(step, target_velocities):
+        episode.frame += 1
+        return dict(u_applied=dict(brake=.2))
+
+    episode.drive = drive
+    with (patch.object(matrix, "_setup", return_value=(van, lead)),
+          patch.object(matrix, "_hazard", return_value=[]),
+          patch.object(matrix, "_lane_footprint", return_value=(0., True))):
+        matrix._rollout(episode, dict(mechanism="lead_hard_brake"), "N", "exogenous")
+    assert "decisions" not in episode.run
+    assert episode.run["timeline"]["ego_brake_frame"] == 1000
+    failed, _ = _confirmed_braking_timeout_v44()
+    assert failed["run"]["timeline"]["ego_brake_frame"] == 1000

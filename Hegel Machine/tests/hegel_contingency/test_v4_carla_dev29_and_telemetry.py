@@ -1132,9 +1132,11 @@ class MatrixIntegrityTests(unittest.TestCase):
             trace = []
             for step in steps:
                 offer = incumbent.handle(step)
-                final = incumbent.handle(dict(cmd="feedback", applied=control(.125)))
+                # CARLA reports the automatic gear after applying the selected command.
+                final = incumbent.handle(dict(cmd="feedback", applied=dict(offer["u_selected"], gear=1)))
                 trace.append(dict(observation=step, receipt=final, offered_trace=offer["trace_digest"]))
-            self.assertNotEqual(trace[0]["receipt"]["u_selected"], control(.125))
+            applied = trace[0]["receipt"]["u_applied"]
+            self.assertNotEqual(trace[0]["receipt"]["u_selected"], applied)
             anchor = dict(root_id=0, partition="discover", regime="E", timing="exogenous",
                           anchor_tick=1, anchor_trace_decisions=trace)
             for change in (dict(partition="selection"), dict(partition="unopened_confirmation"),
@@ -1181,7 +1183,7 @@ class MatrixIntegrityTests(unittest.TestCase):
                 self.assertEqual(matrix.main(cli), 0)
             rows = list(matrix.iter_jsonl(output))
             self.assertEqual(tuple(row["policy"] for row in rows), bank.CONTINUATION_BANK_V2)
-            self.assertEqual(dispatched, [control(.125)] * 7)
+            self.assertEqual(dispatched, [applied] * 7)
             for row in rows:
                 branch = row["branch_trace"]
                 matrix._trace(branch, "HEGEL_TREE", None, row["tree_sha256"])
@@ -1420,15 +1422,18 @@ class OnlineLoopTests(unittest.TestCase):
                     step = make_step(i * 50_000_000, ego, [van] if visible and i == 30 else [], [], [], [[10., 0.]], [])
                     offer = worker.handle(step)
                     applied = control(.5) if i == 30 and rescue else control()
+                    if "continuation_policy" in config:
+                        applied = dict(offer["u_selected"], gear=1)
                     final = worker.handle(dict(cmd="feedback", applied=applied))
                     ticks.append(dict(observation=step, receipt=final, offered_trace=offer["trace_digest"]))
                 return ack, ticks
 
             metrics = dict(script_executed=True, legal=True, completed=True, timeout=False,
                            follower_tracking_ok=True, ticks=157, horizon_seconds=157 * matrix.fixtures.DT)
-            hit = [dict(other_actor_id=7)]
+            hit = [dict(frame=100, other_actor_id=7)]
             versions = dict(client="0.9.15", server="0.9.15")
-            timeline = dict(rear_response_delay_s=1.3, rear_speed_error_mps=0., rear_prebrake_error_mps=0.,
+            timeline = dict(observation_start_frame=0, rear_response_delay_s=1.3,
+                            rear_speed_error_mps=0., rear_prebrake_error_mps=0.,
                             ego_brake_frame=None, rear_brake_frame=None)
 
             def rows(path):
@@ -1454,7 +1459,7 @@ class OnlineLoopTests(unittest.TestCase):
                             yield dict(world_id=request["world_id"], root_id=roots[0]["family_uid"],
                                        policy=policy, prefix_digest=digest, anchor_tick=30, branch_trace=branch,
                                        scenario_id=0, follower_cohort="irreversible_legacy", versions=versions,
-                                       timeline=timeline,
+                                       timeline=timeline, actors=dict(van=7),
                                        tree_sha256=request["tree_sha256"], source_manifest_digest=data["sha256"],
                                        partition="discover", regime="E", timing="exogenous", library_version="v2",
                                        safe=safe, metrics=metrics, collisions=[] if safe else hit,
@@ -1613,7 +1618,8 @@ class EngineeringScreenTests(unittest.TestCase):
                 offer = worker.handle(step)
                 applied = control(.5 if arm != "B0" and i == 0 else 0.)
                 receipt = worker.handle(dict(cmd="feedback", applied=applied))
-                ticks.append(dict(observation=step, receipt=receipt, offered_trace=offer["trace_digest"]))
+                ticks.append(dict(frame=100 + i, applied_frame=101 + i, observation=step, receipt=receipt,
+                                  offered_trace=offer["trace_digest"]))
             cls.runs[arm] = dict(ack, config=config, actors=dict(van=7), versions=versions,
                                  source_manifest_digest=cls.data["sha256"], prehistory_s=3.5,
                                  follower_cohort="irreversible_legacy", decisions=ticks)
@@ -1655,16 +1661,20 @@ class EngineeringScreenTests(unittest.TestCase):
                 for arm in arms:
                     # Short controls collide on the first post-prehistory decision.
                     hit = short or (arm == "B0" and regime == "E")
-                    timeline = dict(rear_response_delay_s=matrix.REAR_DELAYS.get(regime), rear_speed_error_mps=0.,
-                                    rear_prebrake_error_mps=0., ego_brake_frame=None, rear_brake_frame=None)
+                    delay = matrix.REAR_DELAYS.get(regime)
+                    brake = None if arm == "B0" else 100
+                    timeline = dict(observation_start_frame=100, rear_response_delay_s=delay, rear_speed_error_mps=0.,
+                                    rear_prebrake_error_mps=0., ego_brake_frame=brake,
+                                    rear_brake_frame=matrix._legacy_rear_onset(brake, delay, None) if delay else None)
                     run = dict(self.runs[arm], seed=matrix.fixtures.SEED + rid, timeline=timeline,
-                               collisions=[dict(other_actor_id=7)] if hit else [])
+                               collisions=[dict(frame=171, other_actor_id=7)] if hit else [])
                     if short:
                         run["decisions"] = run["decisions"][:71]
                     count = len(run["decisions"])
                     metrics = dict(script_executed=True, completed=not short, legal=True, timeout=False,
                                    follower_tracking_ok=True, ticks=count, horizon_seconds=count * matrix.fixtures.DT)
                     yield dict(root_id=rid, root=root, mechanism=root["mechanism"], arm=arm, regime=regime,
+                               attempt_uid=f"{rid}/{regime}/{arm}",
                                timing="exogenous", status="PASS", safe=not hit, metrics=metrics, run=run,
                                seal=self.seals[arm])
 
@@ -1729,7 +1739,15 @@ class EngineeringScreenTests(unittest.TestCase):
                 load(rows[:-1], self.digest)
             with self.subTest(partition=partition, case="seal"), self.assertRaisesRegex(ValueError, "PolicySeal"):
                 load(rows, "0" * 64)
-            rows[0]["run"]["decisions"][0] = logged_tick("B0")
+            # Replay the changed prefix so the B0 tape is internally valid but uncoupled.
+            run = rows[0]["run"]
+            worker = UnifiedPolicyWorkerServer()
+            worker.handle(dict(cmd="reset", config=run["config"], mode="contingency", episode_id="screen"))
+            for i, tick in enumerate(run["decisions"]):
+                step = tick["observation"] if i else logged_tick("B0")["observation"]
+                offer = worker.handle(step)
+                receipt = worker.handle(dict(cmd="feedback", applied=tick["receipt"]["u_applied"]))
+                run["decisions"][i] = dict(tick, observation=step, receipt=receipt, offered_trace=offer["trace_digest"])
             with self.subTest(partition=partition, case="prefix"), self.assertRaisesRegex(ValueError, "uncoupled"):
                 load(rows, self.digest)
 
