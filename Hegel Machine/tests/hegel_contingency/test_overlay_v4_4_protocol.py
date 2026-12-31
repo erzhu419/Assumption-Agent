@@ -33,6 +33,7 @@ GEOMETRY = "6d0fd561465daa39d690a226f2b85524641f975af5fa6e2732f2fe7db98b7291"
 COHORT = historical.COHORT
 KEY, PUBLIC = historical.KEY, historical.PUBLIC_KEY
 E = "1/E/exogenous"
+STRAIGHT_STATIONS = range(-45, 155, 5)
 
 
 def _manifest():
@@ -119,13 +120,32 @@ def _stamp_ego_commands_v44(run):
             frames[tick] = dict(frame, actors=[dict(ego, command=dict(u)), *frame["actors"][1:]])
 
 
+def _approach_x_v44(tick):
+    return 57. * min(tick, 157) / 157
+
+
+def _straight_route_v44(x, y):
+    return [[px - x, 0. - y] for px in STRAIGHT_STATIONS if 0. < px - x <= 30.]
+
+
+def _move_ego_v44(row, tick, **position):
+    """Move a straight-corridor sample and its pre-drive observation together."""
+    run = row["run"]
+    state = run["snapshots"][tick]["actors"][0]
+    state.update(position)
+    if tick < len(run["decisions"]):
+        obs = run["decisions"][tick]["observation"]
+        obs["ego"]["lateral_offset_m"] = state["y"]
+        obs["route_waypoints_local"] = _straight_route_v44(state["x"], state["y"])
+
+
 def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure=None,
          start=1000, scene=False, family="family", root_id=1):
     """Straight corridor. The box is 1 m wide on either side of its centre."""
     row = historical._row(start, hits, ticks=ticks)
     run, metrics = row["run"], row["metrics"]
     root = dict(root_id=root_id, family_uid=family, mechanism="lead_hard_brake",
-                route=[[x, 0., 0.] for x in range(-45, 155, 5)],
+                route=[[x, 0., 0.] for x in STRAIGHT_STATIONS],
                 rotations=[[0., 0., 0.]] * 40, lane_widths=[3.5] * 40)
     uid = f"{root_id}/{regime}/{name}"
     row.update(arm=name if name in screen.COMPARATORS else screen.TREE, status="PASS", attempt_uid=uid,
@@ -139,17 +159,17 @@ def _row(name, hits=(), *, regime="E", ticks=157, changes=(), delay=0, departure
                prehistory_s=3.5, origin_m=0., reference_m=0., seed=123 + root_id)
     for i, frame in enumerate(snapshots):
         y = 1. if departure is not None and i >= departure else 0.
-        x = 57. * min(i, 157) / 157
-        frame["actors"][0].update(x=x, y=y)
+        x = _approach_x_v44(i)
+        _move_ego_v44(row, i, x=x, y=y)
         if rear:
             frame["actors"][2]["x"] = x - 25.5
         if i < ticks:
             run["decisions"][i]["receipt"]["u_applied"].update(
                 reverse=False, hand_brake=False, manual_gear_shift=False)
             obs = run["decisions"][i]["observation"]
-            obs.update(decision_ns=i * 50_000_000, route_waypoints_local=[[10., 0.]])
+            obs["decision_ns"] = i * 50_000_000
             obs["ego"].update(lane_width_m=3.5, left_boundary_m=-1.75, right_boundary_m=1.75,
-                              lateral_offset_m=y, relative_heading_rad=0., yaw_rad=0., ego_box_yaw_rad=0.,
+                              relative_heading_rad=0., yaw_rad=0., ego_box_yaw_rad=0.,
                               ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_half_width_m=1., ego_half_length_m=2.)
     for hit in run["collisions"]:
         hit.update(actor_id=1, normal_impulse=[125., 0., 0.], impulse_norm=125.)
@@ -540,10 +560,10 @@ def _simulate_terminal(mode="live", *, timeout=False):
     row = _row(V, ticks=a+40, start=start)
     run = row["run"]
     decisions, frames = run["decisions"], run["snapshots"]
-    run.update(decisions=[], snapshots=frames[:1], collisions=[], scene_contacts=[])
     if timeout:
-        for i, frame in enumerate(frames):
-            frame["actors"][0]["x"] = 35. * i / a if i <= a else 57.
+        for i in range(a + 1):
+            _move_ego_v44(row, i, x=35. * i / a)
+    run.update(decisions=[], snapshots=frames[:1], collisions=[], scene_contacts=[])
     van, lead = SimpleNamespace(id=4), SimpleNamespace(id=2)
     lead.get_velocity = lambda: SimpleNamespace(x=7., y=0., z=0.)
     log = matrix.fixtures.CollisionLog("live")
@@ -659,9 +679,9 @@ def _dev_template_v44(regime, variant=None):
         elif variant == "parent":
             if name == P:
                 row = _row(P, regime=regime, ticks=310, changes=(40,))
-                for frame in row["run"]["snapshots"][:-1]:
+                for i, frame in enumerate(row["run"]["snapshots"][:-1]):
                     ego, _, rear, _ = frame["actors"]
-                    ego["x"] = min(55., ego["x"])
+                    _move_ego_v44(row, i, x=min(55., ego["x"]))
                     rear["x"] = ego["x"] - 25.5
             else:
                 row = _row(name, [(115, 2)], regime=regime)
@@ -1082,7 +1102,7 @@ def test_r11_p0_04_resigned_departure_cannot_move_or_erase_first_response(ticks)
     rows = {n: _row(n, [(4, 2)]) for n in (B, M, B5)}
     trial = rows[V] = _row(V, [(4, 2)], ticks=ticks, departure=12)
     if ticks == 158:
-        trial["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+        _move_ego_v44(trial, 157, x=55.9)
     _r9_feedback(trial, obs=6, policy=8)
     live, report = _compact_certificate(None, emergency=rows)
     replay = _replay_certificate_v44(report)
@@ -1147,7 +1167,7 @@ def _r15_worker_row(name, contact, *, speed=13., delay=0, perturb=0., terminal_f
         run["snapshots"][tick]["actors"][0]["vx"] = measured
         step = _wire_step_v44(tick, speed=measured)
         if terminal_front and tick == len(run["decisions"]) - 1:
-            step = make_step(step["decision_ns"], step["ego"], terminal_front, [], [], [[10., 0.]], [])
+            step = make_step(step["decision_ns"], step["ego"], terminal_front, [], [], step["route_waypoints_local"], [])
         offer = worker(step)
         queue.append(offer["u_selected"])
         applied = dict(queue.pop(0), gear=1)
@@ -1306,7 +1326,7 @@ def test_r12_signed_replay_cannot_replace_post_contact_feedback_with_policy(tick
     rows[M] = _row(M, hits, ticks=ticks)
     rows[V] = _row(V, hits, departure=12)
     if ticks == 158:
-        rows[M]["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+        _move_ego_v44(rows[M], 157, x=55.9)
     _r9_feedback(rows[M], obs=6, policy=8)
     live, report = _compact_certificate(None, emergency=rows)
     replay = _replay_certificate_v44(report)
@@ -1464,7 +1484,7 @@ def test_r11_p0_06_gear_only_cannot_replace_a_strict_effect_in_signed_replay():
 def test_r11_p0_06_unequal_horizon_effect_needs_actual_non_gear_change_at_tick(tick, classification):
     left = _row(M, [(4, 2)])
     right = _row(V, [(4, 2)], ticks=158, changes=(tick,))
-    right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(right, 157, x=55.9)
     edge = screen.reconstruct_direct_edge_v44(left, right)
     assert edge.classification == classification
     a, b = _edge_arms_v44(edge, left, right)
@@ -1523,7 +1543,7 @@ def test_r10_p0_04_reject_missing_or_forged_drift_tick_allow_gear_only_and_unequ
         _r9_feedback(right, policy=None, gear=gear)
         if ticks > 157:
             # Reach the 56 m completion threshold one tick later.
-            right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+            _move_ego_v44(right, 157, x=55.9)
         edge = screen.reconstruct_direct_edge_v44(left, right)
         assert edge.coupling.reason == "post_contact_numerical_divergence"
         assert "post_drift_applied_decision_tick" not in edge.strict_receipt
@@ -1872,6 +1892,13 @@ def _observed_lane_v44(geometry, state):
                 relative_heading_rad=radians(matrix.fixtures.angle_delta(state["yaw"], lane.rotation.yaw)))
 
 
+def _observed_route_v44(geometry, state):
+    tf = SimpleNamespace(location=SimpleNamespace(x=state["x"], y=state["y"]),
+                         rotation=SimpleNamespace(yaw=state["yaw"]))
+    projected = (matrix.fixtures.project(tf, wp.location) for wp in geometry[1])
+    return [[x, y] for x, y in projected if 0. < x <= 30.]
+
+
 def _acquire(workers, doc, partition, reg=None):
     """Issue worker receipts for each distinct /4 approach on the registered geography."""
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
@@ -1892,15 +1919,20 @@ def _acquire(workers, doc, partition, reg=None):
                 run.update(decisions=twin["run"]["decisions"], snapshots=twin["run"]["snapshots"])
                 metrics.update(ticks=157, completed=True, geometric_completed=True,
                                timeout=False, horizon_seconds=157*.05)
-            # /3 shares a straight, 3.5 m lane tape by speed. /4 also binds the
-            # lateral projection and lane width of each pre-drive snapshot.
+            # Give the worker the projected route before it authenticates each packet.
             speed = matrix._root_physics(row["root"])["ego_speed_mps"]
             approach = name, row["root"]["corridor_uid"], speed
             if approach not in linked_tapes:
                 geometry = matrix._route_geometry_v43(row)
                 states = [dict(_observed_lane_v44(geometry, s["actors"][0]), speed_mps=speed, speed_limit_mps=speed)
                           for s in run["snapshots"][:-1]]
-                tape = historical._v43_worker(name, ticks=len(states), ego_at=states.__getitem__)[0]["decisions"]
+
+                def corridor_step(ns, ego, front, rear, side, route, cues):
+                    state = run["snapshots"][ns // 50_000_000]["actors"][0]
+                    return make_step(ns, ego, front, rear, side, _observed_route_v44(geometry, state), cues)
+
+                with patch.object(historical.historical, "make_step", corridor_step):
+                    tape = historical._v43_worker(name, ticks=len(states), ego_at=states.__getitem__)[0]["decisions"]
                 linked, prefix = [], None
                 for tick in tape:
                     receipt = tick["receipt"]
@@ -1910,6 +1942,7 @@ def _acquire(workers, doc, partition, reg=None):
                     prefix = matrix.fixtures._next_worker_prefix_v44(prefix, receipt)
                 linked_tapes[approach] = linked
             run["decisions"] = linked_tapes[approach]
+            run["timeline"]["ego_brake_frame"] = matrix._first_applied_brake_frame(run)
             metrics.update(progress_m=57., min_rear_gap_m=21.5 if row["regime"] in matrix.REAR_DELAYS else None,
                            peak_decel_mps2=0., peak_jerk_mps3=0.)
             if "pedestrian" in run["actors"]:
@@ -2028,8 +2061,7 @@ def test_r1_p0_01_earlier_or_worse_post_contact_departure_binds():
 
 def test_r1_p0_02_pre_contact_tolerance_preserves_raw_measurement():
     row = _row(V, [(75, 2)], departure=80)
-    row["run"]["snapshots"][30]["actors"][0]["y"] = .8
-    row["run"]["decisions"][30]["observation"]["ego"]["lateral_offset_m"] = .8
+    _move_ego_v44(row, 30, y=.8)
     _finalize(row)
     arm = _arm(row)
     assert arm["legal_pre_contact"] and arm["first_illegal_applied_frame"] == 80
@@ -2043,8 +2075,7 @@ def test_r20_p0_07_task_departure_cannot_be_erased_by_legal_extension_endpoint()
     rows = {name: _row(name, [(155, 2)], ticks=195, changes=(40,) if name == V else ())
             for name in (B, M, B5, V)}
     trial = rows[V]
-    trial["run"]["snapshots"][157]["actors"][0]["y"] = 3.
-    trial["run"]["decisions"][157]["observation"]["ego"]["lateral_offset_m"] = 3.
+    _move_ego_v44(trial, 157, y=3.)
     trial["metrics"]["legal"] = False
     _finalize(trial)
     for row in rows.values():
@@ -2800,6 +2831,7 @@ def test_r10_p0_03_late_callback_cannot_publish_a_replayable_pass(tmp_path, arri
 def _truncate_attempt_v44(run, tick):
     """Drop the later task latch and callbacks when simulating an interrupted drive."""
     run.update(decisions=run["decisions"][:tick], snapshots=run["snapshots"][:tick+1])
+    run["timeline"]["ego_brake_frame"] = matrix._first_applied_brake_frame(run)
     end = run["snapshots"][-1]["frame"]
     run["collisions"] = [hit for hit in run["collisions"] if hit["frame"] <= end]
     if tick < run["timeline"]["task_terminal_tick"]:
@@ -3604,7 +3636,7 @@ def _wire_step_v44(tick, speed=13.):
                left_boundary_m=-1.75, right_boundary_m=1.75, relative_heading_rad=0.,
                ego_box_offset_x_m=0., ego_box_offset_y_m=0., ego_half_width_m=1., ego_half_length_m=2.,
                geometry_source="map", geometry_valid=True)
-    return make_step(tick * 50_000_000, ego, [], [], [], [[10., 0.]], [])
+    return make_step(tick * 50_000_000, ego, [], [], [], _straight_route_v44(_approach_x_v44(tick), 0.), [])
 
 
 def _retry_row_v44(name, *args, **kwargs):
@@ -4940,13 +4972,85 @@ def test_r22_p0_03_lane_width_boundaries_and_lateral_precision():
     row = _row(B)
     profile = extract_contact_profile(row["run"])
     ego = row["run"]["decisions"][0]["observation"]["ego"]
-    with patch.dict(ego, lateral_offset_m=1e-5):
+    with patch.dict(ego, lateral_offset_m=2**-40):  # Exact after adding the 1 m half-width.
         matrix._terminal_evidence_v44(row, profile)
-    for changes in (dict(lateral_offset_m=1.01e-5),
-                    dict(lane_width_m=3.25, left_boundary_m=-1.625, right_boundary_m=1.625),
-                    dict(left_boundary_m=-1.750002), dict(right_boundary_m=1.750002)):
-        with patch.dict(ego, changes), pytest.raises(ValueError, match="lane geometry|lane boundaries"):
+    for field in ("lateral_offset_m", "relative_heading_rad", "lane_width_m", "left_boundary_m",
+                  "right_boundary_m", "ego_box_offset_x_m", "ego_box_offset_y_m", "ego_half_length_m",
+                  "ego_half_width_m"):
+        with patch.dict(ego, {field: ego[field] + 2e-12}), pytest.raises(ValueError, match="lane .*1000"):
             matrix._terminal_evidence_v44(row, profile)
+
+
+@pytest.mark.parametrize("observed,shifted,reason", [
+    (.8500009775, .8499990105, "lane geometry"),
+    (.85 + 4e-13, .85, "lane footprint"),  # Within tolerance, but on opposite sides of the boundary.
+])
+def test_r23_p0_a_snapshot_cannot_erase_a_pre_contact_departure(observed, shifted, reason):
+    row = _row(V, [(115, 2)], departure=130)
+    _move_ego_v44(row, 90, y=observed)
+    _finalize(row)
+    before = _arm(row)
+    assert before["contact_legality_class"] == "PRE_CONTACT_ILLEGAL"
+    assert v4._legality_decision_v44(before, "E")["binding_failure"]
+    row["run"]["snapshots"][90]["actors"][0]["y"] = shifted
+    _finalize(row)
+    assert row["metrics"]["contact_legality_class"] == "POST_CONTACT_ONLY"
+    with pytest.raises(ValueError, match=reason + ".*1090"):
+        matrix._terminal_evidence_v44(row, before["contact_profile"])
+
+
+def test_r23_p0_a_post_contact_excess_and_oriented_extent_are_bound_to_ipc():
+    row = _row(V, [(115, 2)], departure=130)
+    run = row["run"]
+    before = _arm(row)
+    profile = before["contact_profile"]
+    ego = run["decisions"][135]["observation"]["ego"]
+    with patch.dict(ego, ego_box_yaw_rad=2e-7), pytest.raises(ValueError, match="lane footprint.*1135"):
+        matrix._terminal_evidence_v44(row, profile)
+    run["snapshots"][135]["actors"][0]["y"] = 1.0000020265579224
+    _finalize(row)
+    shifted = dict(before, **row["metrics"])
+    assert v4._legality_decision_v44(shifted, "E", emergency=before, first_applied_diff_vs_emg=129)[
+        "candidate_post_contact_departure_veto"]
+    with pytest.raises(ValueError, match="lane geometry.*1135"):
+        matrix._terminal_evidence_v44(row, profile)
+
+
+def test_r23_p0_b_route_binds_corridor_exit_and_burden_during_contact_extension():
+    row = _row(V, [(115, 2)], ticks=155)
+    run, metrics = row["run"], row["metrics"]
+    profile = extract_contact_profile(run)
+    for i in range(156):
+        _move_ego_v44(row, i, x=77.1 * i / 148)
+    metrics.update(completed=False, geometric_completed=False, progress_m=77.1)
+    _finalize(row)
+    _latch_earlier_task(row, 148)
+    assert matrix._terminal_evidence_v44(row, profile)["task_burden_ticks"] == 148
+
+    # Moving the stop to the next sample leaves all six waypoints in the window.
+    run["snapshots"][148]["actors"][0]["x"] = 76.9
+    metrics["progress_m"] = run["snapshots"][149]["actors"][0]["x"]
+    _finalize(row)
+    _latch_earlier_task(row, 149)
+    with pytest.raises(ValueError, match="route waypoint.*1148"):
+        matrix._terminal_evidence_v44(row, profile)
+    _move_ego_v44(row, 148, x=76.9)
+    assert matrix._terminal_evidence_v44(row, profile)["task_burden_ticks"] == 149
+
+
+def test_r23_p0_b_route_requires_ordered_finite_pairs_on_launch_and_last_decision():
+    row = _row(B)
+    run = row["run"]
+    profile = extract_contact_profile(run)
+    assert run["decisions"][0]["observation"]["route_waypoints_local"] == [[x, 0.] for x in range(5, 31, 5)]
+    for tick in (0, 156):
+        obs = run["decisions"][tick]["observation"]
+        route = obs["route_waypoints_local"]
+        x, y = route[0]
+        for bad in (route[:-1], route[::-1], [[x], *route[1:]], [[x, False], *route[1:]],
+                    [[x, float("nan")], *route[1:]], [[x, y + 2e-9], *route[1:]]):
+            with patch.dict(obs, route_waypoints_local=bad), pytest.raises(ValueError, match="observed route"):
+                matrix._terminal_evidence_v44(row, profile)
 
 
 @pytest.mark.parametrize("regime", ["E", "E_R", "N", "R", "T"])
@@ -5043,7 +5147,7 @@ def test_r13_feedback_before_response_matches_raw_and_compact(ticks, field):
     left = _row(M, [(4, 2)])
     right = _row(V, [(4, 2)], changes=(8,), ticks=ticks)
     if ticks == 158:
-        right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+        _move_ego_v44(right, 157, x=55.9)
     policy = screen.reconstruct_direct_edge_v44(left, right)
     assert policy.coupling.reason == "post_primary_policy_divergence"
     decision = right["run"]["decisions"][6]
@@ -5236,7 +5340,7 @@ def test_r16_p0_06_equal_commands_extend_sparse_prefix_to_matched_horizon(ticks)
     arms = {}
     for row in (_row(B5), _row(M, changes=(156,), ticks=ticks)):
         if row["metrics"]["ticks"] > 157:
-            row["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+            _move_ego_v44(row, 157, x=55.9)
         trace = screen._physical_trace_v44(row)
         arm = arms[row["arm"]] = _arm(row, trace)
         for tick in (155, 156):
@@ -5298,7 +5402,7 @@ def test_r16_p0_08_gear_chronology_across_three_distinct_tapes():
 
 def test_r16_p0_08_unmatched_end_requires_gear_inclusive_prefix():
     left, right = _row(M, [(4, 2)]), _row(V, [(4, 2)], ticks=158)
-    right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(right, 157, x=55.9)
     unmatched = screen.reconstruct_direct_edge_v44(left, right)
     assert unmatched.coupling.reason == "unmatched_end" and unmatched.classification == "COMMON_PRIMARY_ONLY"
     assert v4._replay_edge(unmatched.to_dict(), *_edge_arms_v44(unmatched, left, right), v44=True) == unmatched
@@ -5512,7 +5616,7 @@ def test_r14_p0_06_late_probe_dispatch_revokes_original_finish_and_cache(tmp_pat
 
 def test_r17_p0_06_unmatched_end_binds_last_matched_observation():
     left, right = _row(M, [(4, 2)]), _row(V, [(4, 2)], ticks=158)
-    right["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(right, 157, x=55.9)
     edge = screen.reconstruct_direct_edge_v44(left, right)
     assert edge.coupling.reason == "unmatched_end" and edge.prefix_end_applied_frame == 157
     arms = _edge_arms_v44(edge, left, right)
@@ -5548,7 +5652,7 @@ def test_r17_p0_06_edge_observation_prefix_reaches_third_arm(tick):
 def test_r17_p0_07_equal_gear_prefix_constrains_unequal_horizon_comparator():
     rows = {n: _row(n, ticks=158 if n == B5 else 157, changes=(8,) if n == B else ())
             for n in (B, M, B5, V)}
-    rows[B5]["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(rows[B5], 157, x=55.9)
     cell = _cell(rows)
     arms, edges = cell["arms"], cell["edges"]
     assert arms[M]["compact_applied_prefixes"]["157"] == arms[B5]["compact_applied_prefixes"]["157"]
@@ -5634,7 +5738,7 @@ def test_r14_p0_09_unresolved_edge_cannot_hide_command_change(ticks):
     no_response = _row(V, [(4, 2)], ticks=ticks)
     if ticks == 158:
         for row in (right, no_response):
-            row["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+            _move_ego_v44(row, 157, x=55.9)
     edge = screen.reconstruct_direct_edge_v44(left, right)
     replacement = screen.reconstruct_direct_edge_v44(left, no_response)
     assert edge.classification == replacement.classification == "UNRESOLVED"
@@ -5943,6 +6047,64 @@ def _r15_resume_one(path, row, name=B):
                              attempt_ledger=matrix._AttemptLedgerV44())
 
 
+def _confirmed_braking_timeout_v44():
+    episode, failed, _ = _r13_worker_episode(B, 1)
+    run = failed["run"]
+    failed.pop("metrics")
+    failed["attempt_index"] = 1
+    failed["attempt_uid"] = run["attempt_uid"] = "lost-brake-reply"
+    # The frozen B0 planner targets 11.2 m/s at the red light from 13 m/s.
+    obs = _wire_step_v44(0)
+    ego = dict(obs["ego"], speed_limit_mps=13., red_light_stop_dist_m=2. + 11.2**2 / 6.)
+    step = make_step(0, ego, [], [], [], obs["route_waypoints_local"], [])
+    episode.observe = lambda: (step, {2})
+    episode.position = lambda actor: (0., 0.)
+    episode.log.drain = Mock()
+    # Both confirmation reads and the pre-cleanup read see the same applied tick.
+    snapshot = next(episode.world.get_snapshot.side_effect)
+    episode.world.get_snapshot.side_effect = [snapshot] * 3
+    episode.world.tick.side_effect = [TimeoutError("CARLA RPC timeout"), 1002]
+    with (patch.object(matrix, "_setup", return_value=(episode.actors["van"], episode.actors["lead"])),
+          patch.object(matrix, "_hazard", return_value=[]), pytest.raises(TimeoutError) as raised):
+        matrix._rollout(episode, failed["root"], "E", "exogenous", protocol_version=VERSION)
+    episode.close()
+    assert run["server_confirmed_rpc_timeouts"] == [
+        dict(prev_frame=1000, observed_frame=1001, effect="applied_and_observed")]
+    assert run["decisions"][0]["receipt"]["u_applied"]["brake"] == pytest.approx(.285)
+    assert run["timeline"]["ego_brake_frame"] == 1000
+    assert matrix._failed_attempt_v44(failed, raised.value, episode, SimpleNamespace(failed=False))
+
+    retry, passed, _ = _r13_worker_episode(B, 1)
+    retry.drive(step)
+    passed["run"]["timeline"]["ego_brake_frame"] = 1000
+    return failed, passed
+
+
+@pytest.mark.parametrize("status", ["FAIL", "DISCARDED"])
+def test_r23_p0_c_interrupted_brake_frame_on_reconciliation_and_resume(tmp_path, status):
+    if status == "FAIL":
+        interrupted, passed = _confirmed_braking_timeout_v44()
+        rows, forged = [interrupted, passed], None
+    else:
+        ref, passed = (_sealed_worker_row_v44(name, 3) for name in (B, M))
+        interrupted = _tierl_discard(passed, ref)
+        rows, forged = [ref, interrupted, passed], 1000
+    assert interrupted["status"] == status and "metrics" not in interrupted
+    path, arm = tmp_path / "resume.jsonl", interrupted["arm"]
+
+    def reconcile():
+        cells = {(1, "E", row["arm"]) for row in rows}
+        screen.reconcile_attempt_history_v4(rows, cells, attempt_manifest=_attempts(rows), protocol_version=VERSION)
+
+    reconcile()
+    assert not _r15_resume_one(path, interrupted, arm)[0]
+    interrupted["run"]["timeline"]["ego_brake_frame"] = forged
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="ego brake frame"):
+        reconcile()
+    with pytest.raises(ValueError, match="ego brake frame"):
+        _r15_resume_one(path, interrupted, arm)
+
+
 def test_r19_p0_01_resume_rejects_relabelled_rpc_timeout_even_with_fresh_records(tmp_path):
     path = tmp_path / "resume.jsonl"
     failed = _tierl_discard(_sealed_worker_row_v44(V, 4), None, kind="infra", tick=2)
@@ -6192,7 +6354,7 @@ def test_r15_p0_14_same_frame_known_scene_actors_cannot_be_split():
 def test_r17_p0_04_pending_offer_at_shorter_fifo_horizon_has_no_effect():
     left = _row(B, [(115, 2)], delay=1, ticks=158)
     right = _row(M, [(115, 2)], delay=1)
-    left["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(left, 157, x=55.9)
     assert screen.reconstruct_direct_edge_v44(left, right).coupling.reason == "unmatched_end"
     right["run"]["decisions"][156]["receipt"]["u_selected"]["brake"] = .4
     edge = screen.reconstruct_direct_edge_v44(left, right)
@@ -6402,7 +6564,7 @@ def _r20_horizon_row(name, regime):
     if name == B:
         return _row(name, [(115, 2)], regime=regime)
     row = _row(name, [(115, 2)], regime=regime, ticks=158, changes=(156,))
-    row["run"]["snapshots"][157]["actors"][0]["x"] = 55.9
+    _move_ego_v44(row, 157, x=55.9)
     return row
 
 
@@ -6552,8 +6714,8 @@ def test_r19_p0_04_observation_at_156_finishes_only_the_legacy_speed_window():
     for row, speed in ((left, 26.), (right, 0.)):
         run = row["run"]
         # Keep the task live until frame 158. Only observation 157 differs.
-        for i, snapshot in enumerate(run["snapshots"][:-1]):
-            snapshot["actors"][0]["x"] = 55.75 * i / 157
+        for i in range(len(run["decisions"])):
+            _move_ego_v44(row, i, x=55.75 * i / 157)
         run["snapshots"][157]["actors"][0]["vx"] = speed
         run["decisions"][157]["observation"]["ego"]["speed_mps"] = speed
         _finalize(row)
@@ -6600,7 +6762,7 @@ def test_r20_p0_05_six_arm_identical_trials_cannot_flip_discover_pass_55():
 def test_r20_p0_05_full_comparator_digest_matches_longer_candidate_prefix():
     baseline = _row(B, regime="N")
     candidate = _row(V, regime="N", ticks=158, changes=(40, 111, 157))
-    candidate["run"]["snapshots"][157]["actors"][0]["x"] = 55.75
+    _move_ego_v44(candidate, 157, x=55.75)
     comparator = _row("V4.2", regime="N", changes=(40, 111))
     base, trial, burden = _r19_replay_burden(baseline, candidate)
     other = _arm(comparator)
@@ -6639,8 +6801,8 @@ def test_r20_p0_05_unequal_trial_horizons_still_share_both_legacy_windows():
     left = _row(V, regime="N", ticks=158, changes=(40,))
     right = _row("V4.2", regime="N", ticks=159, changes=(40, 156))
     for row in (baseline, left, right):
-        for frame in row["run"]["snapshots"][:-1]:
-            frame["actors"][0]["x"] = min(55., frame["actors"][0]["x"])
+        for i, frame in enumerate(row["run"]["snapshots"][:-1]):
+            _move_ego_v44(row, i, x=min(55., frame["actors"][0]["x"]))
     right["run"]["snapshots"][157]["actors"][0]["vx"] = 0.
     right["run"]["decisions"][157]["observation"]["ego"]["speed_mps"] = 0.
     trial, comparator = _edge_arms_v44(screen.reconstruct_direct_edge_v44(left, right), left, right)
@@ -6761,6 +6923,7 @@ def test_r22_p0_05_no_divergence_across_nearest_waypoint_transition():
             state = run["snapshots"][i]["actors"][0]
             state.update(x=px, y=py, z=pz+.5, yaw=yaw, vx=speed*cos(heading), vy=speed*sin(heading))
             step["observation"]["ego"].update(_observed_lane_v44(geometry, state), speed_mps=speed, yaw_rad=heading)
+            step["observation"]["route_waypoints_local"] = _observed_route_v44(geometry, state)
         terminal = run["snapshots"][-1]["actors"][0]
         terminal.update(x=x, y=5080.3837890625, z=370.2488708496094, yaw=yaw,
                         vx=speed*cos(heading), vy=speed*sin(heading))

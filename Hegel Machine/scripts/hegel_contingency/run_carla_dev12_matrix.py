@@ -2437,11 +2437,10 @@ class _AttemptManifestV4:
             _timeout_evidence_v44(row, entry)
             _verify_calibration_v44(row, self.calibrations.pop(row["attempt_uid"]))
             _verify_attempt_worker_v44(row, worker_role, resume=resume, worker_python=worker_python)
-            if row["status"] == "PASS" and not resume:
-                # Standalone reconciliation can skip the arm scorer. Resume checks
-                # the clock in _verify_resumed_pass_v44 after rejecting failed rows.
-                _verify_ego_brake_frame_v44(row)
             run = row["run"]
+            if not resume and run.get("decisions"):
+                # Standalone reconciliation can skip the arm scorer.
+                _verify_ego_brake_frame_v44(row)
             if (not _verified_checkpoint_v44(checkpoint)
                     or checkpoint["attempt_uid"] != row["attempt_uid"]
                     or checkpoint["sha256"] != entry["checkpoint_digest"]
@@ -4971,13 +4970,15 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
         try:
             receipt = e.drive(step, target_velocities=targets)
         finally:
-            # A timed-out drive can still confirm and record the applied tick
-            # before re-raising. Preserve its measured queue evidence as well.
-            if launch_control is not None and len(e.run["decisions"]) == i + 1:
+            # A timed-out drive can confirm and append the applied tick before re-raising.
+            if len(e.run["decisions"]) == i + 1:
                 decision = e.run["decisions"][-1]
-                decision["u_queued"] = queued
-                if i == 0:
-                    decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
+                if decision["receipt"]["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
+                    timeline["ego_brake_frame"] = decision["frame"]
+                if launch_control is not None:
+                    decision["u_queued"] = queued
+                    if i == 0:
+                        decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
         if checkpoint_writer is not None:
             checkpoint_writer.confirm(i + 1)
         if active_refs:
@@ -4991,8 +4992,6 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
                                 == encode_msg(decs[i]["receipt"]["u_selected"]))]
         _check_ego_floor(e, i + 1)
         accelerations.append(step["ego"]["accel_mps2"])
-        if receipt["u_applied"]["brake"] > .01 and timeline["ego_brake_frame"] is None:
-            timeline["ego_brake_frame"] = e.frame - 1
         if e.run.get("missing_actor_ids"):
             position, _ = e.position(e.ego)
             if extended:
@@ -5288,6 +5287,8 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 if amended:
                     if row["unobserved_final_rpc_effect"] or cell in attempt_ledger.blocked:
                         raise ValueError("invalid v4/4 retry or mismatched resume plan")
+                    if row["run"].get("decisions"):
+                        _verify_ego_brake_frame_v44(row)
                     if row["status"] == "PASS":
                         _verify_resumed_pass_v44(row)
                         attempt_ledger.verify_recovery(row)
@@ -6410,19 +6411,58 @@ def _observation_lane_ok_v43(decisions):
     return box_yaw, inside
 
 
-def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None):
+def _verify_observed_route_v44(recorded, state, points, frame):
+    """Replay Episode.observe's ordered forward window in the ego frame."""
+    x, y = state["x"], state["y"]
+    yaw = math.radians(state["yaw"])
+    c, s = math.cos(yaw), math.sin(yaw)
+    expected = []
+    for px, py, _ in points:
+        dx, dy = px - x, py - y
+        lx = dx * c + dy * s
+        if 0. < lx <= 30.:
+            expected.append((lx, -dx * s + dy * c))
+    if not isinstance(recorded, list) or len(recorded) != len(expected):
+        raise ValueError("observed route length disagrees with snapshot at frame %d" % frame)
+    for point, (lx, ly) in zip(recorded, expected):
+        if (not isinstance(point, (list, tuple)) or len(point) != 2
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
+                or not (abs(point[0] - lx) <= 1e-9 and abs(point[1] - ly) <= 1e-9)):
+            raise ValueError("observed route waypoint disagrees with snapshot at frame %d" % frame)
+
+
+def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None, *, points=None, box_yaw=None):
     """Replay Episode.observe against the same pre-drive pose and nearest 3-D waypoint."""
     ego = decision["observation"]["ego"]
     heading = math.radians(fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
-    if abs(ego["relative_heading_rad"] - heading) > 1e-6:
+    tolerance = 1e-12 if offset is not None else 1e-6
+    if not abs(ego["relative_heading_rad"] - heading) <= tolerance:
         raise ValueError("lane footprint heading disagrees with snapshot at frame %d" % snapshot["frame"])
     if offset is not None:
         width = ego["lane_width_m"]
-        if not (abs(ego["lateral_offset_m"] - offset) <= 1e-5
-                and abs(width - float(lane.lane_width)) <= 1e-6
-                and abs(ego["left_boundary_m"] + .5 * width) <= 1e-6
-                and abs(ego["right_boundary_m"] - .5 * width) <= 1e-6):
+        if not (abs(ego["lateral_offset_m"] - offset) <= tolerance
+                and abs(width - float(lane.lane_width)) <= tolerance
+                and abs(ego["left_boundary_m"] + .5 * width) <= tolerance
+                and abs(ego["right_boundary_m"] - .5 * width) <= tolerance
+                and abs(ego["ego_box_offset_x_m"] - state["box_offset"][0]) <= tolerance
+                and abs(ego["ego_box_offset_y_m"] - state["box_offset"][1]) <= tolerance
+                and abs(ego["ego_half_length_m"] - state["extent"][0]) <= tolerance
+                and abs(ego["ego_half_width_m"] - state["extent"][1]) <= tolerance):
             raise ValueError("observed lane geometry disagrees with snapshot at frame %d" % snapshot["frame"])
+        if box_yaw is not None:
+            # Legality replay uses the launch box yaw. Even a sub-tolerance difference
+            # must not put the two footprints on opposite sides of the boundary.
+            ipc_extent = _max_corner_abs_y(
+                ego["lateral_offset_m"], ego["relative_heading_rad"], ego["ego_box_offset_x_m"],
+                ego["ego_box_offset_y_m"], ego["ego_half_length_m"], ego["ego_half_width_m"],
+                ego["ego_box_yaw_rad"])
+            snap_extent = _max_corner_abs_y(offset, heading, *state["box_offset"][:2], *state["extent"][:2], box_yaw)
+            ipc_inside = ipc_extent - (width / 2. + _LANE_FOOTPRINT_TOLERANCE_M) <= 0.
+            snap_inside = snap_extent - (lane.lane_width / 2. + _LANE_FOOTPRINT_TOLERANCE_M) <= 0.
+            if not abs(ipc_extent - snap_extent) <= tolerance or ipc_inside is not snap_inside:
+                raise ValueError("observed lane footprint disagrees with snapshot at frame %d" % snapshot["frame"])
+    if points is not None:
+        _verify_observed_route_v44(decision["observation"].get("route_waypoints_local"), state, points, snapshot["frame"])
     if _observed_ego_speed(snapshot, state["actor_id"], decision) is None:
         raise ValueError("ego speed disagrees with snapshot at frame %d" % snapshot["frame"])
 
@@ -6434,10 +6474,11 @@ def _first_applied_brake_frame(run):
 def _verify_ego_brake_frame_v44(row):
     """The brake clock covers the entire applied tape, including any post-contact extension."""
     run = row["run"]
+    metrics = row.get("metrics") or {}
     expected = _first_applied_brake_frame(run)
-    if ("ego_brake_frame" not in run["timeline"]
+    if ("ego_brake_frame" not in run.get("timeline", {})
             or any(source["ego_brake_frame"] != expected or type(source["ego_brake_frame"]) is not type(expected)
-                   for source in (run["timeline"], row["metrics"]) if "ego_brake_frame" in source)):
+                   for source in (run["timeline"], metrics) if "ego_brake_frame" in source)):
         raise ValueError("ego brake frame disagrees with applied commands")
 
 
@@ -6615,9 +6656,10 @@ def _terminal_evidence_v43(row, profile, *, projections=None):
                 terminal_actor_evidence_ok=True, horizon_seconds=metrics["horizon_seconds"], **facts)
 
 
-def _applied_poses_v44(row, *, projections=None):
+def _applied_poses_v44(row, *, projections=None, geometry=None):
     run, ticks = row["run"], row["metrics"]["ticks"]
-    geometry = _route_geometry_v43(row) if projections is None else None
+    if geometry is None and projections is None:
+        geometry = _route_geometry_v43(row)
     start = run["timeline"]["observation_start_frame"]
     snapshots = run["snapshots"][-ticks-1:]
     if (type(ticks) is not int or ticks < 1 or len(run["decisions"]) != ticks
@@ -6755,7 +6797,7 @@ def _verify_terminal_clock_v44(arm, profile, regime=None, cohort=None, *, cruise
 def _terminal_evidence_v44(row, profile):
     """Reconstruct the first task stop independently of the continued evidence tape."""
     run, metrics = row["run"], row["metrics"]
-    end, actors, ego, expected, missing, exited, _, forward, position, lateral, _ = _terminal_inputs(row, profile)
+    end, actors, ego, expected, missing, exited, geometry, forward, position, lateral, _ = _terminal_inputs(row, profile)
     _verify_ego_brake_frame_v44(row)
     ticks, a = metrics["ticks"], metrics["task_terminal_tick"]
     start = run["timeline"]["observation_start_frame"]
@@ -6765,8 +6807,8 @@ def _terminal_evidence_v44(row, profile):
         raise ValueError("inconsistent task or evidence terminal clock")
     applied = run["snapshots"][-ticks:]
     timeline = _completion_timeline_v43(row, applied[:-1] if missing else applied)
-    poses = list(_applied_poses_v44(row))
-    _, observed_inside = _observation_lane_ok_v43(run["decisions"])
+    poses = list(_applied_poses_v44(row, geometry=geometry))
+    box_yaw, observed_inside = _observation_lane_ok_v43(run["decisions"])
     lane = _contact_aware_legality_v44(row, profile, poses=poses)
     if (lane["contact_legality_class"] == "INVALID_CHRONOLOGY"
             or lane["legal_full"] and not observed_inside
@@ -6784,7 +6826,8 @@ def _terminal_evidence_v44(row, profile):
         if i < ticks:
             if not count:
                 raise ValueError("recording continued after empty forward window")
-            _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near, offset)
+            _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near, offset,
+                                      points=geometry[0], box_yaw=box_yaw)
         if not 0 < i <= a:
             continue
         completed = (not (missing and i == ticks)
