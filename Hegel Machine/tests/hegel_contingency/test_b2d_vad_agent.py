@@ -299,9 +299,11 @@ def test_no_metric_collection_without_logging_and_nan_compass(start, monkeypatch
     monkeypatch.setattr(agent, "carla", SimpleNamespace(VehicleControl=SimpleNamespace))
     frame = _frame()
     frame["IMU"] = (0, np.array([1.] * 6 + [np.nan]))
+    frame["SPEED"] = (0, {"speed": -0.002})
     with patch.object(instance.vad_backend, "infer", wraps=instance.vad_backend.infer) as infer:
         control = instance.run_step(frame, .05)
         np.testing.assert_array_equal(infer.call_args.args[0]["IMU"], np.zeros(7))
+        assert infer.call_args.args[0]["SPEED"] == 0.0
     assert vars(control) == asdict(instance.adapter.last_receipt.u_applied)
     instance.get_metric_info.assert_not_called()
 

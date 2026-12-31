@@ -84,9 +84,10 @@ def _sensor_readings(input_data):
                     raise ValueError("unexpected speedometer fields")
                 value = value["speed"]
             speed = _numeric(value)
-            if speed.shape or not np.isfinite(speed) or speed < 0:
+            if speed.shape or not np.isfinite(speed):
                 raise ValueError("invalid speed")
-            readings[name] = float(speed)
+            # CARLA SpeedometerReader returns signed dot(vel, forward); brake rebound can be -1e-4.
+            readings[name] = max(0.0, float(speed))
         else:
             readings[name] = _numeric(value)
     if readings["IMU"].shape != (7,) or readings["GPS"].shape not in ((2,), (3,)):
