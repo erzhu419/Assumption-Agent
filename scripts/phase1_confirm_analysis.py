@@ -27,11 +27,11 @@ if _REPO_ROOT not in sys.path:
 
 from bound_and_lift.core.stats import _sign_test
 from bound_and_lift.core.types import PHASE1_ARM_NAMES
-from bound_and_lift.runner import NORMALIZATION, _read_record
+from bound_and_lift.runner import NORMALIZATION, _count, _read_record, _support_coverage
 
 DEADLINES = {"2": 30.0, "3_14s": 90.0, "3_30_1": 120.0, "3_30_2": 120.0, "3_30_2_cov": 120.0}
 EXPECTED_OPTIONS = {
-    "2": {"cold_start": False, "coverage_ranking": False},
+    "2": {},
     "3_14s": {"cold_start": True, "coverage_ranking": False},
     "3_30_1": {"cold_start": True, "coverage_ranking": False},
     "3_30_2": {"cold_start": True, "coverage_ranking": False},
@@ -164,6 +164,7 @@ def _load_arena_strict(
 
     by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]] = defaultdict(dict)
     seen_keys: set[tuple[str, str, int]] = set()
+    instance_params: dict[str, dict[str, Any]] = {}
     for path in paths:
         rec = _read_record(path)
         if rec.get("schema_version") != 7:
@@ -175,43 +176,110 @@ def _load_arena_strict(
         arm = rec.get("arm")
         if arm not in exp_arms:
             raise ValueError(f"Unexpected arm {arm!r} in {path} for config {arena_key!r}")
-        if abs(float(rec["cpu_deadline_sec"]) - exp_deadline) > 1e-9:
+        raw_deadline = rec.get("cpu_deadline_sec")
+        if type(raw_deadline) not in (int, float) or not math.isfinite(float(raw_deadline)):
+            raise ValueError(f"Invalid cpu_deadline_sec={raw_deadline!r} in {path}")
+        if abs(float(raw_deadline) - exp_deadline) > 1e-9:
             raise ValueError(
-                f"Deadline mismatch in {path}: expected {exp_deadline}, got {rec['cpu_deadline_sec']}"
+                f"Deadline mismatch in {path}: expected {exp_deadline}, got {raw_deadline}"
             )
-        opts = rec.get("options") or {}
-        if bool(opts.get("cold_start", False)) != exp_opts["cold_start"]:
+        opts = rec.get("options")
+        if not isinstance(opts, dict):
+            raise ValueError(f"Missing or non-dict options in {path}")
+        if set(opts.keys()) != set(exp_opts.keys()):
             raise ValueError(
-                f"cold_start mismatch in {path}: expected {exp_opts['cold_start']}, got {opts.get('cold_start')}"
+                f"Option keys mismatch in {path}: expected {sorted(exp_opts)}, got {sorted(opts)}"
             )
-        if bool(opts.get("coverage_ranking", False)) != exp_opts["coverage_ranking"]:
-            raise ValueError(
-                f"coverage_ranking mismatch in {path}: expected {exp_opts['coverage_ranking']}, got {opts.get('coverage_ranking')}"
-            )
-        seed = int(rec["seed"])
-        if seed not in EXPECTED_SEEDS:
-            raise ValueError(f"Unexpected seed {seed} in {path}; expected {EXPECTED_SEEDS}")
-        iid = str(rec["instance_id"])
+        for opt_key, opt_exp in exp_opts.items():
+            if type(opts[opt_key]) is not bool:
+                raise ValueError(f"Option {opt_key!r} must be bool in {path}, got {type(opts[opt_key]).__name__}={opts[opt_key]!r}")
+            if opts[opt_key] != opt_exp:
+                raise ValueError(
+                    f"{opt_key} mismatch in {path}: expected {opt_exp}, got {opts[opt_key]}"
+                )
+        raw_seed = rec.get("seed")
+        if type(raw_seed) is not int or raw_seed not in EXPECTED_SEEDS:
+            raise ValueError(f"Invalid seed {raw_seed!r} in {path}; expected int in {EXPECTED_SEEDS}")
+        seed = raw_seed
+        iid = rec.get("instance_id")
+        if not isinstance(iid, str) or not iid:
+            raise ValueError(f"Invalid instance_id {iid!r} in {path}")
         full_key = (arm, iid, seed)
         if full_key in seen_keys:
             raise ValueError(f"Duplicate run key {full_key} detected in {path}")
         seen_keys.add(full_key)
 
-        # Validate required schema-v7 soundness fields eagerly
+        params = rec.get("instance_parameters")
+        if not isinstance(params, dict):
+            raise ValueError(f"Missing or non-dict instance_parameters in {path}")
+        if iid not in instance_params:
+            instance_params[iid] = params
+        elif instance_params[iid] != params:
+            raise ValueError(f"Inconsistent instance_parameters for {iid!r} in {path}")
+
+        # Validate required schema-v7 soundness fields and counter reconciliation
         ledger = rec.get("ledger")
         if not isinstance(ledger, dict):
             raise ValueError(f"Missing required ledger dict in {path}")
         for lf in REQUIRED_LEDGER_INT_FIELDS:
             _require_nonneg_int(ledger, lf, path)
+        _require_nonneg_int(ledger, "n_shadow_cuts", path)
         _require_nonneg_float(ledger, "overrun_cpu_sec", path)
-        _require_nonneg_int(rec, "oracle_audited_cuts", path)
-        _require_nonneg_int(rec, "unaudited_cuts", path)
-        _support_audit_value(rec, "n_oracle_audited_support_cuts", "oracle_audited_support_cuts", path)
-        _support_audit_value(rec, "n_unaudited_support_cuts", "unaudited_support_cuts", path)
+        ledger_deadline = ledger.get("cpu_deadline_sec")
+        if type(ledger_deadline) not in (int, float) or not math.isfinite(float(ledger_deadline)):
+            raise ValueError(f"Invalid ledger.cpu_deadline_sec={ledger_deadline!r} in {path}")
+        if abs(float(ledger_deadline) - float(raw_deadline)) > 1e-9:
+            raise ValueError(
+                f"ledger.cpu_deadline_sec ({ledger_deadline}) disagrees with cpu_deadline_sec ({raw_deadline}) in {path}"
+            )
+
+        for req_key in ("oracle_audit", "cuts", "support_cuts", "oracle_audited_cuts", "unaudited_cuts"):
+            if req_key not in rec:
+                raise ValueError(f"Missing required schema-v7 field {req_key!r} in {path}")
+        support = _support_coverage(rec, require_counts=True)
+
+        cuts = rec["cuts"]
+        if not isinstance(cuts, list):
+            raise ValueError(f"cuts must be a list in {path}")
+        for c in cuts:
+            if not isinstance(c, dict) or type(c.get("shadow_only")) is not bool:
+                raise ValueError(f"Invalid cut entry shadow_only in {path}")
+        audited = rec["oracle_audited_cuts"]
+        unaudited = rec["unaudited_cuts"]
+        if not (_count(audited) and _count(unaudited)):
+            raise ValueError(f"Invalid box audit counts ({audited!r}, {unaudited!r}) in {path}")
+        n_shadow = sum(c["shadow_only"] for c in cuts)
+        if ledger["n_shadow_cuts"] != n_shadow:
+            raise ValueError(f"ledger.n_shadow_cuts ({ledger['n_shadow_cuts']}) disagrees with cuts ({n_shadow}) in {path}")
+        if ledger["n_cuts"] != len(cuts) - n_shadow or ledger["n_cuts"] != audited + unaudited:
+            raise ValueError(
+                f"Box cut reconciliation failed in {path}: n_cuts={ledger['n_cuts']}, "
+                f"non_shadow={len(cuts) - n_shadow}, audited+unaudited={audited + unaudited}"
+            )
+
+        audit = rec["oracle_audit"]
+        if audit is None:
+            # Do not reject nonzero n_false_cut_flags here so the hard soundness gate emits the report and exits 2.
+            if audited != 0 or support["oracle_audited_support_cuts"] != 0:
+                raise ValueError(f"oracle_audit is None but audited counts are nonzero in {path}")
+        else:
+            if not isinstance(audit, dict):
+                raise ValueError(f"oracle_audit must be dict or None in {path}")
+            for ak in ("n_checked", "n_support_checked", "n_unaudited_support_cuts", "n_false_cuts"):
+                if ak not in audit or not _count(audit[ak]):
+                    raise ValueError(f"Invalid or missing oracle_audit.{ak} in {path}")
+            if audit["n_checked"] != audited:
+                raise ValueError(f"oracle_audit.n_checked disagrees with oracle_audited_cuts in {path}")
+            if audit["n_support_checked"] != support["oracle_audited_support_cuts"]:
+                raise ValueError(f"oracle_audit.n_support_checked disagrees with support coverage in {path}")
+            if audit["n_unaudited_support_cuts"] != support["unaudited_support_cuts"]:
+                raise ValueError(f"oracle_audit.n_unaudited_support_cuts disagrees with support coverage in {path}")
+            if audit["n_false_cuts"] != ledger["n_false_cut_flags"]:
+                raise ValueError(f"oracle_audit.n_false_cuts disagrees with ledger.n_false_cut_flags in {path}")
 
         if bool(rec["feasible"]):
             ff = rec.get("first_feasible_cpu_sec")
-            if ff is None or not math.isfinite(float(ff)) or float(ff) < 0.0:
+            if ff is None or type(ff) not in (int, float) or not math.isfinite(float(ff)) or float(ff) < 0.0:
                 raise ValueError(f"Invalid first_feasible_cpu_sec={ff!r} for feasible run in {path}")
 
         by_arm[arm][(iid, seed)] = rec
@@ -251,77 +319,58 @@ def _load_arena_strict(
     return by_arm, paths
 
 
-def _lcm_int(a: int, b: int) -> int:
-    return abs(a * b) // math.gcd(a, b) if (a and b) else 0
-
-
-def _try_scale_exact_int(exact_diffs: list[list[Fraction]], valid_idx: np.ndarray) -> list[list[int]] | None:
-    """Scale valid contrast columns to exact Python ints if their common denominator is small (<= 64)."""
-    scaled_cols: list[list[int]] = []
-    for j in valid_idx:
-        col = [row[j] for row in exact_diffs]
-        denom = 1
-        for frac in col:
-            denom = _lcm_int(denom, frac.denominator)
-            if denom > 64:
-                return None
-        scaled_cols.append([int(frac * denom) for frac in col])
-    return scaled_cols
-
-
-def _exact_int_bootstrap_stats(
-    scaled_cols: list[list[int]],
+def _exact_fraction_bootstrap_stats(
+    exact_cols: list[list[Fraction]],
     n_boot: int,
     alpha: float,
     seed: int,
 ) -> tuple[float, list[list[float]], list[float], list[float]]:
-    """Exact tie-preserving centered fixed-observed-SE max-|Z| bootstrap for discrete metrics.
+    """Unified exact-Fraction tie-preserving fixed-observed-SE max-|Z| bootstrap.
 
-    Uses the exact identity (canceling the common factor sqrt(n-1)/sqrt(n)):
-      obs_Z_k = (n * S_k) / sqrt(SS_k)
-      Z_{b,j} = C_{b,j} / sqrt(SS_j)
-    where S_k = sum_i d_{ik}, c_{ij} = n * d_{ij} - S_j, SS_j = sum_i c_{ij}^2,
+    Cancels the positive common factor sqrt((n - 1) / n):
+      est_j = S_j / n,   err_j = sqrt(ss_j / (n * (n - 1)))
+      obs_Z_k = (S_k / sqrt(ss_k)) * sqrt((n - 1) / n)
+      Z_{b,j} = (C_{b,j} / sqrt(ss_j)) * sqrt((n - 1) / n)
+    where S_j = sum_i d_{ij}, c_{ij} = d_{ij} - S_j / n, ss_j = sum_i c_{ij}^2,
     and C_{b,j} = sum_{i in b} c_{ij}.
-    """
-    k = len(scaled_cols)
-    n = len(scaled_cols[0])
-    s_vec = [sum(col) for col in scaled_cols]
-    c_mat = [[n * d - s_vec[j] for d in scaled_cols[j]] for j in range(k)]
-    ss_vec = [sum(c * c for c in c_mat[j]) for j in range(k)]
-    obs_num = [n * s_vec[j] for j in range(k)]
 
-    c_arr = np.asarray(c_mat, dtype=np.float64).T  # (n, k)
-    ss_arr = np.asarray(ss_vec, dtype=np.float64)
-    obs_z_arr = np.asarray(obs_num, dtype=np.float64) / np.sqrt(ss_arr)
-    abs_obs_z_arr = np.abs(obs_z_arr)
+    Uses a fast float64 pass across all bootstrap draws and invokes exact Fraction
+    arithmetic ONLY for candidates inside the narrow near-tie band (1e-9 rel tol)
+    around obs_Z, |obs_Z|, or the 95th-percentile critical value.
+    """
+    k = len(exact_cols)
+    n = len(exact_cols[0])
+    s_vec = [sum(col, Fraction(0)) for col in exact_cols]
+    mu_vec = [s / n for s in s_vec]
+    c_mat = [[d - mu_vec[j] for d in exact_cols[j]] for j in range(k)]
+    ss_vec = [sum((c * c for c in c_mat[j]), Fraction(0)) for j in range(k)]
+    s_sq_vec = [s * s for s in s_vec]
+
+    c_arr = np.asarray([[float(c) for c in col] for col in c_mat], dtype=np.float64).T  # (n, k)
+    ss_arr = np.asarray([float(ss) for ss in ss_vec], dtype=np.float64)
+    sqrt_ss = np.sqrt(ss_arr)
+    obs_ratio_arr = np.asarray([float(s) for s in s_vec], dtype=np.float64) / sqrt_ss
+    abs_obs_ratio_arr = np.abs(obs_ratio_arr)
 
     rng = np.random.default_rng(seed)
-    c_int_cols = c_mat
-
-    # For exact quantile ranking, store float max values plus exact winning (num_sq, den)
-    # only when needed around the rank boundary or obs_z tie windows.
+    draws_per_chunk = 1024
     z_abs_float = np.empty(n_boot, dtype=np.float64)
     z_pos_float = np.empty(n_boot, dtype=np.float64)
     abs_exc = [0] * k
     pos_exc = [0] * k
-    # Candidate indices for exact rank resolution near 95th percentile
-    draws_per_chunk = 1024
-    near_crit_candidates: list[tuple[int, int]] = []  # (num_sq, ss_den)
 
-    def _exact_abs_ge(c_val: int, ss_j: int, obs_n: int, ss_k: int) -> bool:
-        return (c_val * c_val) * ss_k >= (obs_n * obs_n) * ss_j
+    def _exact_abs_ge(c_val: Fraction, ss_j: Fraction, s_sq_k: Fraction, ss_k: Fraction) -> bool:
+        return (c_val * c_val) * ss_k >= s_sq_k * ss_j
 
-    def _exact_signed_ge(c_val: int, ss_j: int, obs_n: int, ss_k: int) -> bool:
-        if c_val >= 0 and obs_n < 0:
+    def _exact_signed_ge(c_val: Fraction, ss_j: Fraction, s_k: Fraction, s_sq_k: Fraction, ss_k: Fraction) -> bool:
+        if c_val >= 0 and s_k < 0:
             return True
-        if c_val < 0 and obs_n >= 0:
+        if c_val < 0 and s_k >= 0:
             return False
         lhs = (c_val * c_val) * ss_k
-        rhs = (obs_n * obs_n) * ss_j
+        rhs = s_sq_k * ss_j
         return lhs >= rhs if c_val >= 0 else lhs <= rhs
 
-    # First pass: generate exact same RNG sequence and accumulate exact exceedance counts
-    # and float arrays (and record draws near any obs_z threshold).
     chunk_starts = list(range(0, n_boot, draws_per_chunk))
     all_idx_chunks: list[np.ndarray] = []
     for start in chunk_starts:
@@ -329,96 +378,98 @@ def _exact_int_bootstrap_stats(
         idx = rng.integers(n, size=(stop - start, n))
         all_idx_chunks.append(idx)
         c_sum = c_arr[idx].sum(axis=1)  # (B, k)
-        z_scaled = c_sum / np.sqrt(ss_arr)
-        z_abs_b = np.abs(z_scaled).max(axis=1)
-        z_pos_b = z_scaled.max(axis=1)
-        z_abs_float[start:stop] = z_abs_b
-        z_pos_float[start:stop] = z_pos_b
+        r_scaled = c_sum / sqrt_ss
+        r_abs_b = np.abs(r_scaled).max(axis=1)
+        r_pos_b = r_scaled.max(axis=1)
+        z_abs_float[start:stop] = r_abs_b
+        z_pos_float[start:stop] = r_pos_b
 
         for j in range(k):
-            target_abs = abs_obs_z_arr[j]
-            tol_abs = 1e-9 * max(1.0, float(target_abs))
-            abs_exc[j] += int(np.count_nonzero(z_abs_b > target_abs + tol_abs))
-            tie_abs_rows = np.flatnonzero(np.abs(z_abs_b - target_abs) <= tol_abs)
+            target_abs = float(abs_obs_ratio_arr[j])
+            tol_abs = 1e-9 * max(1.0, target_abs)
+            abs_exc[j] += int(np.count_nonzero(r_abs_b > target_abs + tol_abs))
+            tie_abs_rows = np.flatnonzero(np.abs(r_abs_b - target_abs) <= tol_abs)
             if tie_abs_rows.size:
-                obs_n_j = obs_num[j]
+                s_sq_j = s_sq_vec[j]
                 ss_j = ss_vec[j]
                 for r in tie_abs_rows:
                     row_idx = idx[r].tolist()
                     if any(
-                        _exact_abs_ge(sum(c_int_cols[col_j][ii] for ii in row_idx), ss_vec[col_j], obs_n_j, ss_j)
+                        _exact_abs_ge(
+                            sum((c_mat[col_j][ii] for ii in row_idx), Fraction(0)),
+                            ss_vec[col_j],
+                            s_sq_j,
+                            ss_j,
+                        )
                         for col_j in range(k)
                     ):
                         abs_exc[j] += 1
 
-            target_pos = obs_z_arr[j]
-            tol_pos = 1e-9 * max(1.0, abs(float(target_pos)))
-            pos_exc[j] += int(np.count_nonzero(z_pos_b > target_pos + tol_pos))
-            tie_pos_rows = np.flatnonzero(np.abs(z_pos_b - target_pos) <= tol_pos)
+            target_pos = float(obs_ratio_arr[j])
+            tol_pos = 1e-9 * max(1.0, abs(target_pos))
+            pos_exc[j] += int(np.count_nonzero(r_pos_b > target_pos + tol_pos))
+            tie_pos_rows = np.flatnonzero(np.abs(r_pos_b - target_pos) <= tol_pos)
             if tie_pos_rows.size:
-                obs_n_j = obs_num[j]
+                s_j = s_vec[j]
+                s_sq_j = s_sq_vec[j]
                 ss_j = ss_vec[j]
                 for r in tie_pos_rows:
                     row_idx = idx[r].tolist()
                     if any(
-                        _exact_signed_ge(sum(c_int_cols[col_j][ii] for ii in row_idx), ss_vec[col_j], obs_n_j, ss_j)
+                        _exact_signed_ge(
+                            sum((c_mat[col_j][ii] for ii in row_idx), Fraction(0)),
+                            ss_vec[col_j],
+                            s_j,
+                            s_sq_j,
+                            ss_j,
+                        )
                         for col_j in range(k)
                     ):
                         pos_exc[j] += 1
 
-    # Exact 95th-percentile order statistic over z_abs (rank 0-indexed)
     rank = math.ceil((1.0 - alpha) * n_boot) - 1
     approx_crit = float(np.partition(z_abs_float, rank)[rank])
     tol_crit = 1e-9 * max(1.0, approx_crit)
     n_below = int(np.count_nonzero(z_abs_float < approx_crit - tol_crit))
-    # Collect exact (num_sq, den) for all draws in [approx_crit - tol_crit, approx_crit + tol_crit]
+    band_fracs: list[Fraction] = []
     for start, idx in zip(chunk_starts, all_idx_chunks):
         stop = min(start + draws_per_chunk, n_boot)
         seg = z_abs_float[start:stop]
         cand_rows = np.flatnonzero(np.abs(seg - approx_crit) <= tol_crit)
         for r in cand_rows:
             row_idx = idx[r].tolist()
-            best_num_sq = -1
-            best_den = 1
+            best_ratio_sq: Fraction | None = None
             for col_j in range(k):
-                cv = sum(c_int_cols[col_j][ii] for ii in row_idx)
-                nsq = cv * cv
-                den = ss_vec[col_j]
-                if best_num_sq < 0 or nsq * best_den > best_num_sq * den:
-                    best_num_sq = nsq
-                    best_den = den
-            near_crit_candidates.append((best_num_sq, best_den))
+                cv = sum((c_mat[col_j][ii] for ii in row_idx), Fraction(0))
+                ratio_sq = (cv * cv) / ss_vec[col_j]
+                if best_ratio_sq is None or ratio_sq > best_ratio_sq:
+                    best_ratio_sq = ratio_sq
+            assert best_ratio_sq is not None
+            band_fracs.append(best_ratio_sq)
 
-    # Sort exact rationals using exact integer cross-multiplication (via Fraction)
-    near_crit_fracs = sorted(Fraction(nsq, den) for nsq, den in near_crit_candidates)
+    band_fracs.sort()
     pos_in_band = rank - n_below
-    if 0 <= pos_in_band < len(near_crit_fracs):
-        crit_ratio_sq = near_crit_fracs[pos_in_band]
-    else:
-        crit_ratio_sq = Fraction(approx_crit * approx_crit).limit_denominator(10**12)
-    crit_sq_exact = crit_ratio_sq * Fraction(n - 1, n)
-    crit = math.sqrt(float(crit_sq_exact))
+    if not (0 <= pos_in_band < len(band_fracs)):
+        raise RuntimeError(
+            f"Exact bootstrap critical band missed rank {rank} (n_below={n_below}, band={len(band_fracs)})"
+        )
+    crit_ratio_sq = band_fracs[pos_in_band]
+    crit = math.sqrt(float(crit_ratio_sq * Fraction(n - 1, n)))
 
-    # Exact CIs (snapping mathematically exact zero-touching endpoints to 0.0)
-    scale_factor = math.sqrt((n - 1) / n)
     cis: list[list[float]] = []
     for j in range(k):
-        est = s_vec[j] / n
-        err = math.sqrt(ss_vec[j] / (n * n * (n - 1)))
+        est = float(mu_vec[j])
+        err = math.sqrt(float(ss_vec[j]) / (n * (n - 1)))
         lo = est - crit * err
         hi = est + crit * err
-        # Exact zero test: est^2 == crit^2 * err^2 iff (n*S_j)^2 * den == num_sq * SS_j
-        lhs = (obs_num[j] * obs_num[j]) * crit_ratio_sq.denominator
-        rhs = crit_ratio_sq.numerator * ss_vec[j]
-        if lhs == rhs:
-            if obs_num[j] >= 0:
+        # Snap ONLY on exact Fraction equality: S_j^2 == crit_ratio_sq * ss_j
+        if s_sq_vec[j] == crit_ratio_sq * ss_vec[j]:
+            if s_vec[j] >= 0:
                 lo = 0.0
             else:
                 hi = 0.0
         cis.append([float(lo), float(hi)])
 
-    # Check factor: crit = sqrt((n-1)/n) * sqrt(crit_ratio_sq)
-    del scale_factor
     p_two = [(c + 1) / (n_boot + 1) for c in abs_exc]
     p_pos = [(c + 1) / (n_boot + 1) for c in pos_exc]
     return crit, cis, p_two, p_pos
@@ -437,7 +488,6 @@ def _fixed_se_max_z_bootstrap(
     n, k = diff_matrix.shape
     if exact_diffs is not None:
         means = np.asarray([float(sum((row[j] for row in exact_diffs), Fraction(0)) / n) for j in range(k)])
-        # Cancellation-safe centered matrix from exact Fractions
         centered_full = np.empty((n, k), dtype=np.float64)
         for j in range(k):
             mu_f = sum((row[j] for row in exact_diffs), Fraction(0)) / n
@@ -459,7 +509,6 @@ def _fixed_se_max_z_bootstrap(
     results: dict[str, dict[str, Any]] = {}
     for j, label in enumerate(labels):
         if exact_diffs is not None:
-            # Sign-safe input: exact sign preserved in float {-1, 0, +1} for _sign_test
             sign_vec = np.asarray(
                 [1.0 if row[j] > 0 else (-1.0 if row[j] < 0 else 0.0) for row in exact_diffs],
                 dtype=np.float64,
@@ -482,63 +531,28 @@ def _fixed_se_max_z_bootstrap(
             "n_instances": n,
             "n_boot": n_boot,
             "seed": seed,
-            "exact_int_tie_resolution": False,
+            "exact_tie_resolution": False,
             "critical_value": None,
             "contrasts": results,
         }
 
     valid_idx = np.flatnonzero(valid)
-    scaled_cols = _try_scale_exact_int(exact_diffs, valid_idx) if exact_diffs is not None else None
-    if scaled_cols is not None:
-        crit, cis, p_two, p_pos = _exact_int_bootstrap_stats(scaled_cols, n_boot=n_boot, alpha=alpha, seed=seed)
-        for pos, j in enumerate(valid_idx):
-            label = labels[j]
-            results[label]["ci_95"] = cis[pos]
-            results[label]["p_max_z_two_sided"] = p_two[pos]
-            results[label]["p_max_z_one_sided_pos"] = p_pos[pos]
-        return {
-            "n_instances": n,
-            "n_boot": n_boot,
-            "seed": seed,
-            "exact_int_tie_resolution": True,
-            "critical_value": crit,
-            "contrasts": results,
-        }
-
-    centered = centered_full[:, valid]
-    obs_se = ses[valid]
-    rng = np.random.default_rng(seed)
-    z_abs = np.empty(n_boot, dtype=np.float64)
-    z_pos = np.empty(n_boot, dtype=np.float64)
-    for start in range(0, n_boot, 1024):
-        stop = min(start + 1024, n_boot)
-        idx = rng.integers(n, size=(stop - start, n))
-        z = centered[idx].mean(axis=1) / obs_se
-        z_abs[start:stop] = np.abs(z).max(axis=1)
-        z_pos[start:stop] = z.max(axis=1)
-
-    rank = math.ceil((1.0 - alpha) * n_boot) - 1
-    crit = float(np.partition(z_abs, rank)[rank])
-    for j in valid_idx:
+    exact_cols = (
+        [[row[j] for row in exact_diffs] for j in valid_idx]
+        if exact_diffs is not None
+        else [[Fraction(float(diff_matrix[i, j])) for i in range(n)] for j in valid_idx]
+    )
+    crit, cis, p_two, p_pos = _exact_fraction_bootstrap_stats(exact_cols, n_boot=n_boot, alpha=alpha, seed=seed)
+    for pos, j in enumerate(valid_idx):
         label = labels[j]
-        est, err = float(means[j]), float(ses[j])
-        obs_z = est / err
-        tol_abs = 1e-12 * max(1.0, abs(obs_z))
-        tol_pos = 1e-12 * max(1.0, abs(obs_z))
-        lo = est - crit * err
-        hi = est + crit * err
-        if abs(lo) <= 1e-12 * max(1.0, abs(est)):
-            lo = 0.0
-        if abs(hi) <= 1e-12 * max(1.0, abs(est)):
-            hi = 0.0
-        results[label]["ci_95"] = [lo, hi]
-        results[label]["p_max_z_two_sided"] = (int(np.count_nonzero(z_abs >= abs(obs_z) - tol_abs)) + 1) / (n_boot + 1)
-        results[label]["p_max_z_one_sided_pos"] = (int(np.count_nonzero(z_pos >= obs_z - tol_pos)) + 1) / (n_boot + 1)
+        results[label]["ci_95"] = cis[pos]
+        results[label]["p_max_z_two_sided"] = p_two[pos]
+        results[label]["p_max_z_one_sided_pos"] = p_pos[pos]
     return {
         "n_instances": n,
         "n_boot": n_boot,
         "seed": seed,
-        "exact_int_tie_resolution": False,
+        "exact_tie_resolution": True,
         "critical_value": crit,
         "contrasts": results,
     }
@@ -1230,7 +1244,7 @@ def _render_md(report: dict[str, Any]) -> str:
                 continue
             blk = adata[mname]
             bs = blk["bootstrap"]
-            exact_tag = ", exact-int ties" if bs.get("exact_int_tie_resolution") else ""
+            exact_tag = ", exact ties" if bs.get("exact_tie_resolution") else ""
             lines.extend([
                 f"### `{mname}` (`n_instances={blk['n_instances']}`, `n_pairs={blk['n_pairs']}`, `crit={_fmt_p(bs['critical_value'])}{exact_tag}`)",
                 "",
@@ -1288,7 +1302,7 @@ def _render_md(report: dict[str, Any]) -> str:
     if "pair_30_2_minus_30_1" in report:
         lines.extend(["## Paired Regime Difference (`3_30_2 − 3_30_1`)", ""])
         for mname, bs in report["pair_30_2_minus_30_1"].items():
-            exact_tag = ", exact-int ties" if bs.get("exact_int_tie_resolution") else ""
+            exact_tag = ", exact ties" if bs.get("exact_tie_resolution") else ""
             lines.extend([
                 f"### `{mname}` (`n_instances={bs['n_instances']}`, `crit={_fmt_p(bs['critical_value'])}{exact_tag}`)",
                 "",
@@ -1318,7 +1332,6 @@ def main() -> int:
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, required=True)
     parser.add_argument("--expected-split", choices=("phase1_eval", "phase1_dev"), default=None)
-    parser.add_argument("--expected-n-instances", type=int, default=None)
     parser.add_argument("--n-boot", type=int, default=50_000)
     parser.add_argument("--seed", type=int, default=20261231)
     args = parser.parse_args()
@@ -1327,7 +1340,7 @@ def main() -> int:
         raise ValueError(f"Input base directory does not exist: {args.base_dir}")
 
     expected_split = args.expected_split or _infer_split(args.base_dir)
-    expected_n = args.expected_n_instances or SPLIT_N_INSTANCES[expected_split]
+    expected_n = SPLIT_N_INSTANCES[expected_split]
 
     loaded = {}
     all_input_paths: list[Path] = []
@@ -1340,6 +1353,30 @@ def main() -> int:
         )
         loaded[akey] = by_arm
         all_input_paths.extend(paths)
+
+    # Verify paired case30 regimes share identical instance IDs and physical parameters (excluding arena)
+    ref_arm_30 = "A0_scheduler_only"
+    insts_30_1 = {iid: {k: v for k, v in rec["instance_parameters"].items() if k != "arena"}
+                  for (iid, s), rec in loaded["3_30_1"][ref_arm_30].items() if s == 0}
+    insts_30_2 = {iid: {k: v for k, v in rec["instance_parameters"].items() if k != "arena"}
+                  for (iid, s), rec in loaded["3_30_2"][ref_arm_30].items() if s == 0}
+    if set(insts_30_1) != set(insts_30_2):
+        raise ValueError(
+            f"Paired case30 instance ID mismatch: only_30_1={sorted(set(insts_30_1) - set(insts_30_2))}, "
+            f"only_30_2={sorted(set(insts_30_2) - set(insts_30_1))}"
+        )
+    for iid in sorted(insts_30_1):
+        if insts_30_1[iid] != insts_30_2[iid]:
+            raise ValueError(
+                f"Paired case30 physical parameter mismatch for {iid!r}: "
+                f"3_30_1={insts_30_1[iid]} vs 3_30_2={insts_30_2[iid]}"
+            )
+    # Also verify 3_30_2_cov matches 3_30_2 instance IDs and parameters
+    ref_arm_cov = "A2_cert_routing"
+    insts_cov = {iid: {k: v for k, v in rec["instance_parameters"].items() if k != "arena"}
+                 for (iid, s), rec in loaded["3_30_2_cov"][ref_arm_cov].items() if s == 0}
+    if insts_cov != insts_30_2:
+        raise ValueError("3_30_2_cov instance IDs or physical parameters disagree with 3_30_2")
 
     # Validate output destinations BEFORE writing anything
     _validate_output_paths(args.out_json, args.out_md, all_input_paths, args.base_dir)
