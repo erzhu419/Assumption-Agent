@@ -119,7 +119,14 @@ def control_diverged(applied, base):
             or any(applied.get(k, False) != base.get(k, False) for k in ("hand_brake", "reverse")))
 
 
-def control_diverged_v4(applied, base) -> dict:
+def control_diverged_v44(left, right):
+    """Compare arms on exactly the non-gear channels committed by PhysicalPrefixV44."""
+    return (any(left[k] != right[k] for k in ("throttle", "brake", "steer"))
+            or any(left.get(k, False) != right.get(k, False)
+                   for k in ("reverse", "hand_brake", "manual_gear_shift")))
+
+
+def control_diverged_v4(applied, base, *, exact=False) -> dict:
     """Compare raw decisions, receipts or bare controls with a separate gear channel.
 
     A bare command represents both selection and actuation. With feedback receipts,
@@ -132,8 +139,9 @@ def control_diverged_v4(applied, base) -> dict:
         raise ValueError("unpaired selected commands")
     if any("gear" in u and type(u["gear"]) is not int for u in (a, b)):
         raise ValueError("invalid applied gear")
-    return dict(policy_command_diverged=sa is not None and control_diverged(sa, sb),
-                physical_applied_diverged=control_diverged(a, b),
+    differs = control_diverged_v44 if exact else control_diverged
+    return dict(policy_command_diverged=sa is not None and differs(sa, sb),
+                physical_applied_diverged=differs(a, b),
                 transmission_gear_diverged=a.get("gear") != b.get("gear"))
 
 
@@ -181,7 +189,7 @@ def observation_feedback_digest_v44(sequence, *, tick=None):
 
 
 def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_primary_tick=None,
-                                 observation_sequences=None) -> dict:
+                                 observation_sequences=None, exact=False) -> dict:
     """Compare aligned 20 Hz decisions on their relative observation clocks.
 
     Decision d generates applied frame d+1. Observation differences precede
@@ -199,7 +207,7 @@ def classify_trace_divergence_v4(base_decisions, cand_decisions, *, common_prima
     observations = zip(*observation_sequences)
     for tick, (a, b) in enumerate(zip(base_decisions, cand_decisions)):
         left, right = a.get("receipt", a), b.get("receipt", b)
-        delta = control_diverged_v4(left, right)
+        delta = control_diverged_v4(left, right, exact=exact)
         if policy is None and delta["policy_command_diverged"]:
             policy = tick
         if physical is None and delta["physical_applied_diverged"]:

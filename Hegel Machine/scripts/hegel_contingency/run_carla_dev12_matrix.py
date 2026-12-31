@@ -146,6 +146,14 @@ def _v52_opt_ins(arm, settings):
     return enabled
 
 
+def _verify_tree_reset_artifacts(pins, receipt):
+    artifacts = {k: receipt.get(k) for k in pins["tree_artifacts"]}
+    if (artifacts != pins["tree_artifacts"] or receipt.get("authority_mode") != pins["authority_mode"]
+            or receipt.get("leaf_support_sha256", artifacts["support_digest"]) != artifacts["support_digest"]):
+        raise ValueError("invalid frozen v4/3 tree or support digest")
+    return artifacts
+
+
 def _verify_v43_tree_settings(name, config, *, receipt_or_seal=None, sealed_settings=None):
     """Compare both reset inputs and the path-independent plan to the frozen role."""
     from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_3_SPEC
@@ -174,10 +182,7 @@ def _verify_v43_tree_settings(name, config, *, receipt_or_seal=None, sealed_sett
         raise ValueError("v4/3 worker settings_digest mismatch for " + name)
     if not tree:
         return
-    artifacts = {k: receipt.get(k) for k in pins["tree_artifacts"]}
-    if (artifacts != pins["tree_artifacts"] or receipt.get("authority_mode") != pins["authority_mode"]
-            or receipt.get("leaf_support_sha256", artifacts["support_digest"]) != artifacts["support_digest"]):
-        raise ValueError("invalid frozen v4/3 tree or support digest for " + name)
+    artifacts = _verify_tree_reset_artifacts(pins, receipt)
     geometry = receipt.get("include_lane_geometry")
     if "include_lane_geometry" not in receipt and receipt.get("decisions"):
         # Older DEV runs recorded map geometry in every observation only.
@@ -352,23 +357,41 @@ def _unsupported_request(receipt):
     return True
 
 
+def _frozen_replay_v44(arm, settings_digest):
+    """Recreate the registered reset without trusting paths from a recorded run."""
+    from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
+
+    pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
+    role = next((k for k, v in pins["settings_digest"].items() if v == settings_digest), None)
+    if role is None:
+        return None
+    config = dict(pins["settings"][role])
+    if arm != config["arm"]:
+        raise ValueError("worker arm disagrees with frozen settings_digest")
+    if arm == "HEGEL_TREE":
+        folder = SRC.parent / "docs/hegel_contingency/frozen_v4_3_artifacts"
+        for key in ("tree_sha256", "tree_file_sha256", "leaf_support_sha256"):
+            del config[key]
+        config.update(tree_json_path=str(folder / "empty_v3_T1_tree.json"),
+                      leaf_support_path=str(folder / "empty_v3_T1_support.json"))
+    server = fixtures._local_replay_server_v44(arm)
+    ack = server.handle(dict(cmd="reset", mode="contingency", episode_id="verification", config=config))
+    _verify_v43_tree_settings(role, config, receipt_or_seal=dict(ack, include_lane_geometry=True))
+    return server
+
+
 def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_digest=None, wait_mode=None,
-           causal_config=None, fifo=None, legacy_feedback_only=False):
+           causal_config=None, fifo=None, legacy_feedback_only=False, protocol_version=None):
     """Rebuild packet-bound observations and four-command receipts after feedback."""
     from hegel_contingency.contracts import Command, Observation, Packet
     from hegel_contingency.ipc_protocol import validate_step
     from hegel_contingency.receipts import ActuationFIFOV4, CommandReceipt, TickReceipt, canonical_digest
-    from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
+    from hegel_contingency.tree_promotion import (
+        OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION, OVERLAY_PROTOCOL_V4_4_SPEC,
+    )
 
     if not decisions:
         raise ValueError("empty episode")
-    # Legacy full_wait offers omit some stopping diagnostics. Recompute them
-    # from the incumbent and actual feedback, including all earlier opportunities.
-    replay = None
-    if causal_config is not None:
-        replay = _tree_worker()
-        replay.handle(dict(cmd="reset", mode="contingency", episode_id="causal_stopping_v1",
-                           config=causal_config))
     trace, seen, last_ns = [], set(), -1
     # Three roles share HEGEL_TREE. Resolve the reset by digest to recover
     # both the PID brake calibration and the front-window rules for each.
@@ -376,7 +399,24 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
     digest = settings_digest or decisions[0]["receipt"].get("settings_digest")
     history_config = next((config for role, config in pins["settings"].items()
                            if config["arm"] == arm and pins["settings_digest"][role] == digest), causal_config)
-    history = fixtures._WorkerHistoryV44(arm, settings_digest, history_config)
+    # /2 and /3 authenticate the recorded offer and its feedback. They did
+    # not require a frozen base proposal. In particular /3 shares /4 resets.
+    historical = protocol_version in (OVERLAY_PROTOCOL_V4_2_VERSION, OVERLAY_PROTOCOL_V4_3_VERSION)
+    replay = None if historical else _frozen_replay_v44(arm, digest)
+    if protocol_version == _V44 and replay is None:
+        raise ValueError("unregistered v4/4 worker settings_digest")
+    if causal_config is not None:
+        if replay is None:
+            replay = fixtures._local_replay_server_v44(arm)
+            ack = replay.handle(dict(cmd="reset", mode="contingency", episode_id="causal_stopping_v1",
+                                     config=causal_config))
+            if digest is not None and digest != ack["settings_digest"]:
+                raise ValueError("worker settings_digest disagrees with causal reset")
+        elif canonical_digest(causal_config) != canonical_digest(history_config):
+            role = next(k for k, v in pins["settings_digest"].items() if v == digest)
+            _verify_v43_tree_settings(role, causal_config)
+    history = fixtures._WorkerHistoryV44(arm, settings_digest, history_config, historical=historical,
+                                        replay=replay.handle if replay is not None else None)
     authority = None
     for tick in decisions:
         step, final = tick["observation"], tick["receipt"]
@@ -433,11 +473,11 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
                                                    memory_after=final["controller_memory_digest"]))
         except AssertionError as exc:
             raise ValueError("worker trace disagrees with logged decision") from exc
+        history.check_prefix(tick)
         history.observe(step, final)
-        history.feedback(step, final)
-        if replay is not None:
-            replay.handle(step)
-            expected = replay.handle(dict(cmd="feedback", applied=final["u_applied"]))
+        expected = history.feedback(step, final)
+        if causal_config is not None and arm == "HEGEL_TREE":
+            # Recompute stopping diagnostics even when they are outside the command receipt.
             for key in ("library_complete", "j_imm_full", "w_wait_full", "leaf_support_state", "trace_digest"):
                 if key not in final or type(final[key]) is not type(expected[key]) or final[key] != expected[key]:
                     raise ValueError("causal_stopping_v1 replay mismatch for %s at tick %d" % (key, len(trace)))
@@ -446,7 +486,7 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
     # A worker can authenticate arbitrary applied feedback. Establish that it
     # followed the offers independently before accepting prospective evidence.
     # The unclocked controller calibration replay injects feedback by design.
-    calibration = replay is not None and all("frame" not in d and "applied_frame" not in d for d in decisions)
+    calibration = causal_config is not None and all("frame" not in d and "applied_frame" not in d for d in decisions)
     if fifo is not None or not (legacy_feedback_only or calibration):
         fifo = fifo or ActuationFIFOV4.from_sources(decisions[0])
         fifo.verify(decisions)
@@ -1263,6 +1303,17 @@ def _infra_failure_class_v44(error):
     return None
 
 
+def _validate_infra_failure_v44(item):
+    """An interrupted rollout must have passed startup and confirmed an applied decision."""
+    checkpoint = item["checkpoint"]
+    failure = _infra_failure_class_v44(item.get("error"))
+    expected = ("INFRA_TIMEOUT_CONTACT_BEARING" if checkpoint["observed_contacts"]
+                else "INFRA_TIMEOUT_ZERO_CONTACT")
+    if (checkpoint["last_confirmed_frame"] <= 0 or not failure or failure != item.get("infra_failure_class")
+            or item["attempt_class"] != expected):
+        raise ValueError("substantive failure or zero-decision startup cannot be retried as infrastructure")
+
+
 def _startup_discard_reason_v44(error):
     """Reconstruct the startup cause from the retained exception independently of its labels."""
     if not isinstance(error, str) or _controller_error_v44(error):
@@ -1369,6 +1420,7 @@ def _timeout_evidence_v44(item, finish=None):
         failure_class = ("INFRA_TIMEOUT_CONTACT_BEARING" if item["checkpoint"]["observed_contacts"]
                          else "INFRA_TIMEOUT_ZERO_CONTACT")
         if (_infra_failure_class_v44(error) != "CARLA_RPC_TIMEOUT"
+                or not fixtures._drive_timeout_v44(error.partition(": ")[0], error.partition(": ")[2])
                 or startup and (item.get("startup_discard_reason") != "carla_infra_startup_failure"
                                 or _startup_discard_reason_v44(error) != "carla_infra_startup_failure")
                 or not startup and (item.get("infra_failure_class") != "CARLA_RPC_TIMEOUT"
@@ -1627,6 +1679,7 @@ def _verified_checkpoint_v44(checkpoint, *, allow_pending=False):
     end, contacts = body.get("last_confirmed_frame"), body.get("observed_contacts")
     pending = body.get("pending_contacts", [])
     if (type(end) is not int or end < 0 or type(body.get("attempt_uid")) is not str or not body["attempt_uid"]
+            or end == 0 and body.get("applied_commands_digest") != hashlib.sha256(b"").hexdigest()
             or any(type(body.get(k)) is not str or not re.fullmatch("[0-9a-f]{64}", body[k])
                    for k in ("applied_commands_digest", "actor_states_digest"))
             or body.get("callback_watermarks") != dict(ego_collisions_drained_frame=end, scene_contacts_drained_frame=end)
@@ -2149,34 +2202,93 @@ def _manifest_pairs_v44(records):
         yield start, finish, chain, calibration
 
 
-def _verify_attempt_worker_v44(row, worker_role):
+def _verify_attempt_fifo_v44(row):
+    """Bind every delayed selection to the scenario and measured launch, including interrupted tapes."""
+    from hegel_contingency.receipts import ActuationFIFOV4
+
+    run, root = row["run"], row["root"]
+    decisions, timeline = run["decisions"], run["timeline"]
+    profile = root.get("criticality_profile") or {}
+    delay = profile.get("actuation_delay_s", 0.)
+    if type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0.:
+        raise ValueError("invalid registered FIFO delay")
+    declarations = (record for tick in decisions for record in (tick, tick["receipt"]))
+    fifo = ActuationFIFOV4.from_sources(timeline, run, row, run.get("criticality_profile") or {}, *declarations)
+    launch = None
+    if delay or fifo.launch is not None:
+        # The queue is initialized from the ego sample before observation zero.
+        launch, = (state["command"] for sample in run["snapshots"]
+                   if sample["frame"] == timeline["observation_start_frame"]
+                   for state in sample["actors"] if state["actor_id"] == run["actors"]["ego"])
+    registered = ActuationFIFOV4.from_sources(
+        dict(actuation_delay_ticks=round(delay / fixtures.DT), launch_control=launch), profile)
+    if fifo != registered:
+        raise ValueError("FIFO disagrees with the registered scenario or measured launch")
+    fifo.verify(decisions)
+
+
+def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=None):
     """Bind retained worker receipts even when the attempt never reached PASS ingestion."""
     run = row["run"]
     decisions = run["decisions"]
-    # Pre-reset failures and physical-only tapes have no reset acknowledgement.
-    if "prior_sha256" not in run and "settings_digest" not in run:
-        if not decisions or ("sources" not in row.get("seal", {}) and not any(
-                "offered_trace" in t or "trace_digest" in t["receipt"] or "arm" in t["receipt"] for t in decisions)):
-            return
+    # A server confirmation proves drive() issued an RPC after reset, even
+    # when the first command never reached an observed frame.
+    no_reset = not run.get("server_confirmed_rpc_timeouts") and not {"prior_sha256", "settings_digest"} & run.keys()
+    if no_reset and not decisions:
+        return
+    if sys.version_info < (3, 10):
+        # Use the same isolated scorer and pins on the CARLA 3.8 launcher.
+        request = dict(row=row, worker_role=worker_role, resume=resume)
+        try:
+            subprocess.run([worker_python or "python3.11", "-I", "-B", str(Path(__file__).resolve()),
+                            "--verify-attempt-worker"], input=encode_msg(request), text=True,
+                           check=True, env=worker_environment())
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("invalid registered attempt worker reset or decision tape") from exc
+        return
+
+    from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
+
+    if decisions and (row["status"] != "PASS" or resume):
+        try:
+            _verify_attempt_fifo_v44(row)
+        except ValueError as exc:
+            if row.get("attempt_class") == _PRE_DIV_CLASS_V44:
+                raise ValueError("invalid pre-divergence actuation: " + str(exc)) from exc
+            raise
+    # Standalone physical comparisons may contain bare command pairs only.
+    # A partial worker transcript must never be downgraded to such a pair.
+    if (no_reset and not {"arm", "config"} & run.keys() and "sources" not in row.get("seal", {})
+            and all(set(t["receipt"]) == {"u_applied", "u_selected"}
+                    and "offered_trace" not in t and "worker_prefix_digest" not in t for t in decisions)):
+        return
     arm = fixtures._worker_arm_v44(run)
     if arm != row["arm"]:
         raise ValueError("worker reset arm disagrees with attempt")
-    history_config = run.get("config")
-    if worker_role is not None and worker_role != "HEGEL_TREE":
-        from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
-
-        pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
-        history_config = pins["settings"][worker_role]
-        if (arm != history_config["arm"] or run["prior_sha256"] != history_config.get("prior_sha256")
-                or run["settings_digest"] != pins["settings_digest"][worker_role]):
-            raise ValueError("worker reset disagrees with registered attempt role")
-    if row["status"] == "PASS":
-        # PASS gets full replay in _arm_evidence. Keep standalone reconciliation
-        # and resume bound to the reset as well.
+    pins = OVERLAY_PROTOCOL_V4_4_SPEC["frozen_workers"]
+    settings = row.get("seal", {}).get("settings")
+    # Resume has a registered plan per arm. Three distinct roles share the
+    # tree arm, so resolve the role from that plan, never from the claimed reset.
+    if worker_role in (None, "HEGEL_TREE"):
+        worker_role = arm if arm != "HEGEL_TREE" else next(
+            (role for role, plan in pins["settings"].items() if plan == settings), None)
+    history_config = pins["settings"].get(worker_role)
+    if (not history_config or arm != history_config["arm"]
+            or run["prior_sha256"] != history_config.get("prior_sha256")
+            or run["settings_digest"] != pins["settings_digest"][worker_role]):
+        raise ValueError("worker reset disagrees with registered attempt role")
+    _verify_v43_tree_settings(worker_role, run.get("config", {}), sealed_settings=settings)
+    if arm == "HEGEL_TREE":
+        _verify_tree_reset_artifacts(pins, run)
+    if not decisions:
+        return
+    if row["status"] == "PASS" and not resume:
+        # PASS gets full replay in _arm_evidence.
         for tick in decisions:
             fixtures._verify_worker_identity_v44(run, tick["receipt"])
         return
-    history = fixtures._WorkerHistoryV44(arm, run["settings_digest"], history_config)
+    server = _frozen_replay_v44(arm, run["settings_digest"])
+    history = fixtures._WorkerHistoryV44(arm, run["settings_digest"], history_config, replay=server.handle)
     seen, last_ns = set(), -1
     for tick in decisions:
         step = tick["observation"]
@@ -2249,7 +2361,8 @@ class _AttemptManifestV4:
                     raise ValueError("invalid or shared v4/2 telemetry directory")
                 self.sidecars[directory] = _SidecarVerifierV4(Path(directory))
 
-    def verify(self, row, row_digest, *, physical_prefix=None, recovered_prefixes=None, worker_role=None):
+    def verify(self, row, row_digest, *, physical_prefix=None, recovered_prefixes=None, worker_role=None,
+               resume=False, worker_python=None):
         entry = self.pending.pop(row.get("attempt_uid"), None)
         if (entry is None or entry["row_digest"] != row_digest
                 or _registered_attempt_v43(row) and "registration_digest" not in entry
@@ -2264,7 +2377,7 @@ class _AttemptManifestV4:
             chain = self.checkpoints.pop(row["attempt_uid"])
             _timeout_evidence_v44(row, entry)
             _verify_calibration_v44(row, self.calibrations.pop(row["attempt_uid"]))
-            _verify_attempt_worker_v44(row, worker_role)
+            _verify_attempt_worker_v44(row, worker_role, resume=resume, worker_python=worker_python)
             run = row["run"]
             if (not _verified_checkpoint_v44(checkpoint)
                     or checkpoint["attempt_uid"] != row["attempt_uid"]
@@ -4763,14 +4876,18 @@ def _rollout(e, root, regime, timing, *, follower_cohort=None, prehistory_s=None
             targets.append((e.actors["rear"], rear_target))
         if launch_control is not None:
             queued = e.actuation_queue[0]
-        receipt = e.drive(step, target_velocities=targets)
+        try:
+            receipt = e.drive(step, target_velocities=targets)
+        finally:
+            # A timed-out drive can still confirm and record the applied tick
+            # before re-raising. Preserve its measured queue evidence as well.
+            if launch_control is not None and len(e.run["decisions"]) == i + 1:
+                decision = e.run["decisions"][-1]
+                decision["u_queued"] = queued
+                if i == 0:
+                    decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
         if checkpoint_writer is not None:
             checkpoint_writer.confirm(i + 1)
-        if launch_control is not None:
-            decision = e.run["decisions"][-1]
-            decision["u_queued"] = queued
-            if i == 0:
-                decision.update(launch_control=launch_control, actuation_delay_ticks=lag)
         if active_refs:
             # Retry eligibility is stricter than coupling, which tolerates rounding and gear shifts.
             applied = receipt["u_applied"]
@@ -4985,7 +5102,7 @@ def _reject_v44_shard(path):
 
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
                probe=None, expected_partition=None, expected_manifest_digest=None, protocol_version=None,
-               attempt_ledger=None, protocol_pins=None):
+               attempt_ledger=None, protocol_pins=None, worker_python=None, expected_roots=None):
     done, roots = set(), {}
     attempts_by_cell = {}
     amended = (protocol_pins or {}).get("protocol_version") == _V44
@@ -5033,7 +5150,16 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
             if attempt_ledger is not None:
                 _bind_attempt_protocol_v4(row, protocol_pins)
                 _check_follower_v4(row, cohort)
-                manifest.verify(row, make_packet_digest(row))
+                if amended:
+                    if row.get("arm") not in seals or row.get("seal") != seals[row["arm"]]:
+                        raise ValueError("invalid v4/4 retry or mismatched resume plan")
+                    if expected_roots is not None and (
+                            row["root_id"] not in expected_roots
+                            or row["root"].get("criticality_profile")
+                            != expected_roots[row["root_id"]].get("criticality_profile")):
+                        raise ValueError("unregistered v4/4 attempt scenario on resume")
+                manifest.verify(row, make_packet_digest(row), worker_role=row["arm"],
+                                resume=True, worker_python=worker_python)
                 attempt_ledger.total += 1
                 position = attempt_ledger.total * (2 if amended else 1) - 1
                 if records[position]["attempt_uid"] != row["attempt_uid"]:
@@ -5041,8 +5167,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                 cell = row["root_id"], row["regime"], row["arm"]
                 attempt_ledger.last[cell] = row["attempt_index"], row["attempt_uid"]
                 if amended:
-                    if (row.get("arm") not in seals or row.get("seal") != seals[row["arm"]]
-                            or row["unobserved_final_rpc_effect"] or cell in attempt_ledger.blocked):
+                    if row["unobserved_final_rpc_effect"] or cell in attempt_ledger.blocked:
                         raise ValueError("invalid v4/4 retry or mismatched resume plan")
                     if row["status"] == "PASS":
                         attempt_ledger.verify_recovery(row)
@@ -5052,11 +5177,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                         else:
                             _validate_startup_discard_v44(row, records[position])
                     else:
-                        failure = _infra_failure_class_v44(row.get("error"))
-                        expected = ("INFRA_TIMEOUT_CONTACT_BEARING" if row["checkpoint"]["observed_contacts"]
-                                    else "INFRA_TIMEOUT_ZERO_CONTACT")
-                        if not failure or failure != row.get("infra_failure_class") or row["attempt_class"] != expected:
-                            raise ValueError("substantive failure cannot be retried")
+                        _validate_infra_failure_v44(row)
                     attempt_ledger.remember(row)
             if expected_partition is not None:
                 root, run = row.get("root"), row.get("run")
@@ -7660,6 +7781,8 @@ def _collect_matrix(args, shards, *, batch=False):
             entry.attempt_ledger = ledger_type(entry.telemetry_dir) if retain_attempts else None
             done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
                                         cohort=args.follower_cohort, t0_ref=t0_ref,
+                                        worker_python=entry.worker_python,
+                                        expected_roots={r["root_id"]: r for r in partition} if partition else None,
                                         attempt_ledger=entry.attempt_ledger,
                                         protocol_version=_V44 if amended else args.protocol_version,
                                         protocol_pins=getattr(entry, "v4_protocol_pins", None),
@@ -8327,6 +8450,11 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:] == ["--verify-ref-seal"]:
         _check_recorded_seal(**decode_msg(sys.stdin.readline()))
+        sys.exit(0)
+    if sys.argv[1:] == ["--verify-attempt-worker"]:
+        if sys.version_info < (3, 10):
+            raise SystemExit("v4/4 attempt verification requires Python 3.10+")
+        _verify_attempt_worker_v44(**decode_msg(sys.stdin.readline()))
         sys.exit(0)
     if sys.argv[1:] == ["--verify-shared-prefix"]:
         _verify_shared_prefix(**decode_msg(sys.stdin.readline()))

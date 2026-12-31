@@ -539,11 +539,13 @@ def _check_attempt_v44(matrix, item, pins):
     for field, channel in (("collisions", "ego"), ("raw_scene_callbacks", "scene")):
         if type(item[field]) is not int or item[field] != sum(e[1] == channel for e in contacts):
             raise ValueError("v4/4 attempt contact count mismatch")
-    # Several external actor IDs can share one role, but distinct clocks or
-    # role pairs cannot have been grouped into the same sensor event.
-    distinct_scene = len({(e[0], e[2], e[3]) for e in contacts if e[1] == "scene"})
+    # Known roles identify one actor each. Only an external role can conceal
+    # multiple actor IDs at the same frame and ordered pair of roles.
+    groups = [(t, a, b) for t, channel, a, b, _ in contacts if channel == "scene"]
+    known = {group for group in groups if "external" not in group[1:]}
+    external = [group for group in groups if "external" in group[1:]]
     if (type(item["scene_contacts"]) is not int
-            or not distinct_scene <= item["scene_contacts"] <= item["raw_scene_callbacks"]):
+            or not len(known) + len(set(external)) <= item["scene_contacts"] <= len(known) + len(external)):
         raise ValueError("v4/4 grouped scene contact count mismatch")
     label = item["attempt_class"]
     if item["status"] == "PASS":
@@ -559,10 +561,7 @@ def _check_attempt_v44(matrix, item, pins):
         else:
             raise ValueError("unknown v4/4 discard class")
     elif item["status"] == "FAIL":
-        kind = matrix._infra_failure_class_v44(item["error"])
-        expected = "INFRA_TIMEOUT_CONTACT_BEARING" if contacts else "INFRA_TIMEOUT_ZERO_CONTACT"
-        if not kind or item["infra_failure_class"] != kind or label != expected:
-            raise ValueError("CONTROLLER_OR_MODEL_EXCEPTION")
+        matrix._validate_infra_failure_v44(item)
     else:
         raise ValueError("unknown v4/4 attempt status")
 
@@ -686,6 +685,24 @@ def _verify_pre_divergence_references_v44(matrix, inventory, accepted):
             raise ValueError("uncited v4/4 pre-divergence commitments")
 
 
+def _verify_pass_prefixes_v44(passes):
+    """Equal complete tapes commit to one prefix at each retained frame, across shards."""
+    proofs = {}
+    for item in passes:
+        final = item["checkpoint"]
+
+        def bind(field, frame, digest):
+            key = field, final["last_confirmed_frame"], final[field], frame
+            if proofs.setdefault(key, digest) != digest:
+                raise ValueError(f"contradictory v4/4 PASS {field} at the same frame")
+
+        for checkpoint in (final, *item["recovered_prefixes"].values()):
+            for field in ("applied_commands_digest", "actor_states_digest"):
+                bind(field, checkpoint["last_confirmed_frame"], checkpoint[field])
+        for frame, reference in item.get("referenced_prefix_digests", {}).items():
+            bind("applied_commands_digest", int(frame), reference["applied_commands_prefix_digest"])
+
+
 def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort=None, protocol_pins=None):
     """Every logical cell must have its first complete PASS and all recovered prefixes."""
     matrix = _scripts().matrix
@@ -752,13 +769,9 @@ def validate_attempt_inventory_v44(inventory, expected_cells, *, follower_cohort
                 same_frame = by_frame.setdefault(recovered["last_confirmed_frame"], recovered)
                 if any(same_frame[k] != recovered[k] for k in physical):
                     raise ValueError("contradictory v4/4 PASS recovery at the same frame")
-            references = success.get("referenced_prefix_digests", {})
-            for frame, checkpoint in by_frame.items():
-                if (str(frame) in references and references[str(frame)]["applied_commands_prefix_digest"]
-                        != checkpoint["applied_commands_digest"]):
-                    raise ValueError("contradictory v4/4 PASS pre-divergence commands at the same frame")
             accepted[cell] = success
         _verify_pre_divergence_references_v44(matrix, inventory, accepted)
+        _verify_pass_prefixes_v44(accepted.values())
         _verify_attempt_order_v44(matrix, inventory)
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError("MISSING_OR_ORPHAN_ATTEMPT") from exc
@@ -1735,12 +1748,17 @@ def first_contact_mismatch_v44(left_callbacks, right_callbacks, *, stop=None):
     return None
 
 
+def _callback_stop_v44(effect, common):
+    """The shared primary must match even when it falls on the first affected frame."""
+    return effect + 1 if effect is not None and effect == common else effect
+
+
 def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_evidence):
     """A verified post-primary policy difference can support secondary attribution only."""
     from .contact_adjudication import MissingActorMismatchV44, RigidGeometryMismatchV44
     from .receipts import (ActuationMismatchV4, EpisodeCouplingOutcome, _GEAR_ONLY,
                            _UNEXPLAINED, build_direct_edge_evidence_v44)
-    from .tree_telemetry import classify_trace_divergence_v4, control_diverged
+    from .tree_telemetry import classify_trace_divergence_v4, control_diverged_v44
 
     ref, cand = ref_evidence.profile, cand_evidence.profile
     left, right = (row["run"]["decisions"] for row in (ref_row, cand_row))
@@ -1753,7 +1771,8 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         sequences = ref_evidence.observation_feedback, cand_evidence.observation_feedback
         if len(sequences[0]) != len(left) or len(sequences[1]) != len(right):
             raise ValueError("changed v4/4 observation horizon")
-    delta = classify_trace_divergence_v4(left, right, common_primary_tick=common, observation_sequences=sequences)
+    delta = classify_trace_divergence_v4(left, right, common_primary_tick=common,
+                                         observation_sequences=sequences, exact=True)
     p = delta["first_physical_divergence_tick"]
     gear = delta["first_gear_divergence_tick"]
     obs = delta["first_observation_divergence_tick"]
@@ -1781,6 +1800,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         if actual != p:
             p = actual
             error = _UNEXPLAINED
+        ego_stop = None if p is None else p + 1
         if raw_contact is None:
             contact = None
         else:
@@ -1788,10 +1808,9 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
                        for ch, log in zip(("ego", "scene"), a.contacts) for t, act, oth, vec in log]
             right_cb = [(t, ch, act, oth, vec)
                         for ch, log in zip(("ego", "scene"), b.contacts) for t, act, oth, vec in log]
-            contact = first_contact_mismatch_v44(left_cb, right_cb, stop=None if p is None else p + 1)
+            contact = first_contact_mismatch_v44(left_cb, right_cb, stop=_callback_stop_v44(ego_stop, common))
         # At p+1 ego actuation and motion may change, but other actors'
         # commands were computed before the intervention took effect.
-        ego_stop = None if p is None else p + 1
         stop = None if ego_stop is None else ego_stop + 1
         if raw_drift is not None and (stop is None or raw_drift < stop):
             drift, cmd_drift = _first_physical_drift_v44(
@@ -1812,9 +1831,9 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
             clipped_tick, first, kind = policy, None, "none"
         if p is not None:
             if (ls and rs and policy is not None and policy <= ls[0] == rs[0]
-                    and control_diverged(ls[1], rs[1])
-                    and control_diverged(left[ls[0]]["receipt"]["u_selected"],
-                                         right[rs[0]]["receipt"]["u_selected"])):
+                    and control_diverged_v44(ls[1], rs[1])
+                    and control_diverged_v44(left[ls[0]]["receipt"]["u_selected"],
+                                             right[rs[0]]["receipt"]["u_selected"])):
                 s = ls[0]
             else:
                 error = _UNEXPLAINED
@@ -1855,7 +1874,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         error = _GEAR_ONLY
     elif drift is not None and (drift < f if f is not None else common is None or drift < common):
         error = "pre_divergence_physics_mismatch"
-    elif contact is not None and f is not None and contact < f:
+    elif contact is not None and f is not None:
         error = "pre_divergence_contact_mismatch"
     elif obs is not None and (p is None or obs <= p):
         error = error or "observation_mismatch"
@@ -1864,6 +1883,11 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
             error = "unmatched_primary"
         elif kind != "policy_command_divergence" or s is None:
             error = error or _UNEXPLAINED
+    elif policy is not None and clipped_tick is None and len(left) == len(right):
+        # A selection still in the FIFO at termination has no measured effect.
+        # Only verified symmetric clipping can discharge a policy difference
+        # on otherwise matching tapes.
+        error = error or "unmatched_prefix"
     elif first is None and (ref_row["safe"] != cand_row["safe"] or any(
             ref_row["metrics"].get(k) != cand_row["metrics"].get(k) for k in (
                 "completed", "timeout", "geometric_completed", "follower_tracking_ok", "legal"))):
