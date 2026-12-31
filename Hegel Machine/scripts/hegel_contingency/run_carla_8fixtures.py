@@ -10,7 +10,7 @@ F02 reloads the dedicated world before every replay.
 """
 import argparse
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import math
 import os
@@ -693,6 +693,8 @@ class _WorkerHistoryV44:
             if self.settings is not None and reply["decision_state_digest"] != canonical_digest(
                     dict(schema=SCHEMA_VERSION, settings=self.settings, memory_before=self.b0_memory)):
                 raise ValueError("worker B0 decision does not continue previous controller memory")
+        elif live_offer and "worker_prefix_digest" in reply:
+            _check_worker_prefix_v44(reply, self.prefix)
         if self.replay is not None:
             # previous_front includes the prior *ego* state, absent from the
             # PID and rolling front channel. Only the executor can reproduce
@@ -811,6 +813,40 @@ def _verify_retained_decision_v44(run, history, tick):
     history.feedback(step, final)
 
 
+def _start_worker_history_v44(run, worker_python, stack):
+    """Use the same independent executor for live driving and shared-prefix reuse."""
+    arm, config = _worker_arm_v44(run), run["config"]
+    if worker_python is None:
+        replay = _local_replay_server_v44(arm).handle
+    else:
+        # Keep worker-only imports out of the Python 3.8 CARLA evaluator.
+        here = Path(__file__).resolve()
+        script = (here.with_name("run_carla_dev12_matrix.py") if arm == "HEGEL_TREE"
+                  else here.parents[2] / "src/hegel_contingency/contingency_arms.py")
+        worker = WorkerProcessClient(worker_python, script)
+        stack.callback(worker.close)
+        replay = worker.request
+    reset = replay(dict(cmd="reset", mode="contingency", episode_id="verification", config=config))
+    fields = ("settings_digest", "prior_sha256")
+    if arm == "HEGEL_TREE":
+        fields += ("tree_sha256", "tree_file_sha256", "support_digest", *_TREE_AUTHORITY_FIELDS)
+    if reset["arm"] != arm or any(reset[k] != run[k] for k in fields):
+        raise ValueError("worker replay reset disagrees with live reset")
+    history = _WorkerHistoryV44(arm, reset["settings_digest"], config, replay=replay)
+    for tick in run["decisions"]:
+        _verify_retained_decision_v44(run, history, tick)
+    return history
+
+
+def _verify_drive_feedback_v44(run, history, step, offer, final):
+    _verify_drive_trace_v44(run, step, offer, final)
+    prefix = history.prefix
+    if offer["arm"] == "B0" or "worker_prefix_digest" in final:
+        _check_worker_prefix_v44(final, prefix)
+    history.feedback(step, final)
+    return prefix
+
+
 def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     actual = command(episode.ego)
     episode.worker_request_pending = True
@@ -818,11 +854,8 @@ def _record_drive_feedback(episode, prev_frame, step, offer, latency):
     check(isinstance(final, Mapping), "missing worker feedback")
     link = {}
     if getattr(episode, "instrument_all_scene_actors", False):
-        _verify_drive_trace_v44(episode.run, step, offer, final)
-        link["worker_prefix_digest"] = episode._worker_history_v44.prefix
-        if offer["arm"] == "B0":
-            _check_worker_prefix_v44(final, link["worker_prefix_digest"])
-        episode._worker_history_v44.feedback(step, final)
+        link["worker_prefix_digest"] = _verify_drive_feedback_v44(
+            episode.run, episode._worker_history_v44, step, offer, final)
     check(encode_msg(final["u_applied"]) == encode_msg(actual), "worker feedback mismatch")
     episode.worker_request_pending = False
     episode.run["decisions"].append(dict(frame=prev_frame, applied_frame=episode.frame, observation=step,
@@ -1225,27 +1258,8 @@ class Episode:
         self.run.pop("unobserved_final_rpc_effect", None)
 
     def _start_history_v44(self):
-        arm, config = _worker_arm_v44(self.run), self.run["config"]
-        if self.worker_python is None:
-            replay = _local_replay_server_v44(arm).handle
-        else:
-            # The CARLA evaluator runs on Python 3.8. Keep a second, isolated
-            # worker alive for this episode, with no simulator access.
-            here = Path(__file__).resolve()
-            script = (here.with_name("run_carla_dev12_matrix.py") if arm == "HEGEL_TREE"
-                      else here.parents[2] / "src/hegel_contingency/contingency_arms.py")
-            self._replay_worker = WorkerProcessClient(self.worker_python, script)
-            replay = self._replay_worker.request
-        reset = replay(dict(cmd="reset", mode="contingency", episode_id="verification", config=config))
-        fields = ("settings_digest", "prior_sha256")
-        if arm == "HEGEL_TREE":
-            fields += ("tree_sha256", "tree_file_sha256", "support_digest", *_TREE_AUTHORITY_FIELDS)
-        if reset["arm"] != arm or any(reset[k] != self.run[k] for k in fields):
-            raise ValueError("worker replay reset disagrees with live reset")
-        history = _WorkerHistoryV44(arm, reset["settings_digest"], config, replay=replay)
-        for tick in self.run["decisions"]:
-            _verify_retained_decision_v44(self.run, history, tick)
-        self._worker_history_v44 = history
+        self._replay_stack = ExitStack()
+        self._worker_history_v44 = _start_worker_history_v44(self.run, self.worker_python, self._replay_stack)
         self._verified_worker = self.worker
 
     def drive(self, step=None, target_velocities=()):
@@ -1382,8 +1396,8 @@ class Episode:
 
         if self.worker is not None:
             attempt(release_worker)
-        if getattr(self, "_replay_worker", None) is not None:
-            attempt(self._replay_worker.close)
+        if getattr(self, "_replay_stack", None) is not None:
+            attempt(self._replay_stack.close)
         if not self.instrument_all_scene_actors and "route_exit_frame" in self.run:
             # An already dispatched impact can finish during actor or worker teardown.
             # Recheck its clock before taking the final snapshot.

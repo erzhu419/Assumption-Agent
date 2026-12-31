@@ -1666,7 +1666,7 @@ def _clipped_selections_match_v44(left, right, fifo):
 
 def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drift, *,
                               stop, ego_stop, archived_diagnostic, feedback_primary=None):
-    """Return the first physical drift and the first disallowed command or structural mismatch."""
+    """Track first physical, command and structural mismatches through the applied boundary."""
     from .contact_adjudication import PhysicalPrefixV44
 
     # Bound the scan by the original traces even if an iterator truncated a tape.
@@ -1688,34 +1688,35 @@ def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drif
 
     roles_a, snaps_a = aligned(ref_row, ref_trace)
     roles_b, snaps_b = aligned(cand_row, cand_trace)
-    drift = None
+    drift = cmd_drift = None
     for tick in range(raw_drift, end):
         a, b = snaps_a[tick], snaps_b[tick]
         if ({roles_a[i] for i in a.get("missing_actor_ids", ())}
                 != {roles_b[i] for i in b.get("missing_actor_ids", ())}):
-            return (tick if drift is None else drift), tick
+            return (tick if drift is None else drift), cmd_drift, tick
         left = {roles_a[s["actor_id"]]: s for s in a["actors"]}
         right = {roles_b[s["actor_id"]]: s for s in b["actors"]}
         if left.keys() != right.keys():
-            return (tick if drift is None else drift), tick
+            return (tick if drift is None else drift), cmd_drift, tick
         for role, x in left.items():
-            if tick == ego_stop and role == "ego":
-                continue
             y = right[role]
-            # Match the prefix's JSON command representation, including signed zero.
-            if (x.get("command") is not y.get("command")
-                    and make_packet_digest(x.get("command")) != make_packet_digest(y.get("command"))):
-                if drift is None:
-                    drift = tick
-                # Post-contact feedback and autonomous gear changes have
-                # separate diagnoses after the shared primary contact.
-                if feedback_primary is None or ego_stop is None or not feedback_primary < tick <= ego_stop:
-                    return drift, tick
             for key in ("extent", "box_offset"):
                 if archived_diagnostic and key not in x and key not in y:
                     continue
                 if key not in x or key not in y or tuple(x[key]) != tuple(y[key]):
-                    return (tick if drift is None else drift), tick
+                    return (tick if drift is None else drift), cmd_drift, tick
+            if tick == ego_stop and role == "ego":
+                continue
+            # Match the prefix's JSON command representation, including signed zero.
+            if (cmd_drift is None and x.get("command") is not y.get("command")
+                    and make_packet_digest(x.get("command")) != make_packet_digest(y.get("command"))):
+                if drift is None:
+                    drift = tick
+                # Post-contact feedback and autonomous gear changes have
+                # separate diagnoses after the shared primary contact. Keep
+                # scanning for actor loss even after commands have diverged.
+                if feedback_primary is None or ego_stop is None or not feedback_primary < tick <= ego_stop:
+                    cmd_drift = tick
             # A pose difference at impact must not hide a later actor's
             # different command at that same frame.
             if drift is not None or tick == ego_stop:
@@ -1739,7 +1740,7 @@ def _first_physical_drift_v44(ref_row, cand_row, ref_trace, cand_trace, raw_drif
                     or any(abs(u - v) > limits["ang_vel_rps"]
                            for u, v in zip(x["angular_velocity"], y["angular_velocity"]))):
                 drift = tick
-    return drift, None
+    return drift, cmd_drift, None
 
 
 def _impulse_vec_close_v44(left, right):
@@ -1865,7 +1866,8 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
     kind = delta["classification"]
     missing = min((e.missing_gear for e in (ref_evidence, cand_evidence)
                    if e.missing_gear is not None), default=None)
-    s = q = drift = cmd_drift = contact = error = clipped_tick = post_drift_tick = post_drift_gear = None
+    drift = cmd_drift = structural_drift = None
+    s = q = contact = error = clipped_tick = post_drift_tick = post_drift_gear = None
     missing_impulse = False
     try:
         a = (ref_evidence if isinstance(ref_evidence, _PhysicalTraceV44)
@@ -1897,7 +1899,7 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         # commands were computed before the intervention took effect.
         stop = None if ego_stop is None else ego_stop + 1
         if raw_drift is not None and (stop is None or raw_drift < stop):
-            drift, cmd_drift = _first_physical_drift_v44(
+            drift, cmd_drift, structural_drift = _first_physical_drift_v44(
                 ref_row, cand_row, a, b, raw_drift, stop=stop, ego_stop=ego_stop,
                 feedback_primary=common if kind in ("post_contact_numerical_divergence", _GEAR_ONLY) else None,
                 archived_diagnostic=a.diagnostic_only or b.diagnostic_only)
@@ -1925,21 +1927,25 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
         error = exc.reason
     except (MissingActorMismatchV44, RigidGeometryMismatchV44) as exc:
         # Structural mismatches fail prefix validation before a state hash exists.
-        drift = cmd_drift = exc.tick
+        drift = structural_drift = exc.tick
         error = "missing_physical_evidence"
     except (KeyError, TypeError, ValueError, OverflowError, IndexError, AttributeError):
         error = "missing_physical_evidence"
 
     f = None if p is None else p + 1
+    horizon = min(len(left), len(right))
     first = min((t for t in (first, p, drift, contact, missing) if t is not None), default=None)
     if first is None and error is None:
         # A within-tolerance impulse can verify a common primary, but a
         # no-divergence receipt commits to the entire exact callback tape.
         first = raw_contact
-    # With p >= obs >= common, the scans through p (or the full tapes
-    # without p) include the primary. A verified FIFO response to later
-    # observation drift cannot establish an independent intervention.
-    if (kind == "post_contact_numerical_divergence" and common is not None
+    # Rigid geometry and actor presence must match through p + 1, or the
+    # entire matched horizon when there is no applied intervention.
+    if structural_drift is not None and structural_drift <= (horizon if f is None else f):
+        error = "pre_divergence_physics_mismatch"
+    # A verified FIFO response to later observation drift cannot establish
+    # an independent intervention.
+    elif (kind == "post_contact_numerical_divergence" and common is not None
             and error is None and missing is None and obs is not None and obs >= common
             and (cmd_drift is None or cmd_drift > common)
             and (drift is None or drift >= common) and (contact is None or contact > common)
@@ -1979,7 +1985,6 @@ def _reconstruct_validated_edge_v44(ref_row, cand_row, ref_evidence, cand_eviden
     elif first is not None and (common is None or first < common or contact is not None and contact <= common):
         error = "unmatched_end" if first == end and len(left) != len(right) else "unmatched_prefix"
 
-    horizon = min(len(left), len(right))
     post = False
     if error:
         outcome = EpisodeCouplingOutcome(False, False, None, first if first is not None else 0, error)

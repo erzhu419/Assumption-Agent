@@ -5206,24 +5206,13 @@ def _verify_resumed_pass_v44(row):
             or type(metrics.get("legal")) is not bool or metrics.get("script_executed") is not True
             or type(row.get("safe")) is not bool or row["safe"] is not _is_safe(metrics, run["collisions"])):
         raise ValueError("invalid v4/4 PASS outcomes")
-    _verify_physical_trajectory(row)
-
-    # The evidence tape can outlast the task, but burden always stops at the task.
-    ticks, task = metrics["ticks"], metrics.get("task_terminal_tick")
-    timeline = run["timeline"]
-    history = run.get("prehistory_s", 0.)
-    deadline = _max_ticks(history)
-    if (type(task) is not int or not 1 <= task <= min(ticks, deadline)
-            or metrics["geometric_completed"] and task < _history_ticks(history) + 87
-            or metrics["timeout"] != (not metrics["geometric_completed"] and task == deadline)):
-        raise ValueError("invalid v4/4 PASS task horizon")
-    clocks = dict(task_terminal_tick=task, task_burden_ticks=task, evidence_terminal_tick=ticks,
-                  post_contact_extension_ticks=ticks - task, live_ego_drained_frame=timeline["observation_start_frame"] + task)
-    if (any(type(source.get(key)) is not int or source[key] != value
-            for source in (metrics, timeline) for key, value in clocks.items())
-            or any(source.get("task_" + key) is not metrics[key] for source in (metrics, timeline)
-                   for key in ("completed", "geometric_completed", "timeout"))):
-        raise ValueError("inconsistent v4/4 PASS terminal clocks")
+    if any(source.get("terminal_callback_reconciliation_ok") is not True for source in (metrics, run["timeline"])):
+        raise ValueError("unreconciled v4/4 PASS terminal callbacks")
+    # Reconstruct the same first stop, applied poses and follow-up clock as aggregation.
+    try:
+        _terminal_evidence_v44(row, extract_contact_profile(_spawned_actor_run_v43(run)))
+    except (KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
+        raise ValueError("incomplete v4/4 PASS terminal evidence") from exc
 
 
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
@@ -6041,7 +6030,8 @@ def _finalize_rollout(run, metrics, regime, rear_samples, settings):
             raise fixtures.SampledRouteExit("ego left sampled route")
         run.update(post_collision_route_exit=True, post_collision_route_exit_frame=frame)
     if "task_terminal_tick" in metrics:
-        _reconcile_terminal_callback_v44(run, metrics)
+        if _reconcile_terminal_callback_v44(run, metrics) is not True:
+            raise ValueError("unreconciled terminal collision callbacks")
         # The final follower audit updates contact clocks, never task outcomes.
         _finalize_rear_tracking(run, dict(metrics), regime, rear_samples)
     else:
@@ -6307,6 +6297,8 @@ def _terminal_clock_ok_v43(arm, profile, regime=None, cohort=None, *, cruise=fix
     if missing:
         # Episode.tick breaks before the completion test, even on the deadline tick.
         return profile.first_tick is not None and arm["timeout"] == (ticks == arm["max_ticks"])
+    if _completed_at_v43(position, ticks, arm, regime, cohort or "irreversible_legacy"):
+        return False
     if arm["timeout"]:
         return reason == "timeout" and ticks == arm["max_ticks"]
     return (ticks < arm["max_ticks"] and profile.first_tick is not None
@@ -6710,16 +6702,20 @@ def _verify_terminal_clock_v44(arm, profile, regime=None, cohort=None, *, cruise
             or ticks == a and (arm["task_route_position_m"] != arm["route_position_m"]
                                or arm["task_route_lateral_m"] != arm["route_lateral_m"])):
         return False
+    task = dict(arm, route_position_m=arm["task_route_position_m"], ticks=a, last_applied_frame=start + a)
+    if task.get("ego_brake_frame") is not None and task["ego_brake_frame"] >= start + a:
+        task["ego_brake_frame"] = None
     if arm["completed"]:
-        task = dict(arm, route_position_m=arm["task_route_position_m"], ticks=a, last_applied_frame=start + a)
-        if (task.get("ego_brake_frame") is not None and task["ego_brake_frame"] >= start + a):
-            task["ego_brake_frame"] = None
         return (not arm["timeout"] and reason == "completed" and not (missing and ticks == a)
                 and _compact_completion_ok_v43(task, regime, cohort, cruise))
-    if arm["timeout"] != (a == arm["max_ticks"]):
+    # A censored rear stop is published only to substantiate a completed drive.
+    if ("completion_rear_stop_frame" in arm or "completion_rear_stop_speed_mps" in arm
+            or arm["timeout"] != (a == arm["max_ticks"])):
         return False
     if missing and ticks == a:
         return reason == "missing_actor"
+    if _completed_at_v43(task["route_position_m"], a, task, regime, cohort or "irreversible_legacy"):
+        return False
     if arm["timeout"]:
         return reason == "timeout"
     if c is None:
@@ -6919,40 +6915,43 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
     reference = ref_row["run"]
 
     version = ref_row.get("protocol_version", reference.get("protocol_version"))
-    decisions, prefix = [], None
+    decisions = []
     run = dict(name=name, mode="contingency", config=copy.deepcopy(plan.config), decisions=decisions,
                physx_t0_retries=0)
-    script = Path(__file__).resolve() if plan.arm == "HEGEL_TREE" else WORKER_SCRIPT
-    worker = pool.acquire(entry.worker_python, script)
-    healthy = False
-    try:
+    extended = plan.arm == "HEGEL_TREE" or (version == _V44 and plan.arm == "B0")
+    script = Path(__file__).resolve() if extended else WORKER_SCRIPT
+    with ExitStack() as stack:
+        worker = pool.acquire(entry.worker_python, script)
+        healthy = False
+        stack.callback(lambda: pool.release(entry.worker_python, script, worker, healthy=healthy))
         _reset_policy(worker, run, "contingency", plan.config, args=entry)
+        history = fixtures._start_worker_history_v44(run, entry.worker_python, stack) if version == _V44 else None
         for tick in source:
             observation, receipt = tick["observation"], tick["receipt"]
             start = time.monotonic_ns()
             offer = worker.request(observation)
             latency = time.monotonic_ns() - start
+            if history is not None:
+                fixtures._verify_drive_trace_v44(run, observation, offer)
+                history.observe(observation, offer, live_offer=True)
             if encode_msg(offer["u_selected"]) != encode_msg(receipt["u_selected"]):
                 # The next reset discards the outstanding offer. Never feed it the other arm's control.
                 healthy = True
                 return None
             applied = receipt["u_applied"]
+            actuation = {k: copy.deepcopy(tick[k]) for k in
+                         ("actuation_delay_ticks", "launch_control", "u_queued", "u_clipped") if k in tick}
             final = worker.request(dict(cmd="feedback", applied=applied))
+            if history is not None:
+                actuation["worker_prefix_digest"] = fixtures._verify_drive_feedback_v44(
+                    run, history, observation, offer, final)
             if (encode_msg(final["u_applied"]) != encode_msg(applied)
                     or encode_msg(final["u_selected"]) != encode_msg(offer["u_selected"])):
                 raise ValueError("shared prefix worker feedback mismatch")
-            actuation = {k: copy.deepcopy(tick[k]) for k in
-                         ("actuation_delay_ticks", "launch_control", "u_queued", "u_clipped") if k in tick}
-            if version == _V44:
-                # The reused physics has an independently executed policy history.
-                actuation["worker_prefix_digest"] = prefix
-                prefix = fixtures._next_worker_prefix_v44(prefix, final)
             decisions.append(dict(frame=tick["frame"], applied_frame=tick["applied_frame"],
                                   observation=copy.deepcopy(observation), policy_ns=latency,
                                   offered_trace=offer["trace_digest"], receipt=final, **actuation))
         healthy = True
-    finally:
-        pool.release(entry.worker_python, script, worker, healthy=healthy)
 
     # Only physical evidence crosses arms. Policy authority and retry history belong to this execution.
     physical = ("actors", "collisions", "scene_contacts", "scene_sensor_roles", "snapshots", "rays",
@@ -8196,8 +8195,9 @@ def _collect_matrix(args, shards, *, batch=False):
                 safe = _finalize_rollout(run, metrics, regime, rear_samples, plan.seal["settings"])
                 if amended:
                     metrics.update(_contact_aware_legality_v44(row))
-                    if metrics["contact_legality_class"] == "INVALID_CHRONOLOGY" or writer.failed:
-                        raise ValueError("invalid applied legality or durable checkpoint")
+                    if (metrics.get("terminal_callback_reconciliation_ok") is not True
+                            or metrics["contact_legality_class"] == "INVALID_CHRONOLOGY" or writer.failed):
+                        raise ValueError("invalid terminal callbacks, applied legality or durable checkpoint")
                     entry.attempt_ledger.verify_recovery(row)
                 if arm == "B0" and key not in t0_ref:
                     _freeze_b0_t0(t0_ref, row)
