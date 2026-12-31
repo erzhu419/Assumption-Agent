@@ -6393,7 +6393,7 @@ def test_r19_p0_04_observation_at_156_finishes_only_the_legacy_speed_window():
 def _r20_brake_burden(burden, pre, post):
     cost = (pre + post) / burden["paired_ticks"]
     scalar = burden["C_progress"] + cost + burden["C_steer"]
-    effort = (pre + burden["legacy_steer_sum"]) / 157
+    effort = (pre * telemetry.DT + burden["legacy_steer_sum"] * telemetry.DT) / (157 / telemetry.HZ)
     return dict(burden, C_brake=cost, legacy_brake_sum=pre, post_prehistory_brake_sum=post,
                 legacy_effort=effort, legacy_profile_burden=burden["legacy_speed_deficit"] + effort,
                 full_horizon_scalar=scalar, paired_observed_horizon_burden=scalar)
@@ -6526,3 +6526,167 @@ def test_r18_p2_unresolved_failure_clock_binds_without_first_mismatch():
     forged["strict_receipt"]["coupling_failure_tick"] = 10
     with pytest.raises(ValueError, match="outside matched command prefix"):
         DirectEdgeEvidenceV4.from_dict(historical._redigest(forged))
+
+
+@pytest.mark.parametrize("policy", [None, 125, 156])
+def test_r21_f1_feedback_drift_does_not_end_structural_scan(policy):
+    left, right = (_row(n, [(115, 2)]) for n in (M, V))
+    _r9_feedback(right, obs=116, policy=policy)
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.coupling.reason == "post_contact_numerical_divergence" and edge.prefix_end_applied_frame == 116
+    _r20_lose_lead(right)
+    raw = screen.reconstruct_direct_edge_v44(left, right)
+    arms = _edge_arms_v44(edge, left, right)
+    if policy == 125:
+        assert v4._replay_edge(edge.to_dict(), *arms, v44=True) == raw == edge
+    else:
+        assert raw.coupling.reason == "pre_divergence_physics_mismatch"
+        with pytest.raises(ValueError, match="missing actor roles"):
+            v4._replay_edge(edge.to_dict(), *arms, v44=True)
+
+
+def test_r21_f2_no_divergence_binds_both_terminal_poses_and_clocks(identity_certificate_v44):
+    cell = identity_certificate_v44[0][E]
+    edge = cell["edges"]["emergency_to_candidate"]
+    left, right = (cell["arms"][n] for n in (M, V))
+    assert edge.coupling.reason == "no_divergence" and left["ego_brake_frame"] != right["ego_brake_frame"]
+    pos = screen.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["ego"]["pos_m"]
+    limit = hypot(pos, pos) + 1e-6
+    for field in ("route_position_m", "route_lateral_m", "task_route_position_m", "task_route_lateral_m"):
+        for delta in (limit - 1e-8, limit + 1e-8, float("nan")):
+            changed = dict(right, **{field: left[field] + delta})
+            with nullcontext() if delta < limit else pytest.raises(ValueError, match="retained terminal positions"):
+                v4._replay_edge(edge.to_dict(), left, changed, v44=True)
+    for change in (dict(task_terminal_tick=156), dict(ego_brake_frame=None)):
+        with pytest.raises(ValueError, match="no divergence contradicts"):
+            v4._replay_edge(edge.to_dict(), left, dict(right, **change), v44=True)
+
+
+def test_r21_f3_f5_shared_costs_bind_independent_command_and_observation_tapes():
+    doc = _manifest()
+    roots = v4._roots(doc["exclusion_sources"]["dev_criticality_v1"], "dev_criticality")
+    limits = v4._compact_limits_v43(dict(selection_manifest=doc, protocol_version=VERSION),
+                                    "dev_criticality", v4._families(roots))
+    assert all(limits[uid][3] == root["criticality_profile"]["ego_speed_mps"] for uid, root in roots.items())
+    first, second = (next(uid for uid in roots if limits[uid][3] == speed) for speed in (13., 16.))
+    template, _ = _dev_template_v44("N", "burden")
+    base, trial = (template["arms"][n] for n in (B, V))
+    a = dict(regime="N", arms={B: base, V: trial}, burden=template["burden"])
+    b = dict(a, arms={B: base, V: dict(trial, applied_without_gear_digest="a" * 64)})
+    ledger = {first + "/N/exogenous": a, second + "/N/exogenous": b}
+    for field in ("C_progress", "legacy_speed_deficit"):
+        b["burden"] = dict(a["burden"], **{field: 1e-14})
+        v4._verify_shared_burden_v44(ledger, V, limits)
+        with pytest.raises(ValueError, match=field):
+            v4._verify_shared_burden_v44(ledger, V)
+    changed = dict(a["burden"], legacy_brake_sum=a["burden"]["legacy_brake_sum"] - 1e-14)
+    with pytest.raises(ValueError, match="legacy_brake_sum"):
+        v4._verify_shared_burden_v44({first + "/N/exogenous": dict(template, v42_comparator_burden=changed)}, V)
+
+
+def test_r21_f4_brake_onset_propagates_through_sparse_command_components():
+    arms = {n: _arm(_row(n, changes=(tick,))) for n, tick in ((B, 40), (P, 50), (V, 60))}
+    # Only the parent connects B0 to the trial. It has no retained brake clock.
+    del arms[P]["ego_brake_frame"]
+    for n in (P, V):
+        arms[n]["compact_applied_prefixes"] = {"45": "a" * 64}
+    v4._verify_shared_commitments_v44(arms, {(B, P): 40})
+    with pytest.raises(ValueError, match="first brake"):
+        v4._verify_shared_commitments_v44(arms, {(B, P): 41})
+    with pytest.raises(ValueError, match="brake clock"):
+        v4._verify_shared_commitments_v44({V: dict(arms[V], ego_brake_frame=1157)}, {})
+
+
+def test_r21_f4_repeated_tapes_bind_brakes_across_signed_episodes(identity_certificate_v44):
+    report = deepcopy(identity_certificate_v44[1])
+    # Each comparison within N remains consistent. The other regimes still have no brake on this tape.
+    for arm in report["episodes"]["1/N/exogenous"]["arms"].values():
+        arm["ego_brake_frame"] = arm["observation_start_frame"] + 40
+    _r14_resign_compact_proofs(report)
+    with pytest.raises(ValueError, match="first brake across shared"):
+        _replay_certificate_v44(report)
+
+
+@pytest.mark.parametrize("field", ["compact_applied_prefixes", "compact_non_gear_prefixes"])
+def test_r21_f4_repeated_prefix_excludes_the_command_at_its_end(field):
+    a, b = (_arm(_row(n, changes=(tick,), start=start)) for n, tick, start in ((B, 40, 1000), (M, 50, 2000)))
+    ledger = {E: dict(arms={B: a}), "2/R/exogenous": dict(arms={M: b})}
+    a[field] = b[field] = {"40": "a" * 64}
+    v4._verify_shared_brakes_v44(ledger)
+    b["ego_brake_frame"] = 2039
+    with pytest.raises(ValueError, match=field):
+        v4._verify_shared_brakes_v44(ledger)
+
+
+@pytest.mark.parametrize("ticks,steer", [(69, .1), (70, 0.), (157, 0.)])
+def test_r21_f5_producer_effort_is_exact_across_approach_boundary(ticks, steer):
+    left = _row(B, regime="N")
+    right = _row(V, [(4, 2)] if ticks < 157 else (), regime="N", ticks=ticks, changes=range(9))
+    for i, step in enumerate(right["run"]["decisions"][:9]):
+        for field in ("u_applied", "u_selected"):
+            step["receipt"][field].update(brake=1. if i < 8 else .63500000000045, steer=steer)
+    if ticks < 157:
+        _r20_lose_lead(right)
+    else:
+        _r9_feedback(right, obs=40, policy=None)
+        _finalize(right)
+    base, trial, burden = _r19_replay_burden(left, right)
+    b0, s0 = burden["legacy_brake_sum"], burden["legacy_steer_sum"]
+    assert b0 == 8.63500000000045
+    assert burden["legacy_effort"] == (b0 * telemetry.DT + s0 * telemetry.DT) / (157 / telemetry.HZ)
+    for field in ("C_brake", "C_steer"):
+        changed = dict(burden, **{field: burden[field] + 1e-14})
+        with pytest.raises(ValueError, match="effort"):
+            v4._verify_effort_sums(changed, ticks, exact_legacy_effort=True)
+    if ticks == 157:
+        assert burden["legacy_profile_burden"] == .055000000000002866 > .055
+        shaved = dict(burden, legacy_effort=.055, legacy_profile_burden=.055)
+        v4._replay_burden(shaved, base, trial, True)  # Historical /3 tolerance.
+        with pytest.raises(ValueError, match="effort"):
+            v4._replay_burden(shaved, base, trial, True, v44=True)
+        changed = dict(burden, legacy_speed_deficit=1e-14, legacy_profile_burden=burden["legacy_effort"] + 1e-14)
+        with pytest.raises(ValueError, match="equal horizons"):
+            v4._replay_burden(changed, base, trial, True, v44=True)
+
+
+def test_r21_f6_missing_lead_does_not_hide_terminal_lane_departure():
+    row = _row(V, [(115, 2)])
+    row["run"]["snapshots"][-1]["actors"][0]["y"] = 3.
+    row["metrics"]["legal"] = False
+    _r20_lose_lead(row)
+    arm = _arm(row)
+    assert arm["missing_actor_roles"] == ["lead"] and arm["first_illegal_applied_frame"] == 157
+    v4._verify_compact_lateral_bounds_v44(arm, arm["contact_profile"], 3.5)
+    arm.update(first_illegal_applied_frame=None, max_lane_excess_post_contact_m=0.)
+    with pytest.raises(ValueError, match="terminal lateral offset"):
+        v4._verify_compact_lateral_bounds_v44(arm, arm["contact_profile"], 3.5)
+
+
+@pytest.mark.parametrize("tick", [69, 156])
+def test_r21_f7_baseline_onset_excludes_extra_braking_even_below_tolerance(tick):
+    base, trial, burden = _r19_replay_burden(_row(B, regime="N", changes=(tick,)), _row(V, regime="N"))
+    assert burden["C_brake"] == 0. and trial["ego_brake_frame"] is None
+    for extra in (.01, 1e-14):
+        pre, post = (extra, 0.) if tick < 70 else (0., extra)
+        with pytest.raises(ValueError, match="effort"):
+            v4._replay_burden(_r20_brake_burden(burden, pre, post), base, trial, True, v44=True)
+
+
+def test_r21_f8_short_comparator_pays_missing_speed_penalty_beyond_paired_progress():
+    right = _row("V4.2", [(115, 2)], regime="N", ticks=156, changes=(40,))
+    _r20_lose_lead(right)
+    base, trial, burden = _r19_replay_burden(_row(B, regime="N"), right)
+    assert burden["legacy_speed_deficit"] == 1 / 157
+    for progress in (0., .01):
+        deficit = progress * (156 / 157.)
+        scalar = progress + burden["C_brake"]
+        changed = dict(burden, C_progress=progress, legacy_speed_deficit=deficit,
+                       legacy_profile_burden=deficit + burden["legacy_effort"],
+                       full_horizon_scalar=scalar, paired_observed_horizon_burden=scalar)
+        with pytest.raises(ValueError, match="mandatory penalty"):
+            v4._replay_burden(changed, base, trial, True, v44=True)
+    floor = telemetry.DT / 16. / (157 / telemetry.HZ)
+    stopped = dict(burden, legacy_speed_deficit=floor, legacy_profile_burden=floor + burden["legacy_effort"])
+    v4._replay_burden(stopped, base, trial, True, v44=True, v_ref=16.)
+    with pytest.raises(ValueError, match="mandatory penalty"):
+        v4._replay_burden(stopped, base, trial, True, v44=True)

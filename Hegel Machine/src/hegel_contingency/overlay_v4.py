@@ -16,7 +16,7 @@ from dataclasses import asdict
 from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations
-from math import fsum, isfinite
+from math import fsum, hypot, isfinite
 import re
 from types import MappingProxyType
 
@@ -42,7 +42,7 @@ from .tree_promotion import (
     classify_family_rescue_decomposition_v4,
     compute_overlay_retention_report, evaluate_inherited_harm_containment_v4,
 )
-from .tree_telemetry import paired_observed_horizon_burden_diagnostics
+from .tree_telemetry import DT, HZ, paired_observed_horizon_burden_diagnostics
 
 
 _SELECTION = _SPEC["selection"]
@@ -632,8 +632,6 @@ def _verify_compact_lateral_bounds_v44(arm, profile, width):
     limit = half_width + screen._scripts().matrix._LANE_FOOTPRINT_TOLERANCE_M
     for tick, lateral in ((arm["task_terminal_tick"], arm["task_route_lateral_m"]),
                           (arm["ticks"], arm["route_lateral_m"])):
-        if arm["missing_actor_ids"] and tick == arm["ticks"]:
-            continue
         # The producer stores signed excess before tolerance, with impact in the post window.
         window = "pre" if profile.first_tick is None or tick < profile.first_tick else "post"
         peak = arm[f"max_lane_excess_{window}_contact_m"]
@@ -684,10 +682,12 @@ def _verify_shared_commitments_v44(arms, matched, *, edge_proofs=(), archived=Fa
     legality = ("legal_full", "legal_pre_contact", "contact_legality_class", "first_illegal_applied_frame",
                 "max_lane_excess_pre_contact_m", "max_lane_excess_post_contact_m",
                 "max_tolerated_lane_excess_pre_contact_m", "max_tolerated_lane_excess_post_contact_m")
-    missing = {}
+    missing, brakes = {}, {}
     for name, arm in arms.items():
         screen._check_compact_mode_v44(arm, archived=archived)
         missing[name] = screen._missing_actor_roles_v44(arm)
+        if _has_brake_clock_v44(arm):
+            brakes[name] = _brake_tick_v44(arm)
     for a, b in combinations(arms, 2):
         left, right = arms[a], arms[b]
         same_physical = left["physical_evidence_digest"] == right["physical_evidence_digest"]
@@ -778,6 +778,8 @@ def _verify_shared_commitments_v44(arms, matched, *, edge_proofs=(), archived=Fa
                     check(groups, level[field], field, tick)
                 if groups is applied:
                     connect(non_gear, applied)
+            check(non_gear, {name: _brake_before_v44(onset, tick) for name, onset in brakes.items()},
+                  "first brake", tick)
             # Equal prefixes followed by equal commands also agree one tick
             # later. Feed those facts into the next sweep until closure.
             for a, b in combinations(commands, 2):
@@ -1999,12 +2001,13 @@ def _verify_command_commitments_v44(receipt, left, right, end):
     same_length = left["ticks"] == right["ticks"]
     numerical = receipt["reason"] == "post_contact_numerical_divergence"
     tick, gear = _first_applied_diff_v44(receipt), _first_gear_diff_v44(receipt)
-    # The raw scan includes non-ego actors at p + 1. A numerical divergence
-    # may retain p only as the post-drift applied tick.
+    # The raw structural scan reaches p + 1, or the whole matched horizon
+    # when feedback drifts without an applied difference.
     effect = receipt["effective_state_frame"]
     horizon = min(left["ticks"], right["ticks"])
     reaches_horizon = receipt["prefix_verified"] and (
-        receipt["reason"] == "no_divergence" or end >= horizon
+        tick is None and effect is None
+        or receipt["reason"] == "no_divergence" or end >= horizon
         or effect is not None and effect >= horizon
         or tick is not None and tick + 1 >= horizon)
     if reaches_horizon:
@@ -2021,6 +2024,20 @@ def _verify_command_commitments_v44(receipt, left, right, end):
                                                       "geometric_completed", "follower_tracking_ok",
                                                       "observation_feedback_digest")):
             raise ValueError("no divergence contradicts command commitments, observations or outcomes")
+        if (_has_brake_clock_v44(left) and _has_brake_clock_v44(right)
+                and _brake_tick_v44(left) != _brake_tick_v44(right)):
+            raise ValueError("no divergence contradicts first brake clock")
+        fields = ("route_position_m", "route_lateral_m")
+        if left.get("task_terminal_tick") is not None and right.get("task_terminal_tick") is not None:
+            if left["task_terminal_tick"] != right["task_terminal_tick"]:
+                raise ValueError("no divergence contradicts task terminal clock")
+            fields += ("task_route_position_m", "task_route_lateral_m")
+        # Project the per-axis PhysX tolerance onto either route coordinate.
+        pos_m = screen.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["ego"]["pos_m"]
+        pos_tol = hypot(pos_m, pos_m) + 1e-6
+        if not all(abs(left[k] - right[k]) <= pos_tol for k in fields
+                   if left.get(k) is not None and right.get(k) is not None):
+            raise ValueError("no divergence contradicts retained terminal positions")
     if tick is not None and (same_commands or same_length and same_non_gear):
         raise ValueError("applied divergence contradicts command commitments")
     error = "post-drift or applied decision contradicts matched command commitments"
@@ -2154,7 +2171,8 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
     return edge
 
 
-def _verify_effort_sums(burden, paired, *, cmd_eq=0, brake_onset=0, tolerance=0.):
+def _verify_effort_sums(burden, paired, *, cmd_eq=0, brake_onset=0, base_brake=None,
+                        tolerance=0., exact_legacy_effort=False):
     # The legacy numerator charges only the 70-tick approach. Equal
     # commands consume capacity separately in each of the two windows.
     pre = min(70, paired)
@@ -2165,17 +2183,31 @@ def _verify_effort_sums(burden, paired, *, cmd_eq=0, brake_onset=0, tolerance=0.
         # Before the first applied brake above .01, even a zero baseline
         # can contribute at most .01 extra braking per differing tick.
         split = min(end, max(start, brake_onset))
-        return .01 * (split - start) + (end - split)
+        low = split - start
+        # On the baseline's first tick above .01, a trial still below the threshold contributes zero.
+        if base_brake is not None and start <= base_brake < split:
+            low -= 1
+        return .01 * low + (end - split)
 
     b0_cap, b1_cap = brake_cap(pre_start, pre), brake_cap(post_start, paired)
     brake, steer = burden["C_brake"] * paired, burden["C_steer"] * paired
     b0, s0 = burden["legacy_brake_sum"], burden["legacy_steer_sum"]
     b1, s1 = burden["post_prehistory_brake_sum"], burden["post_prehistory_steer_sum"]
+    if exact_legacy_effort:
+        # Match the producer's two integrations before dividing. A single
+        # nonzero window also reproduces the full fsum without regrouping.
+        if (burden["legacy_effort"] != (b0 * DT + s0 * DT) / (157 / HZ)
+                or (b0 == 0. or b1 == 0.) and burden["C_brake"] != (b0 + b1) / paired
+                or (s0 == 0. or s1 == 0.) and burden["C_steer"] != (s0 + s1) / paired
+                or b0_cap == 0. and b0 != 0.
+                or b1_cap == 0. and b1 != 0.
+                or b0_cap == b1_cap == 0. and burden["C_brake"] != 0.):
+            raise ValueError("inconsistent v4/4 effort or control sums")
     minimum = max(0., brake - b1_cap) / 157. + max(0., steer - 2 * post_diff) / 157.
     if (b0 > b0_cap + tolerance or s0 > 2 * pre_diff + tolerance
             or b1 > b1_cap + tolerance or s1 > 2 * post_diff + tolerance
             or abs(brake - (b0 + b1)) > 1e-11 or abs(steer - (s0 + s1)) > 1e-11
-            or abs(burden["legacy_effort"] - (b0 + s0) / 157.) > 1e-12
+            or not exact_legacy_effort and abs(burden["legacy_effort"] - (b0 + s0) / 157.) > 1e-12
             or burden["legacy_effort"] < minimum - 1e-12):
         raise ValueError("infeasible v4/3 legacy effort or control sums")
 
@@ -2206,6 +2238,10 @@ def _burden_prefixes_v44(base, trial, paired):
     return cmd_eq, obs_eq
 
 
+def _has_brake_clock_v44(arm):
+    return "ego_brake_frame" in arm and "observation_start_frame" in arm
+
+
 def _brake_tick_v44(arm):
     start, frame = arm["observation_start_frame"], arm["ego_brake_frame"]
     if frame is None:
@@ -2213,6 +2249,31 @@ def _brake_tick_v44(arm):
     if type(start) is not int or type(frame) is not int or not start <= frame < start + arm["ticks"]:
         raise ValueError("invalid first applied brake clock")
     return frame - start
+
+
+def _brake_before_v44(onset, length):
+    return onset if onset is not None and onset < length else None
+
+
+def _verify_shared_brakes_v44(ledger):
+    """Bind relative brake onset across roots and regimes, including adverse arms."""
+    seen = {}
+
+    def bind(field, length, digest, onset):
+        key = field, length, digest
+        brake = _brake_before_v44(onset, length)
+        if seen.setdefault(key, brake) != brake:
+            raise ValueError(f"inconsistent first brake across shared {field} at {length}")
+
+    for cell in ledger.values():
+        for arm in cell["arms"].values():
+            onset = _brake_tick_v44(arm)
+            # Only the gear-free full tape uses the compact prefix encoding.
+            bind("compact_non_gear_prefixes", arm["ticks"], arm["applied_without_gear_digest"], onset)
+            bind("applied_commands_digest", arm["ticks"], arm["applied_commands_digest"], onset)
+            for field in ("compact_non_gear_prefixes", "compact_applied_prefixes"):
+                for key, digest in arm.get(field, {}).items():
+                    bind(field, int(key), digest, onset)
 
 
 def _verify_burden_commitments_v44(burden, base, trial, paired):
@@ -2224,9 +2285,10 @@ def _verify_burden_commitments_v44(burden, base, trial, paired):
                 "C_brake", "C_steer", "post_prehistory_brake_sum", "post_prehistory_steer_sum"))):
         raise ValueError("nonzero burden effort on identical command prefixes")
     onset = 0
-    if all("ego_brake_frame" in arm and "observation_start_frame" in arm for arm in (base, trial)):
+    base_brake = None
+    if _has_brake_clock_v44(base) and _has_brake_clock_v44(trial):
         base_brake, trial_brake = _brake_tick_v44(base), _brake_tick_v44(trial)
-        if base_brake != trial_brake and any(t is not None and t < cmd_eq for t in (base_brake, trial_brake)):
+        if _brake_before_v44(base_brake, cmd_eq) != _brake_before_v44(trial_brake, cmd_eq):
             raise ValueError("first brake contradicts identical command prefix")
         onset = paired if trial_brake is None else min(paired, trial_brake)
         if onset < paired and (base_brake is None or onset < base_brake):
@@ -2234,7 +2296,8 @@ def _verify_burden_commitments_v44(burden, base, trial, paired):
             if (burden[window] <= 0. or burden["C_brake"] <= 0.
                     or onset < 70 and burden["legacy_effort"] <= 0.):
                 raise ValueError("earlier trial brake requires positive effort in its window")
-    _verify_effort_sums(burden, paired, cmd_eq=cmd_eq, brake_onset=onset, tolerance=1e-12)
+    _verify_effort_sums(burden, paired, cmd_eq=cmd_eq, brake_onset=onset, base_brake=base_brake,
+                        tolerance=1e-12, exact_legacy_effort=True)
 
     # Missing trial samples can still incur a fixed-window deficit.
     if (obs_eq >= paired and burden["C_progress"] != 0.
@@ -2242,7 +2305,13 @@ def _verify_burden_commitments_v44(burden, base, trial, paired):
         raise ValueError("nonzero speed deficit on identical observations")
 
 
-def _verify_shared_burden_v44(ledger, candidate):
+def _compact_v_ref_v44(limits, uid):
+    # Standalone comparisons may carry just the rear speed and lane width.
+    values = (limits or {}).get(uid, ())
+    return values[3] if len(values) > 3 else 13.
+
+
+def _verify_shared_burden_v44(ledger, candidate, limits=None):
     """Equal trial prefixes against one baseline and repeated tape pairs must have equal costs."""
     approach = ("legacy_brake_sum", "legacy_steer_sum", "legacy_effort")
     effort = approach + ("C_brake", "C_steer", "post_prehistory_brake_sum", "post_prehistory_steer_sum")
@@ -2250,13 +2319,13 @@ def _verify_shared_burden_v44(ledger, candidate):
 
     def check(burdens, fields):
         for field in fields:
-            values = [b[field] for b in burdens]
-            if max(values) - min(values) > 1e-12:
+            if len({b[field] for b in burdens}) != 1:
                 raise ValueError(f"inconsistent shared burden for {field}")
 
-    for cell in ledger.values():
+    for key, cell in ledger.items():
         if cell["regime"] not in ("N", "R"):
             continue
+        v_ref = _compact_v_ref_v44(limits, key.split("/", 1)[0])
         arms = cell["arms"]
         base, trial = arms[_B], arms[candidate]
         trials = [(trial, cell["burden"])]
@@ -2280,9 +2349,9 @@ def _verify_shared_burden_v44(ledger, candidate):
 
         for arm, burden in trials:
             # Identical full tapes bind the same task slices even with a post-contact extension.
-            commands = (base["ticks"], arm["ticks"], base["task_terminal_tick"], arm["task_terminal_tick"],
-                        base["applied_without_gear_digest"], arm["applied_without_gear_digest"])
-            observations = commands + (base["observation_feedback_digest"], arm["observation_feedback_digest"])
+            clocks = (base["ticks"], arm["ticks"], base["task_terminal_tick"], arm["task_terminal_tick"])
+            commands = clocks + (base["applied_without_gear_digest"], arm["applied_without_gear_digest"])
+            observations = clocks + (v_ref, base["observation_feedback_digest"], arm["observation_feedback_digest"])
             by_commands[commands].append(burden)
             by_observations[observations].append(burden)
 
@@ -2292,7 +2361,7 @@ def _verify_shared_burden_v44(ledger, candidate):
         check(burdens, ("C_progress", "legacy_speed_deficit"))
 
 
-def _replay_burden(burden, base, trial, amended, *, v44=False):
+def _replay_burden(burden, base, trial, amended, *, v44=False, v_ref=13.):
     clock = "task_terminal_tick" if v44 else "ticks"
     if (burden["base_ticks"] != base[clock] or burden["candidate_ticks"] != trial[clock]
             or burden["completed"] is not trial["completed"] or burden["timeout"] is not trial["timeout"]
@@ -2314,6 +2383,14 @@ def _replay_burden(burden, base, trial, amended, *, v44=False):
                 or paired >= 157 and difference > 1e-12):
             raise ValueError("inconsistent v4/3 legacy burden")
         if v44:
+            if paired == 157 and deficit != burden["C_progress"]:
+                raise ValueError("inconsistent v4/4 speed deficit on equal horizons")
+            missing_trial = max(0, 157 - trial[clock])
+            if paired < 157 and missing_trial:
+                # Every missing sample costs at least 1 m/s, even if B0 stopped.
+                minimum = missing_trial * DT / float(v_ref) / (157 / HZ)
+                if difference < minimum - 1e-12 or deficit < minimum - 1e-12:
+                    raise ValueError("missing trial speed deficit below mandatory penalty")
             _verify_burden_commitments_v44(burden, base, trial, paired)
         else:
             _verify_effort_sums(burden, paired)
@@ -2372,7 +2449,8 @@ def _compact_limits_v43(reg, partition, families):
         physics = matrix._root_physics(root)
         limits[uid] = (physics["rear_speed_mps"], max(widths))
         if reg.get("protocol_version") == OVERLAY_PROTOCOL_V4_4_VERSION:
-            limits[uid] += (round(physics.get("actuation_delay_s", 0.) / matrix.fixtures.DT),)
+            limits[uid] += (round(physics.get("actuation_delay_s", 0.) / matrix.fixtures.DT),
+                            (root.get("criticality_profile") or {}).get("ego_speed_mps", 13.))
     return limits
 
 
@@ -2416,7 +2494,8 @@ def _replay_ledger(report, partition, families, roster, limits):
     ledger = {}
     for uid, family in families.items():
         if amended:
-            cruise, width, *delay = limits[uid]
+            cruise, width, *extra = limits[uid]
+        v_ref = _compact_v_ref_v44(limits, uid) if v44 else 13.
         for regime in _regimes(partition):
             key = f"{uid}/{regime}/exogenous"
             cell = report["episodes"][key]
@@ -2488,9 +2567,9 @@ def _replay_ledger(report, partition, families, roster, limits):
                     if issues:
                         raise ValueError("invalid final arm evidence: " + ", ".join(issues))
             if regime in ("N", "R"):
-                _replay_burden(cell["burden"], arms[_B], arms[candidate], amended, v44=v44)
+                _replay_burden(cell["burden"], arms[_B], arms[candidate], amended, v44=v44, v_ref=v_ref)
                 if amended and "V4.2" in roster:
-                    _replay_burden(cell["v42_comparator_burden"], arms[_B], arms["V4.2"], True, v44=v44)
+                    _replay_burden(cell["v42_comparator_burden"], arms[_B], arms["V4.2"], True, v44=v44, v_ref=v_ref)
             elif v44 and partition in _DEV and cell["burden"] is not None:
                 raise ValueError("unexpected adverse DEV burden")
             for name, (left, right) in pairs.items():
@@ -2498,7 +2577,7 @@ def _replay_ledger(report, partition, families, roster, limits):
                                            observed_contacts=observed_contacts)
             ledger[key] = dict(cell, arms=arms, edges=edges)
             if v44:
-                registered = delay[0] if delay else report.get("fifo_delay", report.get("actuation_delay_ticks"))
+                registered = extra[0] if extra else report.get("fifo_delay", report.get("actuation_delay_ticks"))
                 joint = evaluate_episode_joint_containment_v44(key, ledger[key], registered_fifo_delay=registered)
                 facts = dict(_departure_v44(ledger[key], joint), joint_harm_containment=joint["status"])
                 if canonical_digest({k: cell[k] for k in facts}) != canonical_digest(facts):
@@ -2506,7 +2585,8 @@ def _replay_ledger(report, partition, families, roster, limits):
     if ledger.keys() != report["episodes"].keys():
         raise ValueError("unexpected v4/2 episode")
     if v44:
-        _verify_shared_burden_v44(ledger, candidate)
+        _verify_shared_brakes_v44(ledger)
+        _verify_shared_burden_v44(ledger, candidate, limits)
     if amended:
         c_n, c_r = (_mean([cell["burden"]["legacy_profile_burden"] for cell in ledger.values()
                           if cell["regime"] == regime]) for regime in ("N", "R"))
