@@ -102,15 +102,9 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
     # The projected extent can peak inside a turn, even with both ends clear.
     travel = np.abs(np.diff(lateral)) + 0.5*hypot(ego.length_m, ego.width_m)*np.abs(np.diff(relative))
     intervals = np.minimum(gap[..., 1:], gap[..., :-1]) - travel/2
-    # Native steering is open-loop only for the FIFO and the command pulse.
-    intervals[:, native, prefix:] = CLEAR
-    start_gap = gap[..., 0].min(axis=0)
-    worst_interval = intervals.min(axis=(0, 2))
-    result = np.minimum(start_gap, worst_interval)
-    # Exiting a tight turn can place ego's corner slightly over a painted lane
-    # edge at k=0. Freezing native steering at k=0 prevents returning to center;
-    # only check corridor exits that start clear (V6 steering offsets stay strict).
-    result = np.where(native & (start_gap <= 0.), CLEAR, result)
+    # Native steering owns lane-keeping; all longitudinal shield candidates share
+    # base.steer, so painted side lane edges only constrain V6 steering changes.
+    result = np.where(native, CLEAR, np.minimum(gap[..., 0], intervals.min(axis=-1)).min(axis=0))
     segments = tuple(_boundary_segments(obs.map_polylines))
     if segments:
         if (~native).any():
@@ -119,9 +113,18 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
             result = np.where(~native, np.minimum(result, mod_clear), result)
         if native.any():
             ego0 = OBB((0., 0.), 0., ego.length_m, ego.width_m)
-            ahead_segments = tuple(
-                seg for seg in segments if obb_signed_distance(ego0, seg) - eps > 0.
-            )
+
+            def _is_transverse_ahead(seg):
+                if obb_signed_distance(ego0, seg) - eps <= 0.:
+                    return False
+                if route:
+                    _, _, local_yaw, _ = sample_path_pose_and_curvature(
+                        route, hypot(seg.center_xy[0], seg.center_xy[1]))
+                else:
+                    local_yaw = 0.0
+                return abs(sin(seg.yaw_rad - local_yaw)) > 0.5
+
+            ahead_segments = tuple(seg for seg in segments if _is_transverse_ahead(seg))
             if ahead_segments:
                 if route:
                     # Check committed open-loop prefix and continuous route-following
@@ -318,7 +321,10 @@ class VisibleShield:
         terminal = _terminal_reasons(obs, actions, bank, distance)
         rejects = {}
         for j, action in enumerate(actions):
-            reason = (sweep.visible_reason[j] or sweep.rear_reason[j]
+            # Braking harder cannot increase clearance to a rear actor; only
+            # let rear tracks veto actions that actually command braking.
+            rear_rej = "" if action.command.brake <= 0.05 else sweep.rear_reason[j]
+            reason = (sweep.visible_reason[j] or rear_rej
                       or ("road/boundary" if road[j] <= 0 else "") or terminal[j])
             if reason:
                 rejects[action.action_id] = reason
@@ -331,8 +337,9 @@ class VisibleShield:
             j = creep
             ages = [obs.measurement_age_s] + [t.observation_age_s for t in tracks]
             ages.extend(line.observation_age_s for line in obs.map_polylines)
+            rear_clear = max(0., sweep.rear[j]) if actions[j].command.brake <= 0.05 else sweep.rear[j]
             evidence = LaunchEvidence(
-                sweep.visible[j], sweep.rear[j], road[j],
+                sweep.visible[j], rear_clear, road[j],
                 max(0., comfort_buffer(ego.speed_mps) - sweep.initial_clearance[j]),
                 sweep.peak_deficit[j], sweep.final_deficit[j],
                 _clearer_exit(obs, tracks, bank, j, free, eps), max(ages),

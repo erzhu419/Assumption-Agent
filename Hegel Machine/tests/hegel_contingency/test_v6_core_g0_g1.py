@@ -405,16 +405,38 @@ def test_g0_native_stop_follows_the_bend_but_still_checks_transverse_walls():
     assert blocked.u_issued.brake > 0.
 
 
-def test_g0_native_map_corridor_still_checks_the_committed_steer():
-    def approach(steer):
-        obs = _frame(0, command=(.5, 0., steer), speed=6., steer_actual=steer,
-                     geometry_source="map")
-        return VisibleShield().tick(replace(obs, route_waypoints_local=((20., 0.),)))
+def test_g0_native_map_corridor_does_not_freeze_painted_edges_but_blocks_v6_offsets():
+    # Native lane-keeping steering is not deadlocked by painted lane stripes,
+    # while any V6-proposed steering offset leaving the lane is rejected.
+    obs = replace(
+        _frame(0, command=(.5, 0., .3), speed=6., steer_actual=.3, geometry_source="map"),
+        route_waypoints_local=((20., 0.),),
+    )
+    offset = CandidateAction("offset_out", ControlCommand(.5, 0., .45))
+    tick = VisibleShield().tick(obs, preventive=(offset,))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate.get("offset_out") == "road/boundary"
 
-    # Both held angles leave the corridor eventually. Only the larger one
-    # carries the front corner outside within the first ten ticks.
-    assert approach(.2).shield_status == "BASE_PASS"
-    assert approach(.3).first_rejection_reason_by_candidate["a_base"] == "road/boundary"
+
+def test_g1_rear_actor_never_vetoes_non_braking_forward_launch():
+    # A vehicle closely behind ego must not reject forward acceleration a_base
+    # and force ego to slam a_stop directly in front of the rear actor.
+    tailgater = _vehicle("rear_close", -4.82, 0.0, vx=0.2)
+    obs = _frame(0, (tailgater,), command=(0.8, 0.0, 0.0), speed=0.0)
+    tick = VisibleShield().tick(obs)
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.u_issued.throttle == 0.8 and tick.u_issued.brake == 0.0
+
+
+def test_g1_distant_crossing_car_in_rear_padding_tail_does_not_block_standstill():
+    # A crossing car 22 m laterally away (2.75 s at 8 m/s) lies beyond the 1.0 s
+    # standstill launch horizon even if a fast rear follower extends bank.t to 4 s.
+    crosser = TrackV6(track_id="far_cross", center_xy=(2.0, 22.0), yaw_rad=-math.pi / 2.0,
+                      velocity_xy=(0.0, -8.0), classification="vehicle")
+    rear = _vehicle("fast_rear", -35.0, 0.0, vx=12.0)
+    obs = _frame(0, (crosser, rear), command=(0.8, 0.0, 0.0), speed=0.0)
+    tick = VisibleShield().tick(obs)
+    assert tick.shield_status == "BASE_PASS"
 
 
 def test_g0_native_turn_exit_curb_graze_recovers_instead_of_deadlocking():

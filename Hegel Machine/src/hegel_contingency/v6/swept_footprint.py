@@ -294,6 +294,13 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
     rotation = _radius(ego)*np.abs(np.diff(bank.yaw))
     buffers = comfort_buffer(bank.speed)
     interval_buffers = np.maximum(buffers[..., 1:], buffers[..., :-1])
+    # Extra stationary tail after complete stop exists for rear-follower
+    # reaction. Front/crossing actors are checked through each candidate's own
+    # complete stop (with at least 1.0 s lookahead for standstill launches).
+    front_active = ((bank.speed[..., :-1] > 0.0) | (bank.speed[..., 1:] > 0.0)
+                    | (bank.t[1:] <= 1.0 + 1e-9))
+    front_pts = (bank.speed > 0.0) | (bank.t <= 1.0 + 1e-9)
+    front_last = front_pts.shape[-1] - 1 - np.argmax(front_pts[..., ::-1], axis=-1)
     padding = _radius(ego) + eps_hard + buffers.max()
     bounds = (bank.x.min()-padding, bank.x.max()+padding,
               bank.y.min()-padding, bank.y.max()+padding)
@@ -304,7 +311,8 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
         minima, reasons = (rear, rear_reason) if behind else (front, front_reason)
         for motion in motion_hypotheses(track, bank.t, measurement_age_s=measurement_age_s):
             g, lower, samples, lat_gap = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
-            worst = lower.min(axis=(0, 2))
+            eval_lower = lower if behind else np.where(front_active, lower, CLEAR)
+            worst = eval_lower.min(axis=(0, 2))
             hit = np.flatnonzero((worst <= 0) & (worst < minima))
             if hit.size:
                 who = track.track_id if track.track_id is not None else str(index)
@@ -314,15 +322,16 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
             if not behind:
                 # Each steering candidate sweeps its own corridor. Use the
                 # same tracks and sampled gaps for all three headway metrics.
-                headway = lat_gap.min(axis=(0, 2)) < 0.45
+                headway = np.where(front_pts, lat_gap, CLEAR).min(axis=(0, 2)) < 0.45
                 np.minimum(initial, g[0, 0, 0], out=initial, where=headway)
-                deficit = interval_buffers - samples
+                deficit = np.where(front_active, interval_buffers - samples, 0.0)
                 np.maximum(peak, deficit.max(axis=(0, 2)), out=peak, where=headway)
-                np.maximum(final, (buffers[..., -1]-g[..., -1]).max(axis=0),
-                           out=final, where=headway)
+                g_end = np.take_along_axis(g, front_last[..., None], axis=-1)[..., 0]
+                b_end = np.take_along_axis(buffers, front_last[..., None], axis=-1)[..., 0]
+                np.maximum(final, (b_end - g_end).max(axis=0), out=final, where=headway)
                 if np.any(worst <= 0):
                     speeds = np.maximum(bank.speed[..., :-1], bank.speed[..., 1:])
-                    np.maximum(impact, np.where(lower <= 0, speeds, 0.0).max(axis=(0, 2)),
+                    np.maximum(impact, np.where(eval_lower <= 0, speeds, 0.0).max(axis=(0, 2)),
                                out=impact)
     return SweepResult(front, rear, impact, initial, peak, final,
                        tuple(front_reason), tuple(rear_reason))
