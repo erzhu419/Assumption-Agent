@@ -439,6 +439,14 @@ def test_g1_distant_crossing_car_in_rear_padding_tail_does_not_block_standstill(
     assert tick.shield_status == "BASE_PASS"
 
 
+def test_g0_invalid_lane_geometry_forbids_v6_offsets_without_freezing_native():
+    obs = _frame(0, command=(0.8, 0.0, 0.0), speed=0.0, geometry_source="map", geometry_valid=False)
+    offset = CandidateAction("offset_left", ControlCommand(0.5, 0.0, -0.25))
+    tick = VisibleShield().tick(obs, preventive=(offset,))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate.get("offset_left") == "road/boundary"
+
+
 def test_g0_native_turn_exit_curb_graze_recovers_instead_of_deadlocking():
     # Exiting a 90-degree turn slightly wide places the right corner slightly
     # over the painted edge at k=0. Steering back toward center must pass,

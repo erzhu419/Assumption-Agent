@@ -78,9 +78,11 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
     else:
         native = np.array([abs(a.command.steer - native_steer) <= 1e-6 for a in actions])
     # VAD predicts paint. Only use it to constrain steering changes we propose.
+    # Missing lane geometry likewise forbids V6 steering offsets without freezing
+    # the native controller in place.
     ignore = native & (ego.geometry_source == "perception")
     if ignore.all() or not ego.geometry_valid:
-        return np.where(ignore, CLEAR, -1.)
+        return np.where(native, CLEAR, -1.)
 
     prefix = min(prefix_ticks, bank.x.shape[-1] - 1)
     route = obs.route_waypoints_local
