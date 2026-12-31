@@ -115,7 +115,7 @@ class TrajectoryTests(unittest.TestCase):
         unsigned = np.array([[6-i, 2*i] for i in range(6)], dtype=np.uint8)
         self.assertAlmostEqual(vad_desired_speed(unsigned), 2 * np.sqrt(5))
 
-    def test_n2_only_selected_route_requires_forward_progress(self):
+    def test_n2_negative_standstill_waypoints_preserved_like_upstream(self):
         obs = observation()
         steps = obs["ego_fut_preds"]
         expected = np.cumsum(steps, axis=1)[3]
@@ -123,12 +123,15 @@ class TrajectoryTests(unittest.TestCase):
         np.testing.assert_array_equal(select_vad_trajectory(steps, 4), expected)
         self.assertEqual(VadContingencyAdapter().propose(obs),
                          VadContingencyAdapter().propose(observation()))
-        with self.assertRaisesRegex(ValueError, "negative forward progress"):
-            select_vad_trajectory(steps, 6)
+        # Live VAD can emit tiny negative y jitter at standstill; upstream PID accepts finite (6, 2).
+        wp6 = select_vad_trajectory(steps, 6)
+        np.testing.assert_array_equal(wp6, np.cumsum(steps, axis=1)[5])
+        mod = modulate_vad_trajectory(wp6, delta_v=2., lateral=0., duration_fraction=1.)
+        self.assertTrue(np.isfinite(mod).all())
         steps[5, :, 1] = np.finfo(steps.dtype).max
         np.testing.assert_array_equal(select_vad_trajectory(steps, 4), expected)
 
-    def test_bad_predictions_and_cumulative_progress_are_rejected_before_pid(self):
+    def test_bad_predictions_and_nonfinite_waypoints_are_rejected_before_pid(self):
         steps = observation()["ego_fut_preds"]
         for bad in (np.nan, np.inf):
             broken = steps.copy()
@@ -139,8 +142,7 @@ class TrajectoryTests(unittest.TestCase):
             select_vad_trajectory(steps[0], 1)
         with self.assertRaises(ValueError):
             select_vad_trajectory(np.full_like(steps, np.finfo(np.float32).max), 1)
-        for bad in (steps, steps[0, :-1], np.full((6, 2), np.inf),
-                    [[1., -1.]] * 6, [[0., 1.], [0., .9]] + [[0., 2.]] * 4):
+        for bad in (steps, steps[0, :-1], np.full((6, 2), np.inf)):
             with self.assertRaises(ValueError):
                 modulate_vad_trajectory(bad, GRID[0])
             with self.assertRaises(ValueError):

@@ -181,10 +181,7 @@ def select_vad_command_index(near_command: int) -> int:
 
 
 def _waypoints(points):
-    wp = _numeric(points, (6, 2))
-    if wp[0, 1] < 0 or np.any(wp[1:, 1] < wp[:-1, 1]):
-        raise ValueError("negative forward progress in cumulative VAD waypoints")
-    return wp
+    return _numeric(points, (6, 2))
 
 
 def _floating(a):
@@ -243,7 +240,7 @@ def modulate_vad_trajectory(selected_traj, contract: Optional[PreventiveContract
         integral = duration * u**4 * (2.5 + u * (-3 + u)) + np.maximum(t - duration, 0.)
         loss = contract.delta_v * np.diff(integral, prepend=0.)
         steps = np.diff(result[:, 1], prepend=0.)
-        result[:, 1] = np.cumsum(np.maximum(steps - loss, 0.))
+        result[:, 1] = np.cumsum(np.where(steps > 0., np.maximum(steps - loss, 0.), steps))
     result[:, 0] += contract.lateral * u**3 * (10 + u * (-15 + 6*u))
     return _waypoints(result)
 
