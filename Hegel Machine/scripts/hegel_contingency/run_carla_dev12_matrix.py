@@ -409,6 +409,8 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
     authority = None
     for tick in decisions:
         step, final = tick["observation"], tick["receipt"]
+        if protocol_version == _V44 and final.get("ok") is not True:
+            raise ValueError("missing or unsuccessful worker reply")
         if final.get("arm") != arm:
             raise ValueError("feedback arm disagrees with run")
         validate_step(step, last_ns=last_ns, seen=seen)
@@ -1332,6 +1334,8 @@ def _infra_failure_class_v44(error):
 
 def _validate_infra_failure_v44(item):
     """An interrupted rollout must have passed startup and confirmed an applied decision."""
+    if item.get("unobserved_final_rpc_effect") is not False or item.get("run", {}).get("unobserved_final_rpc_effect"):
+        raise ValueError("UNOBSERVED_FINAL_RPC_EFFECT")
     checkpoint = item["checkpoint"]
     failure = _infra_failure_class_v44(item.get("error"))
     expected = ("INFRA_TIMEOUT_CONTACT_BEARING" if checkpoint["observed_contacts"]
@@ -2433,6 +2437,10 @@ class _AttemptManifestV4:
             _timeout_evidence_v44(row, entry)
             _verify_calibration_v44(row, self.calibrations.pop(row["attempt_uid"]))
             _verify_attempt_worker_v44(row, worker_role, resume=resume, worker_python=worker_python)
+            if row["status"] == "PASS" and not resume:
+                # Standalone reconciliation can skip the arm scorer. Resume checks
+                # the clock in _verify_resumed_pass_v44 after rejecting failed rows.
+                _verify_ego_brake_frame_v44(row)
             run = row["run"]
             if (not _verified_checkpoint_v44(checkpoint)
                     or checkpoint["attempt_uid"] != row["attempt_uid"]
@@ -4127,9 +4135,7 @@ def _episode(api, client, world, args, root, run, transparent_cache=None, cached
             raise
         finally:
             with _setup_rpc_v44(run):
-                e.close()
-                if hasattr(world, "tick"):
-                    world.tick()
+                e.close(tick_world=True)
     finally:
         with _setup_rpc_v44(run):
             try:
@@ -4503,10 +4509,8 @@ def _rear_motion_ok_v43(row, clock):
     delay = _response_delay(row["regime"], cohort)
     legacy = cohort == "irreversible_legacy"
     follower = _GapFollower(delay, cruise) if delay is not None and not legacy else None
-    if legacy:
-        applied = next((d["frame"] for d in run["decisions"] if d["receipt"]["u_applied"]["brake"] > .01), None)
-        if clock["ego_brake_frame"] != applied:
-            return False
+    if legacy and clock["ego_brake_frame"] != _first_applied_brake_frame(run):
+        return False
     cutoff = clock["tracking_cutoff_frame"]
     # The spin-up sample seeds the drop detector but contributes no tracking error.
     first = len(snapshots) - (end - start)
@@ -6406,13 +6410,35 @@ def _observation_lane_ok_v43(decisions):
     return box_yaw, inside
 
 
-def _verify_observed_pose_v43(decision, snapshot, state, lane):
+def _verify_observed_pose_v43(decision, snapshot, state, lane, offset=None):
     """Replay Episode.observe against the same pre-drive pose and nearest 3-D waypoint."""
+    ego = decision["observation"]["ego"]
     heading = math.radians(fixtures.angle_delta(state["yaw"], lane.rotation.yaw))
-    if abs(decision["observation"]["ego"]["relative_heading_rad"] - heading) > 1e-6:
+    if abs(ego["relative_heading_rad"] - heading) > 1e-6:
         raise ValueError("lane footprint heading disagrees with snapshot at frame %d" % snapshot["frame"])
+    if offset is not None:
+        width = ego["lane_width_m"]
+        if not (abs(ego["lateral_offset_m"] - offset) <= 1e-5
+                and abs(width - float(lane.lane_width)) <= 1e-6
+                and abs(ego["left_boundary_m"] + .5 * width) <= 1e-6
+                and abs(ego["right_boundary_m"] - .5 * width) <= 1e-6):
+            raise ValueError("observed lane geometry disagrees with snapshot at frame %d" % snapshot["frame"])
     if _observed_ego_speed(snapshot, state["actor_id"], decision) is None:
         raise ValueError("ego speed disagrees with snapshot at frame %d" % snapshot["frame"])
+
+
+def _first_applied_brake_frame(run):
+    return next((d["frame"] for d in run["decisions"] if d["receipt"]["u_applied"]["brake"] > .01), None)
+
+
+def _verify_ego_brake_frame_v44(row):
+    """The brake clock covers the entire applied tape, including any post-contact extension."""
+    run = row["run"]
+    expected = _first_applied_brake_frame(run)
+    if ("ego_brake_frame" not in run["timeline"]
+            or any(source["ego_brake_frame"] != expected or type(source["ego_brake_frame"]) is not type(expected)
+                   for source in (run["timeline"], row["metrics"]) if "ego_brake_frame" in source)):
+        raise ValueError("ego brake frame disagrees with applied commands")
 
 
 def _completion_timeline_v43(row, applied):
@@ -6426,7 +6452,7 @@ def _completion_timeline_v43(row, applied):
     cutoff, brake = timeline.get("tracking_cutoff_frame"), timeline.get("ego_brake_frame")
     if regime not in REAR_DELAYS or run["follower_cohort"] != "irreversible_legacy":
         return timeline
-    if brake != next((d["frame"] for d in run["decisions"] if d["receipt"]["u_applied"]["brake"] > .01), None):
+    if brake != _first_applied_brake_frame(run):
         raise ValueError("inconsistent legacy ego brake frame")
     if brake is None:
         return timeline
@@ -6730,6 +6756,7 @@ def _terminal_evidence_v44(row, profile):
     """Reconstruct the first task stop independently of the continued evidence tape."""
     run, metrics = row["run"], row["metrics"]
     end, actors, ego, expected, missing, exited, _, forward, position, lateral, _ = _terminal_inputs(row, profile)
+    _verify_ego_brake_frame_v44(row)
     ticks, a = metrics["ticks"], metrics["task_terminal_tick"]
     start = run["timeline"]["observation_start_frame"]
     if (type(a) is not int or not 1 <= a <= min(ticks, _max_ticks(run["prehistory_s"]))
@@ -6757,7 +6784,7 @@ def _terminal_evidence_v44(row, profile):
         if i < ticks:
             if not count:
                 raise ValueError("recording continued after empty forward window")
-            _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near)
+            _verify_observed_pose_v43(run["decisions"][i], snapshot, state, near, offset)
         if not 0 < i <= a:
             continue
         completed = (not (missing and i == ticks)

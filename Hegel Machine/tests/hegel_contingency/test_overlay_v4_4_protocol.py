@@ -5,10 +5,10 @@ fixtures, the committed receipts or an in-memory CARLA callback stream.
 """
 from contextlib import closing, nullcontext
 from copy import deepcopy
-from functools import lru_cache
+from functools import lru_cache, partial
 import gzip
 import json
-from math import hypot
+from math import cos, hypot, radians, sin
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -778,7 +778,23 @@ def test_r19_complete_signed_dev_panels_authorize_registration(roster):
         assert len(receipt["root_families"]) == roots
         assert len(receipt["episodes"]) == roots * 4
         assert len(receipt["attempt_inventory"]) == roots * 4 * len(roster)
-    assert v4.ready_for_stage_1b_registration(panels, return_reasons=True) == (True, [])
+    assert v4.ready_for_stage_1b_registration(panels, selection_public_key=PUBLIC, return_reasons=True) == (True, [])
+
+
+def test_r22_p0_06_readiness_requires_an_independently_trusted_dev_signer():
+    panels, seals, options = _registration_panels_v44()
+    ready = v4.ready_for_stage_1b_registration
+    assert ready(panels) is False
+    assert ready(panels, return_reasons=True) == (False, ["selection_public_key"])
+    for invalid in ("g"*64, "0"*64):
+        assert ready(panels, selection_public_key=invalid, return_reasons=True) == (False, ["selection_public_key"])
+
+    other = historical.ed.ed25519_public_key_from_seed(bytes(32)).hex()
+    assert ready(panels, selection_public_key=other, return_reasons=True) == (
+        False, [panel + ".selection_public_key" for panel in panels])
+    with pytest.raises(ValueError, match=r"discover\.selection_public_key"):
+        v4.build_overlay_registration_v4({}, stage="1B", active_seals=seals, dev_qualification_receipts=panels,
+                                         **dict(options, selection_public_key=other))
 
 
 def test_t17_12_dev_qualification_with_failed_final_compatibility_cannot_authorize_registration():
@@ -790,7 +806,7 @@ def test_t17_12_dev_qualification_with_failed_final_compatibility_cannot_authori
     assert receipt["exposure_failure_ucb_95"] == cert.clopper_pearson_upper(1, 12) > .25
     for report in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
         assert receipt[report]["compatible"] is False
-    assert v4.ready_for_stage_1b_registration(panels, return_reasons=True) == (False, [
+    assert v4.ready_for_stage_1b_registration(panels, selection_public_key=PUBLIC, return_reasons=True) == (False, [
         "discover.exposure_bound_compatible", "discover.exposure_failure_ucb_95",
         "discover.common_primary_cert_compatibility", "discover.final_panel_compatibility_v4_4"])
     _, seals, options = _registration_panels_v44()
@@ -803,7 +819,8 @@ def _resigned_discover_v44(panels, receipt):
     changed = dict(receipt)
     changed.pop("signature")
     v4._sign_receipt(changed, changed, KEY)
-    return v4.ready_for_stage_1b_registration(dict(panels, discover=changed), return_reasons=True)
+    return v4.ready_for_stage_1b_registration(dict(panels, discover=changed), selection_public_key=PUBLIC,
+                                              return_reasons=True)
 
 
 @pytest.mark.parametrize("field", [
@@ -839,7 +856,7 @@ def test_r19_resigned_score_must_match_every_recomputed_field(field, value):
 
 def test_r19_readiness_binds_design_execution_and_producer_passes(tmp_path):
     panels, _, _ = _registration_panels_v44()
-    ready = v4.ready_for_stage_1b_registration
+    ready = partial(v4.ready_for_stage_1b_registration, selection_public_key=PUBLIC)
     assert ready(list(panels.values()))
     assert ready([panels["discover"]] * 3, return_reasons=True) == (False, ["dev_panel_coverage"])
     assert ready(panels, geometry_commitment_sha256="f"*64, return_reasons=True) == (
@@ -909,7 +926,8 @@ def test_r19_optional_comparator_is_bound_across_panels_and_replayed_for_censori
     # Each panel qualifies by itself. The missing V4.2 match is the only difference.
     five, _, _ = _registration_panels_v44()
     mixed = dict(panels, dev_stress=five["dev_stress"])
-    assert v4.ready_for_stage_1b_registration(mixed, return_reasons=True) == (False, ["dev_stress.policy_seals"])
+    assert v4.ready_for_stage_1b_registration(mixed, selection_public_key=PUBLIC, return_reasons=True) == (
+        False, ["dev_stress.policy_seals"])
     receipt = panels["discover"]
     seals = {**receipt["policy_seals"], "V4.2": "a"*64}
     ready, reasons = _resigned_discover_v44(panels, dict(receipt, policy_seals=seals))
@@ -1847,8 +1865,15 @@ def test_t17_14_stress_family_8fc33634_receives_no_episode_specific_exception():
     assert classifications[0] == classifications[1]
 
 
+def _observed_lane_v44(geometry, state):
+    _, _, offset, lane = matrix._snapshot_route_v43(geometry, state)
+    width = lane.lane_width
+    return dict(lateral_offset_m=offset, lane_width_m=width, left_boundary_m=-width/2, right_boundary_m=width/2,
+                relative_heading_rad=radians(matrix.fixtures.angle_delta(state["yaw"], lane.rotation.yaw)))
+
+
 def _acquire(workers, doc, partition, reg=None):
-    """Reuse frozen worker offers and generate distinct prospective /4 episode records."""
+    """Issue worker receipts for each distinct /4 approach on the registered geography."""
     with patch.object(historical, "_snapshots_v43", _snapshots_v44):
         episodes = historical._worker_episodes(workers, doc, partition, registration=reg or dict(protocol_version=VERSION))
     walker_frames, pose_cache, linked_tapes = {}, {}, {}
@@ -1867,9 +1892,15 @@ def _acquire(workers, doc, partition, reg=None):
                 run.update(decisions=twin["run"]["decisions"], snapshots=twin["run"]["snapshots"])
                 metrics.update(ticks=157, completed=True, geometric_completed=True,
                                timeout=False, horizon_seconds=157*.05)
-            # Keep historical worker tapes immutable while sharing the linked /4 copies.
-            tape = run["decisions"]
-            if id(tape) not in linked_tapes:
+            # /3 shares a straight, 3.5 m lane tape by speed. /4 also binds the
+            # lateral projection and lane width of each pre-drive snapshot.
+            speed = matrix._root_physics(row["root"])["ego_speed_mps"]
+            approach = name, row["root"]["corridor_uid"], speed
+            if approach not in linked_tapes:
+                geometry = matrix._route_geometry_v43(row)
+                states = [dict(_observed_lane_v44(geometry, s["actors"][0]), speed_mps=speed, speed_limit_mps=speed)
+                          for s in run["snapshots"][:-1]]
+                tape = historical._v43_worker(name, ticks=len(states), ego_at=states.__getitem__)[0]["decisions"]
                 linked, prefix = [], None
                 for tick in tape:
                     receipt = tick["receipt"]
@@ -1877,9 +1908,8 @@ def _acquire(workers, doc, partition, reg=None):
                         receipt = dict(receipt, worker_prefix_digest=prefix)
                     linked.append(dict(tick, worker_prefix_digest=prefix, receipt=receipt))
                     prefix = matrix.fixtures._next_worker_prefix_v44(prefix, receipt)
-                linked_tapes[id(tape)] = linked
-                linked_tapes[id(linked)] = linked
-            run["decisions"] = linked_tapes[id(tape)]
+                linked_tapes[approach] = linked
+            run["decisions"] = linked_tapes[approach]
             metrics.update(progress_m=57., min_rear_gap_m=21.5 if row["regime"] in matrix.REAR_DELAYS else None,
                            peak_decel_mps2=0., peak_jerk_mps3=0.)
             if "pedestrian" in run["actors"]:
@@ -1938,7 +1968,7 @@ def test_t17_15_both_historical_v43_and_amended_v44_synthetic_ladders_pass_indep
         assert result["status"] == v4._QUALIFIED, (result["failed_gates"], result["invalid_evidence"][:3])
         assert result["Pass_50"] and result["Pass_55"]
         receipts[panel] = result
-    assert v4.ready_for_stage_1b_registration(receipts)
+    assert v4.ready_for_stage_1b_registration(receipts, selection_public_key=PUBLIC)
     reg = v4.build_overlay_registration_v4(selection, stage="1B", external_geometry_replay_receipt=geometry,
                                             dev_qualification_receipts=receipts, **options)
     assert reg["stage_mode"] == "stage_1b_12_2a" and len(reg["root_families"]["selection_v4"]) == 48
@@ -4385,9 +4415,13 @@ def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, tim
             assert episode.frame == snapshot.frame and all(log.drain.called for log in logs)
             assert not episode.worker_request_pending
             assert episode.worker.request.call_count == 1 + int(applied)
+            # The timed-out RPC is over. The separate cleanup tick advances once.
+            episode.world.get_snapshot.side_effect = episode.world.tick.side_effect = None
+            episode.world.tick.return_value = snapshot.frame + 1
         else:
             assert run["unobserved_final_rpc_effect"] and not run.get("server_confirmed_rpc_timeouts")
         episode.close()
+        assert episode.world.tick.call_count == int(timeout_at != "batch") + int(confirmed)
         retryable = confirmed and outcome != "late_callback"
         assert matrix._failed_attempt_v44(row, raised.value, episode, writer, ledger=ledger) is retryable
         chain = writer.finish(row)
@@ -4415,6 +4449,55 @@ def test_r8_drive_timeout_requires_server_frame_feedback_and_drain(tmp_path, tim
     if applied:
         with patch.dict(passed["run"], collisions=[]), pytest.raises(ValueError, match="prefix"):
             ledger.verify_recovery(passed)
+
+
+@pytest.mark.parametrize("fault", [
+    "stop_tick", "noninteger_pre", "snapshot_error", "future_scene_hit",
+    "double_tick", "stalled_tick", "missing_tick", "tick_error", "destroy_error",
+])
+def test_r22_p0_01_confirmed_timeout_must_survive_cleanup(fault):
+    row, episode = _row(B, ticks=1), _fake_episode()
+    episode.run = run = row["run"]
+    episode.frame = run["snapshots"][-1]["frame"]
+    episode.sensor = Mock()
+    lead = episode.scene_logs["lead"] = matrix.fixtures.CollisionLog("lead")
+    episode.log.drain = lead.drain = Mock()
+    world = episode.world
+    snapshot = world.get_snapshot.return_value = SimpleNamespace(frame=1001)
+    episode._confirm_timeout_frame_v44(1001, None, None, 0, rpc_stage="tick")
+    assert run["server_confirmed_rpc_timeouts"][-1]["effect"] == "not_applied"
+    assert not episode.applied_rpc_pending
+
+    world.tick.return_value = 1002
+    if fault == "stop_tick":
+        episode.sensor.stop.side_effect = lambda: setattr(snapshot, "frame", 1002)
+        world.tick.return_value = 1003
+    elif fault == "noninteger_pre":
+        snapshot.frame = 1001.
+    elif fault == "snapshot_error":
+        world.get_snapshot.side_effect = RuntimeError("snapshot unavailable")
+    elif fault == "future_scene_hit":
+        episode.sensor.destroy.side_effect = lambda: lead(_contact_event(1002, 2, 4, 1.))
+    elif fault == "double_tick":
+        world.tick.return_value = 1003
+    elif fault == "stalled_tick":
+        world.tick.return_value = 1001
+    elif fault == "missing_tick":
+        del world.tick
+    elif fault == "tick_error":
+        world.tick.side_effect = RuntimeError("tick failed")
+    elif fault == "destroy_error":
+        episode.sensor.destroy.side_effect = RuntimeError("destroy failed")
+    error = {"tick_error": RuntimeError, "destroy_error": AssertionError}.get(fault)
+    with pytest.raises(error) if error else nullcontext():
+        episode.close(tick_world=True)
+    assert run["unobserved_final_rpc_effect"] is episode.applied_rpc_pending is True
+    timeout = RuntimeError("CARLA RPC timeout")
+    assert not matrix._failed_attempt_v44(row, timeout, episode, SimpleNamespace(failed=False))
+    assert row["attempt_class"] == "UNOBSERVED_FINAL_RPC_EFFECT" and row["unobserved_final_rpc_effect"]
+    relabeled = dict(row, attempt_class="INFRA_TIMEOUT_ZERO_CONTACT", infra_failure_class="CARLA_RPC_TIMEOUT")
+    with pytest.raises(ValueError, match="UNOBSERVED_FINAL_RPC_EFFECT"):
+        matrix._validate_infra_failure_v44(relabeled)
 
 
 @pytest.mark.parametrize("failure", ["finish", "row", "partial_row"])
@@ -4791,6 +4874,98 @@ def _sealed_worker_row_v44(name, ticks):
     row["run"]["include_lane_geometry"] = True
     row["seal"] = _worker_plan_v44(name)
     return row
+
+
+@pytest.mark.parametrize("field", ["worker_reply", "brake_frame"])
+def test_r22_p0_02_p0_04_frozen_pass_rejects_inconsistent_feedback_and_onset(tmp_path, field):
+    row = _sealed_worker_row_v44(B, 157)
+    run, root = row["run"], row["root"]
+    run["source_manifest_digest"] = root["source_manifest_digest"] = "a"*64
+    run["seed"] = matrix.fixtures.SEED + root["root_id"]
+    seal = row["seal"] = matrix.policy_seal(B, run["config"])
+    reg = dict(protocol_version=VERSION, follower_cohort=COHORT, executable_commit=seal["code_commit"],
+               native_backend_seal=seal["native_backend"], active_seals={B: matrix._recorded_seal(B, run, seal).digest()})
+    _attempts([row])
+    _, arm, _ = v4._arm_evidence(matrix, reg, B, row, root, "E")
+    assert arm["ego_brake_frame"] is None
+    if field == "worker_reply":
+        run["decisions"][0]["receipt"]["ok"] = False
+        reason = "unsuccessful worker reply"
+    else:
+        run["timeline"]["ego_brake_frame"] = 1000
+        reason = "ego brake frame"
+        with pytest.raises(ValueError, match=reason):
+            matrix._verify_resumed_pass_v44(row)
+    with pytest.raises(ValueError, match=reason):
+        v4._arm_evidence(matrix, reg, B, row, root, "E")
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match=reason):
+        screen.reconcile_attempt_history_v4([row], {(1, "E", B)}, attempt_manifest=_attempts([row]),
+                                            protocol_version=VERSION)
+    with pytest.raises(ValueError, match=reason):
+        _r15_resume_one(tmp_path / "resume.jsonl", row)
+
+
+def test_r22_p0_02_worker_success_must_be_explicit_only_for_v44():
+    row = _sealed_worker_row_v44(B, 2)
+    run = row["run"]
+    reply = run["decisions"][1]["receipt"]
+    assert reply.pop("ok") is True
+    for version in (historical.V43, promotion.OVERLAY_PROTOCOL_V4_2_VERSION):
+        assert len(matrix._trace(run["decisions"], B, settings_digest=run["settings_digest"],
+                                 protocol_version=version)) == 2
+    for changes in ({}, {"ok": 1}):
+        reply.update(changes)
+        with pytest.raises(ValueError, match="unsuccessful worker reply"):
+            matrix._verify_attempt_worker_v44(row, B)
+        with pytest.raises(ValueError, match="unsuccessful worker reply"):
+            matrix._trace(run["decisions"], B, settings_digest=run["settings_digest"], protocol_version=VERSION)
+
+
+def test_r22_p0_03_pre_contact_departure_cannot_be_moved_past_contact():
+    row = _row(V, [(115, 2)], departure=90)
+    run = row["run"]
+    profile = extract_contact_profile(run)
+    before = matrix._terminal_evidence_v44(row, profile)
+    assert (before["contact_legality_class"], before["first_illegal_applied_frame"]) == ("PRE_CONTACT_ILLEGAL", 90)
+    for snapshot in run["snapshots"][90:130]:
+        snapshot["actors"][0]["y"] = 0.
+    _finalize(row)
+    assert row["metrics"]["contact_legality_class"] == "POST_CONTACT_ONLY"
+    assert row["metrics"]["first_illegal_applied_frame"] == 130
+    with pytest.raises(ValueError, match="observed lane geometry.*1090"):
+        matrix._terminal_evidence_v44(row, profile)
+
+
+def test_r22_p0_03_lane_width_boundaries_and_lateral_precision():
+    row = _row(B)
+    profile = extract_contact_profile(row["run"])
+    ego = row["run"]["decisions"][0]["observation"]["ego"]
+    with patch.dict(ego, lateral_offset_m=1e-5):
+        matrix._terminal_evidence_v44(row, profile)
+    for changes in (dict(lateral_offset_m=1.01e-5),
+                    dict(lane_width_m=3.25, left_boundary_m=-1.625, right_boundary_m=1.625),
+                    dict(left_boundary_m=-1.750002), dict(right_boundary_m=1.750002)):
+        with patch.dict(ego, changes), pytest.raises(ValueError, match="lane geometry|lane boundaries"):
+            matrix._terminal_evidence_v44(row, profile)
+
+
+@pytest.mark.parametrize("regime", ["E", "E_R", "N", "R", "T"])
+def test_r22_p0_04_brake_clock_includes_post_contact_extension(regime):
+    row = _row(V, [(155, 2)], ticks=195, changes=(170,), regime=regime)
+    run, metrics = row["run"], row["metrics"]
+    for key in ("u_selected", "u_applied"):
+        run["decisions"][0]["receipt"][key]["brake"] = .01
+    _finalize(row)
+    _latch_earlier_task(row, 157)
+    profile = extract_contact_profile(run)
+    metrics["ego_brake_frame"] = 1170
+    matrix._terminal_evidence_v44(row, profile)
+    for source in (run["timeline"], metrics):
+        with patch.dict(source, ego_brake_frame=None), pytest.raises(ValueError, match="ego brake frame"):
+            matrix._terminal_evidence_v44(row, profile)
+    del run["timeline"]["ego_brake_frame"]
+    with pytest.raises(ValueError, match="ego brake frame"):
+        matrix._terminal_evidence_v44(row, profile)
 
 
 @pytest.mark.parametrize("name", [B, M, B5, "V4.2", P, V])
@@ -6246,7 +6421,7 @@ def test_r20_p0_04_shorter_arm_missing_lead_at_effect_invalidates_signed_prefix(
 
     panels, _, _ = _registration_panels_v44()
     receipt, _, _ = _dev_qualification_v44("discover", v4.ROSTER_V4_4, "horizon")
-    assert v4.ready_for_stage_1b_registration(dict(panels, discover=receipt))
+    assert v4.ready_for_stage_1b_registration(dict(panels, discover=receipt), selection_public_key=PUBLIC)
     episodes = dict(receipt["episodes"])
     key, = (k for k, cell in episodes.items() if cell["arms"][M]["ticks"] == 158)
     cell = episodes[key] = deepcopy(episodes[key])
@@ -6552,14 +6727,52 @@ def test_r21_f2_no_divergence_binds_both_terminal_poses_and_clocks(identity_cert
     assert edge.coupling.reason == "no_divergence" and left["ego_brake_frame"] != right["ego_brake_frame"]
     pos = screen.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["ego"]["pos_m"]
     limit = hypot(pos, pos) + 1e-6
-    for field in ("route_position_m", "route_lateral_m", "task_route_position_m", "task_route_lateral_m"):
-        for delta in (limit - 1e-8, limit + 1e-8, float("nan")):
+    for field in ("route_position_m", "task_route_position_m"):
+        assert left[field] == 57.
+        for delta in (limit - 1e-8, limit + 1e-8, .1, float("nan")):
             changed = dict(right, **{field: left[field] + delta})
             with nullcontext() if delta < limit else pytest.raises(ValueError, match="retained terminal positions"):
                 v4._replay_edge(edge.to_dict(), left, changed, v44=True)
+    for field in ("route_lateral_m", "task_route_lateral_m"):
+        with pytest.raises(ValueError, match="retained terminal positions"):
+            v4._replay_edge(edge.to_dict(), left, dict(right, **{field: float("nan")}), v44=True)
     for change in (dict(task_terminal_tick=156), dict(ego_brake_frame=None)):
         with pytest.raises(ValueError, match="no divergence contradicts"):
             v4._replay_edge(edge.to_dict(), left, dict(right, **change), v44=True)
+
+
+def test_r22_p0_05_no_divergence_across_nearest_waypoint_transition():
+    doc = _manifest()["exclusion_sources"]["dev_criticality_v1"]
+    root = v4._roots(doc, "dev_criticality")["30"]
+    geometry = matrix._route_geometry_v43(dict(root=root, run={}))
+    points, path, reference = geometry
+    speed = root["criticality_profile"]["ego_speed_mps"]
+    yaw = 162.54742431640625
+    heading = radians(yaw)
+    rows = [_row(n, root_id=30) for n in (M, V)]
+    for row, x, index in zip(rows, (483.09552001953125, 483.0954895019531), (35, 36)):
+        row["root"] = root
+        run = row["run"]
+        run["reference_m"] = reference
+        # Identical approach to the midpoint of waypoints 35 and 36.
+        for i, step in enumerate(run["decisions"]):
+            station = (35.5 - 9) * 5. - (len(run["decisions"]) - i) * speed * .05
+            _, (px, py, pz) = matrix._ego_station(points, station)
+            state = run["snapshots"][i]["actors"][0]
+            state.update(x=px, y=py, z=pz+.5, yaw=yaw, vx=speed*cos(heading), vy=speed*sin(heading))
+            step["observation"]["ego"].update(_observed_lane_v44(geometry, state), speed_mps=speed, yaw_rad=heading)
+        terminal = run["snapshots"][-1]["actors"][0]
+        terminal.update(x=x, y=5080.3837890625, z=370.2488708496094, yaw=yaw,
+                        vx=speed*cos(heading), vy=speed*sin(heading))
+        assert matrix._snapshot_route_v43(geometry, terminal)[3] is path[index]
+        _finalize(row)
+
+    edge = screen.reconstruct_direct_edge_v44(*rows)
+    assert edge.coupling.reason == "no_divergence"
+    left, right = _edge_arms_v44(edge, *rows)
+    for field in ("route_lateral_m", "task_route_lateral_m"):
+        assert abs(left[field] - right[field]) == pytest.approx(.00041492, abs=1e-8)
+    assert v4._replay_edge(edge.to_dict(), left, right, v44=True) == edge
 
 
 def test_r21_f3_f5_shared_costs_bind_independent_command_and_observation_tapes():

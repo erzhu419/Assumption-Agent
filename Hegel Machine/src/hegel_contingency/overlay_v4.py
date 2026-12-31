@@ -1527,14 +1527,24 @@ def _dev_readiness_gates_v44(receipt):
             yield field
 
 
-def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READINESS["geometry_commitment_sha256"],
+def ready_for_stage_1b_registration(panels, *, selection_public_key=None,
+                                    geometry_commitment_sha256=_READINESS["geometry_commitment_sha256"],
                                     return_reasons=False):
-    """Replay three complete signed DEV qualifications against the pinned Stage 1B design."""
-    reasons = []
+    """Replay the pinned Stage 1B design using the caller's independently trusted DEV signer."""
+    try:
+        _digest(selection_public_key)
+        if not ed25519_valid_public_key(bytes.fromhex(selection_public_key)):
+            raise ValueError("invalid Ed25519 public key")
+    except ValueError:
+        return (False, ["selection_public_key"]) if return_reasons else False
     try:
         panels = _dev_panels_v44(panels)
     except _ERRORS:
         return (False, ["dev_panel_coverage"]) if return_reasons else False
+    reasons = [panel + ".selection_public_key" for panel, receipt in panels.items()
+               if receipt.get("selection_public_key") != selection_public_key]
+    if reasons:
+        return (False, reasons) if return_reasons else False
 
     pin = _READINESS["geometry_manifest_sha256"]
     try:
@@ -1564,16 +1574,14 @@ def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READI
         try:
             reg = dict(protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION,
                        active_seals=receipt["policy_seals"], tree_artifacts=_tree_artifacts(receipt),
-                       selection_public_key=receipt["selection_public_key"], follower_cohort=receipt["follower_cohort"],
+                       selection_public_key=selection_public_key, follower_cohort=receipt["follower_cohort"],
                        executable_commit=receipt["executable_commit"], native_backend_seal=receipt["native_backend_seal"],
                        runtime_dependency_digest=receipt["runtime_dependency_digest"])
             # _execution includes every policy (also V4.2), role, runtime and protocol pin.
             for field in _execution(reg):
                 execution[field][panel] = canonical_digest(receipt[field])
-            _digest(reg["selection_public_key"])
             _digest(reg["runtime_dependency_digest"])
             if (not re.fullmatch("[0-9a-f]{40}", reg["executable_commit"])
-                    or not ed25519_valid_public_key(bytes.fromhex(reg["selection_public_key"]))
                     or reg["follower_cohort"] not in screen._scripts().matrix.FOLLOWER_COHORTS):
                 raise ValueError("invalid DEV execution identity")
             _verify_backend_v4(reg)
@@ -1591,8 +1599,9 @@ def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READI
     return (not reasons, reasons) if return_reasons else not reasons
 
 
-def _require_ready_v44(receipts):
-    ready, reasons = ready_for_stage_1b_registration(receipts, return_reasons=True)
+def _require_ready_v44(receipts, *, selection_public_key):
+    ready, reasons = ready_for_stage_1b_registration(receipts, selection_public_key=selection_public_key,
+                                                    return_reasons=True)
     if not ready:
         raise ValueError("not ready for Stage 1B registration: " + ", ".join(reasons))
 
@@ -1609,7 +1618,7 @@ def build_overlay_registration_v4(
     spec, digest = _protocol(protocol_version)
     if spec is _SPEC_4:
         dev_qualification_receipts = _dev_panels_v44(dev_qualification_receipts)
-        _require_ready_v44(dev_qualification_receipts)
+        _require_ready_v44(dev_qualification_receipts, selection_public_key=selection_public_key)
     names = _matched_roster(spec, active_seals)
     doc = screen.read_document(selection_manifest)
     projection = project_selection_manifest_v4(doc, stage=stage, official_xmls=official_xmls,
@@ -1685,7 +1694,7 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
     if spec is not _SPEC:
         selection_v4.verify_sparse_root_bijection_v4(reg["selection_manifest"])
     if spec is _SPEC_4:
-        _require_ready_v44(reg["dev_qualification_receipts"])
+        _require_ready_v44(reg["dev_qualification_receipts"], selection_public_key=reg.get("selection_public_key"))
         if reg["manifest_sha256"] != _READINESS["geometry_manifest_sha256"]:
             raise ValueError("unregistered Stage 1B geometry")
     if reg["dev_stress_manifest_pin"] != _STRESS_PIN:
@@ -2027,16 +2036,19 @@ def _verify_command_commitments_v44(receipt, left, right, end):
         if (_has_brake_clock_v44(left) and _has_brake_clock_v44(right)
                 and _brake_tick_v44(left) != _brake_tick_v44(right)):
             raise ValueError("no divergence contradicts first brake clock")
-        fields = ("route_position_m", "route_lateral_m")
+        stations = ("route_position_m",)
         if left.get("task_terminal_tick") is not None and right.get("task_terminal_tick") is not None:
             if left["task_terminal_tick"] != right["task_terminal_tick"]:
                 raise ValueError("no divergence contradicts task terminal clock")
-            fields += ("task_route_position_m", "task_route_lateral_m")
-        # Project the per-axis PhysX tolerance onto either route coordinate.
+            stations += ("task_route_position_m",)
+        # Only station uses a fixed basis (path[9]). A sub-tolerance movement
+        # can switch the nearest waypoint used for the lateral projection.
         pos_m = screen.PRE_DIVERGENCE_PHYSX_TOLERANCE_V44["ego"]["pos_m"]
         pos_tol = hypot(pos_m, pos_m) + 1e-6
-        if not all(abs(left[k] - right[k]) <= pos_tol for k in fields
-                   if left.get(k) is not None and right.get(k) is not None):
+        if (not all(abs(left[k] - right[k]) <= pos_tol for k in stations
+                    if left.get(k) is not None and right.get(k) is not None)
+                or any(not isfinite(arm[k]) for arm in (left, right)
+                       for k in ("route_lateral_m", "task_route_lateral_m") if arm.get(k) is not None)):
             raise ValueError("no divergence contradicts retained terminal positions")
     if tick is not None and (same_commands or same_length and same_non_gear):
         raise ValueError("applied divergence contradicts command commitments")

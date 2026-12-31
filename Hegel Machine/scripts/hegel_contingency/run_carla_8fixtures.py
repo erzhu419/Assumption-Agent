@@ -573,7 +573,9 @@ def _worker_arm_v44(run):
 
 def _verify_worker_identity_v44(run, reply):
     arm = _worker_arm_v44(run)
-    if (not isinstance(reply, Mapping) or reply.get("arm") != arm
+    if not isinstance(reply, Mapping) or reply.get("ok") is not True:
+        raise ValueError("missing or unsuccessful worker reply")
+    if (reply.get("arm") != arm
             or "prior_sha256" not in reply or reply["prior_sha256"] != run["prior_sha256"]
             or (arm != "B0" or "settings_digest" in reply) and reply.get("settings_digest") != run["settings_digest"]):
         raise ValueError("worker arm, prior or settings_digest disagrees with reset")
@@ -774,8 +776,7 @@ def _verify_drive_trace_v44(run, step, offer, final=None):
         keys += ("settings_digest",)
     shared = keys + ("arm",) + _WORKER_COMMAND_FIELDS_V44
     shared += tuple(k for k in _OPTIONAL_WORKER_FIELDS_V44 if k in offer or final is not None and k in final)
-    check(offer.get("ok") is True and all(k in offer for k in shared)
-          and offer.get("controller_memory_digest"), "missing worker command binding")
+    check(all(k in offer for k in shared) and offer.get("controller_memory_digest"), "missing worker command binding")
     check("emergency_active" not in offer or type(offer["emergency_active"]) is bool,
           "invalid worker emergency flag")
     check(offer["observation_digest"] == canonical_digest(step), "worker observation digest mismatch")
@@ -794,7 +795,7 @@ def _verify_drive_trace_v44(run, step, offer, final=None):
     if final is None:
         return
     _verify_worker_identity_v44(run, final)
-    check(final.get("ok") is True and "controller_memory_digest" in final and all(k in final for k in shared)
+    check("controller_memory_digest" in final and all(k in final for k in shared)
           and encode_msg({k: offer[k] for k in shared}) == encode_msg({k: final[k] for k in shared}),
           "worker offer and feedback decision mismatch")
     validate_feedback(dict(cmd="feedback", applied=final.get("u_applied")))
@@ -1305,7 +1306,36 @@ class Episode:
         self.applied_rpc_pending = False
         return final
 
-    def close(self):
+    def close(self, *, tick_world=False):
+        """Keep a confirmed timeout provisional until the single cleanup tick."""
+        timeouts = self.instrument_all_scene_actors and self.run.get("server_confirmed_rpc_timeouts")
+        verified = not timeouts
+        try:
+            self._close_resources()
+            if not (tick_world or timeouts) or not hasattr(self.world, "tick"):
+                return
+            if timeouts:
+                # A timed-out drive may finish during sensor or actor teardown.
+                confirmed = timeouts[-1]["observed_frame"]
+                logs = (self.log, *self.scene_logs.values())
+                try:
+                    pre_frame = self.world.get_snapshot().frame
+                    stable = (type(pre_frame) is int and pre_frame == confirmed
+                              and not any(hit["frame"] > confirmed for log in logs for hit in log.snapshot()))
+                except Exception:
+                    stable = False
+            post_frame = self.world.tick()
+            if timeouts and stable:
+                if type(post_frame) is not int:
+                    post_frame = self.world.get_snapshot().frame
+                verified = type(post_frame) is int and post_frame == confirmed + 1
+        finally:
+            # Also covers a skipped cleanup tick or a cleanup exception.
+            if not verified:
+                self.run["unobserved_final_rpc_effect"] = True
+                self.applied_rpc_pending = True
+
+    def _close_resources(self):
         # Attempt every cleanup even when a sensor or an individual actor has failed.
         failures = []
         self.callback_drain_complete = False
