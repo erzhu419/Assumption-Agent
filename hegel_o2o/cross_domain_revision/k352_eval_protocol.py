@@ -498,12 +498,21 @@ def _allocation(events, interval, spgh, outer=Decimal(0)):
     """Charge the full interval once. Resumes, validation, setup and gaps share the overhead account."""
     wall = dict.fromkeys(_ACCOUNTS, Decimal(0))
     validation = Decimal(0)
+    completed = set()
     for event in events:
         if event["status"] not in _SETTLED:
             raise ValueError("Unsettled or over-budget K352 evaluation")
-        account = _account(event["cell"], event["bank"])
-        if event["status"] == "resumed":
+        slot = (event["cell"], event["bank"])
+        account = _account(*slot)
+        # Match stage() at reservation time. A failed resume still used a completed shard.
+        if slot in completed:
+            if event["status"] == "completed":
+                raise ValueError("Duplicate completed K352 shard")
             account = "shared_overhead"
+        elif event["status"] == "completed":
+            completed.add(slot)
+        elif event["status"] == "resumed":
+            raise ValueError("K352 resume before completion")
         wall[account] += _amount(event["wall_seconds"])
         validation += _amount(event["pre_reservation_validation_seconds"])
     registry = max(sum(wall.values()) + validation, interval)

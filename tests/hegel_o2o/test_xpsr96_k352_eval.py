@@ -1182,6 +1182,75 @@ def test_resume_charges_shared_overhead_and_enforces_caps(tmp_path, monkeypatch)
         ledger.budget()
 
 
+@pytest.mark.parametrize("failed_resume", [False, True])
+@pytest.mark.parametrize("overhead", [360, 361])
+def test_resume_account_is_fixed_at_reservation(tmp_path, monkeypatch, failed_resume, overhead):
+    """Use the production accounting path, an inert certificate and fifteen inert shards."""
+    now = 0
+    monkeypatch.setattr(protocol, "time", SimpleNamespace(
+        time_ns=lambda: now * 10**9, perf_counter_ns=lambda: now * 10**9))
+    kwargs = _registry_kwargs(tmp_path)
+    kwargs["datasets_dir"].mkdir()
+    certificate = kwargs["datasets_dir"] / CERTIFICATE
+    certificate.write_bytes(b"{}")
+    kwargs["certificate_sha256"] = _sha(certificate)
+    ledger = protocol.K352EvalLedger(protocol.K352EvalRegistry(**kwargs))
+    attempts = []
+
+    def record(cell, bank, exit_code):
+        start = attempts[-1]["continuous_wall_since_launch_seconds"] if attempts else 0
+        attempts.append(dict(cell=cell, bank=bank, world_size=2, exit_code=exit_code,
+                             outer_wall_seconds=now - start, continuous_wall_since_launch_seconds=now))
+
+    # A failure before the first completion consumes the original stage budget.
+    with pytest.raises(RuntimeError, match="first attempt"):
+        with ledger.stage("H", WIDTH) as ticket:
+            assert not ticket["resumed"]
+            now += 2
+            raise RuntimeError("first attempt")
+    record("H", WIDTH, 1)
+    for cell, bank in product(CELLS, (WIDTH, *("dev_" + key for key in BATTERIES))):
+        now += 20
+        with ledger.stage(cell, bank, pre_reservation_validation_seconds=20) as ticket:
+            assert not ticket["resumed"]
+            path = ledger.shard_path(cell, bank)
+            path.write_bytes(b"{}")
+            ticket["shard_sha256"] = _sha(path)
+            now += 1
+        record(cell, bank, 0)
+
+    # Both outcomes of a 20-second repeat must charge shared overhead.
+    def repeat():
+        nonlocal now
+        with ledger.stage("H", WIDTH) as ticket:
+            assert ticket["resumed"] and Decimal(ticket["wall_allowance_seconds"]) == 60
+            now += 20
+            if failed_resume:
+                raise RuntimeError("interrupted resume")
+
+    if failed_resume:
+        with pytest.raises(RuntimeError, match="interrupted resume"):
+            repeat()
+    else:
+        repeat()
+    assert ledger.read()["events"][-1]["status"] == ("failed" if failed_resume else "resumed")
+    now += overhead - 300 - 20  # Final teardown outside the last reservation.
+    record("H", WIDTH, int(failed_resume))
+    log = kwargs["out_dir"] / "outer_allocation_log.jsonl"
+    log.write_text("".join(json.dumps(row) + "\n" for row in attempts), encoding="utf-8")
+    if overhead > 360:
+        with pytest.raises(ValueError, match="allocation cap"):
+            ledger.budget(log, _sha(log), seal=True)
+        assert ledger.read()["outer_log_sha256"] is None
+        return
+    result = ledger.budget(log, _sha(log), seal=True)
+    assert result["sealed"] and result == ledger.budget(log)
+    assert Decimal(result["allocation_seconds"]) == 17 + overhead
+    assert Decimal(result["stage_gpu_h"]["surrogate_qual"]) == Decimal(5) / 1800
+    assert Decimal(result["stage_gpu_h"]["shared_overhead"]) == Decimal(overhead) / 1800
+    assert protocol._within_budget(result, _sha(log), True)
+
+
 def test_cli_dispatch_stays_on_cpu(certified, tmp_path, tokenizer, monkeypatch, capsys):
     def load(path):
         assert path == tmp_path

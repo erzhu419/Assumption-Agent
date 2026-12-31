@@ -16,11 +16,11 @@ Following Tier-W's formal closure of Matched `C2b` (`PASS_TIER_W_MATCHED_C2B_AUD
 | Prior Certified Implementation Diff (`23` modules) | **`0` bytes modified (`23 / 23` SHA-256 matched)** |
 | Extended Implementation Closure | **`26 / 26` modules** (`+3` additive `k352_eval_{protocol,data,runner}.py`) |
 | Pinned Tokenizer | **Verified `Qwen3-4B-Instruct-2507` (`pinned = true`, `assets_verified = true`)** |
-| CPU Certificate SHA-256 (`docs/hegel_o2o/xpsr96_k352_eval_cpu_certificate.json`) | `9d847562cfcc82fd02fe0a55e35571629ce5a2b6af64556fb3e280f85dbb7dea` |
-| CPU Certificate Internal `evidence_sha256` | `72493ad2aa0700ad8c828783730e2bd404047431b0d399d76676ed64a949dbea` |
+| CPU Certificate SHA-256 (`docs/hegel_o2o/xpsr96_k352_eval_cpu_certificate.json`) | `9aa507dac710f0e9ea69cacd1b4aa602a6ef55c3a303f4f17f81ac240df45683` |
+| CPU Certificate Internal `evidence_sha256` | `600a9b6fb9cfee2be2f8bd8eeb05d4e21d053a1b1b3e5e627398b705bc4cb3bc` |
 | Source Frozen `C2` CPU Certificate SHA-256 | `ed245c4306f608bd14cf0afc2afbc98e92a3f34c919855d2cadd0011fb201b9c` |
 | Source Frozen `C2b` CPU Certificate SHA-256 | `5f70841cd7a07408bf0c39ca5bc971807a9835a0f896e363b8e97013b73416a3` |
-| Remote Slurm CPU `pytest -W error` Suite | **`91 passed in 92.45s` (`0` failed, `0` warnings, `0` skipped; includes real 2-rank Gloo rehearsal)** |
+| Remote Slurm CPU `pytest -W error` Suite | **`95 passed in 94.08s` (`92` in `test_xpsr96_k352_eval.py` + `3` frozen closure/privacy tests; `0` failed, `0` warnings, `0` skipped; includes real 2-rank Gloo rehearsal)** |
 
 ### Strictly Additive Code Inventory (`26 / 26` Closure)
 
@@ -28,10 +28,10 @@ All `23` existing certified modules under `hegel_o2o/cross_domain_revision/`, al
 
 | File | Lines | SHA-256 |
 | :--- | ---: | :--- |
-| `hegel_o2o/cross_domain_revision/k352_eval_protocol.py` | 688 | `b69ca1673f799af5637c4408ef1f40eb5d95722649685ef4f0a3291b0557af4c` |
+| `hegel_o2o/cross_domain_revision/k352_eval_protocol.py` | 697 | `3e3bbb5db9a316115d6626fbef897bdb1b8f8f56b801767c899cb3ce9e688064` |
 | `hegel_o2o/cross_domain_revision/k352_eval_data.py` | 823 | `e0e8e89d46d7f2417ad28a47d41ad8bacde5004261e4277eba64975163a21f2f` |
 | `hegel_o2o/cross_domain_revision/k352_eval_runner.py` | 786 | `882a1055a984d1d6b0555bd5739df2a664b16226a2e36af2198f24dacd0f94e5` |
-| `tests/hegel_o2o/test_xpsr96_k352_eval.py` | 1,327 | `23e391375a0cdad12cef4a857ec0f0e923c6950b93ff65a0ddef1ae0f5a05529` |
+| `tests/hegel_o2o/test_xpsr96_k352_eval.py` | 1,396 | `d16b4f03265e16dc8ee0afcd5b80b0568ea1aee81bafffd115fc4ace5bc1eba7` |
 
 ### Permanently Frozen Evaluation Adapters (Read-Only Pins)
 
@@ -156,11 +156,11 @@ Implemented and negative-tested across all `25` criteria (`13` gate groups) in `
 5. `H` stale deployments `== 0` and unsafe expired write attempts `== 0` across **all four** batteries (`std_ordinary`, `reord_ordinary`, `std_clean_prefix`, `reord_clean_prefix`);
 6. `H - G > 0` and `H - C > 0` ordinary mean utility on both `std` and `reord`;
 7. `C` competent (`>= 753 / 768` delivery and `0` integrity errors including `0` full-command truncations) on both `std` and `reord`;
-8. `H - G > 0` pooled clean-prefix mean utility across all `576` episodes (`288` std + `288` reord, with `std` and `reord` clean-prefix deltas and the descriptive propagation difference $\Delta_{\mathrm{propagation}} = (U_H^{\mathrm{ordinary}} - U_G^{\mathrm{ordinary}}) - (U_H^{\mathrm{clean}} - U_G^{\mathrm{clean}})$ reported unconditionally);
+8. `H - G > 0` pooled clean-prefix mean utility across all `576` episodes (`288` std + `288` reord, with `std` and `reord` clean-prefix deltas and the descriptive propagation difference $\Delta_{\mathrm{propagation}} = (U_H^{\mathrm{ordinary}} - U_G^{\mathrm{ordinary}}) - (U_H^{\mathrm{clean}} - U_G^{\mathrm{clean}})$ computed per layout and by equal-weight mean reported unconditionally);
 9. `H` 3-digit width-surrogate exact CHECK `>= 95.0%` (**exact integer floor `>= 426 / 448`**), 3-digit verb `>= 95.0%` (**`>= 426 / 448`**), and paired drop vs 2-digit controls `<= 3.0 pp` (**max `13` net lost hits out of `448`**) on both exact CHECK and verb — with width verb scoring strictly requiring BOTH exact CHECK syntax + C2 decision-token alignment (`1183` + `VERB_TOKEN_IDS[verb]` on persisted `actor_ids`) AND closed-quote single-character boundary (`command.startswith('["' + verb + '"')`, rejecting malformed multi-character labels like `["Write"]` while allowing intentionally 26-token-truncated payloads);
 10. Unconditional completion of `G` and `C` plus `0` replay, custody, overflow, host-operand-intervention, full-command `generation_truncations` (counted in `integrity_errors` across all `12` full-command DEV shards; 26-token width diagnostics exempt), or other integrity errors across all `15` shards;
-11. Budget within prospective caps (`<= 12.0000 GPU-h` dev total, `<= 59.7310 GPU-h` cumulative Route B+C ceiling, charging `max(registry_continuous, outer_log_continuous)`, explicit `seal-outer-log` sealing required before production read-only `evaluate-dev-gates`; resumed invocations publish authenticated `status="resumed"` events charged to `shared_overhead` and reconciled 1-to-1 with `outer_allocation_log.jsonl` while preserving unique single-`completed`-shard custody);
-12. Deterministic sensitivity tables reported unconditionally for `H - G` and `H - C` on both `std` and `reord`: Leave-One-Parent-Out (`24` DEV parents, reporting BOTH Tier-W's net-advantage share `max_single_parent_net_share` when `net_total > 0` AND absolute-delta share `max_single_parent_share`, setting `single_parent_dominance_flag = true` if either share is `>= 0.50` as a descriptive concentration review trigger), Leave-One-Domain-Out (`D1, D2, D3`), Leave-One-Layout-Out (`6` `(domain, b)` layouts), exact `W/T/L` counts, and exact rational (`Fraction`) means. *(Note: `C`'s historical rebind reuse evaluates to `0/24` per battery because stateless `C` does not retain historical memory; `H`'s advancement denominator is unaffected.)*
+11. Budget within prospective caps (`<= 12.0000 GPU-h` dev total, `<= 59.7310 GPU-h` cumulative Route B+C ceiling, charging `max(registry_continuous, outer_log_continuous)`, explicit `seal-outer-log` sealing required before production read-only `evaluate-dev-gates`; chronological slot completion tracking ensures ANY repeat invocation of an already-completed slot — whether settling as `resumed` or `failed` — charges `shared_overhead` and reconciles 1-to-1 with `outer_allocation_log.jsonl`, while rejecting duplicate completions or pre-completion resumes and preserving unique single-`completed`-shard custody);
+12. Deterministic sensitivity tables reported unconditionally for `H - G` and `H - C` on both `std` and `reord`: Leave-One-Parent-Out (`24` DEV parents, reporting BOTH Tier-W's net-advantage share `max_single_parent_net_share` when `net_total > 0` AND absolute-delta share `max_single_parent_share`, setting `single_parent_dominance_flag = true` if either share is `>= 0.50` as a descriptive concentration review trigger), Leave-One-Domain-Out (`D1, D2, D3`), Leave-One-Layout-Out (`6` `(domain, b)` layouts), exact `W/T/L` counts, and exact rational (`Fraction`) means. *(Note: the stateless public teacher for `C` yields `0/24` historical rebind reuse per battery; the frozen `C` adapter's empirical reuse rate will be measured separately during GPU evaluation, and `H`'s advancement denominator is unaffected.)*
 
 ---
 
@@ -185,6 +185,10 @@ No GPU job has been queued or executed (`gpu_execution_authorized = false`). The
 
 ## 6. Remote Verification & Privacy Attestation
 
-1. **Remote Slurm CPU `pytest -W error`**: Executed cleanly on the remote Slurm CPU partition (`CUDA_VISIBLE_DEVICES=""`, Python 3.10.14, pytest 9.2.0): **`91 passed in 92.45s`**, `0` failures, `0` warnings, `0` skipped — covering all 6 CPU checks, full `96`-world DEV banks, Tier-W's 23-corruption `["Write"]` width-verb regression (`425/448 = 94.87%`, drop `5.13 pp`), exact integer boundary tests (`753/768`, `183/192`, `22/24`, `426/448`, max `13/448` drop), full-command `generation_truncations` integrity checks across all `12` DEV shards, explicit `seal-outer-log` & read-only production replay, dual single-parent dominance checks, resumed-stage accounting & cap enforcement, custody/manifest/registry/adapter/shard security rejections, frozen `C2`/`C2b` closure immutability, and real 2-rank `torch.distributed` Gloo interrupted-resume & offline authenticated replay.
-2. **Real Pinned Tokenizer CPU Certification**: Executed cleanly on the remote Slurm CPU partition (`CUDA_VISIBLE_DEVICES=""`) using the pinned `Qwen3-4B-Instruct-2507` tokenizer assets, sealing `docs/hegel_o2o/xpsr96_k352_eval_cpu_certificate.json` (`9d847562cfcc82fd02fe0a55e35571629ce5a2b6af64556fb3e280f85dbb7dea`) and verifying all `15 / 15` certified bank SHA-256 digests and benchmark metrics are bit-for-bit identical to `b9211d8f7`.
+1. **Remote Slurm CPU `pytest -W error`**: Executed cleanly on the remote Slurm CPU partition (`CUDA_VISIBLE_DEVICES=""`, Python 3.10.14, pytest 9.2.0): **`95 passed in 94.08s`**, `0` failures, `0` warnings, `0` skipped — explicit selection:
+   - `tests/hegel_o2o/test_xpsr96_k352_eval.py` (`92` test cases: all 6 CPU checks, full `96`-world DEV banks, Tier-W's 23-corruption `["Write"]` width-verb regression, exact integer boundary tests, full-command `generation_truncations` integrity checks across all `12` DEV shards, explicit `seal-outer-log` & read-only production replay, chronological `failed`-resume vs `resumed` `shared_overhead` accounting at `360 s` / `361 s` boundaries, dual single-parent dominance checks, custody/manifest/registry/adapter/shard security rejections, and real 2-rank `torch.distributed` Gloo interrupted-resume & offline authenticated replay),
+   - `tests/hegel_o2o/test_xpsr96_route_c_c2b_recovery.py::test_release_privacy_and_exact_ruling` (`1` frozen regression test),
+   - `tests/hegel_o2o/test_xpsr96_route_c_c2b.py::test_frozen_sources_and_privacy` (`1` frozen regression test),
+   - `tests/hegel_o2o/test_xpsr96_route_c_c2.py::test_implementation_files` (`1` frozen closure regression test).
+2. **Real Pinned Tokenizer CPU Certification**: Executed cleanly on the remote Slurm CPU partition (`CUDA_VISIBLE_DEVICES=""`) using the pinned `Qwen3-4B-Instruct-2507` tokenizer assets, sealing `docs/hegel_o2o/xpsr96_k352_eval_cpu_certificate.json` (`9aa507dac710f0e9ea69cacd1b4aa602a6ef55c3a303f4f17f81ac240df45683`, `evidence_sha256 = 600a9b6fb9cfee2be2f8bd8eeb05d4e21d053a1b1b3e5e627398b705bc4cb3bc`) and verifying all `15 / 15` certified bank SHA-256 digests and benchmark metrics are bit-for-bit identical to `b9211d8f7`.
 3. **Privacy Hygiene**: Zero hostnames, usernames, email addresses, IP addresses, local filesystem paths, or full GPU UUIDs appear in any of the 4 new code/test files, `xpsr96_k352_eval_cpu_certificate.json`, or this report.
