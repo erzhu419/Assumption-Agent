@@ -76,7 +76,7 @@ class RolloutBank:
 
 
 def stack_delay_banks(banks):
-    """Batch the swept checks, extending only the stationary tail of each stop."""
+    """Batch the swept checks, holding the last sample of shorter banks."""
     if len(banks) == 1:
         return banks[0]
     longest = max(banks, key=lambda bank: len(bank.t))
@@ -88,7 +88,6 @@ def stack_delay_banks(banks):
             values = getattr(bank, name)
             rows = result[2*i:2*i+2]
             rows[..., :values.shape[-1]] = values
-            # All rollouts end at rest with constant heading and steer.
             rows[..., values.shape[-1]:] = values[..., -1:]
         return result
 
@@ -111,15 +110,17 @@ def _integrate(increments):
 
 def rollout_bank(ego, applied_command_history, commands, plant: BrakingPlantEnvelope,
                  *, h=0.05, delay_ticks=6, pulse_s=0.20, rear_horizon_s=1.3,
-                 max_steer_rad=0.7, steer_rate_radps=1.5, remaining_ticks=None) -> RolloutBank:
-    """Replay FIFO, executable candidate prefix, then full brake at held steer.
+                 max_steer_rad=0.7, steer_rate_radps=1.5, remaining_ticks=None,
+                 strong_tail_commanded: bool = False) -> RolloutBank:
+    """Replay FIFO, executable candidate prefix, then braking at held steer.
 
     Each command is a ControlCommand or a (throttle, brake, steer) triple.
     History is oldest first. Missing initial FIFO slots carry forward measured
-    acceleration (without claiming brake credit) and actual steering. The last
-    stop is followed by at least rear_horizon_s seconds at rest. All candidates
-    share the same time grid, including the initial pose at t=0. An optional
-    {candidate_index: ticks_left} shortens an already active pulse.
+    acceleration (without claiming brake credit) and actual steering. The grid
+    covers the weak full-brake stop plus rear_horizon_s. For follower checks,
+    strong_tail_commanded holds a partial pedal on the strong plant only,
+    without extending that grid. An optional {candidate_index: ticks_left}
+    shortens an already active pulse.
     """
     if not (isinstance(delay_ticks, int) and delay_ticks >= 0
             and math.isfinite(h) and h > 0 and math.isfinite(pulse_s) and pulse_s > 0
@@ -175,10 +176,15 @@ def rollout_bank(ego, applied_command_history, commands, plant: BrakingPlantEnve
     speed = np.empty((2, n, len(t)))
     speed[..., :prefix + 1] = speeds
     speed[0, :, prefix + 1:] = np.maximum(0.0, v0[0] - weak * elapsed)
-    switch = h * np.ceil(np.maximum(0.0, v0[1] - 6.0) / (strong * h))
+    tail_brake = 1.0
+    if strong_tail_commanded:
+        tail_brake = np.where(actions[:, 1:2] > 0.05, actions[:, 1:2], 1.0)
+    strong_j = strong * tail_brake
+    abs_j = abs_gain * tail_brake
+    switch = h * np.ceil(np.maximum(0.0, v0[1] - 6.0) / (strong_j * h))
     speed[1, :, prefix + 1:] = np.maximum(
-        0.0, v0[1] - strong * np.minimum(elapsed, switch)
-        - abs_gain * np.maximum(0.0, elapsed - switch))
+        0.0, v0[1] - strong_j * np.minimum(elapsed, switch)
+        - abs_j * np.maximum(0.0, elapsed - switch))
 
     # Once the FIFO drains, each requested wheel angle is constant, including
     # during the stop. Bound the actuator's angular rate in radians per second.

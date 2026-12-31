@@ -25,7 +25,7 @@ from hegel_contingency.v6.contingency_bank import direct_action
 from hegel_contingency.v6.occlusion_loci import (
     EMERGENCE_GRID_S, physical_emergence_bank, signed_physical_gaps,
 )
-from hegel_contingency.v6.preparation_value import _common_loss, _prefix
+from hegel_contingency.v6.preparation_value import _common_loss, _continuations, _prefix
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -355,8 +355,6 @@ def test_g2_rear_follower_suppresses_hard_preparation():
 
 
 def test_g2_mode_differentiation_fifo_and_binding_gate():
-    # At the measured delay, native coasting can wait another two frames.
-    # A throttle request makes the same van a binding preparation decision.
     obs = _obs(tracks=(_van(),), command=(.5, 0., 0.))
     modes = ("emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled")
     outputs = {}
@@ -386,6 +384,30 @@ def test_g2_mode_differentiation_fifo_and_binding_gate():
     speed, _, _, _ = _prefix(obs, fifo, 4.2, contracts, commands)
     # No carry-over brake credit on the unprepared throttle trajectory.
     np.testing.assert_allclose(speed[:, -1, 1], 8. + .05*3.*.5)
+
+
+@pytest.mark.parametrize("native", [1.5, -4.2])
+def test_g2_only_emergency_recourse_coasts_through_brake_onset(native):
+    speed = np.full((1, 81), 8.)
+    arc = speed * (np.arange(81)*.05)
+    # Even a native pedal equal to the emergency brake continues immediately.
+    hold, brake = _continuations(speed, arc, np.array([6]), 4.2, native)
+    assert hold[0][0, 7] == pytest.approx(8. + .05*native)
+    v, d = brake
+    np.testing.assert_allclose(v[:, :11], speed[:, :11])
+    np.testing.assert_allclose(d[:, :11], arc[:, :11])
+    assert v[0, 11] == pytest.approx(8. - .05*4.2)
+    assert d[0, -1] == pytest.approx(arc[0, 6] + .20*8. + 8.0**2/(2.*4.2))
+
+
+@pytest.mark.parametrize("mode", ["full", "full_sep"])
+def test_g2_wait_deadline_includes_brake_onset_at_both_endpoints(mode):
+    # At 8 m/s the immediate and last-wait stops are 9.62 and 13.62 m.
+    # The two conflict entries are at 9.35 and 13.35 m respectively.
+    for x, critical in ((7.5, False), (11.5, True)):
+        controller = V6Controller(mode)
+        controller.step(_obs(tracks=(_van(x),)))
+        assert controller.last_value.critical_deadline is critical
 
 
 def _fixed_clock(reveal):

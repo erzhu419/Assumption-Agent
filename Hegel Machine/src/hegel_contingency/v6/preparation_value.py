@@ -22,7 +22,10 @@ from .swept_footprint import _follower
 from .visible_shield import VisibleShield, _with_dropouts
 
 
-WAIT_DELAYS = (.20, .40)
+# turn21_carla0915_actuation_chronology.json, steps 86–93. Allow four
+# ticks for emergency brake buildup, independently of pedal transport.
+BRAKE_ONSET_LAG_S = 0.20
+WAIT_DELAYS = (0.25, 0.50)
 PREPARATION_STAGES = (
     "perception_supported", "occlusion_locus_detected", "conflict_reachable",
     "waiting_loses_feasibility", "preparation_feasible", "preparation_preferred",
@@ -160,18 +163,23 @@ def _branches(speed, arc, reveal, b, native):
 
 def _continuations(speed, arc, k, b, native):
     """Continue the same root trajectory up to each absolute switch tick."""
-    after = _T - _T[k][..., None]
+    after = np.maximum(0., _T - _T[k][..., None])
     v0, d0 = _take(speed, k), _take(arc, k)
 
-    def continue_with(a):
-        elapsed = np.maximum(after, 0.)
+    def continue_with(a, lag_s=0.):
+        elapsed, start = after, d0
+        if lag_s:
+            # Coast at the switch speed until emergency braking takes effect.
+            coast = np.minimum(after, lag_s)
+            elapsed = after - coast
+            start = d0 + v0*coast
         if a < 0:
             elapsed = np.minimum(elapsed, v0/-a)
         v = np.where(after > 0., np.maximum(0., v0+a*elapsed), speed)
-        d = np.where(after > 0., d0 + elapsed*(v0+.5*a*elapsed), arc)
+        d = np.where(after > 0., start + elapsed*(v0+.5*a*elapsed), arc)
         return v, d
 
-    return continue_with(native), continue_with(-b)
+    return continue_with(native), continue_with(-b, lag_s=BRAKE_ONSET_LAG_S)
 
 
 def _rear_limit(obs):
@@ -333,7 +341,8 @@ def evaluate_preparation(obs, loci, contracts, actuator_envelope=None, *, timing
     delta = np.zeros(2)
     deadline = False
     ks = _FIFO + np.rint(_WAIT[:, 0, 0]/_H).astype(int)
-    stopping = arc[0, -1, ks] + speed[0, -1, ks]**2/(2.*b)
+    v_wait = speed[0, -1, ks]
+    stopping = arc[0, -1, ks] + v_wait*BRAKE_ONSET_LAG_S + v_wait**2/(2.*b)
     estimates = [(locus, clock.estimate_bank(obs, locus, _T, x, y, plant)) for locus in active]
     if separate_physical_clock:
         separated = _separated_losses(obs, estimates, speed, arc, offsets, b, native,

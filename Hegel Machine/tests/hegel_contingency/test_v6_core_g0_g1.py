@@ -832,18 +832,51 @@ def test_g1_moving_van_is_both_occluder_and_braking_threat():
     assert t.u_issued.brake > 0 and t.min_visible_clearance_m > 0.
 
 
-def test_g1_rear_follower_rules_out_hard_braking_but_allows_soft():
-    # The front bound loses .25 s of travel, the immediate rear bound .30 s.
+def test_g1_commanded_tail_scales_only_partial_strong_braking():
+    ego = EgoStateV6(speed_mps=14.5)
+    commands = [(0., pedal, 0.) for pedal in (.25, 1., .05, 0.)]
+    plant = BrakingPlantEnvelope()
+    full = rollout_bank(ego, (), commands, plant, delay_ticks=0)
+    rear = rollout_bank(ego, (), commands, plant, delay_ticks=0, strong_tail_commanded=True)
+    np.testing.assert_array_equal(rear.t, full.t)
+    np.testing.assert_array_equal(rear.speed[0], full.speed[0])
+    np.testing.assert_array_equal(rear.speed[1, 1:], full.speed[1, 1:])
+    np.testing.assert_array_equal(rear.speed[1, 0, :5], full.speed[1, 0, :5])
+    assert rear.accel[1, 0, 4] == pytest.approx(-.25 * 7.5)
+    switch = np.flatnonzero(rear.speed[1, 0] <= 6.)[0]
+    assert rear.accel[1, 0, switch] == pytest.approx(-.25 * 27.)
+
+
+def test_g1_partial_brake_clears_aligned_follower_without_extending_front_stop():
+    rear = _vehicle("follower", -25., vx=14.5)
+    # The weak stop fits inside 28 m. Sustaining the partial pedal for the
+    # front check would overshoot the line, while coasting really does.
+    obs = _frame(0, (rear,), speed=14.5, command=(0., .25, 0.),
+                 speed_limit_mps=20., red_light_stop_dist_m=28.)
+    tick = VisibleShield().tick(obs)
+    why = tick.first_rejection_reason_by_candidate
+    assert why["a_stop"] == "rear/follower/rear_follower"
+    assert why["a_coast"] == "terminal/red_light"
+    assert "a_soft" not in why
+    assert tick.shield_status == "BASE_PASS" and tick.min_rear_clearance_m > 0.
+
+
+@pytest.mark.parametrize("rear_x, action, pedal", [
+    (-24.2, "a_medium", .5), (-22., "a_soft", .25),
+])
+def test_g1_rear_follower_rules_out_hard_braking_but_allows_soft(rear_x, action, pedal):
+    # At 24.2 m sustained medium braking also clears the follower.
     lead = _vehicle("lead", 14.25)
-    rear = _vehicle("follower", -24.2, vx=10.)
+    rear = _vehicle("follower", rear_x, vx=10.)
     obs = _frame(0, (lead, rear), speed=8., command=(0., 1., 0.))
     distant = replace(rear, center_xy=(-26.9, 0.))
     assert VisibleShield().tick(replace(obs, tracks=(lead, distant))).shield_status == "BASE_PASS"
     t = VisibleShield().tick(obs)
-    assert t.shield_status == "SHIELD_MODULATED" and t.selected_action_id == "a_soft"
-    assert t.u_issued == ControlCommand(0., .25, 0.)
+    assert t.shield_status == "SHIELD_MODULATED" and t.selected_action_id == action
+    assert t.u_issued == ControlCommand(0., pedal, 0.)
     assert min(t.min_visible_clearance_m, t.min_rear_clearance_m) > 0.
     why = t.first_rejection_reason_by_candidate
+    assert "a_soft" not in why
     assert why["a_stop"] == why["a_base"] == "rear/follower/rear_follower"
     assert why["a_coast"] == "visible/lead/stationary"
 

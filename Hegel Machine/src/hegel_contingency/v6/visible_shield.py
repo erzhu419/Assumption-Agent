@@ -15,7 +15,9 @@ from .execution_receipt import OPPORTUNITY_STAGES, V6TickReceipt
 from .native_preview import DirectControlPreviewer
 from .observations import TrackV6, validate_observation_v6
 from .progress_release import LaunchEvidence, ProgressRelease, launch_speed_cap, legal_hold
-from .swept_footprint import CLEAR, OBB, comfort_buffer, obb_signed_distance, rear_horizon, verify_rollouts
+from .swept_footprint import (
+    CLEAR, OBB, _follower, comfort_buffer, obb_signed_distance, rear_horizon, verify_rollouts,
+)
 
 
 def _with_dropouts(obs, previous):
@@ -296,15 +298,21 @@ class VisibleShield:
         # For pre-verification, retain the stopping horizon of the whole bank.
         if first_only:
             actions = actions[:1]
+
+        def project(delay, *, strong_tail_commanded=False):
+            bank = rollout_bank(obs.ego, history, commands, plant, delay_ticks=delay,
+                                rear_horizon_s=horizon, remaining_ticks=remaining,
+                                strong_tail_commanded=strong_tail_commanded)
+            if first_only:
+                bank = replace(bank, **{key: getattr(bank, key)[:, :1] for key in
+                               ("x", "y", "yaw", "speed", "steer", "accel")})
+            return bank
+
         banks = []
         terminal = [""] * len(actions)
         road = np.full(len(actions), CLEAR)
         for delay in self.delay_ticks_set:
-            bank = rollout_bank(obs.ego, history, commands, plant, delay_ticks=delay,
-                                rear_horizon_s=horizon, remaining_ticks=remaining)
-            if first_only:
-                bank = replace(bank, **{key: getattr(bank, key)[:, :1] for key in
-                               ("x", "y", "yaw", "speed", "steer", "accel")})
+            bank = project(delay)
             banks.append(bank)
             distance = np.zeros_like(bank.speed)
             steps = (bank.speed[..., :-1] + bank.speed[..., 1:]) * (bank.h/2)
@@ -317,8 +325,24 @@ class VisibleShield:
             causes = _terminal_reasons(obs, actions, bank, distance, delay)
             terminal = [prior or cause for prior, cause in zip(terminal, causes)]
         combined = stack_delay_banks(banks)
-        sweep = verify_rollouts(combined, obs.ego, tracks, eps_hard=self.eps_hard,
+        # Both plants still certify the full stop for visible hazards, road
+        # edges and stop lines. Only followers see a sustained partial pedal.
+        visible, followers = [], []
+        for i, track in enumerate(tracks):
+            group = followers if _follower(track, obs.ego, obs.measurement_age_s) else visible
+            # Preserve the original index in rejection reasons for unnamed tracks.
+            if track.track_id is None and len(group) != i:
+                track = replace(track, track_id=str(i))
+            group.append(track)
+        sweep = verify_rollouts(combined, obs.ego, visible, eps_hard=self.eps_hard,
                                 measurement_age_s=obs.measurement_age_s)
+        if followers:
+            rear_bank = stack_delay_banks([project(d, strong_tail_commanded=True)
+                                           for d in self.delay_ticks_set])
+            rear = verify_rollouts(rear_bank, obs.ego, followers, eps_hard=self.eps_hard,
+                                   measurement_age_s=obs.measurement_age_s)
+            sweep = replace(sweep, rear=rear.rear, rear_reason=rear.rear_reason,
+                            rear_lateral_conflict=rear.rear_lateral_conflict)
         return combined, nominal_distance, sweep, road, terminal
 
     def _cost(self, j, actions, bank, distance, ego):
