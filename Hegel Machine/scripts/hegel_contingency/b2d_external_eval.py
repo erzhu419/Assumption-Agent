@@ -34,6 +34,14 @@ from hegel_contingency.tree_promotion import _frozen_workers_v43
 SCHEMA = "bench2drive-external-registration/1"
 ROUTE_COUNT = 220
 CARLA_ARMS = ("CARLA_BASIC", "CARLA_BEHAVIOR_NORMAL", "CARLA_BEHAVIOR_CAUTIOUS")
+VALID_ROUTE_STATUSES = frozenset({
+    "Completed",
+    "Perfect",
+    "Failed - Agent got blocked",
+    "Failed - Agent deviated from the route",
+    "Failed - Route timed out",
+    "Failed - TickRuntime",
+})
 INFRACTIONS = (
     "collisions_pedestrian", "collisions_vehicle", "collisions_layout", "red_light",
     "stop_infraction", "outside_route_lanes", "route_dev", "route_timeout", "vehicle_blocked",
@@ -528,7 +536,7 @@ def _index_records(result_jsons, routes, strict):
             if rid in indexed:
                 raise ValueError(f"duplicate route ID {rid}")
             status = record.get("status")
-            if not _text(status) or strict and status not in ("Completed", "Perfect"):
+            if not _text(status) or strict and status not in VALID_ROUTE_STATUSES:
                 raise ValueError(f"failed or incomplete route {rid}, status {status!r}")
             indexed[rid] = record
     missing = sorted(routes.keys() - indexed.keys())
@@ -780,7 +788,7 @@ def merge_and_score_b2d_arm(result_jsons, official_xml_path, *, telemetry_dir=No
     report = dict(
         arm_name=arm_name, official_xml_sha256=xml_sha, route_count=len(rows), missing_route_ids=missing,
         unfinished_shards=unfinished, complete=not missing and not unfinished and len(rows) == ROUTE_COUNT and all(
-            r["status"] in ("Completed", "Perfect") for r in rows.values()),
+            r["status"] in VALID_ROUTE_STATUSES for r in rows.values()),
         driving_score=fmean(r["driving_score"] for r in rows.values()),
         route_completion=fmean(r["route_completion"] for r in rows.values()),
         infraction_penalty=fmean(r["infraction_penalty"] for r in rows.values()),

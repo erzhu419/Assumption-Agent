@@ -447,6 +447,20 @@ def test_reject_nonbijective_and_unfinished(tmp_path, official, bad):
         assert not preview["complete"] and preview["unfinished_shards"] == [str(path)]
 
 
+def test_accepts_legitimate_driving_failure_terminal_statuses(tmp_path, official):
+    rows = [_record(i) for i in range(220)]
+    rows[0].update(status="Failed - Agent got blocked", scores=dict(score_composed=16.6, score_route=54.4, score_penalty=.3))
+    rows[1].update(status="Failed - Agent deviated from the route", scores=dict(score_composed=32.9, score_route=41.1, score_penalty=.8))
+    rows[2].update(status="Failed - Route timed out", scores=dict(score_composed=40.0, score_route=40.0, score_penalty=1.0))
+    rows[3].update(status="Failed - TickRuntime", scores=dict(score_composed=52.9, score_route=52.9, score_penalty=1.0))
+    path = _shard(tmp_path / "shard.json", rows)
+    report = b2d.merge_and_score_b2d_arm([path], official)
+    assert report["complete"] is True and report["route_count"] == 220
+    assert report["success_rate"] == pytest.approx(216 / 220)
+    for rid in ("0", "1", "2", "3"):
+        assert report["per_route"][rid]["success"] is False
+
+
 def _telemetry(folder, record, speeds, *, config="4" * 64):
     name = record["save_name"]
     ack = dict(ok=True, arm="B0", settings_digest=_frozen_workers_v43()["settings_digest"]["B0"],
