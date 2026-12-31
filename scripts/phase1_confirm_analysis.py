@@ -27,7 +27,7 @@ if _REPO_ROOT not in sys.path:
 
 from bound_and_lift.core.stats import _sign_test
 from bound_and_lift.core.types import PHASE1_ARM_NAMES
-from bound_and_lift.runner import NORMALIZATION, _count, _read_record, _support_coverage
+from bound_and_lift.runner import NORMALIZATION, _count, _read_record, _strings, _support_coverage
 
 DEADLINES = {"2": 30.0, "3_14s": 90.0, "3_30_1": 120.0, "3_30_2": 120.0, "3_30_2_cov": 120.0}
 EXPECTED_OPTIONS = {
@@ -265,17 +265,27 @@ def _load_arena_strict(
         else:
             if not isinstance(audit, dict):
                 raise ValueError(f"oracle_audit must be dict or None in {path}")
-            for ak in ("n_checked", "n_support_checked", "n_unaudited_support_cuts", "n_false_cuts"):
+            for ak in ("n_checked", "n_support_checked", "n_unaudited_support_cuts", "n_invalid_bounds", "n_false_cuts"):
                 if ak not in audit or not _count(audit[ak]):
                     raise ValueError(f"Invalid or missing oracle_audit.{ak} in {path}")
+            for lk in ("invalid_bounds", "false_cuts", "invalid_support_bounds", "false_support_cuts"):
+                if lk not in audit or not _strings(audit[lk]):
+                    raise ValueError(f"Invalid or missing oracle_audit.{lk} in {path}")
             if audit["n_checked"] != audited:
                 raise ValueError(f"oracle_audit.n_checked disagrees with oracle_audited_cuts in {path}")
             if audit["n_support_checked"] != support["oracle_audited_support_cuts"]:
                 raise ValueError(f"oracle_audit.n_support_checked disagrees with support coverage in {path}")
             if audit["n_unaudited_support_cuts"] != support["unaudited_support_cuts"]:
                 raise ValueError(f"oracle_audit.n_unaudited_support_cuts disagrees with support coverage in {path}")
-            if audit["n_false_cuts"] != ledger["n_false_cut_flags"]:
-                raise ValueError(f"oracle_audit.n_false_cuts disagrees with ledger.n_false_cut_flags in {path}")
+            checked = audited + support["oracle_audited_support_cuts"]
+            if not (audit["n_invalid_bounds"] == len(audit["invalid_bounds"]) <= checked):
+                raise ValueError(f"oracle_audit.n_invalid_bounds inconsistent in {path}")
+            if not (audit["n_false_cuts"] == len(audit["false_cuts"]) == ledger["n_false_cut_flags"] <= checked):
+                raise ValueError(f"oracle_audit.n_false_cuts inconsistent in {path}")
+            if len(audit["false_support_cuts"]) > audit["n_false_cuts"]:
+                raise ValueError(f"oracle_audit.false_support_cuts exceeds n_false_cuts in {path}")
+            if len(audit["invalid_support_bounds"]) > audit["n_invalid_bounds"]:
+                raise ValueError(f"oracle_audit.invalid_support_bounds exceeds n_invalid_bounds in {path}")
 
         if bool(rec["feasible"]):
             ff = rec.get("first_feasible_cpu_sec")
@@ -387,8 +397,10 @@ def _exact_fraction_bootstrap_stats(
         for j in range(k):
             target_abs = float(abs_obs_ratio_arr[j])
             tol_abs = 1e-9 * max(1.0, target_abs)
-            abs_exc[j] += int(np.count_nonzero(r_abs_b > target_abs + tol_abs))
-            tie_abs_rows = np.flatnonzero(np.abs(r_abs_b - target_abs) <= tol_abs)
+            gt_abs = r_abs_b > target_abs + tol_abs
+            lt_abs = r_abs_b < target_abs - tol_abs
+            abs_exc[j] += int(np.count_nonzero(gt_abs))
+            tie_abs_rows = np.flatnonzero(~(gt_abs | lt_abs))
             if tie_abs_rows.size:
                 s_sq_j = s_sq_vec[j]
                 ss_j = ss_vec[j]
@@ -407,8 +419,10 @@ def _exact_fraction_bootstrap_stats(
 
             target_pos = float(obs_ratio_arr[j])
             tol_pos = 1e-9 * max(1.0, abs(target_pos))
-            pos_exc[j] += int(np.count_nonzero(r_pos_b > target_pos + tol_pos))
-            tie_pos_rows = np.flatnonzero(np.abs(r_pos_b - target_pos) <= tol_pos)
+            gt_pos = r_pos_b > target_pos + tol_pos
+            lt_pos = r_pos_b < target_pos - tol_pos
+            pos_exc[j] += int(np.count_nonzero(gt_pos))
+            tie_pos_rows = np.flatnonzero(~(gt_pos | lt_pos))
             if tie_pos_rows.size:
                 s_j = s_vec[j]
                 s_sq_j = s_sq_vec[j]
@@ -430,12 +444,14 @@ def _exact_fraction_bootstrap_stats(
     rank = math.ceil((1.0 - alpha) * n_boot) - 1
     approx_crit = float(np.partition(z_abs_float, rank)[rank])
     tol_crit = 1e-9 * max(1.0, approx_crit)
-    n_below = int(np.count_nonzero(z_abs_float < approx_crit - tol_crit))
+    crit_lo = approx_crit - tol_crit
+    crit_hi = approx_crit + tol_crit
+    n_below = int(np.count_nonzero(z_abs_float < crit_lo))
     band_fracs: list[Fraction] = []
     for start, idx in zip(chunk_starts, all_idx_chunks):
         stop = min(start + draws_per_chunk, n_boot)
         seg = z_abs_float[start:stop]
-        cand_rows = np.flatnonzero(np.abs(seg - approx_crit) <= tol_crit)
+        cand_rows = np.flatnonzero(~((seg < crit_lo) | (seg > crit_hi)))
         for r in cand_rows:
             row_idx = idx[r].tolist()
             best_ratio_sq: Fraction | None = None
@@ -460,14 +476,15 @@ def _exact_fraction_bootstrap_stats(
     for j in range(k):
         est = float(mu_vec[j])
         err = math.sqrt(float(ss_vec[j]) / (n * (n - 1)))
-        lo = est - crit * err
-        hi = est + crit * err
-        # Snap ONLY on exact Fraction equality: S_j^2 == crit_ratio_sq * ss_j
-        if s_sq_vec[j] == crit_ratio_sq * ss_vec[j]:
-            if s_vec[j] >= 0:
-                lo = 0.0
-            else:
-                hi = 0.0
+        half = crit * err
+        # Rationalized exact-numerator form eliminates catastrophic cancellation near 0
+        diff_sq = (s_sq_vec[j] - crit_ratio_sq * ss_vec[j]) / (n * n)
+        if s_vec[j] >= 0:
+            hi = est + half
+            lo = 0.0 if diff_sq == 0 else float(diff_sq) / (est + half)
+        else:
+            lo = est - half
+            hi = 0.0 if diff_sq == 0 else -float(diff_sq) / (half - est)
         cis.append([float(lo), float(hi)])
 
     p_two = [(c + 1) / (n_boot + 1) for c in abs_exc]
