@@ -13,7 +13,7 @@ from .execution_receipt import OPPORTUNITY_STAGES, V6TickReceipt
 from .native_preview import DirectControlPreviewer
 from .observations import TrackV6, validate_observation_v6
 from .progress_release import LaunchEvidence, ProgressRelease, launch_speed_cap, legal_hold
-from .swept_footprint import CLEAR, comfort_buffer, rear_horizon, verify_rollouts
+from .swept_footprint import CLEAR, OBB, comfort_buffer, obb_signed_distance, rear_horizon, verify_rollouts
 
 
 def _with_dropouts(obs, previous):
@@ -99,7 +99,14 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
     intervals = np.minimum(gap[..., 1:], gap[..., :-1]) - travel/2
     # Native steering is open-loop only for the FIFO and the command pulse.
     intervals[:, native, prefix:] = CLEAR
-    result = np.minimum(gap[..., 0], intervals.min(axis=-1)).min(axis=0)
+    start_gap = gap[..., 0].min(axis=0)
+    worst_interval = intervals.min(axis=(0, 2))
+    result = np.minimum(start_gap, worst_interval)
+    # Exiting a tight turn can place ego's corner slightly over a painted lane
+    # edge at k=0. Never freeze a native candidate in place unless it drives
+    # materially deeper past the inherited edge; steering overrides stay strict.
+    inherited = native & (start_gap <= 0.) & (worst_interval >= start_gap - 0.05)
+    result = np.where(inherited, np.maximum(result, 0.01), result)
     segments = tuple(_boundary_segments(obs.map_polylines))
     if segments:
         if route and native.any():
@@ -110,7 +117,14 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
                            y=np.where(follow, y, bank.y),
                            yaw=np.where(follow, heading, bank.yaw))
         swept = verify_rollouts(bank, ego, segments, eps_hard=eps)
-        result = np.minimum(result, np.minimum(swept.visible, swept.rear))
+        seg_clear = np.minimum(swept.visible, swept.rear)
+        if native.any():
+            ego0 = OBB((0., 0.), 0., ego.length_m, ego.width_m)
+            seg0 = min(obb_signed_distance(ego0, seg) - eps for seg in segments)
+            if seg0 <= 0.:
+                seg_recover = native & (seg_clear >= seg0 - 0.05)
+                seg_clear = np.where(seg_recover, np.maximum(seg_clear, 0.01), seg_clear)
+        result = np.minimum(result, seg_clear)
     return np.where(ignore, CLEAR, result)
 
 

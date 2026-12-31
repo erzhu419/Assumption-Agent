@@ -417,6 +417,23 @@ def test_g0_native_map_corridor_still_checks_the_committed_steer():
     assert approach(.3).first_rejection_reason_by_candidate["a_base"] == "road/boundary"
 
 
+def test_g0_native_turn_exit_curb_graze_recovers_instead_of_deadlocking():
+    # Exiting a 90-degree turn slightly wide places the right corner slightly
+    # over the painted edge at k=0. Steering back toward center must pass,
+    # while a V6 steering offset further toward the curb stays rejected.
+    curb = MapPolylineV6(((-5., 0.95), (20., 0.95)), "boundary")
+    obs = replace(
+        _frame(0, command=(1.0, 0.0, -0.05), speed=0.0, right_boundary_m=0.95,
+               left_boundary_m=-2.55, geometry_source="map"),
+        route_waypoints_local=((10.0, -0.4), (20.0, -0.4)),
+        map_polylines=(curb,),
+    )
+    offset = CandidateAction("offset_right", ControlCommand(0.5, 0.0, 0.25))
+    tick = VisibleShield().tick(obs, preventive=(offset,))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate.get("offset_right") == "road/boundary"
+
+
 @pytest.mark.parametrize("source", ["map", "perception"])
 def test_g0_steer_change_checks_the_full_corridor_without_polylines(source):
     obs = _frame(0, speed=6., geometry_source=source)
