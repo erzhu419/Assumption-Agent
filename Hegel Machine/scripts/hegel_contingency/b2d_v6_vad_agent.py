@@ -31,7 +31,7 @@ from hegel_contingency.v6 import (
     OPPORTUNITY_STAGES, PREPARATION_STAGES, SCHEMA_VERSION, EgoStateV6, MapPolylineV6, ObservationV6,
     V6Controller, VadNativePreviewer, vad_detections_to_tracks_v6,
 )
-from hegel_contingency.v6.observations import _VAD_CLASSES
+from hegel_contingency.v6.observations import VAD_LIDAR_TO_EGO_X_M, _VAD_CLASSES
 
 
 def get_entry_point():
@@ -117,14 +117,15 @@ def telemetry_summary(rows):
     return summary
 
 
-PERCEPTION_ADAPTER_VERSION = "vad-pts-bbox-sensor-only/3"
+PERCEPTION_ADAPTER_VERSION = "vad-pts-bbox-sensor-only/4"
 # Limit support to the three lane labels accepted by the frozen lane fit.
 # Treat broken paint as a divider and solid/double solid as boundaries.
 _MAP_CLASSES = ("divider", "boundary", "boundary")
 PERCEPTION_ADAPTER_SPEC = dict(
     version=PERCEPTION_ADAPTER_VERSION, schema=SCHEMA_VERSION,
     perception_score_threshold=_DEFAULT_SCORE, classes=_VAD_CLASSES, map_classes=_MAP_CLASSES,
-    axes="forward,right", lane_fit="bracketing lines in signed ego coordinates",
+    axes="forward,right", lidar_to_ego_x_m=VAD_LIDAR_TO_EGO_X_M,
+    lane_fit="bracketing lines in signed ego coordinates",
     detections="vad_detections_to_tracks_v6", age="oldest input at 20 Hz")
 
 
@@ -137,6 +138,11 @@ def _map_geometry(detections, threshold, age):
     points, scores, labels = (
         _numeric(detections[k]) if detections.get(k) is not None else None
         for k in _MAP_FIELDS)
+    # B2D_VAD_Dataset.get_map_info projects lane points into LiDAR coordinates.
+    # Centre the forward axis before fitting lanes and exporting polylines.
+    if points is not None and points.ndim == 3 and points.shape[2] >= 2:
+        points = points[:, :, :2].astype(float)
+        points[:, :, 1] += VAD_LIDAR_TO_EGO_X_M
     width, offset, _, valid = _lane_geometry(points, scores, labels, threshold)
     lines = []
     if points is not None and scores is not None and labels is not None:
@@ -144,7 +150,7 @@ def _map_geometry(detections, threshold, age):
             label = labels[i]
             if label not in range(len(_MAP_CLASSES)):
                 continue
-            xy = points[i, :, :2]
+            xy = points[i]
             if len(xy) >= 2 and np.isfinite(xy).all():
                 lines.append(MapPolylineV6(vad_xy_to_carla_local(xy),
                                            _MAP_CLASSES[int(label)], scores[i], age))
@@ -220,6 +226,7 @@ class HegelB2DV6VadAgent(AutonomousAgent):
                       local_command_xy=_numeric(result["local_command_xy"]),
                       ego_fut_preds=_numeric(result["ego_fut_preds"]))
         trajectory, speed, target = validate_vad_observation(inputs)
+        # The accumulated ego displacements already start at the native origin.
         points = vad_xy_to_carla_local(trajectory)
         route = points[points[:, 0] > 0.]
         if not len(route):

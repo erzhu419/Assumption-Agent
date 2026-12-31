@@ -470,6 +470,6 @@ def test_b0_emg_frozen_v5_and_clock_ablation_contrasts(tmp_path):
                {"entry_status": "Finished", "_checkpoint": {"progress": [2, 2], "records": records}})
     report = ev.summarize_campaign(tmp_path, xml, B=12)
     assert report["arms"]["B0_emg"]["opportunity_chain"] is None
-    assert "V6_full - V5_frozen" in report["contrasts"]
+    assert report["contrasts"]["V6_full - B0_emg_v5_frozen"]["right"] == "B0_emg"
     assert "V6_full - V6_full_fixed_delay" in report["contrasts"]
     assert "V6_full - V6_full_shuffled" in report["contrasts"]

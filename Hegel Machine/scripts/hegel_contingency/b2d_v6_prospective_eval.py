@@ -621,7 +621,7 @@ def _contrast_arms(arms):
         ("V6_full_fixed_delay", "V6_full_fixed_delay"),
         ("V6_full_shuffled", "V6_full_shuffled"),
         ("V5_full", "V5"),
-        ("emg", "V5_frozen"),
+        ("emg", "B0_emg_v5_frozen" if base == "B0" else "V5_frozen"),
     ):
         pairs["V6_full - " + label] = (base + "_V6_full", base + "_" + suffix)
     return {name: (a, b) for name, (a, b) in pairs.items() if a in arms and b in arms}

@@ -323,9 +323,9 @@ class VisibleShield:
         terminal = _terminal_reasons(obs, actions, bank, distance)
         rejects = {}
         for j, action in enumerate(actions):
-            # Braking harder cannot increase clearance to a rear actor; only
-            # let rear tracks veto actions that actually command braking.
-            rear_rej = "" if action.command.brake <= 0.05 else sweep.rear_reason[j]
+            # Only aligned followers reach the rear channel. All other rear
+            # actors can veto even a coasting or accelerating turn via visible.
+            rear_rej = sweep.rear_reason[j] if action.command.brake > 0.05 else ""
             reason = (sweep.visible_reason[j] or rear_rej
                       or ("road/boundary" if road[j] <= 0 else "") or terminal[j])
             if reason:

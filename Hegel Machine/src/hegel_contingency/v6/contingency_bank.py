@@ -86,11 +86,17 @@ def build_contingency_candidates(obs, loci, actuator_envelope=None) -> Tuple[Wei
     maximum = max(v, max(_segment_speeds(obs)))
     if maximum <= 0.:
         return ()
-    # Saturated requests at low speed are a single cell. The stop policy
-    # also covers the high-speed end when the deadline is within a wait.
-    losses = sorted({min(dv, maximum) for dv in (1.5, 2.5, 4.5, 6.)})
-    if stop and maximum > losses[-1]:
-        losses.append(maximum)
+    # Saturation can round to the same %g ID as the preceding grid point.
+    # Keep its first loss before computing cell widths. A stop has its own ramp.
+    cells = {}
+    for dv in (1.5, 2.5, 4.5, 6.):
+        loss = min(dv, maximum)
+        if stop and loss == maximum:
+            break
+        cells.setdefault("yield/dv%g" % loss, loss)
+    if stop:
+        cells["stop_before"] = maximum
+    losses = list(cells.values())
     offsets = []
     if ego.geometry_valid:
         for side in sorted({l.lateral_side for l in active}):
@@ -103,9 +109,8 @@ def build_contingency_candidates(obs, loci, actuator_envelope=None) -> Tuple[Wei
     edges = [0.] + [(a+b)/2 for a, b in zip(losses, losses[1:])] + [losses[-1]]
     span = losses[-1] + len(offsets)
     result = []
-    for dv, lo, hi in zip(losses, edges, edges[1:]):
-        stopping = stop and dv == maximum
-        name = "stop_before" if stopping else "yield/dv%g" % dv
+    for (name, dv), lo, hi in zip(cells.items(), edges, edges[1:]):
+        stopping = name == "stop_before"
         result.append(WeightedContract(dv, duration_fraction=.25 if stopping else .5,
                                        contract_id=name, weight=(hi-lo)/span))
     for y in offsets:

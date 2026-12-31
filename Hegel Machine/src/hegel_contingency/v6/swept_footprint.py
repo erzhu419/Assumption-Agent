@@ -307,19 +307,21 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
     for index, track in enumerate(tracks):
         if not _nearby(track, bounds, bank.t[-1], measurement_age_s):
             continue
-        behind = _rear(track)
-        minima, reasons = (rear, rear_reason) if behind else (front, front_reason)
+        # Only aligned followers qualify for the non-braking rear exemption.
+        # A turn can sweep a rear corner into any other nearby actor.
+        follower = _follower(track)
+        minima, reasons = (rear, rear_reason) if follower else (front, front_reason)
         for motion in motion_hypotheses(track, bank.t, measurement_age_s=measurement_age_s):
             g, lower, samples, lat_gap = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
-            eval_lower = lower if behind else np.where(front_active, lower, CLEAR)
+            eval_lower = lower if follower else np.where(front_active, lower, CLEAR)
             worst = eval_lower.min(axis=(0, 2))
             hit = np.flatnonzero((worst <= 0) & (worst < minima))
             if hit.size:
                 who = track.track_id if track.track_id is not None else str(index)
                 for j in hit:
-                    reasons[j] = ("rear" if behind else "visible") + "/" + who + "/" + motion.name
+                    reasons[j] = ("rear" if follower else "visible") + "/" + who + "/" + motion.name
             np.minimum(minima, worst, out=minima)
-            if not behind:
+            if not follower:
                 # Each steering candidate sweeps its own corridor. Use the
                 # same tracks and sampled gaps for all three headway metrics.
                 headway = np.where(front_pts, lat_gap, CLEAR).min(axis=(0, 2)) < 0.45

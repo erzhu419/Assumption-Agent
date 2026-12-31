@@ -196,6 +196,25 @@ def test_g2_bank_arc_cap_resolution_weights_and_robust_tail():
     assert bounded[-1, 1] > 0. and bounded[-1, 1] < path[-1, 1]
 
 
+@pytest.mark.parametrize("velocity", [
+    (1.5000005, 0., 0.), (2.5, 0., .002), (4.5000008, 0., 0.),
+])
+def test_g2_saturated_yield_ids_are_unique_at_grid_speeds(velocity):
+    ego = SimpleNamespace(get_velocity=lambda: SimpleNamespace(
+        x=velocity[0], y=velocity[1], z=velocity[2]))
+    obs = _obs(tracks=(_van(18.),), v=state.fixtures.speed(ego))
+    locus, = extract_occlusion_loci(obs)
+    assert locus.support_status == OCCLUDED_WITH_SUPPORT
+    bank = build_contingency_candidates(obs, (locus,))
+    assert len({c.contract_id for c in bank}) == len(bank)
+    assert [c.delta_v for c in bank if not c.lateral] == [
+        dv for dv in (1.5, 2.5, 4.5) if dv <= obs.ego.speed_mps]
+    assert resolution_weights(bank).sum() == pytest.approx(1.)
+    receipt = V6Controller(mode="full").step(obs)
+    assert receipt.opportunity_chain["active_loci_count"] == 1
+    _check(obs, receipt)
+
+
 def _walk_replay(mode, emerges):
     """20 Hz closed loop. Evolve actual issued pedals through a six-tick FIFO."""
     controller = V6Controller(mode)
@@ -412,6 +431,18 @@ def test_g2_python38_and_sensor_privilege_audit():
     assert sum(s["type"] == "sensor.camera.rgb" for s in new) == 6
 
 
+def test_g2_vad_lidar_origin_applies_to_lane_fit_and_map_points():
+    assert vad.PERCEPTION_ADAPTER_SPEC["lidar_to_ego_x_m"] == vad_v5._LIDAR2EGO[0, 3] == -.39
+    # At ego forward zero the sloping lane is already .39 m past LiDAR zero.
+    points = np.array([[[-2, 0], [-1, 4]], [[2, 0], [3, 4]]])
+    detections = dict(map_pts_3d=points, map_labels_3d=[1, 2], map_scores_3d=[.95, .95])
+    width, offset, valid, lines = vad._map_geometry(detections, .35, 0.)
+    assert valid and width == pytest.approx(4. / math.hypot(1., .25))
+    assert offset == pytest.approx(-.39 * .25 / math.hypot(1., .25))
+    np.testing.assert_allclose(lines[0].points_xy, ((-.39, -2.), (3.61, -1.)))
+    assert points[0, 0, 1] == 0
+
+
 class _Replay:
     def __init__(self):
         self.features = []
@@ -420,15 +451,14 @@ class _Replay:
         i = len(self.features)
         self.features.append(ego_lcf_feat_8)
         assert tuple(sensors) == vad_v5._SENSOR_IDS and timestamp_ns == 50000000*i
-        # VAD axes are right, forward. The cone is directly in the path,
-        # the occluder is on the right, and a later visible vehicle enters.
-        boxes = [[0., 5., 0., .3, .3, .5, -math.pi, 0., 0.]]
+        # Express the same ego-relative scene in LiDAR (right, forward) metres.
+        boxes = [[0., 5. + .39, 0., .3, .3, .5, -math.pi, 0., 0.]]
         labels = [5]
         if i < 4:
-            boxes.append([3., 8.5-.4*i, 0., 2., 5., 2., -math.pi, 0., 0.])
+            boxes.append([3., 8.5-.4*i + .39, 0., 2., 5., 2., -math.pi, 0., 0.])
             labels.append(1)
         elif 5 <= i <= 6:
-            boxes.append([0., 8., 0., 2., 4., 1.5, -math.pi, 0., 0.])
+            boxes.append([0., 8. + .39, 0., 2., 4., 1.5, -math.pi, 0., 0.])
             labels.append(0)
         detections = dict(
             boxes_3d=np.asarray(boxes), labels_3d=np.asarray(labels), scores_3d=np.full(len(labels), .95),
@@ -495,7 +525,8 @@ def _vad_replay(tmp_path, monkeypatch, arm, variant=0):
             assert backend.features[-1] == (float.fromhex(trace[i-10][0][2]) if i >= 10 else 0.)
             if i < 4:
                 track, = obs.tracks
-                assert track.occluder_capable and track.center_xy == (8.5-.4*i, 3.)
+                assert track.occluder_capable and track.center_xy == pytest.approx((8.5-.4*i, 3.))
+                assert obs.native_trajectory_xy[0] == (4.125, 0.)
             elif i == 4:
                 assert not obs.tracks
             if agent.controller is not None:
@@ -534,6 +565,48 @@ def test_g2_vad_end_to_end_pid_and_telemetry(tmp_path, monkeypatch, suffix):
         assert data["steps"][0]["opportunity_chain"]["selected"]
     other, _ = _vad_replay(tmp_path, monkeypatch, arm, variant=7)
     assert other == trace
+
+
+@pytest.mark.parametrize("label,type_id,attributes", [
+    ("Bicycle", "vehicle.test", {"base_type": "bicycle"}),
+    ("Motorcycle", "vehicle.test", {"base_type": "motorcycle"}),
+    ("Rider", "vehicle.kawasaki.ninja", {}),
+])
+def test_g2_state_two_wheeler_first_hit(monkeypatch, label, type_id, attributes):
+    from enum import Enum
+
+    class Point(SimpleNamespace):
+        def distance(self, other):
+            return math.dist(state.fixtures.xyz(self), state.fixtures.xyz(other))
+
+    def actor(number, kind, x, attrs):
+        def translate(point):
+            point.x += x
+
+        tf = SimpleNamespace(location=Point(x=x, y=0., z=0.), rotation=SimpleNamespace(yaw=0.),
+                             transform=translate)
+        box = SimpleNamespace(location=Point(x=0., y=0., z=1.), extent=Point(x=1., y=.4, z=1.),
+                              rotation=tf.rotation)
+        return SimpleNamespace(id=number, type_id=kind, attributes=attrs, bounding_box=box,
+                               get_transform=lambda: tf, get_location=lambda: tf.location,
+                               get_velocity=lambda: Point(x=3., y=0., z=0.))
+
+    labels = Enum("CityObjectLabel", "Bicycle Motorcycle Rider")
+    monkeypatch.setattr(state, "carla", SimpleNamespace(Location=Point, CityObjectLabel=labels))
+    ego, bike = actor(1, "vehicle.ego", 0., {}), actor(2, type_id, 10., attributes)
+    hit = SimpleNamespace(label=getattr(labels, label), location=Point(x=10., y=0., z=1.))
+    world = SimpleNamespace(get_actors=lambda: [ego, bike], cast_ray=Mock(return_value=[hit]))
+    agent = object.__new__(state.HegelB2DV6StateAgent)
+    agent.step, agent.ray_origin, agent.max_actor_range_m = 0, (0., 0.), 80.
+    tracks, _ = agent._visible(world, ego, ego.get_transform())
+    track, = tracks
+    assert track.classification == "cyclist" and not track.occluder_capable
+    assert world.cast_ray.call_count == 1
+    # A nearer return or a conflicting label at the same distance still blocks the ray.
+    for x in (5., 10.):
+        blocker = SimpleNamespace(label="Wall", location=Point(x=x, y=0., z=1.))
+        world.cast_ray.return_value = [hit, blocker]
+        assert agent._visible(world, ego, ego.get_transform()) == ([], [])
 
 
 def _lane_waypoint(x=0., lane_id=-1, width=3.5, left=None, right=None):

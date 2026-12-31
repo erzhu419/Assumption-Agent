@@ -113,6 +113,41 @@ class _TrackSPreviewer(DirectControlPreviewer):
         return selected.command
 
 
+def _sight_v6(frame, actor, in_front):
+    """Extend the fixture's semantic labels on the same first solid ray hits."""
+    if fixtures.Episode.sight(frame, actor, in_front):
+        return True
+    if actor.type_id.startswith("walker."):
+        names = ("Pedestrians",)
+    elif actor.type_id.startswith("vehicle."):
+        names = ("Car", "Truck", "Bus", "Vehicles", "Bicycle", "Motorcycle", "Rider")
+    else:
+        return False
+    # Episode.sight records str(hit.label). Support both plain label names
+    # and the installed CARLA enum's spelling without recasting the rays.
+    labels = getattr(frame.api, "CityObjectLabel", None)
+    accepted = set(names)
+    for name in names:
+        label = getattr(labels, name, None)
+        if label is not None:
+            accepted.add(str(label))
+    for hit in frame.run["rays"][-1]["hits"]:
+        if hit["ambiguous"] or hit["label"] not in accepted:
+            continue
+        x, y, z = hit["point"]
+        if fixtures.inside(actor, frame.api.Location(x=x, y=y, z=z)):
+            hit["visible"] = True
+            return True
+    return False
+
+
+_TWO_WHEELER_IDS = (
+    "vehicle.bh.crossbike", "vehicle.diamondback.century", "vehicle.gazelle.omafiets",
+    "vehicle.harley-davidson.low_rider", "vehicle.kawasaki.ninja", "vehicle.vespa.zx125",
+    "vehicle.yamaha.yzf",
+)
+
+
 def _track(actor, tf, offset):
     box, pose, velocity = actor.bounding_box, actor.get_transform(), actor.get_velocity()
     vx, vy = velocity.x, velocity.y
@@ -120,10 +155,14 @@ def _track(actor, tf, offset):
     c, s = math.cos(yaw), math.sin(yaw)
     center = fixtures.transformed(carla, pose, *fixtures.xyz(box.location))
     x, y = fixtures.project(tf, center)
+    type_id, attrs = actor.type_id.lower(), getattr(actor, "attributes", {})
     kind = "vehicle"
-    if actor.type_id.startswith("walker."):
+    if type_id.startswith("walker."):
         kind = "pedestrian"
-    elif actor.attributes.get("number_of_wheels") == "2":
+    elif (attrs.get("base_type") in ("bicycle", "motorcycle")
+          or str(attrs.get("number_of_wheels")) == "2"
+          or type_id in _TWO_WHEELER_IDS
+          or any(name in type_id for name in ("bicycle", "motorcycle", "bike"))):
         kind = "cyclist"
     return TrackV6(
         center_xy=(x - offset.x, y - offset.y), classification=kind,
@@ -305,7 +344,7 @@ class HegelB2DV6StateAgent(AutonomousAgent):
         tracks, candidates = [], []
         for actor in actors.values():
             x, y = fixtures.project(tf, actor.get_location())
-            if not fixtures.Episode.sight(frame, actor, x >= 0.):
+            if not _sight_v6(frame, actor, x >= 0.):
                 continue
             tracks.append(_track(actor, tf, ego.bounding_box.location))
             sector = "side" if abs(y) > max(2., abs(x)) else ("front" if x >= 0 else "rear")

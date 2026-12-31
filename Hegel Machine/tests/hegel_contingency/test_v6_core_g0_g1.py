@@ -235,7 +235,8 @@ def test_g0_vad_taxonomy_signed_tracks_and_unknown_velocity():
     assert [t.classification for t in tracks] == [
         "vehicle", "vehicle", "vehicle", "cyclist", "pedestrian"]
     assert [t.occluder_capable for t in tracks] == [True, True, True, False, False]
-    assert all(t.center_xy == (-2., -1.) and t.velocity_xy == (8., -3.) for t in tracks)
+    assert all(t.center_xy == pytest.approx((-2.39, -1.)) and t.velocity_xy == (8., -3.)
+               for t in tracks)
     assert all(t.yaw_rad == pytest.approx(.25) for t in tracks)
     assert (tracks[0].length_m, tracks[0].width_m) == (4.8, 2.)
     missing, _ = vad_detections_to_tracks_v6([box[:7]], [.35], [0])
@@ -418,14 +419,39 @@ def test_g0_native_map_corridor_does_not_freeze_painted_edges_but_blocks_v6_offs
     assert tick.first_rejection_reason_by_candidate.get("offset_out") == "road/boundary"
 
 
-def test_g1_rear_actor_never_vetoes_non_braking_forward_launch():
-    # A vehicle closely behind ego must not reject forward acceleration a_base
-    # and force ego to slam a_stop directly in front of the rear actor.
-    tailgater = _vehicle("rear_close", -4.82, 0.0, vx=0.2)
+def test_g1_aligned_rear_follower_never_vetoes_non_braking_forward_launch():
+    # The follower closes the initial bumper gap during the actuator delay.
+    tailgater = _vehicle("rear_close", -4.95, vx=0.5)
     obs = _frame(0, (tailgater,), command=(0.8, 0.0, 0.0), speed=0.0)
     tick = VisibleShield().tick(obs)
     assert tick.shield_status == "BASE_PASS"
     assert tick.u_issued.throttle == 0.8 and tick.u_issued.brake == 0.0
+    assert tick.min_rear_clearance_m < 0.
+    assert tick.first_rejection_reason_by_candidate["a_stop"] == "rear/rear_close/rear_follower"
+
+
+@pytest.mark.parametrize("kind, velocity", [
+    ("vehicle", (.2, 0.)), ("vehicle", None),
+    ("pedestrian", (1., 0.)), ("cyclist", (2., 1.5)),
+])
+def test_g1_non_followers_inside_rear_buffer_veto_launch(kind, velocity):
+    actor = TrackV6(track_id="close", center_xy=(-4.82, 0.), classification=kind,
+                    velocity_xy=velocity)
+    tick = VisibleShield().tick(_frame(0, (actor,), command=(.8, 0., 0.)))
+    assert tick.first_rejection_reason_by_candidate["a_base"].startswith("visible/close/")
+
+
+def test_g1_right_turn_rear_corner_swing_into_parked_vehicle_vetoes_base():
+    # Straight travel clears the parked car. Steering right swings the left
+    # rear corner across the 24 cm gap during the unbraked command and stop.
+    parked = _vehicle("parked", -2.4, -2.24)
+    straight = _frame(0, (parked,), command=(.8, 0., 0.), speed=.75)
+    assert VisibleShield().tick(straight).shield_status == "BASE_PASS"
+    turning = _frame(0, (parked,), command=(.8, 0., .8), speed=.75, steer_actual=.8)
+    tick = VisibleShield().tick(turning)
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "visible/parked/stationary"
+    assert tick.shield_status == "SHIELD_MODULATED"
+    assert tick.u_issued.brake > 0. and tick.min_visible_clearance_m > 0.
 
 
 def test_g1_distant_crossing_car_in_rear_padding_tail_does_not_block_standstill():
@@ -725,8 +751,20 @@ def test_g1_parallel_and_oncoming_traffic_need_evidence_for_a_cut_in():
     assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
 
 
+def test_g1_vad_lidar_translation_changes_stopping_clearance():
+    # The weak-plant rollout needs about 11.83 m between centres for this truck.
+    boxes = [[0., 12.1, 0., 2., 7., 2., -math.pi, 0., 0.]]
+    unshifted, _ = vad_detections_to_tracks_v6(boxes, [.98], [1], lidar_to_ego_x_m=0.)
+    tracks, _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
+    assert tracks[0].center_xy == pytest.approx((11.71, 0.))
+    assert VisibleShield().tick(_frame(0, unshifted, speed=5.)).shield_status == "BASE_PASS"
+    tick = VisibleShield().tick(_frame(0, tracks, speed=5.))
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "visible/0/stationary"
+    assert tick.shield_status == "SHIELD_MODULATED" and tick.min_visible_clearance_m > 0.
+
+
 def test_g1_moving_van_is_both_occluder_and_braking_threat():
-    boxes = [[0., 4.8 + 16.8, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
+    boxes = [[0., 4.8 + 16.8 + .39, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
     (van,), _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
     assert van.occluder_capable and van.velocity_xy == (8., 0.)
     hypotheses = motion_hypotheses(van, [0., 1., 2.])

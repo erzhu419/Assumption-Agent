@@ -17,6 +17,7 @@ import numpy as np
 SCHEMA_VERSION = "hc-ipc/2"
 XY = Tuple[float, float]
 CommandTuple = Tuple[float, float, float]
+VAD_LIDAR_TO_EGO_X_M = -0.39
 _VAD_CLASSES = ("vehicle", "vehicle", "vehicle", "cyclist", None, None, None,
                 "pedestrian", None)
 _ENCODE = json.JSONEncoder(sort_keys=True, allow_nan=False, separators=(",", ":"),
@@ -255,15 +256,17 @@ def observation_digest(obs):
 
 
 def vad_detections_to_tracks_v6(boxes_3d, scores_3d, labels_3d, score_threshold=0.35,
-                                observation_age_s=0.0):
+                                observation_age_s=0.0, lidar_to_ego_x_m=VAD_LIDAR_TO_EGO_X_M):
     """Return (tracks, n_traffic_cone_raw) for score-qualified B2D detections.
 
     Bench2DriveZoo d9caa0af mmcv/datasets/prepare_B2D.py stores box yaw
     as -heading_lidar - pi/2. Swapping right and forward maps the heading
     to pi/2 - heading_lidar, i.e. box yaw + pi, wrapped to [-pi, pi).
-    Seven-column boxes have no measured velocity.
+    The LiDAR origin is behind the ego centre. Only positions need the
+    translation. Seven-column boxes have no measured velocity.
     """
     threshold, age = _real(score_threshold), _real(observation_age_s)
+    lidar_to_ego_x_m = _real(lidar_to_ego_x_m)
     boxes, scores, labels = map(np.asarray, (boxes_3d, scores_3d, labels_3d))
     if not 0. <= threshold <= 1. or age < 0.:
         raise ValueError("invalid threshold or observation age")
@@ -288,7 +291,8 @@ def vad_detections_to_tracks_v6(boxes_3d, scores_3d, labels_3d, score_threshold=
         box = boxes[i]
         length = float(box[4])
         tracks.append(TrackV6(
-            center_xy=(box[1], box[0]), yaw_rad=float(box[6]) % math.tau - math.pi,
+            center_xy=(float(box[1]) + lidar_to_ego_x_m, box[0]),
+            yaw_rad=float(box[6]) % math.tau - math.pi,
             length_m=length, width_m=box[3],
             velocity_xy=(box[8], box[7]) if len(box) == 9 else None,
             classification=kind, confidence=scores[i], observation_age_s=age,
