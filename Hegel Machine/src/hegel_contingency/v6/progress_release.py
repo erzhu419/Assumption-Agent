@@ -76,6 +76,15 @@ class ProgressRelease:
             return "stale_observation"
         return ""
 
+    def _open_veto(self, obs, base):
+        if not (base.throttle > 0.05 and base.brake <= 0.05):
+            return "native_hold"
+        if legal_hold(obs.ego):
+            return "legal_stop"
+        if obs.measurement_age_s > self.max_launch_obs_age_s:
+            return "stale_observation"
+        return ""
+
     @property
     def remaining_ticks(self):
         return self._remaining
@@ -98,7 +107,7 @@ class ProgressRelease:
             if obs.ego.speed_mps > 0.01 or any(u[0] > 0 for u in fifo[-7:]):
                 return self._reset("REASSESS", "fallback_stop")
             if (not guarded and new_sample and consecutive
-                    and not self._veto(obs, base, evidence)):
+                    and not self._open_veto(obs, base)):
                 return self._reset("BASE", "")
         if obs.ego.speed_mps > self.low_speed_mps:
             return self._reset("BASE", "above_launch_speed")
@@ -106,7 +115,7 @@ class ProgressRelease:
             if base.throttle <= 0.05 and base.brake > 0.05:
                 return self._reset("HOLD", "native_hold")
             return self._reset("BASE", "")
-        reason = self._veto(obs, base, evidence)
+        reason = self._veto(obs, base, evidence) if guarded else self._open_veto(obs, base)
         if reason or not new_sample:
             return self._reset("HOLD", reason or "repeated_capture")
         if not consecutive:
@@ -114,6 +123,8 @@ class ProgressRelease:
         self.consistent_clear_ticks += 1
         if self.consistent_clear_ticks < 3:
             self.state, self.reason = "HOLD", "release_hysteresis"
+        elif not guarded:
+            return self._reset("BASE", "")
         else:
             self.state, self.reason = "VERIFIED_PULSE", ""
             self._remaining = 3

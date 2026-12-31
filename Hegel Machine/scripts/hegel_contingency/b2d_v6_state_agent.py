@@ -178,6 +178,8 @@ def _drivable_bounds(near, width, offset):
 def _lane_lines(tf, offset, waypoints):
     """Project both edges of the densified CARLA lane in the ego box frame."""
     edges, classes, lines = ([], []), {}, []
+    prev_xy = None
+    prev_lane = None
 
     def flush_edges():
         for side, points in zip((-1, 1), edges):
@@ -188,11 +190,19 @@ def _lane_lines(tf, offset, waypoints):
     for wp, _ in waypoints:
         if getattr(wp, "is_junction", False):
             flush_edges()
+            prev_xy = prev_lane = None
             continue
         if wp.lane_width <= 0.:
             break
         x, y = fixtures.project(tf, wp.transform.location)
         angle = math.radians(wp.transform.rotation.yaw - tf.rotation.yaw)
+        lane_id = getattr(wp, "lane_id", None)
+        if prev_xy is not None:
+            dx_w, dy_w = x - prev_xy[0], y - prev_xy[1]
+            lat_jump = abs(dy_w * math.cos(angle) - dx_w * math.sin(angle))
+            if (prev_lane is not None and lane_id is not None and lane_id != prev_lane and lat_jump > 0.8) or lat_jump > 1.5:
+                flush_edges()
+        prev_xy, prev_lane = (x, y), lane_id
         for side, attr, points in zip((-1, 1), ("left_lane_marking", "right_lane_marking"), edges):
             if _has_lane_neighbors(wp):
                 divider = _driving_neighbor(wp, side) is not None
@@ -342,11 +352,13 @@ class HegelB2DV6StateAgent(AutonomousAgent):
             geometry_source="map", geometry_valid=valid)
         end = self.route_cursor + 1 + math.ceil(35. / self.route_sample_step_m)
         waypoints = self.dense_route[max(0, self.route_cursor - 1):end]
+        local_route = tuple((x - box.location.x, y - box.location.y) for x, y in route)
+        far_route = tuple(p for p in local_route if math.hypot(p[0], p[1]) >= 1.5)
         return ObservationV6(
             capture_frame=frame, decision_frame=frame, decision_ns=decision_ns, ego=state_v6,
             native_command=native.as_tuple(), native_controller_state_digest=digest,
             applied_command_history=self._history, tracks=tracks,
-            route_waypoints_local=tuple((x - box.location.x, y - box.location.y) for x, y in route),
+            route_waypoints_local=far_route or local_route,
             map_polylines=_lane_lines(tf, box.location, waypoints))
 
     def run_step(self, input_data, timestamp):

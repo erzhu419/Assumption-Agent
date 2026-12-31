@@ -85,6 +85,11 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
     prefix = min(prefix_ticks, bank.x.shape[-1] - 1)
     route = obs.route_waypoints_local
     if route:
+        # Drop sub-1.5 m waypoints when farther points exist so prepending
+        # (0, 0) never creates an artificial near-90 deg kink at ego's bumper.
+        far_route = tuple(p for p in route if hypot(p[0], p[1]) >= 1.5)
+        if far_route:
+            route = far_route
         x, y, heading, _ = sample_path_pose_and_curvature(route, distance)
         # The sampler starts at the ego origin. Bounds already include the
         # current lane offset, so lateral displacement starts at zero.
@@ -118,16 +123,28 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
                 seg for seg in segments if obb_signed_distance(ego0, seg) - eps > 0.
             )
             if ahead_segments:
-                nat_bank = bank
                 if route:
-                    # Keep both plants' stopping distances. After the committed
-                    # prefix the native controller follows the road into dead ends.
-                    follow = native[:, None] & (np.arange(bank.x.shape[-1]) > prefix)
-                    nat_bank = replace(bank, x=np.where(follow, x, bank.x),
-                                       y=np.where(follow, y, bank.y),
-                                       yaw=np.where(follow, heading, bank.yaw))
-                swept_nat = verify_rollouts(nat_bank, ego, ahead_segments, eps_hard=eps)
-                nat_clear = np.minimum(swept_nat.visible, swept_nat.rear)
+                    # Check committed open-loop prefix and continuous route-following
+                    # stop separately so there is no artificial jump at k=prefix->prefix+1.
+                    pre_end = prefix + 1
+                    pre_bank = replace(
+                        bank, t=bank.t[:pre_end], x=bank.x[..., :pre_end],
+                        y=bank.y[..., :pre_end], yaw=bank.yaw[..., :pre_end],
+                        speed=bank.speed[..., :pre_end], steer=bank.steer[..., :pre_end],
+                        accel=bank.accel[..., :max(1, pre_end - 1)])
+                    swept_pre = verify_rollouts(pre_bank, ego, ahead_segments, eps_hard=eps)
+                    nat_clear = np.minimum(swept_pre.visible, swept_pre.rear)
+                    if bank.x.shape[-1] > prefix + 1:
+                        post_bank = replace(
+                            bank, t=bank.t[prefix:], x=x[..., prefix:],
+                            y=y[..., prefix:], yaw=heading[..., prefix:],
+                            speed=bank.speed[..., prefix:], steer=bank.steer[..., prefix:],
+                            accel=bank.accel[..., prefix:])
+                        swept_post = verify_rollouts(post_bank, ego, ahead_segments, eps_hard=eps)
+                        nat_clear = np.minimum(nat_clear, np.minimum(swept_post.visible, swept_post.rear))
+                else:
+                    swept_nat = verify_rollouts(bank, ego, ahead_segments, eps_hard=eps)
+                    nat_clear = np.minimum(swept_nat.visible, swept_nat.rear)
                 result = np.where(native, np.minimum(result, nat_clear), result)
     return np.where(ignore, CLEAR, result)
 

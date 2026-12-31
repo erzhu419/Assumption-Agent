@@ -434,6 +434,34 @@ def test_g0_native_turn_exit_curb_graze_recovers_instead_of_deadlocking():
     assert tick.first_rejection_reason_by_candidate.get("offset_right") == "road/boundary"
 
 
+def test_g0_near_origin_route_waypoint_kink_does_not_false_trigger_road_boundary():
+    # A 2 cm forward waypoint with 15 cm lateral offset would make an 82-deg kink
+    # if (0, 0) were connected directly to it. Straight driving must stay BASE_PASS.
+    obs = replace(
+        _frame(0, command=(0.5, 0.0, 0.0), speed=7.0, geometry_source="map"),
+        route_waypoints_local=((0.02, -0.15), (2.02, -0.15), (4.02, -0.15), (10.02, -0.15)),
+        map_polylines=(
+            MapPolylineV6(((-2.0, -1.90), (20.0, -1.90)), "boundary"),
+            MapPolylineV6(((-2.0, 1.60), (20.0, 1.60)), "boundary"),
+        ),
+    )
+    tick = VisibleShield().tick(obs)
+    assert tick.shield_status == "BASE_PASS"
+
+
+def test_g1_hold_returns_directly_to_base_after_3_open_clear_ticks():
+    shield = VisibleShield()
+    lead = _vehicle("lead", 4.8 + 1.8)
+    assert shield.tick(_frame(0, (lead,))).progress_state == "HOLD"
+    # Lead departs cleanly (not guarded): 2 hysteresis HOLD ticks, then direct BASE.
+    t1 = shield.tick(_frame(1, ()))
+    t2 = shield.tick(_frame(2, ()))
+    t3 = shield.tick(_frame(3, ()))
+    assert t1.progress_state == "HOLD" and t1.u_issued.throttle == 0.
+    assert t2.progress_state == "HOLD" and t2.u_issued.throttle == 0.
+    assert t3.progress_state == "BASE" and t3.shield_status == "BASE_PASS"
+
+
 @pytest.mark.parametrize("source", ["map", "perception"])
 def test_g0_steer_change_checks_the_full_corridor_without_polylines(source):
     obs = _frame(0, speed=6., geometry_source=source)
