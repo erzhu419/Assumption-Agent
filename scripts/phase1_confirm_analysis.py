@@ -195,6 +195,291 @@ def _build_contrasts(
     return labels, np.column_stack([p[1] for p in pairs])
 
 
+def _soundness_audit(
+    by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]],
+) -> dict[str, Any]:
+    total_runs = 0
+    n_false_cut_flags = 0
+    total_cuts = 0
+    total_support_cuts = 0
+    oracle_audited_cuts = 0
+    unaudited_cuts = 0
+    oracle_audited_support_cuts = 0
+    unaudited_support_cuts = 0
+    max_overrun_cpu_sec = 0.0
+    for arm_map in by_arm.values():
+        for rec in arm_map.values():
+            total_runs += 1
+            ledger = rec["ledger"]
+            n_false_cut_flags += int(ledger.get("n_false_cut_flags", 0))
+            total_cuts += int(ledger.get("n_cuts", 0))
+            total_support_cuts += int(ledger.get("n_support_cuts", 0))
+            oracle_audited_cuts += int(rec.get("oracle_audited_cuts", 0))
+            unaudited_cuts += int(rec.get("unaudited_cuts", 0))
+            oracle_audited_support_cuts += int(
+                rec.get("n_oracle_audited_support_cuts", rec.get("oracle_audited_support_cuts", 0))
+            )
+            unaudited_support_cuts += int(
+                rec.get("n_unaudited_support_cuts", rec.get("unaudited_support_cuts", 0))
+            )
+            over = float(ledger.get("overrun_cpu_sec", 0.0))
+            if over > max_overrun_cpu_sec:
+                max_overrun_cpu_sec = over
+    return {
+        "total_runs": total_runs,
+        "n_false_cut_flags": n_false_cut_flags,
+        "total_cuts": total_cuts,
+        "total_support_cuts": total_support_cuts,
+        "oracle_audited_cuts": oracle_audited_cuts,
+        "unaudited_cuts": unaudited_cuts,
+        "oracle_audited_support_cuts": oracle_audited_support_cuts,
+        "unaudited_support_cuts": unaudited_support_cuts,
+        "max_overrun_cpu_sec": max_overrun_cpu_sec,
+    }
+
+
+def _aggregate_soundness(audits: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    sum_keys = (
+        "total_runs",
+        "n_false_cut_flags",
+        "total_cuts",
+        "total_support_cuts",
+        "oracle_audited_cuts",
+        "unaudited_cuts",
+        "oracle_audited_support_cuts",
+        "unaudited_support_cuts",
+    )
+    out = {k: sum(int(a[k]) for a in audits.values()) for k in sum_keys}
+    out["max_overrun_cpu_sec"] = max((float(a["max_overrun_cpu_sec"]) for a in audits.values()), default=0.0)
+    return out
+
+
+def _cross_seed_corr_bootstrap(
+    blocks: np.ndarray,
+    *,
+    n_boot: int,
+    seed: int,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Pearson r with whole-instance bootstrap 95% CI.
+
+    blocks has shape (n_inst, 2, 2): axis 1 is directed pair (0->1, 1->0),
+    axis 2 is (W_A2(s_exp), outcome(s_out)).
+    """
+    n_inst = blocks.shape[0]
+    flat = blocks.reshape(n_inst * 2, 2)
+    wx, oy = flat[:, 0], flat[:, 1]
+    sx, sy = float(np.std(wx)), float(np.std(oy))
+    if n_inst < 3 or sx <= 0.0 or sy <= 0.0:
+        return {"r": None, "ci_95": None, "n_valid_draws": 0}
+    obs_r = float(np.corrcoef(wx, oy)[0, 1])
+
+    rng = np.random.default_rng(seed)
+    draws = np.full(n_boot, np.nan, dtype=float)
+    w_blk = blocks[:, :, 0]
+    y_blk = blocks[:, :, 1]
+    for start in range(0, n_boot, 1024):
+        stop = min(start + 1024, n_boot)
+        idx = rng.integers(n_inst, size=(stop - start, n_inst))
+        wb = w_blk[idx].reshape(stop - start, n_inst * 2)
+        yb = y_blk[idx].reshape(stop - start, n_inst * 2)
+        wc = wb - wb.mean(axis=1, keepdims=True)
+        yc = yb - yb.mean(axis=1, keepdims=True)
+        num = (wc * yc).sum(axis=1)
+        den = np.sqrt((wc * wc).sum(axis=1) * (yc * yc).sum(axis=1))
+        ok = den > 0.0
+        vals = np.full(stop - start, np.nan, dtype=float)
+        vals[ok] = num[ok] / den[ok]
+        draws[start:stop] = vals
+
+    valid = draws[np.isfinite(draws)]
+    if valid.size < 100:
+        return {"r": obs_r, "ci_95": None, "n_valid_draws": int(valid.size)}
+    lo, hi = np.quantile(valid, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return {"r": obs_r, "ci_95": [float(lo), float(hi)], "n_valid_draws": int(valid.size)}
+
+
+def _cross_seed_exposure_arena(
+    arena_key: str,
+    by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]],
+    *,
+    n_boot: int,
+    seed: int,
+) -> dict[str, Any] | None:
+    """Instance-level cross-seed W_A2(s_exp) -> Δ(A2_cuts - A2)(s_out)."""
+    a2_map, a2c_map = by_arm["A2_cert_routing"], by_arm["A2_routing_cuts"]
+    insts = sorted({iid for iid, _ in (set(a2_map) & set(a2c_map))})
+    blocks_feas = []
+    blocks_cff = []
+    for iid in insts:
+        if not all((iid, s) in a2_map and (iid, s) in a2c_map for s in (0, 1)):
+            continue
+        pair_f = []
+        pair_c = []
+        ok = True
+        for s_exp, s_out in ((0, 1), (1, 0)):
+            r_exp = a2_map[(iid, s_exp)]
+            av = r_exp.get("pre_dispatch_avoidable")
+            if not (av and r_exp.get("support_accounting_mode") == "complete"):
+                ok = False
+                break
+            w = float(av["avoidable_cpu_before_ff"]) / float(r_exp["cpu_deadline_sec"])
+            dfeas = float(bool(a2c_map[(iid, s_out)]["feasible"])) - float(
+                bool(a2_map[(iid, s_out)]["feasible"])
+            )
+            dcff = _capped_ff(arena_key, a2c_map[(iid, s_out)]) - _capped_ff(
+                arena_key, a2_map[(iid, s_out)]
+            )
+            pair_f.append((w, dfeas))
+            pair_c.append((w, dcff))
+        if ok:
+            blocks_feas.append(pair_f)
+            blocks_cff.append(pair_c)
+    if len(blocks_feas) < 3:
+        return None
+    arr_f = np.asarray(blocks_feas, dtype=float)
+    arr_c = np.asarray(blocks_cff, dtype=float)
+    res_f = _cross_seed_corr_bootstrap(arr_f, n_boot=n_boot, seed=seed)
+    res_c = _cross_seed_corr_bootstrap(arr_c, n_boot=n_boot, seed=seed + 1)
+    return {
+        "n_instances": int(arr_f.shape[0]),
+        "n_directed_pairs": int(arr_f.shape[0] * 2),
+        "mean_W_A2": float(arr_f[:, :, 0].mean()),
+        "corr_W_vs_delta_feas": res_f["r"],
+        "corr_W_vs_delta_feas_ci_95": res_f["ci_95"],
+        "corr_W_vs_delta_feas_valid_draws": res_f["n_valid_draws"],
+        "corr_W_vs_delta_capped_ff": res_c["r"],
+        "corr_W_vs_delta_capped_ff_ci_95": res_c["ci_95"],
+        "corr_W_vs_delta_capped_ff_valid_draws": res_c["n_valid_draws"],
+    }
+
+
+def _pooled_cross_seed_ols(
+    loaded: dict[str, dict[str, dict[tuple[str, int], dict[str, Any]]]],
+    *,
+    n_boot: int,
+    seed: int,
+    alpha: float = 0.05,
+) -> dict[str, Any] | None:
+    """Pooled grid OLS of Δfeas and Δcapped_FF on W_A2(s_exp) controlling for arena FE and A0 capped FF(s_exp).
+
+    Uses exact instance-level sufficient statistics and stratified whole-instance
+    cluster bootstrap (resampling instances independently within each arena block).
+    """
+    present = [a for a in GRID_ARENAS if a in loaded]
+    if not present:
+        return None
+    for a in present:
+        if not all(arm in loaded[a] for arm in ("A2_cert_routing", "A2_routing_cuts", "A0_scheduler_only")):
+            return None
+
+    ref_arena = present[0]
+    dummy_arenas = present[1:]
+    feature_names = ["intercept", "W_A2_exp"] + [f"I_{a}" for a in dummy_arenas] + ["A0_capped_ff_exp"]
+    p = len(feature_names)
+
+    arena_blocks_x: list[np.ndarray] = []
+    arena_blocks_y: list[np.ndarray] = []
+    arena_counts: dict[str, int] = {}
+    for akey in present:
+        by_arm = loaded[akey]
+        a2_map = by_arm["A2_cert_routing"]
+        a2c_map = by_arm["A2_routing_cuts"]
+        a0_map = by_arm["A0_scheduler_only"]
+        insts = sorted({iid for iid, _ in (set(a2_map) & set(a2c_map) & set(a0_map))})
+        xs_inst = []
+        ys_inst = []
+        for iid in insts:
+            if not all((iid, s) in a2_map and (iid, s) in a2c_map and (iid, s) in a0_map for s in (0, 1)):
+                continue
+            xi = []
+            yi = []
+            ok = True
+            for s_exp, s_out in ((0, 1), (1, 0)):
+                r_exp = a2_map[(iid, s_exp)]
+                av = r_exp.get("pre_dispatch_avoidable")
+                if not (av and r_exp.get("support_accounting_mode") == "complete"):
+                    ok = False
+                    break
+                w = float(av["avoidable_cpu_before_ff"]) / float(r_exp["cpu_deadline_sec"])
+                a0_cff = _capped_ff(akey, a0_map[(iid, s_exp)])
+                row = [1.0, w] + [1.0 if akey == da else 0.0 for da in dummy_arenas] + [a0_cff]
+                dfeas = float(bool(a2c_map[(iid, s_out)]["feasible"])) - float(
+                    bool(a2_map[(iid, s_out)]["feasible"])
+                )
+                dcff = _capped_ff(akey, a2c_map[(iid, s_out)]) - _capped_ff(
+                    akey, a2_map[(iid, s_out)]
+                )
+                xi.append(row)
+                yi.append((dfeas, dcff))
+            if ok:
+                xs_inst.append(xi)
+                ys_inst.append(yi)
+        if not xs_inst:
+            return None
+        arena_blocks_x.append(np.asarray(xs_inst, dtype=float))
+        arena_blocks_y.append(np.asarray(ys_inst, dtype=float))
+        arena_counts[akey] = len(xs_inst)
+
+    X_all = np.concatenate([bx.reshape(-1, p) for bx in arena_blocks_x], axis=0)
+    Y_all = np.concatenate([by.reshape(-1, 2) for by in arena_blocks_y], axis=0)
+    rank = int(np.linalg.matrix_rank(X_all))
+    beta_obs, _, _, _ = np.linalg.lstsq(X_all, Y_all, rcond=None)
+
+    # Precompute instance-level normal-equation blocks (exact for whole-instance OLS)
+    xx_blocks = [np.einsum("ikp,ikq->ipq", bx, bx) for bx in arena_blocks_x]
+    xy_blocks = [np.einsum("ikp,iko->ipo", bx, by) for bx, by in zip(arena_blocks_x, arena_blocks_y)]
+
+    rng = np.random.default_rng(seed + 100)
+    boot_betas = np.full((n_boot, p, 2), np.nan, dtype=float)
+    for start in range(0, n_boot, 1024):
+        stop = min(start + 1024, n_boot)
+        bsz = stop - start
+        xx_sum = np.zeros((bsz, p, p), dtype=float)
+        xy_sum = np.zeros((bsz, p, 2), dtype=float)
+        for xx_a, xy_a in zip(xx_blocks, xy_blocks):
+            n_a = xx_a.shape[0]
+            idx = rng.integers(n_a, size=(bsz, n_a))
+            xx_sum += xx_a[idx].sum(axis=1)
+            xy_sum += xy_a[idx].sum(axis=1)
+        # Filter near-singular draws before batched solve
+        dets = np.linalg.slogdet(xx_sum)[0]
+        conds = np.linalg.cond(xx_sum)
+        ok = (dets != 0) & np.isfinite(conds) & (conds < 1e12)
+        if ok.any():
+            boot_betas[start:stop][ok] = np.linalg.solve(xx_sum[ok], xy_sum[ok])
+
+    def _pack(col_idx: int) -> dict[str, Any]:
+        out_c: dict[str, Any] = {}
+        valid_mask = np.all(np.isfinite(boot_betas[:, :, col_idx]), axis=1)
+        n_valid = int(np.count_nonzero(valid_mask))
+        for j, name in enumerate(feature_names):
+            ci = None
+            if n_valid >= 100:
+                lo, hi = np.quantile(boot_betas[valid_mask, j, col_idx], [alpha / 2.0, 1.0 - alpha / 2.0])
+                ci = [float(lo), float(hi)]
+            out_c[name] = {
+                "coef": float(beta_obs[j, col_idx]),
+                "ci_95": ci,
+                "n_valid_draws": n_valid,
+            }
+        return out_c
+
+    return {
+        "reference_arena": ref_arena,
+        "arena_instance_counts": arena_counts,
+        "n_instances_total": sum(arena_counts.values()),
+        "n_directed_pairs": int(X_all.shape[0]),
+        "design_rank": rank,
+        "n_features": p,
+        "features": feature_names,
+        "n_boot": n_boot,
+        "seed": seed + 100,
+        "delta_feas": _pack(0),
+        "delta_capped_ff": _pack(1),
+    }
+
+
 def _analyze_arena(
     arena_key: str,
     by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]],
@@ -202,7 +487,7 @@ def _analyze_arena(
     n_boot: int,
     seed: int,
 ) -> dict[str, Any]:
-    out: dict[str, Any] = {"arena": arena_key}
+    out: dict[str, Any] = {"arena": arena_key, "soundness_audit": _soundness_audit(by_arm)}
     all_arms = tuple(a for a in (*CUBE_ARMS, "B2_flat_joint", "D_static", "D_static_routed") if a in by_arm)
     out["n_arms"] = len(all_arms)
     if all(a in by_arm for a in CUBE_ARMS):
@@ -249,40 +534,9 @@ def _analyze_arena(
                     "mean_diff": fmean(vals) if vals else None,
                 }
             out["jointly_feasible_cost"] = jf
-        # Cross-seed exposure prediction (seed 0 A2 W_A2 predicting seed 1 cut benefit & vice versa)
-        xs_rows = []
-        a2_map, a2c_map = by_arm["A2_cert_routing"], by_arm["A2_routing_cuts"]
-        insts = sorted({iid for iid, _ in (set(a2_map) & set(a2c_map))})
-        for iid in insts:
-            if all((iid, s) in a2_map and (iid, s) in a2c_map for s in (0, 1)):
-                for s_exp, s_out in ((0, 1), (1, 0)):
-                    r_exp = a2_map[(iid, s_exp)]
-                    av = r_exp.get("pre_dispatch_avoidable")
-                    if av and r_exp.get("support_accounting_mode") == "complete":
-                        w = float(av["avoidable_cpu_before_ff"]) / float(r_exp["cpu_deadline_sec"])
-                        dfeas = float(bool(a2c_map[(iid, s_out)]["feasible"])) - float(
-                            bool(a2_map[(iid, s_out)]["feasible"])
-                        )
-                        dcff = _capped_ff(arena_key, a2c_map[(iid, s_out)]) - _capped_ff(
-                            arena_key, a2_map[(iid, s_out)]
-                        )
-                        xs_rows.append((w, dfeas, dcff))
-        if len(xs_rows) >= 3:
-            arr = np.asarray(xs_rows, dtype=float)
-            out["cross_seed_exposure"] = {
-                "n_obs": len(xs_rows),
-                "mean_W_A2": float(arr[:, 0].mean()),
-                "corr_W_vs_delta_feas": (
-                    float(np.corrcoef(arr[:, 0], arr[:, 1])[0, 1])
-                    if np.std(arr[:, 0]) > 0 and np.std(arr[:, 1]) > 0
-                    else None
-                ),
-                "corr_W_vs_delta_capped_ff": (
-                    float(np.corrcoef(arr[:, 0], arr[:, 2])[0, 1])
-                    if np.std(arr[:, 0]) > 0 and np.std(arr[:, 2]) > 0
-                    else None
-                ),
-            }
+        xs = _cross_seed_exposure_arena(arena_key, by_arm, n_boot=n_boot, seed=seed + 10)
+        if xs is not None:
+            out["cross_seed_exposure"] = xs
     else:
         # Sensitivity subset (e.g., 3_30_2_cov)
         for mname, fn in [
@@ -372,6 +626,12 @@ def _fmt_p(val: float | None) -> str:
     return "—" if val is None else f"{val:.4g}"
 
 
+def _fmt_opt_ci(ci: list[float] | None) -> str:
+    if ci is None:
+        return "n/a"
+    return f"[{ci[0]:+.4g}, {ci[1]:+.4g}]"
+
+
 def _render_md(report: dict[str, Any]) -> str:
     lines = [
         "# Phase-1 Confirmatory Analysis — Fixed-Observed-SE max-|Z| Bootstrap",
@@ -379,9 +639,51 @@ def _render_md(report: dict[str, Any]) -> str:
         f"Draws: `{report['n_boot']:,}` · Seed: `{report['seed']}` · Root: `{report['base_dir']}`",
         "",
     ]
+    if "soundness_audit_total" in report:
+        lines.extend([
+            "## Soundness & Audit Coverage",
+            "",
+            "| Arena | Runs | False-Cut Flags | Cuts | Support Cuts | Oracle-Audited Cuts | Unaudited Cuts | Oracle-Audited Supp. Cuts | Unaudited Supp. Cuts | Max Overrun (s) |",
+            "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for akey, adata in report["arenas"].items():
+            sa = adata["soundness_audit"]
+            lines.append(
+                f"| `{akey}` | {sa['total_runs']} | {sa['n_false_cut_flags']} | {sa['total_cuts']} | "
+                f"{sa['total_support_cuts']} | {sa['oracle_audited_cuts']} | {sa['unaudited_cuts']} | "
+                f"{sa['oracle_audited_support_cuts']} | {sa['unaudited_support_cuts']} | {sa['max_overrun_cpu_sec']:.4g} |"
+            )
+        st = report["soundness_audit_total"]
+        lines.append(
+            f"| **Total** | **{st['total_runs']}** | **{st['n_false_cut_flags']}** | **{st['total_cuts']}** | "
+            f"**{st['total_support_cuts']}** | **{st['oracle_audited_cuts']}** | **{st['unaudited_cuts']}** | "
+            f"**{st['oracle_audited_support_cuts']}** | **{st['unaudited_support_cuts']}** | **{st['max_overrun_cpu_sec']:.4g}** |"
+        )
+        lines.append("")
     for akey, adata in report["arenas"].items():
         primary = "norm_u" if akey == "2" else "feas_rate"
         lines.extend([f"## Arena `{akey}` (Primary: `{primary}`)", ""])
+        if "feas_rate" in adata:
+            arms = list(adata["feas_rate"]["arm_means"])
+            raw_label = "raw_value (MHz)" if akey == "2" else "raw_value (USD/h, desc.)"
+            has_60s = "attained_60s" in adata
+            hdr = f"| Arm | `feas_rate` | `norm_u` | `capped_ff_cpu` | `{raw_label}` |"
+            sep = "|:---|---:|---:|---:|---:|"
+            if has_60s:
+                hdr += " `attained_60s` |"
+                sep += "---:|"
+            lines.extend(["### Arm Means (instance-averaged)", "", hdr, sep])
+            for arm in arms:
+                row = (
+                    f"| `{arm}` | {adata['feas_rate']['arm_means'][arm]:.4f} | "
+                    f"{adata['norm_u']['arm_means'][arm]:.4f} | "
+                    f"{adata['capped_ff_cpu']['arm_means'][arm]:.3f} | "
+                    f"{adata['raw_value']['arm_means'][arm]:.3f} |"
+                )
+                if has_60s:
+                    row += f" {adata['attained_60s']['arm_means'][arm]:.4f} |"
+                lines.append(row)
+            lines.append("")
         for mname in ("feas_rate", "norm_u", "capped_ff_cpu", "attained_60s"):
             if mname not in adata:
                 continue
@@ -400,14 +702,45 @@ def _render_md(report: dict[str, Any]) -> str:
                     f"{_fmt_p(e['p_sign_two_sided'])} |"
                 )
             lines.append("")
+        if "jointly_feasible_cost" in adata:
+            lines.extend([
+                "### Conditional Jointly-Feasible Operating Cost (negated USD/h, higher is better)",
+                "",
+                "| Contrast | Joint / Total Pairs | Mean Δ |",
+                "|:---|---:|---:|",
+            ])
+            for lbl, jf in adata["jointly_feasible_cost"].items():
+                md_str = "—" if jf["mean_diff"] is None else f"{jf['mean_diff']:+.4f}"
+                lines.append(f"| `{lbl}` | {jf['n_joint_pairs']} / {jf['n_total_pairs']} | {md_str} |")
+            lines.append("")
         if "cross_seed_exposure" in adata:
             xs = adata["cross_seed_exposure"]
             lines.append(
-                f"- Cross-seed `W_A2` exposure (`n={xs['n_obs']}`): mean `{xs['mean_W_A2']:.3f}`, "
-                f"corr(W, Δfeas)=`{_fmt_p(xs['corr_W_vs_delta_feas'])}`, "
-                f"corr(W, Δcapped_FF)=`{_fmt_p(xs['corr_W_vs_delta_capped_ff'])}`"
+                f"- Cross-seed `W_A2` exposure (`n_instances={xs['n_instances']}`, `n_directed_pairs={xs['n_directed_pairs']}`, "
+                f"whole-instance 95% bootstrap CI): mean `{xs['mean_W_A2']:.3f}`, "
+                f"corr(W, Δfeas)=`{_fmt_p(xs['corr_W_vs_delta_feas'])}` {_fmt_opt_ci(xs['corr_W_vs_delta_feas_ci_95'])}, "
+                f"corr(W, Δcapped_FF)=`{_fmt_p(xs['corr_W_vs_delta_capped_ff'])}` {_fmt_opt_ci(xs['corr_W_vs_delta_capped_ff_ci_95'])}"
             )
             lines.append("")
+    if "pooled_cross_seed_ols" in report:
+        ols = report["pooled_cross_seed_ols"]
+        counts = ", ".join(f"`{k}`={v}" for k, v in ols["arena_instance_counts"].items())
+        lines.extend([
+            "## Pooled Grid Cross-Seed Exposure OLS",
+            "",
+            f"Reference arena: `{ols['reference_arena']}` · Instances: {counts} (total `{ols['n_instances_total']}`, `{ols['n_directed_pairs']}` directed pairs) · Rank: `{ols['design_rank']}/{ols['n_features']}` · Stratified whole-instance cluster bootstrap (`{ols['n_boot']:,}` draws, seed `{ols['seed']}`)",
+            "",
+            "| Feature | Δfeas Coef | Δfeas 95% CI | Δcapped_FF Coef | Δcapped_FF 95% CI |",
+            "|:---|---:|:---|---:|:---|",
+        ])
+        for feat in ols["features"]:
+            ef = ols["delta_feas"][feat]
+            ec = ols["delta_capped_ff"][feat]
+            lines.append(
+                f"| `{feat}` | {ef['coef']:+.5g} | {_fmt_opt_ci(ef['ci_95'])} | "
+                f"{ec['coef']:+.5g} | {_fmt_opt_ci(ec['ci_95'])} |"
+            )
+        lines.append("")
     if "pair_30_2_minus_30_1" in report:
         lines.extend(["## Paired Regime Difference (`3_30_2 − 3_30_1`)", ""])
         for mname, bs in report["pair_30_2_minus_30_1"].items():
@@ -451,8 +784,14 @@ def main() -> int:
         "n_boot": args.n_boot,
         "seed": args.seed,
         "method": "centered_fixed_observed_se_max_abs_z_bootstrap",
+        "soundness_audit_total": _aggregate_soundness(
+            {k: v["soundness_audit"] for k, v in arenas_out.items()}
+        ),
         "arenas": arenas_out,
     }
+    pooled_ols = _pooled_cross_seed_ols(loaded, n_boot=args.n_boot, seed=args.seed)
+    if pooled_ols is not None:
+        report["pooled_cross_seed_ols"] = pooled_ols
     if "3_30_1" in loaded and "3_30_2" in loaded:
         report["pair_30_2_minus_30_1"] = _paired_regime_did(
             loaded["3_30_1"], loaded["3_30_2"], n_boot=args.n_boot, seed=args.seed
