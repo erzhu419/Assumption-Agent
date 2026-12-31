@@ -68,6 +68,7 @@ def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
     # Only the two maxima per draw need to survive the batch.
     centered = centered[:, valid]
     observed_se = se[valid]
+    span = np.ptp(centered, axis=0)
     rng = np.random.default_rng(seed)
     signed = np.empty(n_boot)
     absolute = np.empty(n_boot)
@@ -75,7 +76,11 @@ def _max_t(diff: np.ndarray, n_boot: int, alpha: float, seed: int):
         batch = slice(start, min(start + 1024, n_boot))
         draws = centered[rng.integers(n, size=(batch.stop - start, n))]
         boot_se = draws.std(axis=1, ddof=1) / sqrt(n)
-        scales = np.where((np.ptp(draws, axis=1) == 0) | (boot_se == 0), observed_se, boot_se)
+        scales = np.where(
+            (np.ptp(draws, axis=1) <= 1e-12 * span) | (boot_se <= 1e-9 * observed_se),
+            observed_se,
+            boot_se,
+        )
         t = draws.mean(axis=1) / scales
         signed[batch] = t.max(axis=1)
         absolute[batch] = np.abs(t).max(axis=1)

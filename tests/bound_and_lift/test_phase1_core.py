@@ -460,3 +460,15 @@ def test_phase1_runner_round_trip(tmp_path, monkeypatch):
     rank = report["rank_overlap_diagnostics"]
     assert rank["n_matched_seeds"] == 4 and 0 <= rank["rho_trap"] <= 1
     assert "I_BRC" in md.read_text() and "rho_trap" in md.read_text()
+
+
+def test_max_t_guards_binary64_epsilon_collapse():
+    from bound_and_lift.core.stats import _max_t
+
+    # Seven identical entries plus one nonzero entry leave ~1e-16 centering residual
+    # on constant resamples, which previously blew critical_value up to ~1e16.
+    diff = np.array([[0.1], [0.1], [0.1], [0.1], [0.1], [0.1], [0.1], [-1000.0]])
+    critical, results = _max_t(diff, n_boot=10_000, alpha=0.05, seed=0)
+    assert critical is not None and critical < 50.0
+    assert results[0]["inferential_valid"] is True
+    assert abs(results[0]["ci"][1] - results[0]["ci"][0]) < 1e5
