@@ -103,28 +103,32 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
     worst_interval = intervals.min(axis=(0, 2))
     result = np.minimum(start_gap, worst_interval)
     # Exiting a tight turn can place ego's corner slightly over a painted lane
-    # edge at k=0. Never freeze a native candidate in place unless it drives
-    # materially deeper past the inherited edge; steering overrides stay strict.
-    inherited = native & (start_gap <= 0.) & (worst_interval >= start_gap - 0.05)
-    result = np.where(inherited, np.maximum(result, 0.01), result)
+    # edge at k=0. Freezing native steering at k=0 prevents returning to center;
+    # only check corridor exits that start clear (V6 steering offsets stay strict).
+    result = np.where(native & (start_gap <= 0.), CLEAR, result)
     segments = tuple(_boundary_segments(obs.map_polylines))
     if segments:
-        if route and native.any():
-            # Keep both plants' stopping distances. After the committed prefix
-            # the native controller follows the road, including into dead ends.
-            follow = native[:, None] & (np.arange(bank.x.shape[-1]) > prefix)
-            bank = replace(bank, x=np.where(follow, x, bank.x),
-                           y=np.where(follow, y, bank.y),
-                           yaw=np.where(follow, heading, bank.yaw))
-        swept = verify_rollouts(bank, ego, segments, eps_hard=eps)
-        seg_clear = np.minimum(swept.visible, swept.rear)
+        if (~native).any():
+            swept_mod = verify_rollouts(bank, ego, segments, eps_hard=eps)
+            mod_clear = np.minimum(swept_mod.visible, swept_mod.rear)
+            result = np.where(~native, np.minimum(result, mod_clear), result)
         if native.any():
             ego0 = OBB((0., 0.), 0., ego.length_m, ego.width_m)
-            seg0 = min(obb_signed_distance(ego0, seg) - eps for seg in segments)
-            if seg0 <= 0.:
-                seg_recover = native & (seg_clear >= seg0 - 0.05)
-                seg_clear = np.where(seg_recover, np.maximum(seg_clear, 0.01), seg_clear)
-        result = np.minimum(result, seg_clear)
+            ahead_segments = tuple(
+                seg for seg in segments if obb_signed_distance(ego0, seg) - eps > 0.
+            )
+            if ahead_segments:
+                nat_bank = bank
+                if route:
+                    # Keep both plants' stopping distances. After the committed
+                    # prefix the native controller follows the road into dead ends.
+                    follow = native[:, None] & (np.arange(bank.x.shape[-1]) > prefix)
+                    nat_bank = replace(bank, x=np.where(follow, x, bank.x),
+                                       y=np.where(follow, y, bank.y),
+                                       yaw=np.where(follow, heading, bank.yaw))
+                swept_nat = verify_rollouts(nat_bank, ego, ahead_segments, eps_hard=eps)
+                nat_clear = np.minimum(swept_nat.visible, swept_nat.rear)
+                result = np.where(native, np.minimum(result, nat_clear), result)
     return np.where(ignore, CLEAR, result)
 
 
