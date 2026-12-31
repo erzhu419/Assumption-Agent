@@ -1,0 +1,60 @@
+{
+  "schema": "turn21-vad-preprocessing-parity/1",
+  "commit": "3e8fd8cb0",
+  "runtime_environment": {
+    "python": "3.8.20 (conda-forge)",
+    "torch": "1.12.1+cu113",
+    "cuda_version": "11.3",
+    "numpy": "1.23.5",
+    "scipy": "1.10.1",
+    "cv2": "5.1.0",
+    "resolved_mmcv_prefix": "bench2driveMMCV",
+    "bench2driveMMCV_version": "0.0.1",
+    "mmcv_version": "0.0.1"
+  },
+  "upstream_file_sha256": {
+    "Bench2DriveZoo/team_code/vad_b2d_agent.py": "65ffcafb7daeea2280c48185e5b4834b4db78a83376ef7d195b5a8f34950d1bc",
+    "Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py": "745480520c41946d75a5dbb35883ebce14f539c9f16c107a3677f1b5b9b7ec3d",
+    "Bench2Drive-0.0.4/leaderboard/leaderboard/scenarios/route_scenario.py": "6040c2abe83a738bd434c87751f92505bc481deafff68f7fb1826acf11fc4240",
+    "vad_b2d_base.pth": "0f2d48b5c6cdb06d0dffb21612791fe740f3f5c7273b3b5e78e1f19e4a527eab"
+  },
+  "executed_preprocessing_pipeline": {
+    "camera_jpeg_reencode": {
+      "color_convert": "cv2.COLOR_BGR2RGB",
+      "jpeg_quality": 20,
+      "decode_flag": "cv2.IMREAD_COLOR",
+      "matches_upstream_vad_b2d_agent_lines_277_283": true
+    },
+    "excluded_file_loaders": [
+      "LoadMultiViewImageFromFilesInCeph",
+      "LoadMultiViewImageFromFiles"
+    ],
+    "resolved_pipeline_types": [
+      "NormalizeMultiviewImage",
+      "PadMultiViewImage",
+      "MultiScaleFlipAug3D"
+    ],
+    "collect_keys": [
+      "img",
+      "ego_fut_cmd"
+    ]
+  },
+  "ego_lcf_feat_consumption_proof": {
+    "zoo_config_ego_lcf_feat_idx": null,
+    "ego_lcf_feat_in_collect_keys": false,
+    "vad_py_default_when_uncollected": "None (VAD.py:274,325)",
+    "vad_head_branch_when_none": "VAD_head.py:772,785 (ego_lcf_feat_idx is None -> unused)",
+    "consumed_by_pinned_model": false
+  },
+  "captured_input_parity_upstream_vs_wrapped": {
+    "img_tensor_shape": [1, 6, 3, 768, 1280],
+    "img_tensor_max_abs_diff": 0.0,
+    "ego_fut_cmd_max_abs_diff": 0.0,
+    "local_command_xy_max_abs_diff": 0.0,
+    "can_bus_non_xy_max_abs_diff": 0.0,
+    "can_bus_xy_constant_origin_shift_m": 120.50000000026269,
+    "can_bus_xy_shift_explanation": "Upstream vad_b2d_agent.py:180 contains a typo (locx * x * 180 where x=lat_ref~0) shifting lon_ref by a constant per route; VAD.py:309-316 zeros can_bus[:3] on frame 0 and subtracts prev_pos on frame t>=1, so any constant route origin offset cancels identically to 0.0 in model forward inputs, and RoutePlanner uses the same (lat_ref, lon_ref) for GPS and waypoints so local_command_xy_max_abs_diff == 0.0.",
+    "img_metas_non_canbus_diffs": {},
+    "vad_vs_vad_disabled_5tick_exact_match": true
+  }
+}
