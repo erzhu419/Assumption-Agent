@@ -32,9 +32,9 @@ from .types import DOMAINS, SHOCKS
 
 TRAIN_WORLD_SPECS_SHA256 = "0ff23d10088320cdcadb2dc310967996f54bc2a7c504c3b64c763b45b4e38fe2"
 # These commitments can be verified before either tokenizer or host replay.
-EXPECTED_C2C_PLAN_SHA256 = "2e521802b694274924854a6f2fd002470dac694ade06c3d45d734d31d5e2f201"
-EXPECTED_C2C_AUDIT_PLAN_SHA256 = "b3712bcf3c57c58eaab219ea56a3c5c6e15033c541bf8301e520004b0e520336"
-EXPECTED_C2C_HIDDEN_PLAN_SHA256 = "9b3f8342d288b06dce599dd5641bee71aa2235ceb9a828530669aaeb387e4dc9"
+EXPECTED_C2C_PLAN_SHA256 = "0d9a56cf788aacf7eb7856bb97b5af9e828d2a9841fb29f435faaa123e7e46a6"
+EXPECTED_C2C_AUDIT_PLAN_SHA256 = "be37dd6d85c3d46403f4371deae3717481e1da7237630daffdd7de5bfe7c9bff"
+EXPECTED_C2C_HIDDEN_PLAN_SHA256 = "76e554c75619969da74dc9440ae18c205ac148dabaca472b0289b29fc5d2292e"
 C2C_TRAIN_SYNTHETIC_ALIASES = (("U", "V"), ("TU_0", "TV_0"))
 # P is already a native TRAIN symbol (D1, block 1, b=1, PQ).
 C2C_AUDIT_SYNTHETIC_ALIASES = (("R", "W"), ("HA_0", "HB_0"), ("MX_1", "MY_1"))
@@ -211,6 +211,31 @@ def _spec(w, kind, t, order, binding, seed, *, units=None, **extra):
                 binding="%d%d" % binding, **extra)
 
 
+def _d2_visible_grid(pairs, grid):
+    """Balance both source-relative and decoded physical orders at t=1.
+
+    A b=1 parent swaps T0 and T1 before display. Give each order and
+    its T-swapped partner to the same b so this swap permutes each
+    two-order set. Balance b inside each binding and lexical stratum.
+    Only rearrange the already independently shuffled nuisance draws.
+    """
+    assign, used, queues = {}, Counter(), {0: [], 1: []}
+    for item in grid:
+        order, *rest = item
+        swapped = tuple(1 - i if i < 2 else i for i in order)
+        stratum = tuple(rest)
+        key = (min(order, swapped), stratum)
+        if key not in assign:
+            assign[key] = used[stratum] % 2
+            used[stratum] += 1
+        queues[assign[key]].append(item)
+    _require(all(n == 12 for n in used.values()) and len(set(grid)) == len(grid)
+             and len(queues[0]) == len(queues[1]) == len(grid) // 2, "Broken D2 layout orbits")
+    out = [queues[pairs[i % len(pairs)][0].spec.b].pop() for i in range(len(grid))]
+    _require(not any(queues.values()), "Unused D2 assignment")
+    return out
+
+
 def _paid_groups(train, block):
     """Each group occupies two positions on a single rank, four global rows apart."""
     pairs = _twins(train)
@@ -218,10 +243,11 @@ def _paid_groups(train, block):
     rng = Random(_FIT_SEED + "-D2")
     rng.shuffle(pairs)
     rng.shuffle(slots)
+    d2_slots = _d2_visible_grid(pairs, slots)
     groups = []
     for j, pair in enumerate(pairs):
         i = block * 32 + j
-        order, binding = slots[i]
+        order, binding = d2_slots[i]
         family, orientation = (block + j) % 3, j % 2
         units = (pair[0].spec.units, *C2C_TRAIN_SYNTHETIC_ALIASES)[family]
         seed = f"{_FIT_SEED}-D2-{i}"
@@ -364,6 +390,7 @@ def _hidden_plan(train):
     rng.shuffle(pairs)
     grid = list(product(S4_PERMS, _BINDINGS, range(3), _BITS))
     rng.shuffle(grid)
+    grid = _d2_visible_grid(pairs, grid)
     for i, (order, binding, family, orientation) in enumerate(grid):
         for w in pairs[i % 32]:
             twins.append(_audit_spec(w, "d2_twins", 1, order, binding, f"twins-{i}",
@@ -604,6 +631,7 @@ def _check_twins(rows, arm, *, hidden):
     for r in rows:
         groups[r["pair_id"]].append(r)
     slots, lexical, joint = Counter(), Counter(), set()
+    visible = Counter()
     for pair in groups.values():
         _require(len(pair) == 2, "Incomplete D2 pair")
         a, b = pair
@@ -617,7 +645,14 @@ def _check_twins(rows, arm, *, hidden):
         slots[slot] += 1
         lexical[alias] += 1
         joint.add((*slot, *alias))
+        view = memory.decode_prompt(a["prompt_text"])
+        names = tuple(view["slots"])
+        physical = (view["bound"]["T"], view["bound"]["Q"])
+        _require(sorted(names) == ["Q0", "Q1", "T0", "T1"] and physical == slot[1],
+                 "Unexpected visible D2 slots or binding")
+        visible[names, physical, alias if hidden else None] += 1
     n = 576 if hidden else 96
+    _require(len(visible) == n and set(visible.values()) == {1}, "Incomplete visible D2 factorial")
     _require(len(joint) == len(groups) == n and slots == dict.fromkeys(product(S4_PERMS, _BINDINGS), n // 96)
              and lexical == dict.fromkeys(product(range(3), _BITS), n // 6), "Incomplete D2 factorial")
     return n

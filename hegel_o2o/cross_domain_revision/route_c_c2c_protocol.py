@@ -72,6 +72,7 @@ C2B_BENCHMARK_ANCHOR = dict(
 )
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "hegel_o2o"
 _STAGES = ("canary", "train", "train_audit")
+_CANARY_REQUIRED = "Both H and G canaries must pass repricing before either full training run"
 _VALIDATION = "pre_reservation_validation_seconds"
 _CARRY = str(PRIOR_CUMULATIVE_CARRY_IN_GPU_H)
 _eq_int = c2._eq_int
@@ -393,9 +394,13 @@ class RouteCC2cCampaignRegistry(c2b._CampaignLog):
         if self.certificate != ticket["cpu_certificate_sha256"] or any(state.get(k) != v for k, v in binding.items()):
             raise ValueError("Inconsistent C2c campaign binding")
         cells = state["cells"]
+        require_canary = stage == "train"
+        if require_canary and not all("canary" in cells.get(c, {}).get("stages", ()) for c in C2C_CELLS):
+            raise ValueError(_CANARY_REQUIRED)
         for cell, entry in cells.items():
-            active = RouteCC2cLedger(entry["ledger_path"], cell=cell, synthetic=ledger.synthetic,
-                                     stage_caps=entry["caps_exact"]).verify_no_overruns()
+            registered = RouteCC2cLedger(entry["ledger_path"], cell=cell, synthetic=ledger.synthetic,
+                                         stage_caps=entry["caps_exact"])
+            active = registered.verify_no_overruns(require_canary=require_canary)
             if (entry["ledger_id"] != active["ledger_id"]
                     or entry["stages"] != [e["stage"] for e in active["events"]]
                     or any(active[k] != ticket[k] for k in shared)):
@@ -500,8 +505,15 @@ class RouteCC2cLedger(c2b._CampaignLog):
         return dict(protocol=ROUTE_C_C2C_PROTOCOL, cell=self.cell, stage=stage, ledger_id=uid,
                     prior_events_sha256=_digest(events), ledger_name=self.path.name, **C2C_PROVENANCE)
 
-    def verify_no_overruns(self):
+    def verify_no_overruns(self, *, require_canary=False):
         state = self.read()
+        if require_canary:
+            # read() authenticates the event sequence, which always starts with the canary.
+            canary = state["events"][0] if state["events"] else {}
+            meta = c2b._mapping(canary.get("metadata"))
+            if (canary.get("status") != "completed" or meta.get("repricing_passed") is not True
+                    or not _eq_int(meta.get("canary_audit_integrity_errors", 0), 0)):
+                raise ValueError(_CANARY_REQUIRED)
         if any(e["status"] != "completed" for e in state["events"]):
             raise ValueError("C2c stage reserved, failed or over budget")
         return state
@@ -550,7 +562,7 @@ class RouteCC2cLedger(c2b._CampaignLog):
                        source_parent_ledger_sha256=source_parent_ledger_sha256, cpu_certificate_sha256=cpu_certificate_sha256,
                        implementation_files_sha256=files)
         with registry._locked(), self._locked():
-            state = self.verify_no_overruns()
+            state = self.verify_no_overruns(require_canary=stage == "train")
             prior, uid = state["events"], state["ledger_id"]
             if (len(prior) != _STAGES.index(stage) or (prior and any(state[k] != v for k, v in binding.items()))
                     or (prior and prior[0]["metadata"]["repricing_passed"] is not True)):

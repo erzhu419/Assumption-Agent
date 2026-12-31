@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
@@ -22,12 +23,14 @@ import math
 import os
 from pathlib import Path
 import socket
+import sys
+import threading
 import time
 from types import SimpleNamespace
 
-from .. import _g1_training as ranks
-from ..canary import _NVML
+from .. import _g1_training as ranks, canary
 from . import check_grammar_v2 as grammar, k352_eval_runner as k352, memory, neural_train as nt
+from . import route_c_c2b_final_eval as final, route_c_c2b_recovery as recovery
 from . import route_c_c2_runner as c2, route_c_c2b_runner as c2b
 from . import route_c_c2c_data as data, route_c_c2c_protocol as proto
 from .k352_eval_protocol import enforce_k352_token_bounds
@@ -58,6 +61,7 @@ _PUBLISHED_C2C_CERTIFICATE = _LAUNCH_PIN.with_name(ROUTE_C_C2C_CPU_CERTIFICATE_N
 _BATCH = SCHEDULE["batch_size"]
 _MICRO = SCHEDULE["micro_batch_size"]
 _SEED = 1001
+_C2C_HEALTH = ContextVar("c2c_health", default=None)
 
 
 def _require(test, message):
@@ -100,7 +104,7 @@ def _hardware_profile(lease, size):
     if lease is None:
         return dict(host="synthetic", world_size=size, synthetic=True)
     indices = sorted(lease["gpu_indices"])
-    with _NVML() as nvml:
+    with canary._NVML() as nvml:
         hashes = [sha256(card["uuid"].encode("ascii")).hexdigest()
                   for card in nvml.inventory() if card["index"] in indices]
     _require(len(indices) == len(hashes) == len(set(hashes)) == size, "Incomplete C2c GPU inventory")
@@ -235,14 +239,15 @@ def _update(bundle, optim, batch, step, encode, *, tiny):
              and lr == SCHEDULE["lr"] * c2c_lr_multiplier(step), "Invalid C2c update denominators or LR")
     local = [r for lane in range(rank, 4, size) for r in batch[lane::4]]
     measure = step in DIAGNOSTICS
-    with ranks.sync_errors(), bundle.no_sync():
+    with ranks.sync_errors():
         optimizer.zero_grad(set_to_none=True)
         if measure and bundle.device.type == "cuda":
             _release_cuda_cache()
         buffers = {}
         totals = torch.zeros(3, dtype=torch.float32, device=bundle.device)
-        for start in range(0, len(local), _MICRO):
-            nt.check_deadline()
+    for start in range(0, len(local), _MICRO):
+        with ranks.sync_errors(), bundle.no_sync():
+            check_c2c_health()
             rows = local[start:start + _MICRO]
             pairs = [encode(row) for row in rows]
             losses = _tiny_losses(bundle, pairs) if tiny else [-x for x in nt._actor_scores(bundle, pairs)]
@@ -251,6 +256,7 @@ def _update(bundle, optim, batch, step, encode, *, tiny):
                 _component_grads(bundle, terms, buffers, scaler)
             totals.add_(torch.stack([terms[k].detach() for k in ("check", "verb", "wire")]))
             scaler.scale(size * _objective(terms)).backward()
+            check_c2c_health()
     ranks.sync_gradients(bundle)
     dist.all_reduce(totals)
     scale = scaler.get_scale()
@@ -409,16 +415,19 @@ def _audit_batch(actor, rows, worlds, arm):
             env = data.audit_env(worlds[row["world_id"]], row)
             _require(data.render_prompt(env, arm, row) == row["prompt_text"],
                      "Changed width-surrogate TRAIN host")
+        check_c2c_health()
         emissions = k352._generate_batch(actor, [r["prompt_text"] for r in rows], max_new_tokens=C2C_FAST_MAX_NEW_TOKENS)
         return [_width_attempt(r, e, actor.tokenizer, arm) for r, e in zip(rows, emissions, strict=True)]
     episodes = [_AuditEpisode(worlds[r["world_id"]], r, arm) for r in rows]
     while any(ep.outcome is None for ep in episodes):
+        check_c2c_health()
         groups = defaultdict(list)
         for ep in episodes:
             if ep.outcome is None:
                 groups[len(ep.turns) >= MAX_ATTEMPTS_PER_EPISODE].append(ep)
         for constrained, active in groups.items():
             prompts = [ep.prompt() for ep in active]
+            check_c2c_health()
             emissions = k352._generate_batch(actor, prompts, max_new_tokens=C2C_MAX_NEW_TOKENS,
                                              constrained=constrained, do_sample=False)
             for ep, prompt, emission in zip(active, prompts, emissions, strict=True):
@@ -429,15 +438,19 @@ def _audit_batch(actor, rows, worlds, arm):
 def _audit(bundle, banks, arm, *, tiny):
     actor = k352._RehearsalActor(bundle.tokenizer, arm) if tiny else bundle
     worlds = {w.world_id: w for w in data.train_worlds()}
+    rank, size = ranks.rank(), ranks.world_size()
     results = {}
     for name, rows in banks.items():
-        with ranks.sync_errors():
-            local = []
-            indices = range(ranks.rank(), len(rows), ranks.world_size())
-            for start in range(0, len(indices), _MICRO):
-                positions = indices[start:start + _MICRO]
-                records = _audit_batch(actor, [rows[i] for i in positions], worlds, arm)
-                local.extend(zip(positions, records, strict=True))
+        local = []
+        # All ranks exchange errors per batch, even when their episodes take different turn counts.
+        for start in range(0, len(rows), size * _MICRO):
+            with ranks.sync_errors():
+                check_c2c_health()
+                positions = range(start + rank, min(start + size * _MICRO, len(rows)), size)
+                if positions:
+                    records = _audit_batch(actor, [rows[i] for i in positions], worlds, arm)
+                    local.extend(zip(positions, records, strict=True))
+                check_c2c_health()
         ordered = sorted((item for part in ranks.gather(local) for item in part), key=lambda item: item[0])
         _require([i for i, _ in ordered] == list(range(len(rows)))
                  and all(_prompt_hash(rows[i]["prompt_text"]) == rec["prompt_sha256"] for i, rec in ordered),
@@ -641,12 +654,88 @@ def _reservation(ledger, registry, stage, binding, validation):
         ticket.update(ranks.gather(charged)[0])
 
 
+def check_c2c_health():
+    """Surface the poller's first fault at the next local work boundary."""
+    health = _C2C_HEALTH.get()
+    if health is not None and health["fault"].is_set():
+        err = health["error"]
+        raise ValueError(f"NVML exclusivity/telemetry fault: {err}") from err
+    nt.check_deadline()
+
+
+@contextmanager
+def _c2c_telemetry(synthetic, deadline, evidence):
+    """Keep the K352 measurements and publish polling faults to the active C2c stage."""
+    samples, memory_stats = [], {}
+    stop = threading.Event()
+    health = dict(error=None, fault=threading.Event())
+    succeeded = False
+    deadline_token = nt._DEADLINE.set(deadline)
+    health_token = _C2C_HEALTH.set(health)
+    try:
+        with ExitStack() as stack:
+            if not synthetic:
+                import torch
+
+                with ranks.sync_errors():
+                    device = ranks.device()
+                    _require(device.type == "cuda" and nt.G0_VRAM_LIMIT == proto.C2C_NVML_LIMIT_BYTES,
+                             "Expected the frozen CUDA profile")
+                    sample = stack.enter_context(canary._monitor_card(torch, device, memory_stats))
+                    card = memory_stats["card"]
+                    nvml = stack.enter_context(canary._NVML())
+                    handle = nvml.handle(card["index"])
+                    stack.callback(nt._MONITOR.reset, nt._MONITOR.set(memory_stats))
+
+                    def read_sensors():
+                        try:
+                            recovery._check_compute_processes(nvml, handle)
+                            samples.append(final._telemetry_sample(nvml, handle))
+                        except Exception as exc:
+                            # The single sampler publishes the exception before waking readers.
+                            health["error"] = exc
+                            health["fault"].set()
+                            stop.set()
+
+                    def poll():
+                        while not stop.wait(.25):
+                            read_sensors()
+
+                    read_sensors()
+                    check_c2c_health()
+                    thread = threading.Thread(target=poll, daemon=True)
+                    thread.start()
+                    stack.callback(thread.join)
+                    stack.callback(stop.set)
+                cards = ranks.gather(sha256(card["uuid"].encode()).hexdigest())
+                _require(len(set(cards)) == ranks.world_size(), "Duplicate GPU assignment")
+            try:
+                yield
+            finally:
+                if not synthetic:
+                    stop.set()
+                    thread.join()
+                    torch.cuda.synchronize(device)
+                    sample()
+                    if not health["fault"].is_set():
+                        read_sensors()
+            check_c2c_health()
+        succeeded = True
+    finally:
+        _C2C_HEALTH.reset(health_token)
+        nt._DEADLINE.reset(deadline_token)
+        evidence.update(rank=ranks.rank(), succeeded=succeeded, simulated=synthetic,
+                        nvml_peak_bytes=memory_stats.get("nvml_peak_bytes", 0),
+                        **final._telemetry_summary(samples))
+        print("[c2c telemetry] " + _json(evidence), file=sys.stderr, flush=True)
+
+
 @contextmanager
 def _monitor(report, lease, deadline):
-    """K352 telemetry includes recovery._check_compute_processes during every CUDA stage."""
+    """Match live cards to the reservation and reconcile each rank's NVML evidence."""
     evidence = {}
     with ExitStack() as stack:
-        stack.enter_context(k352._telemetry(report["synthetic"], deadline, evidence))
+        stack.enter_context(_c2c_telemetry(report["synthetic"], deadline, evidence))
         if lease is not None:
             card = nt._MONITOR.get()["card"]
             indices = ranks.gather(card["index"])
@@ -815,7 +904,7 @@ def _run(stage, *, cell, out_dir, datasets_dir, synthetic=False, model=None, tok
             report.update(digests=bundle.digests, setup_seconds=max(ranks.gather(time.perf_counter() - reserved)))
             _stage_work(bundle, banks, report, stats, tiny, directory)
             with ranks.sync_errors():
-                nt.check_deadline()
+                check_c2c_health()
                 if stage == "train" and ranks.rank() == 0:
                     frozen_weights = {name: p.detach().cpu() for name, p in bundle.trainable.items()}
         if stage == "train":

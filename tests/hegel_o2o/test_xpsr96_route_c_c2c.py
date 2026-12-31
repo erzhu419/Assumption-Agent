@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -40,6 +41,7 @@ FLAGS = dict(exposed_dev_informed=True, dev_openings=0, val_used_in_training=0,
              rloo_updates=0, confirm_worlds_generated=0, gpu_execution_authorized=False)
 TRAIN_SHA = "0ff23d10088320cdcadb2dc310967996f54bc2a7c504c3b64c763b45b4e38fe2"
 CERT_NAME = "xpsr96_route_c_c2c_cpu_certificate.json"
+CANARY_REQUIRED = "Both H and G canaries must pass repricing before either full training run"
 
 
 def _provenance(record):
@@ -259,6 +261,23 @@ def test_single_use_registry_accounting_and_hmac(tmp_path):
             pytest.fail("duplicate campaign reservation")
 
 
+def test_train_requires_both_canaries_passing_repricing(tmp_path):
+    h, args = _ledger_inputs(tmp_path)
+    g = protocol.RouteCC2cLedger(tmp_path / "g.json", cell="G", synthetic=True)
+    g_args = dict(args, source_adapter_sha256=protocol.C2C_CELL_CONFIG["G"]["source_adapter_sha256"])
+    with h.stage("canary", **args) as ticket:
+        ticket["metadata"] = _canary_metadata()
+    with pytest.raises(ValueError, match=CANARY_REQUIRED), h.stage("train", **args):
+        pytest.fail("H started before G ran its canary")
+    with g.stage("canary", **g_args) as ticket:
+        ticket["metadata"] = _canary_metadata(repricing_passed=False, train_audit_proj_gpu_h=2.)
+    assert g.read()["events"][0]["status"] == "completed"
+    with pytest.raises(ValueError, match=CANARY_REQUIRED), h.stage("train", **args):
+        pytest.fail("H started after G failed repricing")
+    assert [event["stage"] for event in h.read()["events"]] == ["canary"]
+    assert args["registry"].read()["cells"]["H"]["stages"] == ["canary"]
+
+
 @pytest.mark.parametrize("bad", [dict(nvml_peak_bytes=9_500_000_001), dict(dev_openings=1),
                                  dict(confirm_worlds_generated=1), dict(val_used_in_training=1),
                                  dict(canary_audit_integrity_errors=1), dict(canary_audit_integrity_errors=False),
@@ -296,7 +315,7 @@ def test_monitor_only_gathers_and_reports_hashed_gpu_identifiers(monkeypatch):
     cards = [dict(index=i, uuid=f"mock-device-{i}") for i in range(3)]
     lease = dict(gpu_indices=[2, 0])
     hashes = [sha256(cards[i]["uuid"].encode("ascii")).hexdigest() for i in lease["gpu_indices"]]
-    monkeypatch.setattr(runner, "_NVML", lambda: nullcontext(SimpleNamespace(inventory=lambda: cards)))
+    monkeypatch.setattr(runner.canary, "_NVML", lambda: nullcontext(SimpleNamespace(inventory=lambda: cards)))
     profile = runner._hardware_profile(lease, 2)
     assert profile == dict(host=runner.socket.gethostname(), world_size=2, gpu_indices=[0, 2],
                            gpu_uuid_sha256s=sorted(hashes))
@@ -317,13 +336,44 @@ def test_monitor_only_gathers_and_reports_hashed_gpu_identifiers(monkeypatch):
     monkeypatch.setattr(runner.ranks, "gather", gather)
     monkeypatch.setattr(runner.ranks, "sync_errors", nullcontext)
     monkeypatch.setattr(neural_train, "_MONITOR", SimpleNamespace(get=lambda: dict(card=cards[2])))
-    monkeypatch.setattr(runner.k352, "_telemetry", telemetry)
+    monkeypatch.setattr(runner, "_c2c_telemetry", telemetry)
     with runner._monitor(report, lease, 10):
         assert report["gpu_uuid_sha256s"] == hashes
     assert "gpu_uuids" not in report and "mock-device" not in json.dumps(report)
     profile["gpu_uuid_sha256s"] = ["a" * 64, "b" * 64]
     with pytest.raises(ValueError, match="CUDA assignment"), runner._monitor(report, lease, 10):
         pytest.fail("live assignment diverged from the reserved cards")
+
+
+def test_c2c_telemetry_aborts_immediately_on_foreign_process(monkeypatch):
+    peak, polls = 123_456_789, 0
+
+    def monitor_card(torch, device, stats):
+        stats.update(card=dict(index=0, uuid="offline"), nvml_peak_bytes=peak)
+        return nullcontext(lambda: None)
+
+    def poll(nvml, handle):
+        nonlocal polls
+        polls += 1
+        if polls == 2:
+            raise ValueError("simulated foreign worker")
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(synchronize=lambda dev: None)))
+    monkeypatch.setattr(runner.canary, "_NVML", lambda: nullcontext(SimpleNamespace(handle=lambda idx: None)))
+    monkeypatch.setattr(runner.canary, "_monitor_card", monitor_card)
+    monkeypatch.setattr(runner.recovery, "_check_compute_processes", poll)
+    monkeypatch.setattr(runner.ranks, "rank", lambda: 0)
+    monkeypatch.setattr(runner.ranks, "world_size", lambda: 1)
+    monkeypatch.setattr(runner.ranks, "device", lambda: SimpleNamespace(type="cuda"))
+    evidence = {}
+    message = "NVML exclusivity/telemetry fault: simulated foreign worker"
+    with pytest.raises(ValueError, match=message):
+        with runner._c2c_telemetry(False, time.perf_counter() + 10, evidence):
+            assert runner._C2C_HEALTH.get()["fault"].wait(3)
+            with pytest.raises(ValueError, match=message):
+                runner.check_c2c_health()
+    assert evidence["succeeded"] is False and evidence["nvml_peak_bytes"] == peak
+    assert runner._C2C_HEALTH.get() is neural_train._MONITOR.get() is neural_train._DEADLINE.get() is None
 
 
 def test_production_certificate_requires_published_bytes_when_present(tmp_path, monkeypatch):
@@ -595,7 +645,7 @@ def test_certified_train_only_closure_and_serialized_labels(certified):
     assert cert["custody"]["canary_seed"] == "C2c-TRAIN-canary-timing-v1"
     assert cert["c2c_plan_sha256"] == data.EXPECTED_C2C_PLAN_SHA256
     assert cert["c2c_audit_plan_sha256"] == data.EXPECTED_C2C_AUDIT_PLAN_SHA256
-    assert cert["hidden_train_plan_sha256"] == "9b3f8342d288b06dce599dd5641bee71aa2235ceb9a828530669aaeb387e4dc9"
+    assert cert["hidden_train_plan_sha256"] == "76e554c75619969da74dc9440ae18c205ac148dabaca472b0289b29fc5d2292e"
     assert cert["budget_repricing"] == protocol.estimate_c2c_cpu_budget_repricing(cert["per_cell_stats"])
     assert cert["budget_repricing"]["gpu_execution_authorized"] is False
     assert cert["budget_repricing"]["carry_in_gpu_h_exact"] == "54.222579194"
@@ -770,6 +820,7 @@ def test_certified_d2_contrasts_and_no_overlap(certified, cell, arm):
     fit_d2 = [r for r in paid if r["domain"] == "D2" and r["t"] == 1]
     for hidden, rows in ((False, fit_d2), (True, banks["train_audit_d2_twins"])):
         joint, orientation, full_grid = Counter(), Counter(), set()
+        visible = Counter()
         for a, b in _pairs(rows):
             assert _normalized(a, arm) == _normalized(b, arm) and a["prompt_text"] != b["prompt_text"]
             assert {c2._outer_rank(json.loads(r["action_text"])) for r in (a, b)} == {0, 1}
@@ -780,6 +831,9 @@ def test_certified_d2_contrasts_and_no_overlap(certified, cell, arm):
             joint[tuple(a["display_order"]), a["binding"]] += 1
             orientation[family, ordered] += 1
             full_grid.add((tuple(a["display_order"]), a["binding"], family, ordered))
+            v = memory.decode_prompt(a["prompt_text"])
+            binding = (v["bound"]["T"], v["bound"]["Q"])
+            visible[tuple(v["slots"]), binding, (family, ordered) if hidden else None] += 1
             if not hidden:
                 assert a["c2c_update_index"] == b["c2c_update_index"]
             if hidden:
@@ -789,6 +843,10 @@ def test_certified_d2_contrasts_and_no_overlap(certified, cell, arm):
         assert joint == dict.fromkeys(product(c2b.S4_PERMS, BINDINGS), 6 if hidden else 1)
         assert orientation == dict.fromkeys(product(range(3), (True, False)), 96 if hidden else 16)
         assert len(full_grid) == (576 if hidden else 96)
+        names = ("T0", "T1", "Q0", "Q1")
+        orders = [tuple(names[i] for i in perm) for perm in c2b.S4_PERMS]
+        aliases = list(product(range(3), (True, False))) if hidden else [None]
+        assert visible == dict.fromkeys(product(orders, product(range(2), repeat=2), aliases), 1)
 
 
 def _replay_memory_pair(world, h, g, path):
@@ -1056,17 +1114,23 @@ def _worker(rank, directory, root):
             return dataset_path(directory, cell, name)
 
         patch.setattr(data, "c2c_dataset_path", guarded_path)
+        canary_weights = {}
         for cell in CELLS:
             canary = runner.run_c2c_canary(cell=cell, **opts)
             _assert_fit(canary, 8)
             assert canary["repricing_passed"] and canary["audit_rows"] == 96
             assert canary["canary_audit_integrity_errors"] == 0
+            canary_weights[cell] = canary["adapter_sha256"]
+            if cell == "H":
+                with pytest.raises(ValueError, match=CANARY_REQUIRED):
+                    runner.run_c2c_train(cell="H", **opts)
+        for cell in CELLS:
             train = runner.run_c2c_train(cell=cell, **opts)
             _assert_fit(train, 528)
-            assert train["adapter_sha256"] != canary["adapter_sha256"]
+            assert train["adapter_sha256"] != canary_weights[cell]
             terminal[cell] = train["adapter_sha256"]
             if cell == "H":
-                with pytest.raises(ValueError):
+                with pytest.raises(ValueError, match="Wrong C2c terminal ledger"):
                     runner.run_c2c_train_audit(cell="H", **opts)
         for cell in CELLS:
             audit = runner.run_c2c_train_audit(cell=cell, **opts)
