@@ -85,7 +85,7 @@ def _direct_bank(obs, v_cap):
     if target > obs.ego.speed_mps:
         # Bound an entire pulse at 3 m/s² per unit throttle. Pending FIFO
         # effects and the executable fallback are checked by the shield.
-        throttle = min(.2, base.throttle, (target - obs.ego.speed_mps) / (3. * .20))
+        throttle = min(0.45, base.throttle, (target - obs.ego.speed_mps) / (3.0 * 0.20))
         yield CandidateAction("a_creep", ControlCommand(throttle, 0., base.steer), target)
 
 

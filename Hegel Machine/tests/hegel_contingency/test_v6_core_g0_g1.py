@@ -26,6 +26,7 @@ from hegel_contingency.v6 import (
     sample_path_pose_and_curvature, swept_obb_clearance, vad_detections_to_tracks_v6,
     validate_observation_v6, verify_rollouts,
 )
+from hegel_contingency.v6.preparation_value import _physical_veto
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -373,12 +374,71 @@ def test_g0_stream_d_preventive_selection_and_base_priority():
 
 
 def test_g0_map_boundary_limits_the_swept_stop():
-    obs = _frame(0, speed=6.)
+    obs = _frame(0, speed=6., geometry_source="map")
     boundary = MapPolylineV6(((9., -3.), (9., 3.)), "boundary")
     assert VisibleShield().tick(obs).shield_status == "BASE_PASS"
     tick = VisibleShield().tick(replace(obs, map_polylines=(boundary,)))
     assert tick.first_rejection_reason_by_candidate["a_base"] == "road/boundary"
     assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
+
+
+def test_g0_native_stop_follows_the_bend_but_still_checks_transverse_walls():
+    # A straight 0.50 s prefix, followed by a 90 degree right turn.
+    theta = np.arange(19) * math.pi / 36
+
+    def arc(radius):
+        return np.column_stack((3.5 + radius*np.sin(theta), 6. - radius*np.cos(theta)))
+
+    outer, inner = arc(7.75), arc(4.25)
+    curbs = tuple(MapPolylineV6(points, "boundary") for points in (outer, inner))
+    obs = replace(_frame(0, speed=6., geometry_source="map"),
+                  route_waypoints_local=arc(6.), map_polylines=curbs)
+    offset = CandidateAction("offset", ControlCommand(.5, 0., -.3))
+    tick = VisibleShield().tick(obs, preventive=(offset,))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate == {"offset": "road/boundary"}
+    # A wall at 60 degrees catches only the route-following stop. The
+    # straight extrapolation would pass entirely to the left of this wall.
+    wall = MapPolylineV6((outer[12], inner[12]), "boundary")
+    blocked = VisibleShield().tick(replace(obs, map_polylines=(wall,)))
+    assert blocked.first_rejection_reason_by_candidate["a_base"] == "road/boundary"
+    assert blocked.u_issued.brake > 0.
+
+
+def test_g0_native_map_corridor_still_checks_the_committed_steer():
+    def approach(steer):
+        obs = _frame(0, command=(.5, 0., steer), speed=6., steer_actual=steer,
+                     geometry_source="map")
+        return VisibleShield().tick(replace(obs, route_waypoints_local=((20., 0.),)))
+
+    # Both held angles leave the corridor eventually. Only the larger one
+    # carries the front corner outside within the first ten ticks.
+    assert approach(.2).shield_status == "BASE_PASS"
+    assert approach(.3).first_rejection_reason_by_candidate["a_base"] == "road/boundary"
+
+
+@pytest.mark.parametrize("source", ["map", "perception"])
+def test_g0_steer_change_checks_the_full_corridor_without_polylines(source):
+    obs = _frame(0, speed=6., geometry_source=source)
+    offset = CandidateAction("offset", ControlCommand(.5, 0., .3))
+    tick = VisibleShield().tick(obs, preventive=(offset,))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate == {"offset": "road/boundary"}
+
+
+def test_g0_perceived_paint_only_constrains_modified_steering():
+    paint = MapPolylineV6(((0., .9), (20., .9)), "boundary")
+    obs = replace(_frame(0, speed=6., geometry_source="perception"),
+                  route_waypoints_local=((20., 0.),), map_polylines=(paint,))
+    native = CandidateAction("longitudinal", ControlCommand(0., .1, 0.))
+    offset = CandidateAction("offset", ControlCommand(0., .1, .01))
+    tick = VisibleShield().tick(obs, preventive=(native, offset))
+    assert tick.shield_status == "BASE_PASS"
+    assert tick.first_rejection_reason_by_candidate == {"offset": "road/boundary"}
+    shield = VisibleShield()
+    standard = shield.previewer.preview(obs)
+    assert _physical_veto(shield, obs, (), shield.plant, native, standard) == ""
+    assert _physical_veto(shield, obs, (), shield.plant, offset, standard) == "road/boundary"
 
 
 def test_g0_launch_cap_reserves_both_delay_and_braking_distance():
@@ -454,7 +514,7 @@ def test_g1_parking_exit_cleared_pulse_full_stop_then_base():
     for t in ticks[2:]:
         assert t.selected_action_id == "a_creep"
         assert t.shield_status == "VERIFIED_PULSE"
-        assert 0 < t.u_issued.throttle <= .5 and t.u_issued.brake == 0
+        assert 0 < t.u_issued.throttle <= .45 and t.u_issued.brake == 0
         assert t.u_issued.steer == -.65
         assert t.u_verified == t.u_issued == t.u_feedback
         assert min(t.min_visible_clearance_m, t.min_rear_clearance_m) >= 0.
@@ -463,6 +523,29 @@ def test_g1_parking_exit_cleared_pulse_full_stop_then_base():
     tail = [shield.tick(_frame(i)) for i in range(6, 14)]
     assert all(t.progress_state == "REASSESS" and t.u_issued.brake == 1. for t in tail[:-1])
     assert tail[-1].progress_state == "BASE" and tail[-1].shield_status == "BASE_PASS"
+
+
+def test_g1_launch_past_parked_neighbor_with_receding_lead():
+    # The lead starts inside the comfort buffer but opens its gap immediately.
+    # The parked neighbor stays alongside even after the lead has cleared.
+    tracks = (_vehicle("parked", 1., 3.4), _vehicle("departing", 6.6, vx=6.))
+    shield = VisibleShield()
+    ticks = [shield.tick(_frame(i, tracks)) for i in range(3)]
+    assert [t.progress_state for t in ticks] == ["HOLD", "HOLD", "VERIFIED_PULSE"]
+    assert ticks[-1].selected_action_id == "a_creep"
+    assert ticks[-1].u_issued == ControlCommand(.45, 0., 0.)
+    assert ticks[-1].min_visible_clearance_m > 0.
+
+
+def test_g1_adjacent_headway_exemption_keeps_swept_contact_veto():
+    ego = EgoStateV6(speed_mps=6.)
+    commands = (ControlCommand(.5, 0., 0.), ControlCommand(.5, 0., .6))
+    bank = rollout_bank(ego, (), commands, BrakingPlantEnvelope())
+    sweep = verify_rollouts(bank, ego, (_vehicle("parked", 6., 3.4),))
+    assert sweep.visible[0] > 0. and sweep.visible[1] <= 0.
+    assert sweep.initial_clearance[0] > 2.25 > sweep.initial_clearance[1]
+    assert sweep.peak_deficit[0] == sweep.final_deficit[0] == 0.
+    assert sweep.visible_reason[1] == "visible/parked/stationary"
 
 
 def test_g1_parking_exit_blocked_and_first_tick_abort():
@@ -522,6 +605,26 @@ def test_g1_no_elapsed_override_or_reused_capture_release():
         assert t.progress_state == ("HOLD" if i < 18 else "VERIFIED_PULSE")
 
 
+def test_g1_parallel_and_oncoming_traffic_need_evidence_for_a_cut_in():
+    parallel = _vehicle("parallel", 4.8, 3.5, vx=6.)
+    oncoming = replace(_vehicle("oncoming", 12., -3.5, vx=-8.), yaw_rad=math.pi)
+    obs = _frame(0, (parallel, oncoming), speed=6.)
+    assert VisibleShield().tick(obs).shield_status == "BASE_PASS"
+
+    def motions(track):
+        return {m.name: m for m in motion_hypotheses(track, [0., 1., 3.])}
+
+    assert set(motions(parallel)) == {"constant_velocity", "braking_lead"}
+    assert set(motions(oncoming)) == {"constant_velocity"}
+    assert "lateral_cut_in" in motions(replace(parallel, yaw_rad=-.2))
+    assert "lateral_cut_in" not in motions(replace(parallel, center_xy=(-4., 3.5), yaw_rad=-.2))
+    merging = replace(parallel, center_xy=(4.8, 2.4), velocity_xy=(6., -.8), width_m=1.8)
+    np.testing.assert_allclose(motions(merging)["lateral_cut_in"].y, (2.4, 1.25, 0.))
+    tick = VisibleShield().tick(replace(obs, tracks=(merging,)))
+    assert tick.first_rejection_reason_by_candidate["a_base"] == "visible/parallel/lateral_cut_in"
+    assert tick.shield_status == "SHIELD_MODULATED" and tick.u_issued.brake > 0.
+
+
 def test_g1_moving_van_is_both_occluder_and_braking_threat():
     boxes = [[0., 4.8 + 16.8, 0., 2., 4.8, 2., -math.pi, 0., 8.]]
     (van,), _ = vad_detections_to_tracks_v6(boxes, [.98], [1])
@@ -579,3 +682,17 @@ def test_g1_no_escape_reports_each_rejection_and_mitigates():
     why = t.first_rejection_reason_by_candidate
     assert set(why) == {"a_base", "a_coast", "a_soft", "a_medium", "a_firm", "a_stop"}
     assert set(why.values()) == {"visible/barrier/stationary"}
+
+
+def test_g1_red_light_mitigation_does_not_reward_excess_rear_clearance():
+    obs = _frame(0, (_vehicle("follower", -23.55, vx=15.),), speed=17.5,
+                 speed_limit_mps=21., red_light_stop_dist_m=4., geometry_source="map")
+    # Both maneuvers avoid the follower. Coasting leaves more room behind.
+    commands = (ControlCommand(0., 0., 0.), ControlCommand(0., 1., 0.))
+    bank = rollout_bank(obs.ego, (), commands, BrakingPlantEnvelope(), rear_horizon_s=4.3)
+    sweep = verify_rollouts(bank, obs.ego, obs.tracks)
+    np.testing.assert_allclose(sweep.rear, (4.21, .71), atol=.005)
+    tick = VisibleShield().tick(obs)
+    assert tick.shield_status == "NO_JOINT_FEASIBLE_ACTION"
+    assert set(tick.first_rejection_reason_by_candidate.values()) == {"terminal/red_light"}
+    assert tick.selected_action_id == "a_stop" and tick.u_issued == commands[1]

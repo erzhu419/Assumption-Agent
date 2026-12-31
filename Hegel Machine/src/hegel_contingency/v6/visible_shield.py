@@ -69,13 +69,25 @@ def _boundary_segments(lines):
                               classification="static")
 
 
-def _road_clearance(obs, bank, distance, eps):
+def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
+    """Check committed steering and the stopping path against physical edges."""
     ego = obs.ego
-    if not ego.geometry_valid:
-        return np.full(bank.x.shape[1], -1.)
+    native_steer = obs.native_command[2]
+    if actions is None:
+        native = np.all(np.abs(bank.steer[..., -1] - native_steer) <= 1e-6, axis=0)
+    else:
+        native = np.array([abs(a.command.steer - native_steer) <= 1e-6 for a in actions])
+    # VAD predicts paint. Only use it to constrain steering changes we propose.
+    ignore = native & (ego.geometry_source == "perception")
+    if ignore.all() or not ego.geometry_valid:
+        return np.where(ignore, CLEAR, -1.)
+
+    prefix = min(prefix_ticks, bank.x.shape[-1] - 1)
     route = obs.route_waypoints_local
     if route:
         x, y, heading, _ = sample_path_pose_and_curvature(route, distance)
+        # The sampler starts at the ego origin. Bounds already include the
+        # current lane offset, so lateral displacement starts at zero.
         lateral = (bank.y-y)*np.cos(heading) - (bank.x-x)*np.sin(heading)
         relative = bank.yaw-heading
     else:
@@ -84,12 +96,22 @@ def _road_clearance(obs, bank, distance, eps):
     gap = np.minimum(lateral-ego.left_boundary_m, ego.right_boundary_m-lateral) - half - eps
     # The projected extent can peak inside a turn, even with both ends clear.
     travel = np.abs(np.diff(lateral)) + 0.5*hypot(ego.length_m, ego.width_m)*np.abs(np.diff(relative))
-    result = (np.minimum(gap[..., 1:], gap[..., :-1]) - travel/2).min(axis=(0, 2))
+    intervals = np.minimum(gap[..., 1:], gap[..., :-1]) - travel/2
+    # Native steering is open-loop only for the FIFO and the command pulse.
+    intervals[:, native, prefix:] = CLEAR
+    result = np.minimum(gap[..., 0], intervals.min(axis=-1)).min(axis=0)
     segments = tuple(_boundary_segments(obs.map_polylines))
     if segments:
+        if route and native.any():
+            # Keep both plants' stopping distances. After the committed prefix
+            # the native controller follows the road, including into dead ends.
+            follow = native[:, None] & (np.arange(bank.x.shape[-1]) > prefix)
+            bank = replace(bank, x=np.where(follow, x, bank.x),
+                           y=np.where(follow, y, bank.y),
+                           yaw=np.where(follow, heading, bank.yaw))
         swept = verify_rollouts(bank, ego, segments, eps_hard=eps)
         result = np.minimum(result, np.minimum(swept.visible, swept.rear))
-    return result
+    return np.where(ignore, CLEAR, result)
 
 
 def _free_distance(ego, tracks, eps):
@@ -206,7 +228,7 @@ class VisibleShield:
         wu, wj, wp, wh = self.weights
         return wu*deviation + wj*jerk + wp*lost + wh*switch
 
-    def tick(self, obs, *, preventive=(), opportunity_chain=None) -> V6TickReceipt:
+    def tick(self, obs, *, preventive=(), opportunity_chain=None, policy_reference=None) -> V6TickReceipt:
         started = perf_counter_ns()
         prev = self._previous
         digest = validate_observation_v6(obs, prev.decision_ns if prev else -1,
@@ -236,8 +258,11 @@ class VisibleShield:
         cap = launch_speed_cap(ego.speed_limit_mps, plant.b_lower(ego.speed_mps, 1.), 0.30, free)
         actions = self.previewer.preview(obs, v_cap=cap, preventive=preventive)
         base = actions[0].command
-        if actions[0].action_id != "a_base" or base.as_tuple() != obs.native_command:
-            raise AssertionError("preview must preserve the native command")
+        # A promoted preparation changes the preferred slot, never the
+        # native steering reference used for the road check.
+        reference = obs.native_command if policy_reference is None else policy_reference.command.as_tuple()
+        if actions[0].action_id != "a_base" or base.as_tuple() != reference:
+            raise AssertionError("preview must preserve the reference command")
         creep = next((j for j, a in enumerate(actions) if a.action_id == "a_creep"), None)
         remaining = {creep: release.remaining_ticks} if (
             creep is not None and release.remaining_ticks) else None
@@ -248,7 +273,7 @@ class VisibleShield:
         np.cumsum(steps, axis=-1, out=distance[..., 1:])
         sweep = verify_rollouts(bank, ego, tracks, eps_hard=eps,
                                 measurement_age_s=obs.measurement_age_s)
-        road = _road_clearance(obs, bank, distance, eps)
+        road = _road_clearance(obs, bank, distance, eps, actions=actions)
         terminal = _terminal_reasons(obs, actions, bank, distance)
         rejects = {}
         for j, action in enumerate(actions):
@@ -267,7 +292,7 @@ class VisibleShield:
             ages.extend(line.observation_age_s for line in obs.map_polylines)
             evidence = LaunchEvidence(
                 sweep.visible[j], sweep.rear[j], road[j],
-                max(0., comfort_buffer(ego.speed_mps) - sweep.initial_clearance),
+                max(0., comfort_buffer(ego.speed_mps) - sweep.initial_clearance[j]),
                 sweep.peak_deficit[j], sweep.final_deficit[j],
                 _clearer_exit(obs, tracks, bank, j, free, eps), max(ages),
                 min(cap, actions[j].target_speed_mps), bank.speed[:,j].max())
@@ -310,8 +335,10 @@ class VisibleShield:
 
             def mitigation(j):
                 front, back = sweep.visible[j], sweep.rear[j]
-                return (min(front, back), front, -sweep.impact_speed[j],
-                        not terminal[j], road[j], actions[j].command.brake)
+                front_pen, back_pen = min(0.0, front), min(0.0, back)
+                road_pen = min(0.0, road[j])
+                return (min(front_pen, back_pen), front_pen, -sweep.impact_speed[j],
+                        not terminal[j], road_pen, actions[j].command.brake)
 
             chosen = max(choices or allowed, key=mitigation)
         selected = actions[chosen]

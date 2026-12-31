@@ -174,15 +174,21 @@ def motion_hypotheses(track, times, *, measurement_age_s=0.0):
         result.append(MotionHypothesis("crossing_pedestrian", xx, yy, yaw,
                                        margin + (0.35*speed + 0.15)*t))
     elif track.classification in ("vehicle", "cyclist", "unknown") and speed > 0.3:
-        dt = np.minimum(t, speed/6.0)
-        scale = dt*(1.0 - 3.0*dt/speed)
-        result.append(MotionHypothesis("braking_lead", x+vx*scale, y+vy*scale, yaw, margin))
-        # A lateral cut-in toward the ego corridor, with a turning footprint.
-        side = -1.0 if y > 0 else 1.0
-        rate = min(1.5, speed*0.3)
-        shift = side*np.minimum(3.5, rate*t)
-        angle = side*atan2(rate, speed)*np.minimum(t, 1.0)
-        result.append(MotionHypothesis("lateral_cut_in", xx, yy+shift, yaw+angle, margin))
+        if not (vx < -0.3 and abs(y) > 2.2):
+            dt = np.minimum(t, speed/6.0)
+            scale = dt*(1.0 - 3.0*dt/speed)
+            result.append(MotionHypothesis("braking_lead", x+vx*scale, y+vy*scale, yaw, margin))
+        # Latent intent belongs to the occlusion model. Only extrapolate
+        # observed encroachment, counting the measured lateral speed once.
+        inward = -1.0 if y > 0.0 else (1.0 if y < 0.0 else 0.0)
+        v_in = inward * vy
+        sin_in = inward * sin(track.yaw_rad)
+        if (x + track.length_m / 2.0 > -1.0 and abs(y) > 0.5
+                and (v_in > 0.35 or (vx > 0.3 and sin_in > 0.14))):
+            rate = min(1.5, max(0.5, v_in + 0.35))
+            shift = inward * np.minimum(min(abs(y), 2.5), rate * t)
+            angle = inward * atan2(rate, max(0.5, speed)) * np.minimum(t, 1.0)
+            result.append(MotionHypothesis("lateral_cut_in", xx, y+shift, yaw+angle, margin))
     return tuple(result)
 
 
@@ -196,7 +202,7 @@ class SweepResult:
     visible: np.ndarray
     rear: np.ndarray
     impact_speed: np.ndarray
-    initial_clearance: float
+    initial_clearance: np.ndarray
     peak_deficit: np.ndarray
     final_deficit: np.ndarray
     visible_reason: Tuple[str, ...]
@@ -232,11 +238,13 @@ def _gaps(bank, ego, track, motion, c, s, rotation, eps):
     a, b = ego.length_m/2, ego.width_m/2
     p, q = track.length_m/2, track.width_m/2
     g = np.abs(dx*c + dy*s) - (a + p*ac + q*ass)
-    np.maximum(g, np.abs(dy*c - dx*s) - (b + q*ac + p*ass), out=g)
+    lat_gap = np.abs(dy*c - dx*s) - (b + q*ac + p*ass)
+    np.maximum(g, lat_gap, out=g)
     np.maximum(g, np.abs(dx*ct + dy*st) - (p + a*ac + b*ass), out=g)
     np.maximum(g, np.abs(dy*ct - dx*st) - (q + b*ac + a*ass), out=g)
     margin = motion.margin + eps
     g -= margin
+    lat_gap -= margin
     bound = (np.hypot(np.diff(dx), np.diff(dy)) + rotation
              + _radius(track)*np.abs(np.diff(motion.yaw)) + np.abs(np.diff(margin)))
     samples = np.minimum(g[..., :-1], g[..., 1:])
@@ -269,7 +277,7 @@ def _gaps(bank, ego, track, motion, c, s, rotation, eps):
             lower[i, j, k] = _refine(
                 ego_box(k), ego_box(k+1), actor_box(k), actor_box(k+1),
                 g[i, j, k], g[i, j, k+1], margin[k], margin[k+1], bound[i, j, k], 8)
-    return g, lower
+    return g, lower, samples, lat_gap
 
 
 def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
@@ -279,7 +287,7 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
     n = bank.x.shape[1]
     front, rear = np.full(n, CLEAR), np.full(n, CLEAR)
     impact, peak, final = np.zeros(n), np.zeros(n), np.zeros(n)
-    initial = CLEAR
+    initial = np.full(n, CLEAR)
     front_reason, rear_reason = [""]*n, [""]*n
     c, s = np.cos(bank.yaw), np.sin(bank.yaw)
     rotation = _radius(ego)*np.abs(np.diff(bank.yaw))
@@ -294,7 +302,7 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
         behind = _rear(track)
         minima, reasons = (rear, rear_reason) if behind else (front, front_reason)
         for motion in motion_hypotheses(track, bank.t, measurement_age_s=measurement_age_s):
-            g, lower = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
+            g, lower, samples, lat_gap = _gaps(bank, ego, track, motion, c, s, rotation, eps_hard)
             worst = lower.min(axis=(0, 2))
             hit = np.flatnonzero((worst <= 0) & (worst < minima))
             if hit.size:
@@ -303,10 +311,14 @@ def verify_rollouts(bank, ego, tracks, *, eps_hard=0.05, measurement_age_s=0.0):
                     reasons[j] = ("rear" if behind else "visible") + "/" + who + "/" + motion.name
             np.minimum(minima, worst, out=minima)
             if not behind:
-                initial = min(initial, float(g[0,0,0]))
-                deficit = interval_buffers - lower
-                np.maximum(peak, deficit.max(axis=(0, 2)), out=peak)
-                np.maximum(final, (buffers[..., -1]-g[..., -1]).max(axis=0), out=final)
+                # Each steering candidate sweeps its own corridor. Use the
+                # same tracks and sampled gaps for all three headway metrics.
+                headway = lat_gap.min(axis=(0, 2)) < 0.45
+                np.minimum(initial, g[0, 0, 0], out=initial, where=headway)
+                deficit = interval_buffers - samples
+                np.maximum(peak, deficit.max(axis=(0, 2)), out=peak, where=headway)
+                np.maximum(final, (buffers[..., -1]-g[..., -1]).max(axis=0),
+                           out=final, where=headway)
                 if np.any(worst <= 0):
                     speeds = np.maximum(bank.speed[..., :-1], bank.speed[..., 1:])
                     np.maximum(impact, np.where(lower <= 0, speeds, 0.0).max(axis=(0, 2)),

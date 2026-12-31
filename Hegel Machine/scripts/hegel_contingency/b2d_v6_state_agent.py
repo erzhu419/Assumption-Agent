@@ -131,17 +131,75 @@ def _track(actor, tf, offset):
         occluder_capable=kind == "vehicle" and (box.extent.z >= 1. or box.extent.x >= 2.4))
 
 
+def _has_lane_neighbors(wp):
+    return carla is not None and hasattr(carla, "LaneType") and hasattr(wp, "get_left_lane")
+
+
+def _driving_neighbor(wp, side):
+    get_lane = getattr(wp, "get_left_lane" if side < 0 else "get_right_lane", None)
+    neighbor = get_lane() if get_lane is not None else None
+    if neighbor is not None and getattr(neighbor, "lane_type", None) == carla.LaneType.Driving:
+        return neighbor
+    return None
+
+
+def _drivable_bounds(near, width, offset):
+    def lane_key(wp):
+        return (getattr(wp, "road_id", None), getattr(wp, "section_id", None),
+                getattr(wp, "lane_id", id(wp)))
+
+    def extent(side):
+        reach = width / 2.
+        if not _has_lane_neighbors(near):
+            return reach
+        wp, visited = near, {lane_key(near)}
+        for _ in range(4):
+            wp = _driving_neighbor(wp, side)
+            if wp is None or wp.lane_width <= 0.:
+                break
+            key = lane_key(wp)
+            if key in visited:
+                break
+            visited.add(key)
+            reach += wp.lane_width
+            # Across the OpenDRIVE centerline left/right flip. Include only
+            # that first opposing lane and never follow its reversed links.
+            if getattr(near, "lane_id", 0) * getattr(wp, "lane_id", 0) < 0:
+                break
+        return reach
+
+    left, right = -extent(-1) - offset, extent(1) - offset
+    if getattr(near, "is_junction", False):
+        span = max(width, 6.)
+        left, right = min(left, -span), max(right, span)
+    return left, right
+
+
 def _lane_lines(tf, offset, waypoints):
     """Project both edges of the densified CARLA lane in the ego box frame."""
     edges, classes, lines = ([], []), {}, []
+
+    def flush_edges():
+        for side, points in zip((-1, 1), edges):
+            if len(points) >= 2:
+                lines.append(MapPolylineV6(points, classes[side]))
+            points.clear()
+
     for wp, _ in waypoints:
+        if getattr(wp, "is_junction", False):
+            flush_edges()
+            continue
         if wp.lane_width <= 0.:
             break
         x, y = fixtures.project(tf, wp.transform.location)
         angle = math.radians(wp.transform.rotation.yaw - tf.rotation.yaw)
         for side, attr, points in zip((-1, 1), ("left_lane_marking", "right_lane_marking"), edges):
-            marking = getattr(getattr(wp, attr, None), "type", None)
-            kind = "divider" if str(marking).split(".")[-1] == "Broken" else "boundary"
+            if _has_lane_neighbors(wp):
+                divider = _driving_neighbor(wp, side) is not None
+            else:
+                marking = getattr(getattr(wp, attr, None), "type", None)
+                divider = str(marking).split(".")[-1] in ("Broken", "NONE", "None")
+            kind = "divider" if divider else "boundary"
             if points and classes[side] != kind:
                 if len(points) >= 2:
                     lines.append(MapPolylineV6(points, classes[side]))
@@ -156,8 +214,7 @@ def _lane_lines(tf, offset, waypoints):
                 if ((u-a)*dx + (v-b)*dy > 0 and abs((u-a)*dy - (v-b)*dx) < 1e-6):
                     points.pop()
             points.append(point)
-    lines.extend(MapPolylineV6(points, classes[side]) for side, points in zip((-1, 1), edges)
-                 if len(points) >= 2)
+    flush_edges()
     return tuple(lines)
 
 
@@ -271,7 +328,7 @@ class HegelB2DV6StateAgent(AutonomousAgent):
         center = fixtures.transformed(carla, tf, *fixtures.xyz(box.location))
         _, offset = fixtures.project(near.transform, center)
         width = float(near.lane_width) if near.lane_width > 0. else 3.5
-        left, right = -width / 2. - offset, width / 2. - offset
+        left, right = _drivable_bounds(near, width, offset)
         valid = near.lane_width > 0. and left < 0. < right
         yaw_rate = math.radians(ego.get_angular_velocity().z) if hasattr(ego, "get_angular_velocity") else 0.
         steer = ego.get_control().steer if hasattr(ego, "get_control") else 0.

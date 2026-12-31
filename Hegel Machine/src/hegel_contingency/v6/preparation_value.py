@@ -15,7 +15,6 @@ from .curved_path import sample_path_pose_and_curvature
 from .execution_receipt import OPPORTUNITY_STAGES, V6TickReceipt
 from .information_model import InformationTimingModel
 from .native_preview import DirectControlPreviewer, VadNativePreviewer
-from .observations import observation_digest
 from .occlusion_loci import (
     OCCLUDED_WITH_SUPPORT, extract_occlusion_loci, signed_conflict_gaps,
 )
@@ -317,7 +316,7 @@ def _physical_veto(shield, obs, history, plant, proposal, standard):
     if sweep.visible_reason[0] or sweep.rear_reason[0]:
         return sweep.visible_reason[0] or sweep.rear_reason[0]
     distance = _integrate(bank.speed)
-    if _road_clearance(obs, bank, distance, shield.eps_hard)[0] <= 0:
+    if _road_clearance(obs, bank, distance, shield.eps_hard, actions=(proposal,))[0] <= 0:
         return "road/boundary"
     return _terminal_reasons(obs, (proposal,), bank, distance)[0]
 
@@ -408,7 +407,6 @@ class V6Controller:
         policy = proposal = winner = None
         changed = feasible = False
         veto = ""
-        reference = obs
         if contracts:
             extras = contracts if isinstance(self.previewer, VadNativePreviewer) else tuple(
                 direct_action(obs, c, plant) for c in contracts)
@@ -431,13 +429,12 @@ class V6Controller:
                 feasible = not veto
                 if feasible and value.preferred and changed:
                     winner = proposal
-                    reference = replace(obs, native_command=winner.command.as_tuple())
             policy = _PolicyPreview(self.previewer, standard, winner)
             shield.previewer = policy
 
         try:
-            raw = shield.tick(reference, preventive=() if winner is None else (winner,),
-                              opportunity_chain=flags)
+            raw = shield.tick(obs, preventive=() if winner is None else (winner,),
+                              opportunity_chain=flags, policy_reference=winner)
         finally:
             shield.previewer = self.previewer
         self.last_loci, self.last_value = loci, value
@@ -447,15 +444,13 @@ class V6Controller:
         if winner is not None:
             action_id = policy.original_id(action_id)
             reasons = {policy.original_id(k): v for k, v in reasons.items()}
-            # Restore the actual sensor digest and native-control baseline.
+            # Restore the native-control baseline.
             # No verified/issued/feedback command is ever rewritten.
             base = standard[0].command
-            evidence.update(observation_digest=observation_digest(obs), u_base=base,
-                            overlay_override=raw.u_issued != base)
+            evidence.update(u_base=base, overlay_override=raw.u_issued != base)
             if raw.shield_status == "BASE_PASS":
                 evidence["shield_status"] = "SHIELD_MODULATED"
             shield._last_action = action_id
-            shield._previous = obs
         if veto:
             reasons[proposal.action_id] = veto
         selected = winner is not None and winner.action_id == action_id

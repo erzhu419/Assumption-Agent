@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import sys
 from time import perf_counter_ns
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -533,6 +534,56 @@ def test_g2_vad_end_to_end_pid_and_telemetry(tmp_path, monkeypatch, suffix):
         assert data["steps"][0]["opportunity_chain"]["selected"]
     other, _ = _vad_replay(tmp_path, monkeypatch, arm, variant=7)
     assert other == trace
+
+
+def _lane_waypoint(x=0., lane_id=-1, width=3.5, left=None, right=None):
+    tf = SimpleNamespace(location=SimpleNamespace(x=x, y=0.), rotation=SimpleNamespace(yaw=0.))
+    return SimpleNamespace(transform=tf, lane_width=width, lane_type="Driving", is_junction=False,
+                           road_id=4, section_id=0, lane_id=lane_id,
+                           get_left_lane=lambda: left, get_right_lane=lambda: right)
+
+
+def test_g2_state_lane_edges_skip_junctions_and_recognize_driving_neighbors(monkeypatch):
+    monkeypatch.setattr(state, "carla", SimpleNamespace(LaneType=SimpleNamespace(Driving="Driving")))
+    adjacent, sidewalk = _lane_waypoint(lane_id=1), SimpleNamespace(lane_type="Sidewalk")
+    route = []
+    for x in range(6):
+        wp = _lane_waypoint(x, left=adjacent, right=sidewalk)
+        wp.is_junction = x in (2, 3)
+        wp.left_lane_marking = SimpleNamespace(type="Solid")
+        wp.right_lane_marking = SimpleNamespace(type="Broken")
+        route.append((wp, None))
+    tf = route[0][0].transform
+    lines = state._lane_lines(tf, tf.location, route)
+    assert [(line.lane_class, line.points_xy) for line in lines] == [
+        ("divider", ((0., -1.75), (1., -1.75))),
+        ("boundary", ((0., 1.75), (1., 1.75))),
+        ("divider", ((4., -1.75), (5., -1.75))),
+        ("boundary", ((4., 1.75), (5., 1.75))),
+    ]
+    # Lightweight waypoints expose only paint, with no lane graph.
+    for (wp, _), marking in zip(route, ("Broken", "NONE", "None")):
+        del wp.get_left_lane, wp.get_right_lane
+        wp.is_junction = False
+        wp.right_lane_marking.type = marking
+    lines = state._lane_lines(tf, tf.location, route[:3])
+    assert [line.lane_class for line in lines] == ["boundary", "divider"]
+
+
+def test_g2_state_drivable_bounds_include_one_opposite_lane_and_stop_at_cycles(monkeypatch):
+    monkeypatch.setattr(state, "carla", SimpleNamespace(LaneType=SimpleNamespace(Driving="Driving")))
+    opposing = _lane_waypoint(lane_id=1, width=3., right=_lane_waypoint(lane_id=2))
+    left = _lane_waypoint(lane_id=-1, left=opposing)
+    opposing.get_left_lane = Mock(side_effect=AssertionError("opposing lane faces the other way"))
+    right = _lane_waypoint(lane_id=-3, right=_lane_waypoint(lane_id=-2))
+    near = _lane_waypoint(lane_id=-2, left=left, right=right)
+    assert state._drivable_bounds(near, near.lane_width, .25) == (-8.5, 5.)
+    near.is_junction = True
+    assert state._drivable_bounds(near, near.lane_width, .25) == (-8.5, 6.)
+    chain = None
+    for lane_id in range(-6, 0):
+        chain = _lane_waypoint(lane_id=lane_id, right=chain)
+    assert state._drivable_bounds(chain, chain.lane_width, 0.) == (-1.75, 15.75)
 
 
 @pytest.mark.parametrize("arm", ["B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full"])
