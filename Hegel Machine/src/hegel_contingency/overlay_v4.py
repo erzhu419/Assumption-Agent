@@ -27,7 +27,7 @@ from . import selection_v4
 from ._ed25519_v3 import ed25519_valid_public_key
 from .canonical import canonical_digest
 from .contact_adjudication import (
-    ContactProfile, _windows as _contact_windows, contact_censoring_metadata, extract_harm_atoms, serialize_harm_atoms,
+    ContactProfile, contact_censoring_metadata, extract_harm_atoms, serialize_harm_atoms,
 )
 from .contracts import _digest
 from .ipc_protocol import decode_msg, encode_msg, make_packet_digest
@@ -1445,550 +1445,128 @@ def _dev_panels_v44(panels):
     return result
 
 
-def _checkpoint_profile_v44(events, ticks):
-    """Recover role onsets for harm comparison without inventing spawn-local actor IDs."""
-    ego = [event for event in events if event[1] == "ego"]
-    onsets = {}
-    for tick, _, _, role, _ in ego:
-        onsets[role] = min(tick, onsets.get(role, tick))
-    first = min(onsets.values(), default=None)
-    pairs = tuple(sorted(onsets.items()))
-    return ContactProfile(first, frozenset(r for r, t in pairs if t == first), frozenset(onsets), pairs,
-                          len(ego), 0 if first is None else max(0, ticks - first - 1),
-                          make_packet_digest(ego), _contact_windows(first, pairs))
+def _verify_backend_v4(reg):
+    backend = reg["native_backend_seal"]
+    if (not isinstance(backend, dict) or any(backend.get(k) != v for k, v in _SPEC["backend"].items())
+            or backend.get("fallback_allowed", False) is not False
+            or backend.get("shared_object_sha256") != backend.get("compiled_binary_sha256")):
+        raise ValueError("invalid v4/2 backend or cohort pins")
+    _digest(backend.get("shared_object_sha256"))
+    native = _worker_backend(reg)
+    if native.pop("backend_seal_digest", None) != canonical_digest(native):
+        raise ValueError("invalid native backend seal digest")
 
 
-def _check_readiness_arm_v44(arm, attempt):
-    """A summary can omit trajectory fields. Every retained field must describe its PASS."""
-    checkpoint = attempt["checkpoint"]
-    events = checkpoint["observed_contacts"]
-    ticks = checkpoint["last_confirmed_frame"]
-    first = min((e[0] for e in events if e[1] == "ego"), default=None)
-    scene = [(t, actor, other) for t, channel, actor, other, _ in events if channel == "scene"]
-    rear = attempt.get("rear_first_scene_contact_frame")
-    censored = first is not None and ticks - first < 40
-    if censored and attempt["arm"] in ROSTER_V4_4:
-        raise ValueError("right_censored_harm_ambiguity")
-    if arm is None:
-        # A root assignment may stand in for the episode projection. The
-        # mandatory PASS still supplies the entire contact and command clocks.
-        arm = dict(attempt_uid=attempt["attempt_uid"], censoring=dict(right_censored=censored))
-    screen._check_compact_mode_v44(arm)
-    eligible = attempt.get("rescue_eligible", True)
-    if (type(eligible) is not bool or arm["censoring"]["right_censored"] is not censored
-            or any(type(arm[k]) is not bool for k in ("completed", "timeout", "legal") if k in arm)
-            or arm.get("completed") and arm.get("timeout")):
-        raise ValueError("invalid prospective DEV arm")
-    expected = dict(ticks=ticks, trajectory_digest=attempt["row_digest"], first_ego_contact_frame=first,
-                    evidence_terminal_tick=ticks, live_ego_contact_first_tick=first,
-                    terminal_callback_reconciliation_ok=True,
-                    first_scene_contact_frame=min((t for t, _, _ in scene), default=None),
-                    rear_first_scene_contact_frame=rear, first_scene_collision_frame=rear,
-                    follower_tracking_ok=True, rescue_eligible=eligible and first is not None and not censored,
-                    applied_commands_digest=checkpoint["applied_commands_digest"],
-                    actor_states_digest=checkpoint["actor_states_digest"],
-                    physical_callbacks_digest=canonical_digest(events), physical_callbacks=events,
-                    applied_without_gear_digest=attempt["applied_without_gear_digest"],
-                    observation_feedback_digest=attempt["observation_feedback_digest"],
-                    referenced_prefix_digests=attempt.get("referenced_prefix_digests", {}))
-    # Absolute clocks require a local origin. The checkpoint itself uses relative ticks.
-    if any(k in arm for k in ("observation_start_frame", "last_applied_frame", "terminal_snapshot_frame",
-                              "terminal_frame", "live_ego_drained_frame")):
-        start = arm["observation_start_frame"]
-        if type(start) is not int or start < 0:
-            raise ValueError("invalid DEV observation origin")
-        expected.update(last_applied_frame=start + ticks, terminal_snapshot_frame=start + ticks,
-                        terminal_frame=start + ticks)
-    if any(k in arm for k in ("task_terminal_tick", "task_burden_ticks", "post_contact_extension_ticks",
-                              "live_ego_drained_frame", "live_ego_snapshot_count")):
-        task = arm["task_terminal_tick"]
-        if (type(task) is not int or not 1 <= task <= ticks or first is not None and first > task
-                or ticks != (task if first is None else max(task, first + 40))):
-            raise ValueError("invalid DEV task terminal clock")
-        expected.update(task_burden_ticks=task, post_contact_extension_ticks=ticks - task)
-        if "live_ego_drained_frame" in arm:
-            expected["live_ego_drained_frame"] = arm["observation_start_frame"] + task
-        if "live_ego_snapshot_count" in arm and not screen._scripts().matrix._live_snapshot_count_ok_v44(
-                arm["live_ego_snapshot_count"], first, task, (e[0] for e in events if e[1] == "ego")):
-            raise ValueError("invalid DEV task callback count")
-    if "scene_contact_events" in arm or "contact_profile" in arm:
-        expected["scene_contact_events"] = [[arm["observation_start_frame"] + t, a, b] for t, a, b in scene]
-        if min((f for f, a, b in expected["scene_contact_events"] if "rear" in (a, b)), default=None) != rear:
-            raise ValueError("DEV rear contact contradicts producer PASS")
-    if (arm["attempt_uid"] != attempt["attempt_uid"] or any(
-            type(arm[k]) is not type(value) or arm[k] != value for k, value in expected.items() if k in arm)):
-        raise ValueError("DEV episode does not match its producer PASS")
-    arm = dict(expected, **arm)
-    if "physical_evidence_digest" in arm:
-        _digest(arm["physical_evidence_digest"])
-    if "contact_profile" in arm:
-        arm = dict(arm, contact_profile=ContactProfile.from_dict(arm["contact_profile"]))
-        screen.verify_attempt_contacts_v44(arm, attempt)
-        censoring = contact_censoring_metadata(arm["contact_profile"], last_applied_frame=ticks)
-        if any(arm["censoring"][k] != v for k, v in censoring.items() if k in arm["censoring"]):
-            raise ValueError("DEV censoring contradicts producer PASS")
-        if {"task_terminal_tick", "terminal_snapshot_frame", "last_applied_frame", "max_ticks"} <= arm.keys():
-            _verify_terminal_clock(arm, attempt["regime"], attempt["follower_cohort"], v44=True)
-    elif screen._compact_non_gear_digest_v44(arm) not in (None, attempt.get("compact_non_gear_digest")):
-        raise ValueError("DEV prefixes contradict producer PASS")
-    if "contact_profile" not in arm:
-        arm["contact_profile"] = _checkpoint_profile_v44(events, ticks)
-    for field, alias in (("completed", "task_completed"), ("completed", "geometric_completed"),
-                         ("completed", "task_geometric_completed"), ("timeout", "task_timeout")):
-        if alias in arm and (type(arm[alias]) is not bool or arm.setdefault(field, arm[alias]) is not arm[alias]):
-            raise ValueError("inconsistent DEV task outcome")
-    if arm.get("completed") and arm.get("timeout"):
-        raise ValueError("completed DEV arm timed out")
-    if arm.get("legal") is False or any(k in arm for k in (
-            "legal_full", "legal_pre_contact", "contact_legality_class", "first_illegal_applied_frame",
-            "max_lane_excess_pre_contact_m", "max_lane_excess_post_contact_m")):
-        decision = _legality_decision_v44(arm, attempt["regime"])
-        if attempt["arm"] in ROSTER_V4_4 and decision["binding_failure"]:
-            raise ValueError("binding DEV legality failure")
-    safe = first is None and arm.get("completed", True) and not arm.get("timeout") and arm.get("legal", True)
-    if "safe" in arm and arm["safe"] is not safe:
-        raise ValueError("DEV safety contradicts producer PASS")
-    if not safe or "completed" in arm and "legal" in arm:
-        arm["safe"] = safe
-    return arm
-
-
-def _check_readiness_inventory_v44(panel, receipt):
-    inventory = receipt["attempt_inventory"]
-    seals = receipt["policy_seals"]
-    roster = _matched_roster(_SPEC_4, seals)
-    if (not isinstance(inventory, list) or not inventory
-            or receipt["attempt_inventory_digest"] != canonical_digest(inventory)
-            or any(receipt[k] != v for k, v in _policy_pins(seals, _CANDIDATE_44).items())):
-        raise ValueError("inconsistent DEV inventory or policy seals")
-    # A summary without an assignment map must still identify the complete
-    # matched episode panel independently of the attempts being checked.
-    episode_arms = {}
-    for key, cell in receipt.get("episodes", {}).items():
-        uid, regime, timing = key.split("/")
-        if (not re.fullmatch("0|[1-9][0-9]*", uid) or timing != "exogenous"
-                or regime not in _regimes(panel) or cell.get("regime", regime) != regime
-                or set(cell["arms"]) != set(roster)):
-            raise ValueError("invalid DEV episode assignment")
-        for name, arm in cell["arms"].items():
-            episode_arms[int(uid), regime, name] = arm
-    if "root_families" in receipt:
-        families = receipt["root_families"]
-        if not isinstance(families, Mapping) or len(families) != _DEV[panel][0]:
-            raise ValueError("incomplete DEV root panel")
-        expected = _expected(families, panel, roster)
-    else:
-        expected = set(episode_arms)
-    accepted = screen.validate_attempt_inventory_v44(inventory, expected, follower_cohort=receipt["follower_cohort"],
-                                                      episodes=receipt.get("episodes"))
-    if "episodes" in receipt and episode_arms.keys() != accepted.keys():
-        raise ValueError("DEV episode does not match its producer PASS")
-    for key, item in accepted.items():
-        if panel == "dev_criticality" and key[1:] == ("E", _CANDIDATE_44) and item["collisions"]:
-            raise ValueError("dev_criticality_E_contact")
-        episode_arms[key] = _check_readiness_arm_v44(episode_arms.get(key), item)
-    return len(accepted) // len(roster), episode_arms
-
-
-def _check_readiness_edge_v44(edge, left, right):
-    """Even a projected edge must agree with both producers' relative callback clocks."""
-    receipt = edge.strict_receipt
-    # Only compare outcome fields supplied at both ends of a summary.
-    shared = left.keys() & right.keys()
-    clocks = [{k: arm[k] if k in shared else None for k in ("ticks", "completed", "timeout", "legal")}
-              for arm in (left, right)]
-    if (receipt.get("schema") != "direct-edge-v4/4" or edge.classification == "UNRESOLVED"
-            or not _edge_within_matched_horizon(edge, *clocks)
-            or receipt["contact_frame"] != left["first_ego_contact_frame"]
-            or receipt["missing_contact_impulse"]
-            or edge.rescue_credit_allowed and right["first_ego_contact_frame"] is not None):
-        raise ValueError("invalid DEV edge clock")
-    if all(arm["contact_profile"].raw_events is not None and "safe" in arm
-           and "physical_evidence_digest" in arm for arm in (left, right)):
-        _verify_edge_endpoints(edge, left, right, v44=True)
-        return
-    # The producer supplies the complete command, observation and callback
-    # commitments even when the summary omits one or both safety labels.
-    optional = {"completed", "timeout", "legal", "safe", "geometric_completed"} - shared
-    projected = [{k: v for k, v in arm.items() if k not in optional} for arm in (left, right)]
-    _verify_command_commitments_v44(receipt, *projected, edge.prefix_end_applied_frame)
-    first = left["first_ego_contact_frame"]
-    roles = [{other for t, channel, _, other, _ in arm["physical_callbacks"] if channel == "ego" and t == first}
-             for arm in (left, right)]
-    effect = receipt["effective_state_frame"]
-    if edge.common_primary_tick is not None:
-        if (right["first_ego_contact_frame"] != first or roles[0] != roles[1]
-                or roles[0] != set(edge.common_primary_roles)):
-            raise ValueError("DEV common primary contradicts producer PASS")
-    elif (first is not None and first == right["first_ego_contact_frame"] and roles[0] == roles[1]
-          and effect is not None and effect >= first):
-        raise ValueError("DEV strict edge conceals common primary")
-    _verify_callback_prefix_v44(edge, receipt, (left["physical_callbacks"], right["physical_callbacks"]))
-
-
-def _check_readiness_episode_v44(key, family, regime, cell, arms, edges):
-    """Recompute the binding decisions that survive a projection of the signed ledger."""
-    emergency, candidate = arms[_M], arms[_CANDIDATE_44]
-    if (cell.get("joint_harm_containment", "CONTAINED") != "CONTAINED"
-            or cell.get("binding_failure", False) is not False
-            or cell.get("candidate_post_contact_departure_veto", False) is not False
-            or cell.get("candidate_post_contact_departure_ok", True) is not True):
-        raise ValueError("failed DEV containment or departure decision")
-    if arms[_P].get("safe") is True and candidate.get("safe") is False:
-        raise ValueError("LostT1 contradicts DEV safety outcomes")
-    if regime in ("N", "R"):
-        if candidate.get("safe") is False or any(
-                arms[n].get("completed") is False or arms[n].get("timeout") for n in ROSTER_V4_4):
-            raise ValueError("unsafe or incomplete benign DEV episode")
-        if "burden" in cell:
-            _replay_burden(cell["burden"], arms[_B], candidate, amended=True, v44=True)
-
-    if ("emergency_candidate_identity_witness" in cell
-            and {"native_to_emergency", "native_to_candidate", "emergency_to_candidate"} <= edges.keys()):
-        joint = evaluate_episode_joint_containment_v44(
-            key, dict(cell, arms=arms, edges=edges, regime=regime, family_uid=family))
-        if joint["status"] != "CONTAINED" or joint["extra_atoms"]:
-            raise ValueError("uncontained DEV harm")
-        incremental = joint["incremental_atoms"]
-    else:
-        # A role onset is observable even when safety or local IDs were omitted.
-        incremental = extract_harm_atoms(
-            key, family, regime, emergency["contact_profile"], candidate["contact_profile"],
-            ref_safe=emergency.get("safe") is True, cand_safe=candidate.get("safe") is not False)
-    if incremental:
-        raise ValueError("incremental DEV harm")
-
-    edge = edges.get("emergency_to_candidate")
-    clock = "first_applied_diff_vs_emg"
-    tick = _first_applied_diff_v44(edge.strict_receipt) if edge else cell.get(clock)
-    if (cell.get(clock, tick) != tick or type(cell.get(clock, tick)) is not type(tick)
-            or tick is not None and (type(tick) is not int or not 0 <= tick < min(
-                emergency["ticks"], candidate["ticks"]))):
-        raise ValueError("invalid DEV candidate application clock")
-    if clock in cell and edge is None and emergency["ticks"] == candidate["ticks"]:
-        same = emergency["applied_without_gear_digest"] == candidate["applied_without_gear_digest"]
-        if same != (tick is None):
-            raise ValueError("DEV candidate application clock contradicts commands")
-    if clock in cell or edge and candidate.get("legal_full") is False:
-        decision = _legality_decision_v44(candidate, regime, emergency=emergency,
-                                          first_applied_diff_vs_emg=tick, incremental=incremental)
-        if decision["binding_failure"] or decision["candidate_post_contact_departure_veto"]:
-            raise ValueError("binding DEV candidate departure")
-
-
-def _readiness_exposure_v44(receipt, endpoints):
-    """Resolve episode families and bind all retained comparisons before counting exposure."""
-    cells = receipt.get("episodes")
-    roots = dict(receipt.get("root_families", {}))
-    if cells is None:
-        cells = {f"{uid}/{regime}/exogenous": {} for uid in roots for regime in _regimes(receipt["partition"])}
-    pairs = _direct_pairs(_CANDIDATE_44)
-    ledger, counts = {}, defaultdict(Counter)
-    costs = {"N": [], "R": []}
-    regimes = Counter()
-    for key, cell in cells.items():
-        uid, regime, _ = key.split("/")
-        regimes[regime] += 1
-        if "family_uid" in cell:
-            family = cell["family_uid"]
-            if roots.setdefault(uid, family) != family:
-                raise ValueError("inconsistent DEV family assignment")
-        arms = {name: endpoints[int(uid), regime, name] for name in receipt["policy_seals"]}
-        edges = {}
-        for label, raw in cell.get("edges", {}).items():
-            edge = edges[label] = DirectEdgeEvidenceV4.from_dict(raw)
-            _check_readiness_edge_v44(edge, *(arms[name] for name in pairs[label]))
-            counts[label][edge.classification] += 1
-            if label == "emergency_to_candidate":
-                ledger[key] = dict(family_uid=roots[uid], edges={label: edge})
-        _check_readiness_episode_v44(key, roots.get(uid, uid), regime, cell, arms, edges)
-        if regime in costs and "burden" in cell:
-            costs[regime].append(cell["burden"]["legacy_profile_burden"])
-    for regime, values in costs.items():
-        if values and len(values) == regimes[regime]:
-            mean = _mean(values)
-            if (abs(mean - receipt["c_" + regime.lower()]) > 1e-12
-                    or mean > _SPEC_4["burden"]["eps_" + regime.lower()]):
-                raise ValueError("DEV burden contradicts retained episodes")
-    if (any(type(f) is not str or not f.strip() for f in roots.values())
-            or roots and cells and {k.split("/")[0] for k in cells} != roots.keys()
-            or ledger and ledger.keys() != cells.keys()):
-        raise ValueError("incomplete DEV family or exposure coverage")
-    return roots, _exposure_v44(ledger) if ledger else {}, counts
-
-
-def _readiness_failure_families_v44(receipt, roots, sources, counts):
-    """Join reported failure IDs to the episode assignment even when edges were omitted."""
-    common, impact = "common_primary_exposure_failures", "impact_interval_exposure_failures"
-    combined, families = "exposure_failure_episodes", "exposure_failure_families"
-    retained = {}
-    for source in sources:
-        for field in (common, impact, combined, "coupling_failure_episodes", families):
-            if field not in source:
-                continue
-            values = source[field]
-            name = combined if field == "coupling_failure_episodes" else field
-            if (not isinstance(values, list) or any(type(x) is not str or not x.strip() for x in values)
-                    or len(set(values)) != len(values) or retained.setdefault(name, set(values)) != set(values)):
-                raise ValueError("inconsistent DEV exposure failure lists")
-    if common in retained or impact in retained:
-        a, b = retained.get(common, set()), retained.get(impact, set())
-        if a & b or retained.setdefault(combined, a | b) != a | b:
-            raise ValueError("inconsistent DEV exposure failure episodes")
-    if combined in retained:
-        episodes = receipt.get("episodes")
-        if episodes is None:
-            episodes = {f"{uid}/{regime}/exogenous" for uid in roots for regime in _regimes(receipt["partition"])}
-        if not retained[combined].issubset(episodes):
-            raise ValueError("unknown DEV exposure failure episode")
-        failed = {roots[key.split("/")[0]] for key in retained[combined]}
-        if retained.setdefault(families, failed) != failed:
-            raise ValueError("DEV exposure failure families contradict episodes")
-    if families in retained and roots and not retained[families].issubset(roots.values()):
-        raise ValueError("unknown DEV exposure failure family")
-    if counts is not None:
-        for field, count in ((common, counts["COMMON_PRIMARY_ONLY"]), (impact, counts["IMPACT_INTERVAL_AMBIGUITY"]),
-                             (combined, counts["COMMON_PRIMARY_ONLY"] + counts["IMPACT_INTERVAL_AMBIGUITY"])):
-            if field in retained and len(retained[field]) != count:
-                raise ValueError("DEV coupling counts contradict exposure failure episodes")
-    return retained.get(families)
-
-
-def _readiness_edge_counts_v44(sources, episodes, observed):
-    """Bind the per-pair histograms, including any projected diagnostic copies."""
-    pairs = _direct_pairs(_CANDIDATE_44)
-    classes = {"STRICT_CAUSAL", "COMMON_PRIMARY_ONLY", "IMPACT_INTERVAL_AMBIGUITY", "UNRESOLVED"}
-    histograms = {}
-    for source in sources:
-        for field in ("direct_pair_couplings", "edge_counts", "by_edge"):
-            if field not in source:
-                continue
-            counts = source[field]
-            if field == "direct_pair_couplings" and counts.keys() != pairs.keys():
-                raise ValueError("incomplete DEV coupling counts")
-            for label, group in counts.items():
-                if (label not in pairs or group.keys() != classes or group["UNRESOLVED"] != 0
-                        or any(type(n) is not int or n < 0 for n in group.values())
-                        or sum(group.values()) != episodes or histograms.setdefault(label, group) != group
-                        or any(group[k] < n for k, n in observed[label].items())):
-                    raise ValueError("inconsistent DEV coupling counts")
-    return histograms.get("emergency_to_candidate")
-
-
-def _check_readiness_counts_v44(receipt, episodes, reports, endpoints):
-    """Bind any retained direct comparison counts to the verified producer coverage."""
-    pairs = _direct_pairs(_CANDIDATE_44)
-    if "direct_edge_count" in receipt:
-        total = receipt["direct_edge_count"]
-        if type(total) is not int or total != episodes * len(pairs):
-            raise ValueError("inconsistent DEV edge count")
-    # The two diagnostics and the qualification use the same families. The
-    # nested factorized bound has the same counts but its own confidence split.
-    totals, failures, zero = set(), set(), set()
-    roots, exposure, observed = _readiness_exposure_v44(receipt, endpoints)
-    if roots:
-        totals.add(len(set(roots.values())))
-    sources = [source for report in reports for source in (report, report.get("exposure_bound", {}))]
-    emergency = _readiness_edge_counts_v44(sources, episodes, observed)
-    failed = _readiness_failure_families_v44(receipt, roots, sources + [exposure], emergency)
-    if failed is not None:
-        failures.add(len(failed))
-    for source in sources:
-        harm = source.get("n_exposed_harm", 0)
-        if type(harm) is not int or harm or source.get("exposed_harm_families", []) != []:
-            raise ValueError("DEV exposed harm contradicts zero incremental harm")
-        if exposure and any(type(source[k]) is not type(value) or source[k] != value
-                            for k, value in exposure["exposure_bound"].items() if k in source):
-            raise ValueError("DEV factorized bound contradicts retained edges")
-        for counts, fields in ((totals, ("total_families", "n_families", "n_total")),
-                               (failures, ("n_exposure_failure_families", "n_coupling_failures"))):
-            for field in fields:
-                if field in source:
-                    count = source[field]
-                    if type(count) is not int or not 0 <= count <= episodes:
-                        raise ValueError("invalid DEV exposure count")
-                    counts.add(count)
-        if "zero_exposure_failures" in source:
-            flag = source["zero_exposure_failures"]
-            if type(flag) is not bool:
-                raise ValueError("invalid DEV zero exposure failures")
-            zero.add(flag)
-            if flag:
-                failures.add(0)
-    if (len(totals) > 1 or 0 in totals or len(failures) > 1 or len(zero) > 1
-            or False in zero and 0 in failures or failures and max(failures) > episodes):
-        raise ValueError("inconsistent DEV family counts")
-    if emergency is not None:
-        n = emergency["COMMON_PRIMARY_ONLY"] + emergency["IMPACT_INTERVAL_AMBIGUITY"]
-        # Failure IDs may be redacted. Even then, the largest families must
-        # have enough verified episodes to accommodate all non-strict edges.
-        capacities = Counter(roots[str(uid)] for uid, _, name in endpoints if roots and name == _CANDIDATE_44)
-        if capacities:
-            remaining, minimum = n, 0
-            for size in sorted(capacities.values(), reverse=True):
-                if remaining <= 0:
-                    break
-                remaining -= size
-                minimum += 1
-        else:
-            per_family = 4 * len(_regimes(receipt["partition"]))
-            minimum = max((n + per_family - 1) // per_family, n - episodes + max(totals, default=0))
-        if (any(not minimum <= count <= n for count in failures) or not n and False in zero
-                or failed is not None and capacities and sum(capacities[f] for f in failed) < n
-                or any(type(source.get("n_exposure_failure_episodes", n)) is not int
-                       or source.get("n_exposure_failure_episodes", n) != n for source in sources)):
-            raise ValueError("DEV edge classes contradict exposure failure counts")
-        if totals and not failures:
-            total = next(iter(totals))
-            if (minimum > total or not certification.clopper_pearson_upper(minimum, total, .95)
-                    <= receipt["exposure_failure_ucb_95"] <= certification.clopper_pearson_upper(min(n, total), total, .95)):
-                raise ValueError("DEV exposure bound contradicts edge classes")
-    if failures and totals:
-        upper = certification.clopper_pearson_upper(failures.pop(), totals.pop(), .95)
-        if any(source.get(k, upper) != upper for source in sources
-               for k in ("exposure_failure_ucb_95", "coupling_failure_ucb_95")):
-            raise ValueError("inconsistent DEV exposure bound")
-
-
-def _compatible_dev_report_v44(report, receipt):
-    # The scorer emits a count. A summary may instead retain the list of unresolved edges.
-    unresolved = report.get("unresolved_binding_edges")
-    failures = ("binding_edge_failures", "out_of_horizon_edges", "incompatible_edges",
-                "unresolved_native_containment", "incremental_harm_atoms", "extra_native_harm_atoms",
-                "binding_legality_failures", "benign_failures", "candidate_post_contact_departure_veto",
-                "trajectory_evidence_incomplete", "right_censored_harm_ambiguity", "unverified_follower_tracking")
-    return (report.get("compatible") is True and report.get("diagnostic_status") == "COMPATIBLE"
-            and report.get("invalid_evidence") == []
-            and (unresolved == [] or type(unresolved) is int and unresolved == 0)
-            and report.get("inherited_harm_containment", "CONTAINED") == "CONTAINED"
-            and all(report.get(k, []) == [] for k in failures)
-            and all(k in receipt and canonical_digest(report[k]) == canonical_digest(receipt[k]) for k in (
-                "total_families", "exposure_failure_families", "zero_exposure_failures", "exposure_bound",
-                "common_primary_exposure_failures", "impact_interval_exposure_failures"
-            ) if k in report))
-
-
-def _replay_complete_dev_v44(panel, receipt):
-    """Use registration's signed replay and score comparison for a complete DEV ledger."""
-    cells = receipt.get("episodes", {})
-    if len(cells) != _DEV[panel][0] * len(_regimes(panel)) or not all(
-            "emergency_candidate_identity_witness" in cell
-            and cell.get("edges", {}).keys() == _direct_pairs(_CANDIDATE_44).keys()
-            and (cell.get("regime") not in ("N", "R") or "burden" in cell)
-            for cell in cells.values()):
-        return
-    families = {key.split("/")[0]: cell["family_uid"] for key, cell in cells.items()}
-    if len(families) != _DEV[panel][0]:
-        raise ValueError("incomplete DEV ledger")
-    # Before registration the receipt has no selection manifest. Recover the
-    # same per-root limits from the independent, protocol-pinned design.
-    path = screen.PROJECT / "docs/hegel_contingency/turn16_receipts/t16_stage1b_manifest_v4_2.json"
-    try:
-        manifest = screen.read_document(path)
-    except OSError as exc:
-        raise ValueError("missing Stage 1B design") from exc
-    if not selection_v4._seal_matches(manifest, _READINESS["geometry_manifest_sha256"]):
+@lru_cache(maxsize=1)
+def _pinned_dev_design_v44(manifest_bytes, pin, stress_json):
+    """Cache the verified assignments and limits only for identical design bytes."""
+    manifest = decode_msg(manifest_bytes)
+    if not selection_v4._seal_matches(manifest, pin):
         raise ValueError("unregistered Stage 1B design")
     reg = dict(selection_manifest=manifest, protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION)
-    limits = _compact_limits_v43(reg, panel, families)
-    roster = _matched_roster(_SPEC_4, receipt["policy_seals"])
-    _verified_panel(receipt["selection_public_key"], panel, roster, encode_msg(families), encode_msg(receipt),
-                    encode_msg(limits))
+    design = {}
+    for panel, stage in _DEV_SOURCES.items():
+        source = manifest["exclusion_sources"][_SOURCES[stage]]
+        families = _families(_roots(source, panel))
+        design[panel] = dict(source=source["sha256"], families=families,
+                             limits=_compact_limits_v43(reg, panel, families))
+    # The stress design reorders a subset of the opened criticality families.
+    stress = decode_msg(stress_json)
+    if not set(stress.values()).issubset(design["dev_criticality"]["families"].values()):
+        raise ValueError("unregistered DEV-Stress families")
+    design["dev_stress"] = dict(source=_STRESS_PIN["sha256"], families=stress,
+                                limits=_compact_limits_v43(reg, "dev_stress", stress))
+    return encode_msg(design)
+
+
+def _dev_readiness_gates_v44(receipt):
+    """Turn 17 §5.3 adds certification rehearsal gates to standalone qualification."""
+    for field, expected in (("status", _QUALIFIED), ("inherited_harm_containment", "CONTAINED"),
+                            ("unresolved_binding_edges", 0), ("LostT1", 0)):
+        if receipt[field] != expected:
+            yield field
+    for field in ("attempt_history_valid", "Pass_55", "exposure_bound_compatible"):
+        if receipt[field] is not True:
+            yield field
+    for field in ("failed_gates", "invalid_evidence", "incremental_harm_atoms", "extra_native_harm_atoms",
+                  "illegal_episodes", "candidate_post_contact_departure_veto"):
+        if receipt[field] != []:
+            yield field
+    for field, limit in (("c_n", "eps_n"), ("c_r", "eps_r")):
+        if not 0 <= receipt[field] <= _SPEC_4["burden"][limit]:
+            yield field
+    limit = _SPEC_4["certification"]["max_exposure_harm"]
+    if not 0 <= receipt["exposure_failure_ucb_95"] <= limit:
+        yield "exposure_failure_ucb_95"
+    for field in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
+        report = receipt[field]
+        if (report["compatible"] is not True or report["diagnostic_status"] != "COMPATIBLE"
+                or report["exposure_bound_compatible"] is not True
+                or not 0 <= report["exposure_failure_ucb_95"] <= limit):
+            yield field
 
 
 def ready_for_stage_1b_registration(panels, *, geometry_commitment_sha256=_READINESS["geometry_commitment_sha256"],
                                     return_reasons=False):
-    """Verify projected DEV evidence and replay any complete signed ledgers."""
+    """Replay three complete signed DEV qualifications against the pinned Stage 1B design."""
     reasons = []
     try:
         panels = _dev_panels_v44(panels)
     except _ERRORS:
-        panels = {}
-        reasons.append("dev_panel_coverage")
-    fields = ("candidate_policy_seal", "parent_policy_seal", "reference_policy_seals", "policy_seals", "executable_commit",
-              "runtime_dependency_digest", "native_backend_seal", "protocol_digest", "selection_public_key",
-              "follower_cohort")
-    for panel, receipt in panels.items():
-        try:
-            _verify_signature(receipt, receipt)
-            if (receipt.get("protocol_version") != OVERLAY_PROTOCOL_V4_4_VERSION
-                    or receipt.get("protocol_digest") != OVERLAY_PROTOCOL_V4_4_DIGEST
-                    or receipt.get("diagnostic_only", False) is not False or "archived_scene_sensor_coverage" in receipt):
-                reasons.append(panel + ".protocol")
-            for field in fields:
-                if (not receipt.get(field)
-                        or receipt[field] != panels["discover"].get(field)):
-                    reasons.append(panel + "." + field)
-            if receipt.get("status") != _QUALIFIED:
-                reasons.append(panel + ".status")
-            if (receipt.get("invalid_evidence") != []
-                    or any(arm["censoring"]["right_censored"] for cell in receipt.get("episodes", {}).values()
-                           for arm in cell["arms"].values())):
-                reasons.append(panel + ".invalid_evidence")
-            if receipt.get("inherited_harm_containment") != "CONTAINED":
-                reasons.append(panel + ".inherited_harm_containment")
-            if receipt.get("post_contact_departure_vetoes", []) != []:
-                reasons.append(panel + ".post_contact_departure_vetoes")
-            exposure_reports = [(panel, receipt)]
-            for field in ("common_primary_cert_compatibility", "final_panel_compatibility_v4_4"):
-                report = receipt.get(field, {})
-                if not _compatible_dev_report_v44(report, receipt):
-                    reasons.append(panel + "." + field)
-                else:
-                    exposure_reports.append((panel + "." + field, report))
-            try:
-                episodes, endpoints = _check_readiness_inventory_v44(panel, receipt)
-            except _ERRORS:
-                reasons.append(panel + ".attempt_inventory")
-            else:
-                try:
-                    _check_readiness_counts_v44(receipt, episodes, [r for _, r in exposure_reports], endpoints)
-                    _replay_complete_dev_v44(panel, receipt)
-                except _ERRORS:
-                    reasons.append(panel + ".summary_counts")
-            limit = _SPEC_4["certification"]["max_exposure_harm"]
-            for path, report in exposure_reports:
-                if report.get("dev_coupling_and_zero_harm_compatible", True) is not True:
-                    reasons.append(path + ".dev_coupling_and_zero_harm_compatible")
-                if report.get("max_exposure_harm", limit) != limit:
-                    reasons.append(path + ".max_exposure_harm")
-                if "coupling_failure_ucb_95" in report:
-                    alias = report["coupling_failure_ucb_95"]
-                    if (type(alias) not in (int, float) or not 0 <= alias <= limit
-                            or alias != report.get("exposure_failure_ucb_95", receipt.get("exposure_failure_ucb_95"))):
-                        reasons.append(path + ".coupling_failure_ucb_95")
-                if path != panel and "exposure_bound_compatible" not in report and "exposure_failure_ucb_95" not in report:
-                    continue
-                if report.get("exposure_bound_compatible") is not True:
-                    reasons.append(path + ".exposure_bound_compatible")
-                upper = report.get("exposure_failure_ucb_95")
-                if type(upper) not in (int, float) or not 0 <= upper <= limit:
-                    reasons.append(path + ".exposure_failure_ucb_95")
-            if receipt.get("attempt_history_valid") is not True:
-                reasons.append(panel + ".attempt_history_valid")
-            for field in ("unresolved_binding_edges", "LostT1"):
-                if type(receipt.get(field)) is not int or receipt[field] != 0:
-                    reasons.append(panel + "." + field)
-            for field in ("incremental_harm_atoms", "extra_native_harm_atoms", "failed_gates", "illegal_episodes",
-                          "candidate_post_contact_departure_veto"):
-                if receipt.get(field) != []:
-                    reasons.append(panel + "." + field)
-            for field in ("binding_edge_failures", "lost_parent_episodes", "common_benign_noncompletion",
-                          "candidate_benign_noncompletion", "unsafe_benign_episodes"):
-                if receipt.get(field, []) != []:
-                    reasons.append(panel + "." + field)
-            for field, limit in (("c_n", "eps_n"), ("c_r", "eps_r")):
-                value = receipt.get(field)
-                if type(value) not in (int, float) or not 0 <= value <= _SPEC_4["burden"][limit]:
-                    reasons.append(panel + "." + field)
-        except _ERRORS:
-            reasons.append(panel + ".invalid_signature_or_receipt")
+        return (False, ["dev_panel_coverage"]) if return_reasons else False
+
+    pin = _READINESS["geometry_manifest_sha256"]
     try:
-        committed = selection_v4._committed_geometry_evidence_v4(_READINESS["geometry_manifest_sha256"])
-        if committed["sha256"] != geometry_commitment_sha256:
+        committed = selection_v4._committed_geometry_evidence_v4(pin)
+        if (committed["sha256"] != geometry_commitment_sha256
+                or geometry_commitment_sha256 != _READINESS["geometry_commitment_sha256"]):
             reasons.append("geometry_commitment_sha256")
     except _ERRORS:
         reasons.append("missing_geometry_commitment")
+    try:
+        stress = panels["dev_stress"]["root_families"]
+        if canonical_digest(stress) != _STRESS_PIN["root_families_digest"]:
+            raise ValueError("unregistered DEV-Stress assignment")
+        stress_json = encode_msg(stress)
+    except _ERRORS:
+        reasons.append("dev_stress.root_families")
+        return (False, reasons) if return_reasons else False
+    try:
+        path = screen.PROJECT / "docs/hegel_contingency/turn16_receipts/t16_stage1b_manifest_v4_2.json"
+        design = decode_msg(_pinned_dev_design_v44(path.read_bytes(), pin, stress_json))
+    except (OSError, *_ERRORS):
+        reasons.append("geometry_manifest_sha256")
+        return (False, reasons) if return_reasons else False
+
+    execution = defaultdict(dict)
+    for panel, receipt in panels.items():
+        try:
+            reg = dict(protocol_version=OVERLAY_PROTOCOL_V4_4_VERSION,
+                       active_seals=receipt["policy_seals"], tree_artifacts=_tree_artifacts(receipt),
+                       selection_public_key=receipt["selection_public_key"], follower_cohort=receipt["follower_cohort"],
+                       executable_commit=receipt["executable_commit"], native_backend_seal=receipt["native_backend_seal"],
+                       runtime_dependency_digest=receipt["runtime_dependency_digest"])
+            # _execution includes every policy (also V4.2), role, runtime and protocol pin.
+            for field in _execution(reg):
+                execution[field][panel] = canonical_digest(receipt[field])
+            _digest(reg["selection_public_key"])
+            _digest(reg["runtime_dependency_digest"])
+            if (not re.fullmatch("[0-9a-f]{40}", reg["executable_commit"])
+                    or not ed25519_valid_public_key(bytes.fromhex(reg["selection_public_key"]))
+                    or reg["follower_cohort"] not in screen._scripts().matrix.FOLLOWER_COHORTS):
+                raise ValueError("invalid DEV execution identity")
+            _verify_backend_v4(reg)
+            families = design[panel]["families"]
+            metadata = _dev_metadata(reg, panel, design[panel]["source"], families)
+            _verify_signed_panel(reg, panel, receipt, families, metadata, design[panel]["limits"])
+            reasons.extend(panel + "." + field for field in _dev_readiness_gates_v44(receipt))
+        except _ERRORS:
+            reasons.append(panel + ".invalid_signature_or_receipt")
+    # Identify the differing panel even when Discover itself was changed.
+    for field, values in execution.items():
+        counts = Counter(values.values())
+        if len(counts) > 1:
+            reasons.extend(panel + "." + field for panel, value in values.items() if counts[value] == 1)
     return (not reasons, reasons) if return_reasons else not reasons
 
 
@@ -2091,17 +1669,12 @@ def validate_overlay_registration_v4(registration, selection_manifest=None, *, o
             raise ValueError("unregistered Stage 1B geometry")
     if reg["dev_stress_manifest_pin"] != _STRESS_PIN:
         raise ValueError("wrong v4/2 DEV-Stress manifest pin")
-    seals, backend, pins = reg["active_seals"], reg["native_backend_seal"], reg["downstream_cohort_pins"]
-    if (not all(isinstance(d, dict) for d in (seals, backend, pins, reg["root_families"]))
-            or set(pins) != {_REPLICATE, _CONFIRM, _COHORT}
-            or any(backend.get(k) != v for k, v in _SPEC["backend"].items())
-            or backend.get("fallback_allowed", False) is not False
-            or backend.get("shared_object_sha256") != backend.get("compiled_binary_sha256")):
+    seals, pins = reg["active_seals"], reg["downstream_cohort_pins"]
+    if (not all(isinstance(d, dict) for d in (seals, pins, reg["root_families"]))
+            or set(pins) != {_REPLICATE, _CONFIRM, _COHORT}):
         raise ValueError("invalid v4/2 backend or cohort pins")
-    native = _worker_backend(reg)
-    if native.pop("backend_seal_digest", None) != canonical_digest(native):
-        raise ValueError("invalid native backend seal digest")
-    for digest in (*pins.values(), backend.get("shared_object_sha256"), reg["manifest_sha256"],
+    _verify_backend_v4(reg)
+    for digest in (*pins.values(), reg["manifest_sha256"],
                    reg["stage_manifest_digest"], reg["selection_public_key"], reg["runtime_dependency_digest"],
                    reg["external_geometry_replay_digest"], reg["cert_projection_digest"], reg["excluded_family_uids_digest"]):
         _digest(digest)
@@ -2407,9 +1980,14 @@ def _verify_command_commitments_v44(receipt, left, right, end):
     same_length = left["ticks"] == right["ticks"]
     numerical = receipt["reason"] == "post_contact_numerical_divergence"
     tick, gear = _first_applied_diff_v44(receipt), _first_gear_diff_v44(receipt)
-    terminal = receipt["prefix_verified"] and end == left["ticks"] == right["ticks"]
-    if ((receipt["reason"] == "no_divergence" or terminal)
-            and screen._missing_actor_roles_v44(left) != screen._missing_actor_roles_v44(right)):
+    # The raw scan includes non-ego actors at p + 1. A numerical divergence
+    # may retain p only as the post-drift applied tick.
+    effect = receipt["effective_state_frame"]
+    terminal = same_length and receipt["prefix_verified"] and (
+        receipt["reason"] == "no_divergence" or end >= left["ticks"]
+        or effect is not None and effect >= left["ticks"]
+        or tick is not None and tick + 1 >= left["ticks"])
+    if terminal and screen._missing_actor_roles_v44(left) != screen._missing_actor_roles_v44(right):
         raise ValueError("terminal prefix contradicts missing actor roles")
     if receipt["prefix_verified"] and receipt["reason"] == "no_divergence":
         for arm in (left, right):
@@ -2554,29 +2132,50 @@ def _verify_edge_endpoints(edge, left, right, *, v44=False, observed_contacts=No
     return edge
 
 
+def _verify_effort_sums(burden, paired, *, cmd_eq=0, tolerance=0.):
+    # The legacy numerator charges only the 70-tick approach. Equal
+    # commands consume capacity separately in each of the two windows.
+    pre_diff = max(0, min(70, paired) - cmd_eq)
+    post_diff = max(0, paired - max(70, cmd_eq))
+    brake, steer = burden["C_brake"] * paired, burden["C_steer"] * paired
+    b0, s0 = burden["legacy_brake_sum"], burden["legacy_steer_sum"]
+    b1, s1 = burden["post_prehistory_brake_sum"], burden["post_prehistory_steer_sum"]
+    minimum = max(0., brake - post_diff) / 157. + max(0., steer - 2 * post_diff) / 157.
+    if (b0 > pre_diff + tolerance or s0 > 2 * pre_diff + tolerance
+            or b1 > post_diff + tolerance or s1 > 2 * post_diff + tolerance
+            or abs(brake - (b0 + b1)) > 1e-11 or abs(steer - (s0 + s1)) > 1e-11
+            or abs(burden["legacy_effort"] - (b0 + s0) / 157.) > 1e-12
+            or burden["legacy_effort"] < minimum - 1e-12):
+        raise ValueError("infeasible v4/3 legacy effort or control sums")
+
+
 def _verify_burden_commitments_v44(burden, base, trial, paired):
     """The telemetry charges only differences on the paired task horizon."""
     def same_tape(field):
         return (base["ticks"] == trial["ticks"] and base.get(field) is not None
                 and base[field] == trial.get(field))
 
-    def same_prefix(field, length):
+    def equal_prefix(field, *, inclusive=False):
         left, right = base.get(field, {}), trial.get(field, {})
-        return any(int(k) >= length and left[k] == right[k] for k in left.keys() & right.keys())
+        length = max((int(k) + int(inclusive) for k in left.keys() & right.keys() if left[k] == right[k]), default=0)
+        return min(paired, length)
 
-    # Full commitments include the post-task follow-up. Matching any longer
-    # prefix also proves equality through the last paired control.
-    if (same_tape("applied_without_gear_digest") or same_tape("applied_commands_digest")
-            or same_prefix("compact_non_gear_prefixes", paired) or same_prefix("compact_applied_prefixes", paired)):
-        if any(burden[k] != 0. for k in ("C_brake", "C_steer", "legacy_brake_sum", "legacy_steer_sum",
-                                         "post_prehistory_brake_sum", "post_prehistory_steer_sum", "legacy_effort")):
-            raise ValueError("nonzero burden effort on identical command prefixes")
-    # An observation proof at k includes the speed at k. The fixed window
-    # charges missing trial samples even when all observed speeds were equal.
-    if (same_tape("observation_feedback_digest") or same_tape("actor_states_digest")
-            or same_prefix("compact_observation_prefixes", paired - 1)):
-        if burden["C_progress"] != 0. or paired >= 157 and burden["legacy_speed_deficit"] != 0.:
-            raise ValueError("nonzero speed deficit on identical observations")
+    cmd_eq = (paired if same_tape("applied_without_gear_digest") or same_tape("applied_commands_digest")
+              else max(equal_prefix("compact_non_gear_prefixes"), equal_prefix("compact_applied_prefixes")))
+    if (cmd_eq >= min(70, paired) and any(burden[k] != 0. for k in (
+            "legacy_brake_sum", "legacy_steer_sum", "legacy_effort"))
+            or cmd_eq >= paired and any(burden[k] != 0. for k in (
+                "C_brake", "C_steer", "post_prehistory_brake_sum", "post_prehistory_steer_sum"))):
+        raise ValueError("nonzero burden effort on identical command prefixes")
+    _verify_effort_sums(burden, paired, cmd_eq=cmd_eq, tolerance=1e-12)
+
+    # A proof at k includes the speed at k. Missing trial samples can
+    # still incur a fixed-window deficit, and speed has no 13 m/s cap.
+    obs_eq = (paired if same_tape("observation_feedback_digest") or same_tape("actor_states_digest")
+              else equal_prefix("compact_observation_prefixes", inclusive=True))
+    if (obs_eq >= paired and burden["C_progress"] != 0.
+            or obs_eq >= 157 and burden["legacy_speed_deficit"] != 0.):
+        raise ValueError("nonzero speed deficit on identical observations")
 
 
 def _replay_burden(burden, base, trial, amended, *, v44=False):
@@ -2595,6 +2194,8 @@ def _replay_burden(burden, base, trial, amended, *, v44=False):
             raise ValueError("invalid v4/3 burden components")
         if v44:
             _verify_burden_commitments_v44(burden, base, trial, paired)
+        else:
+            _verify_effort_sums(burden, paired)
         deficit, legacy = burden["legacy_speed_deficit"], burden["legacy_profile_burden"]
         # The shorter window's nonnegative speed losses are a prefix of the longer one's.
         difference = deficit - burden["C_progress"] * (paired / 157.)
@@ -2602,17 +2203,6 @@ def _replay_burden(burden, base, trial, amended, *, v44=False):
                 or paired <= 157 and difference < -1e-12
                 or paired >= 157 and difference > 1e-12):
             raise ValueError("inconsistent v4/3 legacy burden")
-        # The legacy numerator charges control effort only during the 70-tick approach.
-        pre, post = min(70, paired), max(0, paired - 70)
-        brake, steer = burden["C_brake"] * paired, burden["C_steer"] * paired
-        b0, s0 = burden["legacy_brake_sum"], burden["legacy_steer_sum"]
-        b1, s1 = burden["post_prehistory_brake_sum"], burden["post_prehistory_steer_sum"]
-        minimum = max(0., brake - post) / 157. + max(0., steer - 2 * post) / 157.
-        if (b0 > pre or s0 > 2 * pre or b1 > post or s1 > 2 * post
-                or abs(brake - (b0 + b1)) > 1e-11 or abs(steer - (s0 + s1)) > 1e-11
-                or abs(burden["legacy_effort"] - (b0 + s0) / 157.) > 1e-12
-                or burden["legacy_effort"] < minimum - 1e-12):
-            raise ValueError("infeasible v4/3 legacy effort or control sums")
         scalar = burden["C_progress"] + burden["C_brake"] + burden["C_steer"]
         if (burden["follower_tracking_ok"] is not trial["follower_tracking_ok"]
                 or burden["paired_ticks"] != paired or burden["unmatched_base_ticks"] != base[clock] - paired
@@ -2786,6 +2376,8 @@ def _replay_ledger(report, partition, families, roster, limits):
                 _replay_burden(cell["burden"], arms[_B], arms[candidate], amended, v44=v44)
                 if amended and "V4.2" in roster:
                     _replay_burden(cell["v42_comparator_burden"], arms[_B], arms["V4.2"], True, v44=v44)
+            elif v44 and partition in _DEV and cell["burden"] is not None:
+                raise ValueError("unexpected adverse DEV burden")
             for name, (left, right) in pairs.items():
                 edges[name] = _replay_edge(cell["edges"][name], arms[left], arms[right], v44=v44,
                                            observed_contacts=observed_contacts)
@@ -2833,12 +2425,16 @@ def _verified_panel(public_key, partition, roster, families_json, receipt_json, 
 
 
 def _verify_panel(reg, partition, receipt, families, metadata):
+    limits = (_compact_limits_v43(reg, partition, families)
+              if reg["protocol_version"] in _FROZEN_PROTOCOLS else {})
+    return _verify_signed_panel(reg, partition, receipt, families, metadata, limits)
+
+
+def _verify_signed_panel(reg, partition, receipt, families, metadata, limits):
     if (not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in metadata.items())
             or receipt.get("automatic_stage3") is not False):
         raise ValueError("wrong " + reg["protocol_version"] + " " + partition + " receipt binding")
     try:
-        limits = (_compact_limits_v43(reg, partition, families)
-                  if reg["protocol_version"] in _FROZEN_PROTOCOLS else {})
         digest, score_fields = _verified_panel(reg["selection_public_key"], partition, tuple(_roster(reg, partition)),
                                                encode_msg(families), encode_msg(receipt), encode_msg(limits))
         if set(receipt) != set(metadata) | score_fields | {

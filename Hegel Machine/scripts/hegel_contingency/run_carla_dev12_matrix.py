@@ -130,6 +130,7 @@ _R8_OPT_INS = fixtures._R8_OPT_INS
 _V52_OPT_INS = fixtures._V52_OPT_INS
 _TREE_AUTHORITY_FIELDS = fixtures._TREE_AUTHORITY_FIELDS
 _tree_decision_digest = fixtures._tree_decision_digest
+_unsupported_request = fixtures._unsupported_request
 
 
 def _v52_opt_ins(arm, settings):
@@ -341,22 +342,6 @@ def _append_jsonl_row(stream, row, is_gz):
 _control_diverged = telemetry.control_diverged
 
 
-def _unsupported_request(receipt):
-    """Recognize a denied leaf request only with a consistent, fail-closed receipt."""
-    if receipt.get("route_status") != "UNSUPPORTED_LEAF_PASS":
-        return False
-    # A physical latch can still own the veto when support drops at BASE.
-    latched = (receipt.get("trigger_reason") == "locus_latched" and receipt.get("phase") == "BASE"
-               and receipt.get("selected_contract_id") is None)
-    if (receipt.get("raw_route_status") != "REQUEST" or type(receipt.get("raw_mask")) is not int
-            or receipt["raw_mask"] <= 0 or type(receipt.get("mask")) is not int or receipt["mask"] != 0
-            or receipt.get("guard_state") != "INSUFFICIENT_SUPPORT" or receipt.get("command_guard_state") != "OUT"
-            or receipt.get("trigger_activate") is not False or receipt.get("trigger_status") != "PASS"
-            or not (latched or receipt.get("trigger_reason") == "unsupported_leaf")):
-        raise ValueError("inconsistent unsupported leaf guard state")
-    return True
-
-
 def _frozen_replay_v44(arm, settings_digest):
     """Recreate the registered reset without trusting paths from a recorded run."""
     from hegel_contingency.tree_promotion import OVERLAY_PROTOCOL_V4_4_SPEC
@@ -460,10 +445,7 @@ def _trace(decisions, arm, prior_sha256=None, tree_sha256=None, *, settings_dige
         controls = [Command(**final[k]) for k in ("u_base", "u_proposed", "u_selected", "u_applied")]
         # The worker reports why authority was denied separately from the
         # fixed command vocabulary. Both states are bound to the offer.
-        command_guard = final.get("command_guard_state", final["guard_state"])
-        unsupported = arm == "HEGEL_TREE" and _unsupported_request(final)
-        if not unsupported and command_guard != final["guard_state"]:
-            raise ValueError("command guard disagrees with policy guard")
+        command_guard = fixtures._command_guard(final)
         receipt = CommandReceipt(*controls, final["arbitration_reason"], command_guard, final["trace_digest"])
         bindings = {k: final[k] for k in ("observation_digest", "front_history_digest", "prior_sha256")}
         if arm != "B0":
@@ -5206,6 +5188,44 @@ def _reject_v44_shard(path):
                         raise ValueError(message)
 
 
+def _verify_resumed_pass_v44(row):
+    """A verified checkpoint may be the last observed prefix of a failed attempt."""
+    run = row["run"]
+    # The pre-divergence declarations also include the producer's error field.
+    failure_fields = ("infra_failure_class", "startup_discard_reason", *_PRE_DIV_FIELDS_V44)
+    if (row.get("attempt_class") != "PASS" or row.get("unobserved_final_rpc_effect") is not False
+            or any(key in row for key in failure_fields)
+            or "server_confirmed_rpc_timeouts" in run or "pre_divergence_ref" in run
+            or not run["decisions"] or row["checkpoint"]["last_confirmed_frame"] != len(run["decisions"])):
+        raise ValueError("invalid v4/4 PASS or retained failure evidence")
+
+    telemetry.validate_duplicate_completion_fields(row)
+    metrics = row["metrics"]
+    if (metrics["completed"] != (metrics["geometric_completed"] and metrics["follower_tracking_ok"])
+            or metrics["completed"] and metrics["timeout"]
+            or type(metrics.get("legal")) is not bool or metrics.get("script_executed") is not True
+            or type(row.get("safe")) is not bool or row["safe"] is not _is_safe(metrics, run["collisions"])):
+        raise ValueError("invalid v4/4 PASS outcomes")
+    _verify_physical_trajectory(row)
+
+    # The evidence tape can outlast the task, but burden always stops at the task.
+    ticks, task = metrics["ticks"], metrics.get("task_terminal_tick")
+    timeline = run["timeline"]
+    history = run.get("prehistory_s", 0.)
+    deadline = _max_ticks(history)
+    if (type(task) is not int or not 1 <= task <= min(ticks, deadline)
+            or metrics["geometric_completed"] and task < _history_ticks(history) + 87
+            or metrics["timeout"] != (not metrics["geometric_completed"] and task == deadline)):
+        raise ValueError("invalid v4/4 PASS task horizon")
+    clocks = dict(task_terminal_tick=task, task_burden_ticks=task, evidence_terminal_tick=ticks,
+                  post_contact_extension_ticks=ticks - task, live_ego_drained_frame=timeline["observation_start_frame"] + task)
+    if (any(type(source.get(key)) is not int or source[key] != value
+            for source in (metrics, timeline) for key, value in clocks.items())
+            or any(source.get("task_" + key) is not metrics[key] for source in (metrics, timeline)
+                   for key in ("completed", "geometric_completed", "timeout"))):
+        raise ValueError("inconsistent v4/4 PASS terminal clocks")
+
+
 def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_legacy", t0_ref=None,
                probe=None, expected_partition=None, expected_manifest_digest=None, protocol_version=None,
                attempt_ledger=None, protocol_pins=None, worker_python=None, expected_roots=None):
@@ -5276,9 +5296,7 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                     if row["unobserved_final_rpc_effect"] or cell in attempt_ledger.blocked:
                         raise ValueError("invalid v4/4 retry or mismatched resume plan")
                     if row["status"] == "PASS":
-                        if (row.get("attempt_class") != "PASS" or not row["run"]["decisions"]
-                                or row["checkpoint"]["last_confirmed_frame"] <= 0):
-                            raise ValueError("invalid v4/4 PASS")
+                        _verify_resumed_pass_v44(row)
                         attempt_ledger.verify_recovery(row)
                     elif row["status"] == "DISCARDED":
                         if row["attempt_class"] == _PRE_DIV_CLASS_V44:

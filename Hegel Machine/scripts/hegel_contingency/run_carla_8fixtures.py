@@ -504,6 +504,9 @@ _R8_OPT_INS = ("enable_v52_certified_recovery", "enable_v52_obligation_monitor")
 _V52_OPT_INS = ("enable_v52_shared_profile", "enable_v52_arrival_window", "enable_v52_early_handback",
                 *_R8_OPT_INS)
 _TREE_AUTHORITY_FIELDS = ("settings_digest", "authority_mode", "compiled_bytecode_digest", "leaf_support_digest")
+_WORKER_COMMAND_FIELDS_V44 = ("decision_state_digest", "u_base", "u_proposed", "u_selected",
+                              "arbitration_reason", "guard_state")
+_OPTIONAL_WORKER_FIELDS_V44 = ("command_guard_state", "emergency_active")
 
 
 def _drive_timeout_v44(name, message):
@@ -529,6 +532,30 @@ def _tree_decision_digest(receipt):
     if receipt.get("wait_mode", "full_wait") != "full_wait":
         fields += ("wait_mode",)
     return canonical_digest({key: receipt[key] for key in fields})
+
+
+def _unsupported_request(receipt):
+    """Recognize a denied leaf request only with a consistent, fail-closed receipt."""
+    if receipt.get("route_status") != "UNSUPPORTED_LEAF_PASS":
+        return False
+    # A physical latch can still own the veto when support drops at BASE.
+    latched = (receipt.get("trigger_reason") == "locus_latched" and receipt.get("phase") == "BASE"
+               and receipt.get("selected_contract_id") is None)
+    if (receipt.get("raw_route_status") != "REQUEST" or type(receipt.get("raw_mask")) is not int
+            or receipt["raw_mask"] <= 0 or type(receipt.get("mask")) is not int or receipt["mask"] != 0
+            or receipt.get("guard_state") != "INSUFFICIENT_SUPPORT" or receipt.get("command_guard_state") != "OUT"
+            or receipt.get("trigger_activate") is not False or receipt.get("trigger_status") != "PASS"
+            or not (latched or receipt.get("trigger_reason") == "unsupported_leaf")):
+        raise ValueError("inconsistent unsupported leaf guard state")
+    return True
+
+
+def _command_guard(receipt):
+    guard = receipt.get("command_guard_state", receipt["guard_state"])
+    unsupported = receipt["arm"] == "HEGEL_TREE" and _unsupported_request(receipt)
+    if not unsupported and guard != receipt["guard_state"]:
+        raise ValueError("command guard disagrees with policy guard")
+    return guard
 
 
 def _worker_digest_v44(value):
@@ -607,6 +634,13 @@ def _check_worker_prefix_v44(record, prefix):
         raise ValueError("worker controller memory prefix missing or changed within trace")
 
 
+def _matches_worker_replay_v44(reply, expected, extra):
+    fields = ("front_history_digest",) + _WORKER_COMMAND_FIELDS_V44 + extra
+    fields += tuple(k for k in _OPTIONAL_WORKER_FIELDS_V44 if k in reply or k in expected)
+    return (all(k in reply and k in expected for k in fields)
+            and encode_msg({k: reply[k] for k in fields}) == encode_msg({k: expected[k] for k in fields}))
+
+
 class _WorkerHistoryV44:
     """Advance an independent executor on observations and measured feedback only."""
 
@@ -664,12 +698,10 @@ class _WorkerHistoryV44:
             # PID and rolling front channel. Only the executor can reproduce
             # its decision digest, including monitor, ownership and queue state.
             expected = self.replay(step)
-            fields = ("decision_state_digest", "front_history_digest", "u_base", "u_proposed", "u_selected")
-            if self.arm == "HEGEL_TREE":
-                fields += ("executor_state_digest",)
+            fields = ("executor_state_digest",) if self.arm == "HEGEL_TREE" else ()
             if live_offer:
                 fields += ("controller_memory_digest", "trace_digest")
-            if encode_msg({k: reply.get(k) for k in fields}) != encode_msg({k: expected[k] for k in fields}):
+            if not _matches_worker_replay_v44(reply, expected, fields):
                 raise ValueError("worker offer disagrees with replayed controller memory or executor state")
             return
         pid = canonical_digest(self.pid)
@@ -684,7 +716,7 @@ class _WorkerHistoryV44:
             self.b0_memory = final["controller_memory_digest"]
         if self.replay is not None:
             expected = self.replay(dict(cmd="feedback", applied=final["u_applied"]))
-            if any(final[k] != expected[k] for k in ("controller_memory_digest", "trace_digest")):
+            if not _matches_worker_replay_v44(final, expected, ("controller_memory_digest", "trace_digest", "u_applied")):
                 raise ValueError("worker feedback disagrees with replayed controller memory")
             return expected
         base, applied = final["u_base"], final["u_applied"]
@@ -738,12 +770,12 @@ def _verify_drive_trace_v44(run, step, offer, final=None):
     keys = ("observation_digest", "front_history_digest", "prior_sha256")
     if offer["arm"] != "B0":
         keys += ("settings_digest",)
-    shared = keys + ("arm", "decision_state_digest", "u_base", "u_proposed", "u_selected",
-                     "arbitration_reason", "guard_state")
-    if "command_guard_state" in offer or final is not None and "command_guard_state" in final:
-        shared += ("command_guard_state",)
+    shared = keys + ("arm",) + _WORKER_COMMAND_FIELDS_V44
+    shared += tuple(k for k in _OPTIONAL_WORKER_FIELDS_V44 if k in offer or final is not None and k in final)
     check(offer.get("ok") is True and all(k in offer for k in shared)
           and offer.get("controller_memory_digest"), "missing worker command binding")
+    check("emergency_active" not in offer or type(offer["emergency_active"]) is bool,
+          "invalid worker emergency flag")
     check(offer["observation_digest"] == canonical_digest(step), "worker observation digest mismatch")
     for field in ("u_base", "u_proposed", "u_selected", "u_applied"):
         validate_feedback(dict(cmd="feedback", applied=offer.get(field)))
@@ -751,7 +783,7 @@ def _verify_drive_trace_v44(run, step, offer, final=None):
     bindings = {k: offer[k] for k in keys}
     path = dict(schema="command/1", u_base=offer["u_base"], u_proposed=offer["u_proposed"],
                 u_selected=offer["u_selected"], arbitration_reason=offer["arbitration_reason"],
-                guard_state=offer.get("command_guard_state", offer["guard_state"]))
+                guard_state=_command_guard(offer))
     check(isinstance(path["arbitration_reason"], str) and path["arbitration_reason"].strip()
           and path["guard_state"] in ("ACTIVE", "GRAY", "OUT", "BYPASSED"), "invalid worker command reason")
     decision = canonical_digest(dict(path, u_applied=offer["u_selected"], causal_state=dict(
