@@ -1,9 +1,10 @@
 """Standalone Phase-1 confirmatory analysis (fixed-observed-SE max-|Z| bootstrap).
 
 Reads existing schema-v7 run JSON records directly without modifying solver code.
-Implements the preregistered endpoint hierarchy and whole-instance paired bootstrap:
-    Z_b^max = max_j |mean(d*_{bj}) - mean(d_j)| / SE_obs,j
-with n_boot=50_000 draws and frozen seed=20261231.
+Implements the preregistered endpoint hierarchy, strict completeness/soundness
+validation, input/output alias protection, exact Fraction-backed contrast
+computation, exact integer tie resolution for discrete metrics, and stratified
+paired-cluster OLS across grid arenas.
 """
 
 from __future__ import annotations
@@ -11,10 +12,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
-from statistics import fmean
 from typing import Any
 
 import numpy as np
@@ -24,10 +26,35 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from bound_and_lift.core.stats import _sign_test
+from bound_and_lift.core.types import PHASE1_ARM_NAMES
 from bound_and_lift.runner import NORMALIZATION, _read_record
 
 DEADLINES = {"2": 30.0, "3_14s": 90.0, "3_30_1": 120.0, "3_30_2": 120.0, "3_30_2_cov": 120.0}
+EXPECTED_OPTIONS = {
+    "2": {"cold_start": False, "coverage_ranking": False},
+    "3_14s": {"cold_start": True, "coverage_ranking": False},
+    "3_30_1": {"cold_start": True, "coverage_ranking": False},
+    "3_30_2": {"cold_start": True, "coverage_ranking": False},
+    "3_30_2_cov": {"cold_start": True, "coverage_ranking": True},
+}
+EXPECTED_BASE_ARENA = {
+    "2": "2",
+    "3_14s": "3_14s",
+    "3_30_1": "3_30_1",
+    "3_30_2": "3_30_2",
+    "3_30_2_cov": "3_30_2",
+}
+EXPECTED_ARMS = {
+    "2": tuple(PHASE1_ARM_NAMES),
+    "3_14s": tuple(PHASE1_ARM_NAMES),
+    "3_30_1": tuple(PHASE1_ARM_NAMES),
+    "3_30_2": tuple(PHASE1_ARM_NAMES),
+    "3_30_2_cov": ("A2_cert_routing", "A2_routing_cuts", "D_static_routed"),
+}
+EXPECTED_SEEDS = (0, 1)
+SPLIT_N_INSTANCES = {"phase1_eval": 24, "phase1_dev": 8}
 GRID_ARENAS = ("3_14s", "3_30_1", "3_30_2")
+ARENA_ORDER = ("2", "3_14s", "3_30_1", "3_30_2", "3_30_2_cov")
 CUBE_ARMS = (
     "A0_scheduler_only",
     "A1_bound_only",
@@ -38,55 +65,408 @@ CUBE_ARMS = (
     "M_no_res_fb",
     "M_full",
 )
+REQUIRED_LEDGER_INT_FIELDS = ("n_false_cut_flags", "n_cuts", "n_support_cuts")
+
+
+def _require_nonneg_int(obj: dict[str, Any], key: str, path: Path) -> int:
+    if key not in obj:
+        raise ValueError(f"Missing required integer field {key!r} in {path}")
+    val = obj[key]
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        raise ValueError(f"Invalid non-negative integer field {key!r}={val!r} in {path}")
+    return int(val)
+
+
+def _require_nonneg_float(obj: dict[str, Any], key: str, path: Path) -> float:
+    if key not in obj:
+        raise ValueError(f"Missing required numeric field {key!r} in {path}")
+    val = obj[key]
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)) or float(val) < 0.0:
+        raise ValueError(f"Invalid non-negative numeric field {key!r}={val!r} in {path}")
+    return float(val)
+
+
+def _support_audit_value(rec: dict[str, Any], primary_key: str, fallback_key: str, path: Path) -> int:
+    if primary_key in rec:
+        return _require_nonneg_int(rec, primary_key, path)
+    if fallback_key in rec:
+        return _require_nonneg_int(rec, fallback_key, path)
+    raise ValueError(f"Missing required support audit field {primary_key!r} (or {fallback_key!r}) in {path}")
 
 
 def _norm_u(arena_key: str, run: dict[str, Any]) -> float:
-    base = "3_30_2" if arena_key == "3_30_2_cov" else arena_key
+    """Normalized utility; infeasible runs map to -1.0 per runner.NORMALIZATION convention."""
+    base = EXPECTED_BASE_ARENA[arena_key]
     floor, ceiling = NORMALIZATION[base]
     if not run["feasible"]:
         return -1.0
-    return max(0.0, min(1.0, (run["returned_value"] - floor) / (ceiling - floor)))
+    return max(0.0, min(1.0, (float(run["returned_value"]) - floor) / (ceiling - floor)))
 
 
 def _capped_ff(arena_key: str, run: dict[str, Any]) -> float:
+    del arena_key
     deadline = float(run["cpu_deadline_sec"])
     return float(run["first_feasible_cpu_sec"]) if run["feasible"] else deadline
 
 
 def _attained_at(t_cut: float, run: dict[str, Any]) -> float:
-    return float(bool(run["feasible"]) and float(run["first_feasible_cpu_sec"]) <= t_cut)
+    return 1.0 if (bool(run["feasible"]) and float(run["first_feasible_cpu_sec"]) <= t_cut) else 0.0
 
 
-def _load_arena(in_dir: Path, arena_key: str) -> dict[str, dict[tuple[str, int], dict[str, Any]]]:
+def _validate_output_paths(out_json: Path, out_md: Path, input_paths: list[Path], base_dir: Path) -> None:
+    """Reject identical outputs or any output path aliasing an input record or runs directory."""
+    rj = os.path.realpath(out_json)
+    rm = os.path.realpath(out_md)
+    if rj == rm:
+        raise ValueError(f"--out-json and --out-md resolve to the same path: {rj}")
+
+    def _stat_id(p: Path) -> tuple[int, int] | None:
+        if os.path.exists(p):
+            st = os.stat(p)
+            return (st.st_dev, st.st_ino)
+        return None
+
+    sj = _stat_id(out_json)
+    sm = _stat_id(out_md)
+    if sj is not None and sm is not None and sj == sm:
+        raise ValueError(f"--out-json and --out-md alias the same inode: {out_json} / {out_md}")
+
+    input_real = {os.path.realpath(p) for p in input_paths}
+    input_inodes = {sid for p in input_paths if (sid := _stat_id(p)) is not None}
+    runs_dirs = [os.path.realpath(base_dir / akey / "runs") for akey in ARENA_ORDER]
+
+    for label, p, rp, sp in (("--out-json", out_json, rj, sj), ("--out-md", out_md, rm, sm)):
+        if rp in input_real or (sp is not None and sp in input_inodes):
+            raise ValueError(f"{label} ({p}) aliases an input run record and would overwrite it")
+        for rd in runs_dirs:
+            if rp == rd or rp.startswith(rd + os.sep):
+                raise ValueError(f"{label} ({p}) resolves inside input runs directory {rd}")
+
+
+def _load_arena_strict(
+    in_dir: Path,
+    arena_key: str,
+    *,
+    expected_split: str,
+    expected_n_instances: int,
+) -> tuple[dict[str, dict[tuple[str, int], dict[str, Any]]], list[Path]]:
+    runs_dir = in_dir / "runs"
+    if not runs_dir.is_dir():
+        raise ValueError(f"Missing required runs directory: {runs_dir}")
+    paths = sorted(runs_dir.glob("*.json"))
+    if not paths:
+        raise ValueError(f"No JSON records found in {runs_dir}")
+
+    exp_arena = EXPECTED_BASE_ARENA[arena_key]
+    exp_deadline = DEADLINES[arena_key]
+    exp_opts = EXPECTED_OPTIONS[arena_key]
+    exp_arms = set(EXPECTED_ARMS[arena_key])
+
     by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]] = defaultdict(dict)
-    for path in sorted((in_dir / "runs").glob("*.json")):
+    seen_keys: set[tuple[str, str, int]] = set()
+    for path in paths:
         rec = _read_record(path)
-        if rec["schema_version"] != 7:
-            raise ValueError(f"Expected schema_version 7 in {path}, got {rec['schema_version']}")
-        key = (rec["instance_id"], int(rec["seed"]))
-        by_arm[rec["arm"]][key] = rec
-    return by_arm
+        if rec.get("schema_version") != 7:
+            raise ValueError(f"Expected schema_version 7 in {path}, got {rec.get('schema_version')}")
+        if rec.get("arena") != exp_arena:
+            raise ValueError(f"Arena mismatch in {path}: expected {exp_arena!r}, got {rec.get('arena')!r}")
+        if rec.get("split") != expected_split:
+            raise ValueError(f"Split mismatch in {path}: expected {expected_split!r}, got {rec.get('split')!r}")
+        arm = rec.get("arm")
+        if arm not in exp_arms:
+            raise ValueError(f"Unexpected arm {arm!r} in {path} for config {arena_key!r}")
+        if abs(float(rec["cpu_deadline_sec"]) - exp_deadline) > 1e-9:
+            raise ValueError(
+                f"Deadline mismatch in {path}: expected {exp_deadline}, got {rec['cpu_deadline_sec']}"
+            )
+        opts = rec.get("options") or {}
+        if bool(opts.get("cold_start", False)) != exp_opts["cold_start"]:
+            raise ValueError(
+                f"cold_start mismatch in {path}: expected {exp_opts['cold_start']}, got {opts.get('cold_start')}"
+            )
+        if bool(opts.get("coverage_ranking", False)) != exp_opts["coverage_ranking"]:
+            raise ValueError(
+                f"coverage_ranking mismatch in {path}: expected {exp_opts['coverage_ranking']}, got {opts.get('coverage_ranking')}"
+            )
+        seed = int(rec["seed"])
+        if seed not in EXPECTED_SEEDS:
+            raise ValueError(f"Unexpected seed {seed} in {path}; expected {EXPECTED_SEEDS}")
+        iid = str(rec["instance_id"])
+        full_key = (arm, iid, seed)
+        if full_key in seen_keys:
+            raise ValueError(f"Duplicate run key {full_key} detected in {path}")
+        seen_keys.add(full_key)
+
+        # Validate required schema-v7 soundness fields eagerly
+        ledger = rec.get("ledger")
+        if not isinstance(ledger, dict):
+            raise ValueError(f"Missing required ledger dict in {path}")
+        for lf in REQUIRED_LEDGER_INT_FIELDS:
+            _require_nonneg_int(ledger, lf, path)
+        _require_nonneg_float(ledger, "overrun_cpu_sec", path)
+        _require_nonneg_int(rec, "oracle_audited_cuts", path)
+        _require_nonneg_int(rec, "unaudited_cuts", path)
+        _support_audit_value(rec, "n_oracle_audited_support_cuts", "oracle_audited_support_cuts", path)
+        _support_audit_value(rec, "n_unaudited_support_cuts", "unaudited_support_cuts", path)
+
+        if bool(rec["feasible"]):
+            ff = rec.get("first_feasible_cpu_sec")
+            if ff is None or not math.isfinite(float(ff)) or float(ff) < 0.0:
+                raise ValueError(f"Invalid first_feasible_cpu_sec={ff!r} for feasible run in {path}")
+
+        by_arm[arm][(iid, seed)] = rec
+
+    if set(by_arm.keys()) != exp_arms:
+        raise ValueError(
+            f"Arm set mismatch in {arena_key}: missing={sorted(exp_arms - set(by_arm))}, "
+            f"extra={sorted(set(by_arm) - exp_arms)}"
+        )
+
+    expected_pairs_count = expected_n_instances * len(EXPECTED_SEEDS)
+    ref_keys = None
+    for arm in EXPECTED_ARMS[arena_key]:
+        keys = set(by_arm[arm].keys())
+        if len(keys) != expected_pairs_count:
+            raise ValueError(
+                f"Incomplete run count in {arena_key}/{arm}: got {len(keys)}, expected {expected_pairs_count}"
+            )
+        if ref_keys is None:
+            ref_keys = keys
+        elif keys != ref_keys:
+            raise ValueError(
+                f"Mismatched (instance_id, seed) keys in {arena_key}/{arm} vs reference arm"
+            )
+    assert ref_keys is not None
+    inst_seeds: dict[str, set[int]] = defaultdict(set)
+    for iid, s in ref_keys:
+        inst_seeds[iid].add(s)
+    if len(inst_seeds) != expected_n_instances:
+        raise ValueError(
+            f"Instance count mismatch in {arena_key}: got {len(inst_seeds)}, expected {expected_n_instances}"
+        )
+    bad_insts = {iid: sorted(ss) for iid, ss in inst_seeds.items() if ss != set(EXPECTED_SEEDS)}
+    if bad_insts:
+        raise ValueError(f"Incomplete matched seeds in {arena_key}: {bad_insts}")
+
+    return by_arm, paths
+
+
+def _lcm_int(a: int, b: int) -> int:
+    return abs(a * b) // math.gcd(a, b) if (a and b) else 0
+
+
+def _try_scale_exact_int(exact_diffs: list[list[Fraction]], valid_idx: np.ndarray) -> list[list[int]] | None:
+    """Scale valid contrast columns to exact Python ints if their common denominator is small (<= 64)."""
+    scaled_cols: list[list[int]] = []
+    for j in valid_idx:
+        col = [row[j] for row in exact_diffs]
+        denom = 1
+        for frac in col:
+            denom = _lcm_int(denom, frac.denominator)
+            if denom > 64:
+                return None
+        scaled_cols.append([int(frac * denom) for frac in col])
+    return scaled_cols
+
+
+def _exact_int_bootstrap_stats(
+    scaled_cols: list[list[int]],
+    n_boot: int,
+    alpha: float,
+    seed: int,
+) -> tuple[float, list[list[float]], list[float], list[float]]:
+    """Exact tie-preserving centered fixed-observed-SE max-|Z| bootstrap for discrete metrics.
+
+    Uses the exact identity (canceling the common factor sqrt(n-1)/sqrt(n)):
+      obs_Z_k = (n * S_k) / sqrt(SS_k)
+      Z_{b,j} = C_{b,j} / sqrt(SS_j)
+    where S_k = sum_i d_{ik}, c_{ij} = n * d_{ij} - S_j, SS_j = sum_i c_{ij}^2,
+    and C_{b,j} = sum_{i in b} c_{ij}.
+    """
+    k = len(scaled_cols)
+    n = len(scaled_cols[0])
+    s_vec = [sum(col) for col in scaled_cols]
+    c_mat = [[n * d - s_vec[j] for d in scaled_cols[j]] for j in range(k)]
+    ss_vec = [sum(c * c for c in c_mat[j]) for j in range(k)]
+    obs_num = [n * s_vec[j] for j in range(k)]
+
+    c_arr = np.asarray(c_mat, dtype=np.float64).T  # (n, k)
+    ss_arr = np.asarray(ss_vec, dtype=np.float64)
+    obs_z_arr = np.asarray(obs_num, dtype=np.float64) / np.sqrt(ss_arr)
+    abs_obs_z_arr = np.abs(obs_z_arr)
+
+    rng = np.random.default_rng(seed)
+    c_int_cols = c_mat
+
+    # For exact quantile ranking, store float max values plus exact winning (num_sq, den)
+    # only when needed around the rank boundary or obs_z tie windows.
+    z_abs_float = np.empty(n_boot, dtype=np.float64)
+    z_pos_float = np.empty(n_boot, dtype=np.float64)
+    abs_exc = [0] * k
+    pos_exc = [0] * k
+    # Candidate indices for exact rank resolution near 95th percentile
+    draws_per_chunk = 1024
+    near_crit_candidates: list[tuple[int, int]] = []  # (num_sq, ss_den)
+
+    def _exact_abs_ge(c_val: int, ss_j: int, obs_n: int, ss_k: int) -> bool:
+        return (c_val * c_val) * ss_k >= (obs_n * obs_n) * ss_j
+
+    def _exact_signed_ge(c_val: int, ss_j: int, obs_n: int, ss_k: int) -> bool:
+        if c_val >= 0 and obs_n < 0:
+            return True
+        if c_val < 0 and obs_n >= 0:
+            return False
+        lhs = (c_val * c_val) * ss_k
+        rhs = (obs_n * obs_n) * ss_j
+        return lhs >= rhs if c_val >= 0 else lhs <= rhs
+
+    # First pass: generate exact same RNG sequence and accumulate exact exceedance counts
+    # and float arrays (and record draws near any obs_z threshold).
+    chunk_starts = list(range(0, n_boot, draws_per_chunk))
+    all_idx_chunks: list[np.ndarray] = []
+    for start in chunk_starts:
+        stop = min(start + draws_per_chunk, n_boot)
+        idx = rng.integers(n, size=(stop - start, n))
+        all_idx_chunks.append(idx)
+        c_sum = c_arr[idx].sum(axis=1)  # (B, k)
+        z_scaled = c_sum / np.sqrt(ss_arr)
+        z_abs_b = np.abs(z_scaled).max(axis=1)
+        z_pos_b = z_scaled.max(axis=1)
+        z_abs_float[start:stop] = z_abs_b
+        z_pos_float[start:stop] = z_pos_b
+
+        for j in range(k):
+            target_abs = abs_obs_z_arr[j]
+            tol_abs = 1e-9 * max(1.0, float(target_abs))
+            abs_exc[j] += int(np.count_nonzero(z_abs_b > target_abs + tol_abs))
+            tie_abs_rows = np.flatnonzero(np.abs(z_abs_b - target_abs) <= tol_abs)
+            if tie_abs_rows.size:
+                obs_n_j = obs_num[j]
+                ss_j = ss_vec[j]
+                for r in tie_abs_rows:
+                    row_idx = idx[r].tolist()
+                    if any(
+                        _exact_abs_ge(sum(c_int_cols[col_j][ii] for ii in row_idx), ss_vec[col_j], obs_n_j, ss_j)
+                        for col_j in range(k)
+                    ):
+                        abs_exc[j] += 1
+
+            target_pos = obs_z_arr[j]
+            tol_pos = 1e-9 * max(1.0, abs(float(target_pos)))
+            pos_exc[j] += int(np.count_nonzero(z_pos_b > target_pos + tol_pos))
+            tie_pos_rows = np.flatnonzero(np.abs(z_pos_b - target_pos) <= tol_pos)
+            if tie_pos_rows.size:
+                obs_n_j = obs_num[j]
+                ss_j = ss_vec[j]
+                for r in tie_pos_rows:
+                    row_idx = idx[r].tolist()
+                    if any(
+                        _exact_signed_ge(sum(c_int_cols[col_j][ii] for ii in row_idx), ss_vec[col_j], obs_n_j, ss_j)
+                        for col_j in range(k)
+                    ):
+                        pos_exc[j] += 1
+
+    # Exact 95th-percentile order statistic over z_abs (rank 0-indexed)
+    rank = math.ceil((1.0 - alpha) * n_boot) - 1
+    approx_crit = float(np.partition(z_abs_float, rank)[rank])
+    tol_crit = 1e-9 * max(1.0, approx_crit)
+    n_below = int(np.count_nonzero(z_abs_float < approx_crit - tol_crit))
+    # Collect exact (num_sq, den) for all draws in [approx_crit - tol_crit, approx_crit + tol_crit]
+    for start, idx in zip(chunk_starts, all_idx_chunks):
+        stop = min(start + draws_per_chunk, n_boot)
+        seg = z_abs_float[start:stop]
+        cand_rows = np.flatnonzero(np.abs(seg - approx_crit) <= tol_crit)
+        for r in cand_rows:
+            row_idx = idx[r].tolist()
+            best_num_sq = -1
+            best_den = 1
+            for col_j in range(k):
+                cv = sum(c_int_cols[col_j][ii] for ii in row_idx)
+                nsq = cv * cv
+                den = ss_vec[col_j]
+                if best_num_sq < 0 or nsq * best_den > best_num_sq * den:
+                    best_num_sq = nsq
+                    best_den = den
+            near_crit_candidates.append((best_num_sq, best_den))
+
+    # Sort exact rationals using exact integer cross-multiplication (via Fraction)
+    near_crit_fracs = sorted(Fraction(nsq, den) for nsq, den in near_crit_candidates)
+    pos_in_band = rank - n_below
+    if 0 <= pos_in_band < len(near_crit_fracs):
+        crit_ratio_sq = near_crit_fracs[pos_in_band]
+    else:
+        crit_ratio_sq = Fraction(approx_crit * approx_crit).limit_denominator(10**12)
+    crit_sq_exact = crit_ratio_sq * Fraction(n - 1, n)
+    crit = math.sqrt(float(crit_sq_exact))
+
+    # Exact CIs (snapping mathematically exact zero-touching endpoints to 0.0)
+    scale_factor = math.sqrt((n - 1) / n)
+    cis: list[list[float]] = []
+    for j in range(k):
+        est = s_vec[j] / n
+        err = math.sqrt(ss_vec[j] / (n * n * (n - 1)))
+        lo = est - crit * err
+        hi = est + crit * err
+        # Exact zero test: est^2 == crit^2 * err^2 iff (n*S_j)^2 * den == num_sq * SS_j
+        lhs = (obs_num[j] * obs_num[j]) * crit_ratio_sq.denominator
+        rhs = crit_ratio_sq.numerator * ss_vec[j]
+        if lhs == rhs:
+            if obs_num[j] >= 0:
+                lo = 0.0
+            else:
+                hi = 0.0
+        cis.append([float(lo), float(hi)])
+
+    # Check factor: crit = sqrt((n-1)/n) * sqrt(crit_ratio_sq)
+    del scale_factor
+    p_two = [(c + 1) / (n_boot + 1) for c in abs_exc]
+    p_pos = [(c + 1) / (n_boot + 1) for c in pos_exc]
+    return crit, cis, p_two, p_pos
 
 
 def _fixed_se_max_z_bootstrap(
     diff_matrix: np.ndarray,
     labels: list[str],
     *,
+    exact_diffs: list[list[Fraction]] | None = None,
     n_boot: int = 50_000,
     alpha: float = 0.05,
     seed: int = 20261231,
 ) -> dict[str, Any]:
     """Centered fixed-observed-SE max-|Z| simultaneous bootstrap over whole instances."""
     n, k = diff_matrix.shape
-    means = diff_matrix.mean(axis=0)
-    ses = diff_matrix.std(axis=0, ddof=1) / math.sqrt(n) if n > 1 else np.zeros(k)
+    if exact_diffs is not None:
+        means = np.asarray([float(sum((row[j] for row in exact_diffs), Fraction(0)) / n) for j in range(k)])
+        # Cancellation-safe centered matrix from exact Fractions
+        centered_full = np.empty((n, k), dtype=np.float64)
+        for j in range(k):
+            mu_f = sum((row[j] for row in exact_diffs), Fraction(0)) / n
+            for i in range(n):
+                centered_full[i, j] = float(exact_diffs[i][j] - mu_f)
+    else:
+        means = np.asarray([math.fsum(diff_matrix[:, j].tolist()) / n for j in range(k)])
+        centered_full = diff_matrix - means
+
+    ses = (
+        np.sqrt((centered_full * centered_full).sum(axis=0) / (n - 1)) / math.sqrt(n)
+        if n > 1
+        else np.zeros(k)
+    )
     spans = np.ptp(diff_matrix, axis=0) if n > 0 else np.zeros(k)
     scales = np.maximum(1.0, np.max(np.abs(diff_matrix), axis=0)) if n > 0 else np.ones(k)
     valid = np.isfinite(ses) & (ses > 0.0) & (spans > 1e-12 * scales)
+
     results: dict[str, dict[str, Any]] = {}
     for j, label in enumerate(labels):
-        col = diff_matrix[:, j]
-        sign = _sign_test(col)
+        if exact_diffs is not None:
+            # Sign-safe input: exact sign preserved in float {-1, 0, +1} for _sign_test
+            sign_vec = np.asarray(
+                [1.0 if row[j] > 0 else (-1.0 if row[j] < 0 else 0.0) for row in exact_diffs],
+                dtype=np.float64,
+            )
+            sign = _sign_test(sign_vec)
+        else:
+            sign = _sign_test(diff_matrix[:, j])
         results[label] = {
             "mean_diff": float(means[j]),
             "se": float(ses[j]),
@@ -98,13 +478,38 @@ def _fixed_se_max_z_bootstrap(
             "p_sign_one_sided_pos": sign["one_sided"],
         }
     if not valid.any():
-        return {"n_instances": n, "n_boot": n_boot, "seed": seed, "critical_value": None, "contrasts": results}
+        return {
+            "n_instances": n,
+            "n_boot": n_boot,
+            "seed": seed,
+            "exact_int_tie_resolution": False,
+            "critical_value": None,
+            "contrasts": results,
+        }
 
-    centered = diff_matrix[:, valid] - means[valid]
+    valid_idx = np.flatnonzero(valid)
+    scaled_cols = _try_scale_exact_int(exact_diffs, valid_idx) if exact_diffs is not None else None
+    if scaled_cols is not None:
+        crit, cis, p_two, p_pos = _exact_int_bootstrap_stats(scaled_cols, n_boot=n_boot, alpha=alpha, seed=seed)
+        for pos, j in enumerate(valid_idx):
+            label = labels[j]
+            results[label]["ci_95"] = cis[pos]
+            results[label]["p_max_z_two_sided"] = p_two[pos]
+            results[label]["p_max_z_one_sided_pos"] = p_pos[pos]
+        return {
+            "n_instances": n,
+            "n_boot": n_boot,
+            "seed": seed,
+            "exact_int_tie_resolution": True,
+            "critical_value": crit,
+            "contrasts": results,
+        }
+
+    centered = centered_full[:, valid]
     obs_se = ses[valid]
     rng = np.random.default_rng(seed)
-    z_abs = np.empty(n_boot)
-    z_pos = np.empty(n_boot)
+    z_abs = np.empty(n_boot, dtype=np.float64)
+    z_pos = np.empty(n_boot, dtype=np.float64)
     for start in range(0, n_boot, 1024):
         stop = min(start + 1024, n_boot)
         idx = rng.integers(n, size=(stop - start, n))
@@ -114,85 +519,129 @@ def _fixed_se_max_z_bootstrap(
 
     rank = math.ceil((1.0 - alpha) * n_boot) - 1
     crit = float(np.partition(z_abs, rank)[rank])
-    for j in np.flatnonzero(valid):
+    for j in valid_idx:
         label = labels[j]
         est, err = float(means[j]), float(ses[j])
         obs_z = est / err
-        results[label]["ci_95"] = [est - crit * err, est + crit * err]
-        results[label]["p_max_z_two_sided"] = (int(np.count_nonzero(z_abs >= abs(obs_z))) + 1) / (n_boot + 1)
-        results[label]["p_max_z_one_sided_pos"] = (int(np.count_nonzero(z_pos >= obs_z)) + 1) / (n_boot + 1)
+        tol_abs = 1e-12 * max(1.0, abs(obs_z))
+        tol_pos = 1e-12 * max(1.0, abs(obs_z))
+        lo = est - crit * err
+        hi = est + crit * err
+        if abs(lo) <= 1e-12 * max(1.0, abs(est)):
+            lo = 0.0
+        if abs(hi) <= 1e-12 * max(1.0, abs(est)):
+            hi = 0.0
+        results[label]["ci_95"] = [lo, hi]
+        results[label]["p_max_z_two_sided"] = (int(np.count_nonzero(z_abs >= abs(obs_z) - tol_abs)) + 1) / (n_boot + 1)
+        results[label]["p_max_z_one_sided_pos"] = (int(np.count_nonzero(z_pos >= obs_z - tol_pos)) + 1) / (n_boot + 1)
     return {
         "n_instances": n,
         "n_boot": n_boot,
         "seed": seed,
+        "exact_int_tie_resolution": False,
         "critical_value": crit,
         "contrasts": results,
     }
 
 
-def _instance_matrix(
+def _instance_matrix_exact(
     by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]],
     arms: tuple[str, ...],
     metric_fn,
-) -> tuple[list[str], list[tuple[str, int]], np.ndarray]:
-    """Return sorted instance_ids, common (id, seed) pairs, and (n_inst, n_arms) matrix."""
+) -> tuple[list[str], list[tuple[str, int]], np.ndarray, list[list[Fraction]]]:
+    """Return sorted instance_ids, common (id, seed) pairs, float matrix, and exact Fraction matrix."""
     common_keys = sorted(set.intersection(*(set(by_arm[a]) for a in arms)))
     by_inst: dict[str, list[int]] = defaultdict(list)
     for iid, s in common_keys:
         by_inst[iid].append(s)
     inst_ids = sorted(by_inst)
-    mat = np.empty((len(inst_ids), len(arms)), dtype=float)
+    exact_mat: list[list[Fraction]] = []
+    mat = np.empty((len(inst_ids), len(arms)), dtype=np.float64)
     for i, iid in enumerate(inst_ids):
         seeds = sorted(by_inst[iid])
+        row_f: list[Fraction] = []
         for j, arm in enumerate(arms):
-            mat[i, j] = fmean(metric_fn(by_arm[arm][(iid, s)]) for s in seeds)
-    return inst_ids, common_keys, mat
+            vals = [Fraction(float(metric_fn(by_arm[arm][(iid, s)]))) for s in seeds]
+            mu = sum(vals, Fraction(0)) / len(vals)
+            row_f.append(mu)
+            mat[i, j] = float(mu)
+        exact_mat.append(row_f)
+    return inst_ids, common_keys, mat, exact_mat
 
 
-def _build_contrasts(
-    inst_ids: list[str],
+def _build_contrasts_exact(
     arms: tuple[str, ...],
-    mat: np.ndarray,
-    extra_arms: dict[str, np.ndarray] | None = None,
-) -> tuple[list[str], np.ndarray]:
+    exact_cube: list[list[Fraction]],
+    extra_exact: dict[str, list[Fraction]] | None = None,
+) -> tuple[list[str], np.ndarray, list[list[Fraction]]]:
+    """Exact Fraction-backed 2x2x2 factorial and baseline contrasts."""
     idx = {a: i for i, a in enumerate(arms)}
-    a0 = mat[:, idx["A0_scheduler_only"]]
-    a1 = mat[:, idx["A1_bound_only"]]
-    a0c = mat[:, idx["A0_cuts_only"]]
-    a1c = mat[:, idx["A1_bound_cuts"]]
-    a2 = mat[:, idx["A2_cert_routing"]]
-    a2c = mat[:, idx["A2_routing_cuts"]]
-    mnr = mat[:, idx["M_no_res_fb"]]
-    m = mat[:, idx["M_full"]]
-    pairs = [
-        ("R_given_B0C0 (A2 - A0)", a2 - a0),
-        ("C_given_B0R0 (A0_cuts - A0)", a0c - a0),
-        ("C_given_B0R1 (A2_cuts - A2)", a2c - a2),
-        ("C_given_B1R1 (M_full - M_nr)", m - mnr),
-        ("B_given_R1C0 (M_nr - A2)", mnr - a2),
-        ("B_given_R1C1 (M_full - A2_cuts)", m - a2c),
-        ("R_main", 0.25 * ((a2 - a0) + (a2c - a0c) + (mnr - a1) + (m - a1c))),
-        ("B_main", 0.25 * ((a1 - a0) + (a1c - a0c) + (mnr - a2) + (m - a2c))),
-        ("C_main", 0.25 * ((a0c - a0) + (a1c - a1) + (a2c - a2) + (m - mnr))),
-        ("I_RC", a2c - a2 - a0c + a0),
-        ("I_BR", mnr - a1 - a2 + a0),
-        ("I_BC", a1c - a1 - a0c + a0),
-        ("I_BRC", (m - mnr - a2c + a2) - (a1c - a1 - a0c + a0)),
+    q = Fraction(1, 4)
+    labels: list[str] = [
+        "R_given_B0C0 (A2 - A0)",
+        "C_given_B0R0 (A0_cuts - A0)",
+        "C_given_B0R1 (A2_cuts - A2)",
+        "C_given_B1R1 (M_full - M_nr)",
+        "B_given_R1C0 (M_nr - A2)",
+        "B_given_R1C1 (M_full - A2_cuts)",
+        "R_main",
+        "B_main",
+        "C_main",
+        "I_RC",
+        "I_BR",
+        "I_BC",
+        "I_BRC",
     ]
-    if extra_arms:
-        if "B2_flat_joint" in extra_arms:
-            pairs.append(("Scheduler (A0 - B2)", a0 - extra_arms["B2_flat_joint"]))
-        if "D_static" in extra_arms and "D_static_routed" in extra_arms:
-            ds, dr = extra_arms["D_static"], extra_arms["D_static_routed"]
-            pairs.extend([
-                ("D_routed - D_static", dr - ds),
-                ("A2 - D_routed", a2 - dr),
-                ("A2_cuts - D_routed", a2c - dr),
-                ("M_full - D_routed", m - dr),
-                ("M_full - D_static", m - ds),
-            ])
-    labels = [p[0] for p in pairs]
-    return labels, np.column_stack([p[1] for p in pairs])
+    has_b2 = bool(extra_exact and "B2_flat_joint" in extra_exact)
+    has_d = bool(extra_exact and "D_static" in extra_exact and "D_static_routed" in extra_exact)
+    if has_b2:
+        labels.append("Scheduler (A0 - B2)")
+    if has_d:
+        labels.extend([
+            "D_routed - D_static",
+            "A2 - D_routed",
+            "A2_cuts - D_routed",
+            "M_full - D_routed",
+            "M_full - D_static",
+        ])
+
+    exact_diffs: list[list[Fraction]] = []
+    for i, row in enumerate(exact_cube):
+        a0 = row[idx["A0_scheduler_only"]]
+        a1 = row[idx["A1_bound_only"]]
+        a0c = row[idx["A0_cuts_only"]]
+        a1c = row[idx["A1_bound_cuts"]]
+        a2 = row[idx["A2_cert_routing"]]
+        a2c = row[idx["A2_routing_cuts"]]
+        mnr = row[idx["M_no_res_fb"]]
+        m = row[idx["M_full"]]
+        vals: list[Fraction] = [
+            a2 - a0,
+            a0c - a0,
+            a2c - a2,
+            m - mnr,
+            mnr - a2,
+            m - a2c,
+            q * ((a2 - a0) + (a2c - a0c) + (mnr - a1) + (m - a1c)),
+            q * ((a1 - a0) + (a1c - a0c) + (mnr - a2) + (m - a2c)),
+            q * ((a0c - a0) + (a1c - a1) + (a2c - a2) + (m - mnr)),
+            a2c - a2 - a0c + a0,
+            mnr - a1 - a2 + a0,
+            a1c - a1 - a0c + a0,
+            (m - mnr - a2c + a2) - (a1c - a1 - a0c + a0),
+        ]
+        if has_b2:
+            assert extra_exact is not None
+            vals.append(a0 - extra_exact["B2_flat_joint"][i])
+        if has_d:
+            assert extra_exact is not None
+            ds = extra_exact["D_static"][i]
+            dr = extra_exact["D_static_routed"][i]
+            vals.extend([dr - ds, a2 - dr, a2c - dr, m - dr, m - ds])
+        exact_diffs.append(vals)
+
+    diff_arr = np.asarray([[float(v) for v in row] for row in exact_diffs], dtype=np.float64)
+    return labels, diff_arr, exact_diffs
 
 
 def _soundness_audit(
@@ -211,18 +660,16 @@ def _soundness_audit(
         for rec in arm_map.values():
             total_runs += 1
             ledger = rec["ledger"]
-            n_false_cut_flags += int(ledger.get("n_false_cut_flags", 0))
-            total_cuts += int(ledger.get("n_cuts", 0))
-            total_support_cuts += int(ledger.get("n_support_cuts", 0))
-            oracle_audited_cuts += int(rec.get("oracle_audited_cuts", 0))
-            unaudited_cuts += int(rec.get("unaudited_cuts", 0))
-            oracle_audited_support_cuts += int(
-                rec.get("n_oracle_audited_support_cuts", rec.get("oracle_audited_support_cuts", 0))
-            )
-            unaudited_support_cuts += int(
-                rec.get("n_unaudited_support_cuts", rec.get("unaudited_support_cuts", 0))
-            )
-            over = float(ledger.get("overrun_cpu_sec", 0.0))
+            n_false_cut_flags += int(ledger["n_false_cut_flags"])
+            total_cuts += int(ledger["n_cuts"])
+            total_support_cuts += int(ledger["n_support_cuts"])
+            oracle_audited_cuts += int(rec["oracle_audited_cuts"])
+            unaudited_cuts += int(rec["unaudited_cuts"])
+            sup_aud = rec["n_oracle_audited_support_cuts"] if "n_oracle_audited_support_cuts" in rec else rec["oracle_audited_support_cuts"]
+            sup_un = rec["n_unaudited_support_cuts"] if "n_unaudited_support_cuts" in rec else rec["unaudited_support_cuts"]
+            oracle_audited_support_cuts += int(sup_aud)
+            unaudited_support_cuts += int(sup_un)
+            over = float(ledger["overrun_cpu_sec"])
             if over > max_overrun_cpu_sec:
                 max_overrun_cpu_sec = over
     return {
@@ -275,7 +722,7 @@ def _cross_seed_corr_bootstrap(
     obs_r = float(np.corrcoef(wx, oy)[0, 1])
 
     rng = np.random.default_rng(seed)
-    draws = np.full(n_boot, np.nan, dtype=float)
+    draws = np.full(n_boot, np.nan, dtype=np.float64)
     w_blk = blocks[:, :, 0]
     y_blk = blocks[:, :, 1]
     for start in range(0, n_boot, 1024):
@@ -288,7 +735,7 @@ def _cross_seed_corr_bootstrap(
         num = (wc * yc).sum(axis=1)
         den = np.sqrt((wc * wc).sum(axis=1) * (yc * yc).sum(axis=1))
         ok = den > 0.0
-        vals = np.full(stop - start, np.nan, dtype=float)
+        vals = np.full(stop - start, np.nan, dtype=np.float64)
         vals[ok] = num[ok] / den[ok]
         draws[start:stop] = vals
 
@@ -337,8 +784,8 @@ def _cross_seed_exposure_arena(
             blocks_cff.append(pair_c)
     if len(blocks_feas) < 3:
         return None
-    arr_f = np.asarray(blocks_feas, dtype=float)
-    arr_c = np.asarray(blocks_cff, dtype=float)
+    arr_f = np.asarray(blocks_feas, dtype=np.float64)
+    arr_c = np.asarray(blocks_cff, dtype=np.float64)
     res_f = _cross_seed_corr_bootstrap(arr_f, n_boot=n_boot, seed=seed)
     res_c = _cross_seed_corr_bootstrap(arr_c, n_boot=n_boot, seed=seed + 1)
     return {
@@ -363,8 +810,9 @@ def _pooled_cross_seed_ols(
 ) -> dict[str, Any] | None:
     """Pooled grid OLS of Δfeas and Δcapped_FF on W_A2(s_exp) controlling for arena FE and A0 capped FF(s_exp).
 
-    Uses exact instance-level sufficient statistics and stratified whole-instance
-    cluster bootstrap (resampling instances independently within each arena block).
+    Note: adjusts for arena fixed effects and A0 baseline difficulty (not instance-level
+    static exclusion mask density). Resamples paired case30 instances (3_30_1 + 3_30_2)
+    jointly as a single physical-instance cluster to preserve shared draws and search streams.
     """
     present = [a for a in GRID_ARENAS if a in loaded]
     if not present:
@@ -378,22 +826,21 @@ def _pooled_cross_seed_ols(
     feature_names = ["intercept", "W_A2_exp"] + [f"I_{a}" for a in dummy_arenas] + ["A0_capped_ff_exp"]
     p = len(feature_names)
 
-    arena_blocks_x: list[np.ndarray] = []
-    arena_blocks_y: list[np.ndarray] = []
-    arena_counts: dict[str, int] = {}
+    # Collect per-(arena, instance_id) blocks
+    per_arena_inst_x: dict[str, dict[str, np.ndarray]] = {}
+    per_arena_inst_y: dict[str, dict[str, np.ndarray]] = {}
     for akey in present:
         by_arm = loaded[akey]
         a2_map = by_arm["A2_cert_routing"]
         a2c_map = by_arm["A2_routing_cuts"]
         a0_map = by_arm["A0_scheduler_only"]
         insts = sorted({iid for iid, _ in (set(a2_map) & set(a2c_map) & set(a0_map))})
-        xs_inst = []
-        ys_inst = []
+        xm: dict[str, np.ndarray] = {}
+        ym: dict[str, np.ndarray] = {}
         for iid in insts:
             if not all((iid, s) in a2_map and (iid, s) in a2c_map and (iid, s) in a0_map for s in (0, 1)):
                 continue
-            xi = []
-            yi = []
+            xi, yi = [], []
             ok = True
             for s_exp, s_out in ((0, 1), (1, 0)):
                 r_exp = a2_map[(iid, s_exp)]
@@ -413,36 +860,80 @@ def _pooled_cross_seed_ols(
                 xi.append(row)
                 yi.append((dfeas, dcff))
             if ok:
-                xs_inst.append(xi)
-                ys_inst.append(yi)
-        if not xs_inst:
+                xm[iid] = np.asarray(xi, dtype=np.float64)
+                ym[iid] = np.asarray(yi, dtype=np.float64)
+        if not xm:
             return None
-        arena_blocks_x.append(np.asarray(xs_inst, dtype=float))
-        arena_blocks_y.append(np.asarray(ys_inst, dtype=float))
-        arena_counts[akey] = len(xs_inst)
+        per_arena_inst_x[akey] = xm
+        per_arena_inst_y[akey] = ym
 
-    X_all = np.concatenate([bx.reshape(-1, p) for bx in arena_blocks_x], axis=0)
-    Y_all = np.concatenate([by.reshape(-1, 2) for by in arena_blocks_y], axis=0)
+    # Build independent physical-instance cluster groups:
+    # - 3_14s forms one independent stratum
+    # - 3_30_1 and 3_30_2 share physical draws & search streams -> paired cluster stratum by instance_id
+    strata_xx: list[np.ndarray] = []
+    strata_xy: list[np.ndarray] = []
+    strata_info: dict[str, int] = {}
+    all_x_rows: list[np.ndarray] = []
+    all_y_rows: list[np.ndarray] = []
+
+    if "3_14s" in present:
+        ids_14 = sorted(per_arena_inst_x["3_14s"])
+        bx = np.stack([per_arena_inst_x["3_14s"][i] for i in ids_14], axis=0)
+        by = np.stack([per_arena_inst_y["3_14s"][i] for i in ids_14], axis=0)
+        strata_xx.append(np.einsum("ikp,ikq->ipq", bx, bx))
+        strata_xy.append(np.einsum("ikp,iko->ipo", bx, by))
+        strata_info["3_14s"] = len(ids_14)
+        all_x_rows.append(bx.reshape(-1, p))
+        all_y_rows.append(by.reshape(-1, 2))
+
+    if "3_30_1" in present and "3_30_2" in present:
+        ids_30_1 = set(per_arena_inst_x["3_30_1"])
+        ids_30_2 = set(per_arena_inst_x["3_30_2"])
+        if ids_30_1 != ids_30_2:
+            raise ValueError(
+                f"Paired case30 ID mismatch in pooled OLS: only_30_1={sorted(ids_30_1 - ids_30_2)}, "
+                f"only_30_2={sorted(ids_30_2 - ids_30_1)}"
+            )
+        ids_30 = sorted(ids_30_1)
+        bx1 = np.stack([per_arena_inst_x["3_30_1"][i] for i in ids_30], axis=0)
+        by1 = np.stack([per_arena_inst_y["3_30_1"][i] for i in ids_30], axis=0)
+        bx2 = np.stack([per_arena_inst_x["3_30_2"][i] for i in ids_30], axis=0)
+        by2 = np.stack([per_arena_inst_y["3_30_2"][i] for i in ids_30], axis=0)
+        # Sum sufficient statistics inside each paired physical-instance cluster
+        strata_xx.append(np.einsum("ikp,ikq->ipq", bx1, bx1) + np.einsum("ikp,ikq->ipq", bx2, bx2))
+        strata_xy.append(np.einsum("ikp,iko->ipo", bx1, by1) + np.einsum("ikp,iko->ipo", bx2, by2))
+        strata_info["paired_case30"] = len(ids_30)
+        all_x_rows.extend([bx1.reshape(-1, p), bx2.reshape(-1, p)])
+        all_y_rows.extend([by1.reshape(-1, 2), by2.reshape(-1, 2)])
+    else:
+        for akey in ("3_30_1", "3_30_2"):
+            if akey in present:
+                ids = sorted(per_arena_inst_x[akey])
+                bx = np.stack([per_arena_inst_x[akey][i] for i in ids], axis=0)
+                by = np.stack([per_arena_inst_y[akey][i] for i in ids], axis=0)
+                strata_xx.append(np.einsum("ikp,ikq->ipq", bx, bx))
+                strata_xy.append(np.einsum("ikp,iko->ipo", bx, by))
+                strata_info[akey] = len(ids)
+                all_x_rows.append(bx.reshape(-1, p))
+                all_y_rows.append(by.reshape(-1, 2))
+
+    X_all = np.concatenate(all_x_rows, axis=0)
+    Y_all = np.concatenate(all_y_rows, axis=0)
     rank = int(np.linalg.matrix_rank(X_all))
     beta_obs, _, _, _ = np.linalg.lstsq(X_all, Y_all, rcond=None)
 
-    # Precompute instance-level normal-equation blocks (exact for whole-instance OLS)
-    xx_blocks = [np.einsum("ikp,ikq->ipq", bx, bx) for bx in arena_blocks_x]
-    xy_blocks = [np.einsum("ikp,iko->ipo", bx, by) for bx, by in zip(arena_blocks_x, arena_blocks_y)]
-
     rng = np.random.default_rng(seed + 100)
-    boot_betas = np.full((n_boot, p, 2), np.nan, dtype=float)
+    boot_betas = np.full((n_boot, p, 2), np.nan, dtype=np.float64)
     for start in range(0, n_boot, 1024):
         stop = min(start + 1024, n_boot)
         bsz = stop - start
-        xx_sum = np.zeros((bsz, p, p), dtype=float)
-        xy_sum = np.zeros((bsz, p, 2), dtype=float)
-        for xx_a, xy_a in zip(xx_blocks, xy_blocks):
-            n_a = xx_a.shape[0]
-            idx = rng.integers(n_a, size=(bsz, n_a))
-            xx_sum += xx_a[idx].sum(axis=1)
-            xy_sum += xy_a[idx].sum(axis=1)
-        # Filter near-singular draws before batched solve
+        xx_sum = np.zeros((bsz, p, p), dtype=np.float64)
+        xy_sum = np.zeros((bsz, p, 2), dtype=np.float64)
+        for xx_s, xy_s in zip(strata_xx, strata_xy):
+            n_s = xx_s.shape[0]
+            idx = rng.integers(n_s, size=(bsz, n_s))
+            xx_sum += xx_s[idx].sum(axis=1)
+            xy_sum += xy_s[idx].sum(axis=1)
         dets = np.linalg.slogdet(xx_sum)[0]
         conds = np.linalg.cond(xx_sum)
         ok = (dets != 0) & np.isfinite(conds) & (conds < 1e12)
@@ -467,8 +958,10 @@ def _pooled_cross_seed_ols(
 
     return {
         "reference_arena": ref_arena,
-        "arena_instance_counts": arena_counts,
-        "n_instances_total": sum(arena_counts.values()),
+        "adjustment_note": "arena FE + A0 capped FF(s_exp) baseline adjustment (not instance-level static mask density)",
+        "cluster_strata_counts": strata_info,
+        "arena_instance_counts": {k: len(per_arena_inst_x[k]) for k in present},
+        "n_independent_clusters": sum(strata_info.values()),
         "n_directed_pairs": int(X_all.shape[0]),
         "design_rank": rank,
         "n_features": p,
@@ -478,6 +971,28 @@ def _pooled_cross_seed_ols(
         "delta_feas": _pack(0),
         "delta_capped_ff": _pack(1),
     }
+
+
+def _jointly_feasible_costs(
+    by_arm: dict[str, dict[tuple[str, int], dict[str, Any]]],
+    pairs: list[tuple[str, str]],
+) -> dict[str, Any]:
+    jf: dict[str, Any] = {}
+    for a, b in pairs:
+        if a not in by_arm or b not in by_arm:
+            continue
+        common = sorted(set(by_arm[a]) & set(by_arm[b]))
+        vals = [
+            float(by_arm[a][k]["returned_value"]) - float(by_arm[b][k]["returned_value"])
+            for k in common
+            if by_arm[a][k]["feasible"] and by_arm[b][k]["feasible"]
+        ]
+        jf[f"{a} - {b}"] = {
+            "n_joint_pairs": len(vals),
+            "n_total_pairs": len(common),
+            "mean_diff": (math.fsum(vals) / len(vals)) if vals else None,
+        }
+    return jf
 
 
 def _analyze_arena(
@@ -491,49 +1006,51 @@ def _analyze_arena(
     all_arms = tuple(a for a in (*CUBE_ARMS, "B2_flat_joint", "D_static", "D_static_routed") if a in by_arm)
     out["n_arms"] = len(all_arms)
     if all(a in by_arm for a in CUBE_ARMS):
-        metrics: list[tuple[str, Any]] = [
+        inferred_metrics: list[tuple[str, Any]] = [
             ("feas_rate", lambda r: float(bool(r["feasible"]))),
             ("norm_u", lambda r: _norm_u(arena_key, r)),
             ("capped_ff_cpu", lambda r: _capped_ff(arena_key, r)),
-            ("raw_value", lambda r: float(r["returned_value"])),
         ]
         if arena_key in ("3_30_1", "3_30_2"):
-            metrics.append(("attained_60s", lambda r: _attained_at(60.0, r)))
-        for mname, fn in metrics:
-            inst_ids, common_keys, mat = _instance_matrix(by_arm, all_arms, fn)
-            cube_mat = mat[:, :8]
-            extra = {a: mat[:, i] for i, a in enumerate(all_arms) if i >= 8}
-            labels, diff = _build_contrasts(inst_ids, CUBE_ARMS, cube_mat, extra)
+            inferred_metrics.append(("attained_60s", lambda r: _attained_at(60.0, r)))
+        for mname, fn in inferred_metrics:
+            inst_ids, common_keys, mat, exact_mat = _instance_matrix_exact(by_arm, all_arms, fn)
+            del inst_ids
+            exact_cube = [row[:8] for row in exact_mat]
+            extra_exact = {a: [row[i] for row in exact_mat] for i, a in enumerate(all_arms) if i >= 8}
+            labels, diff, exact_diffs = _build_contrasts_exact(CUBE_ARMS, exact_cube, extra_exact)
             out[mname] = {
-                "n_instances": len(inst_ids),
+                "n_instances": len(exact_mat),
                 "n_pairs": len(common_keys),
                 "arm_means": {a: float(mat[:, i].mean()) for i, a in enumerate(all_arms)},
-                "bootstrap": _fixed_se_max_z_bootstrap(diff, labels, n_boot=n_boot, seed=seed),
+                "bootstrap": _fixed_se_max_z_bootstrap(
+                    diff, labels, exact_diffs=exact_diffs, n_boot=n_boot, seed=seed
+                ),
             }
-        # Conditional jointly-feasible operating costs (grid only)
+        # Descriptive-only raw_value (NO bootstrap / sign-test inference)
+        inst_ids_r, common_keys_r, mat_r, _ = _instance_matrix_exact(
+            by_arm, all_arms, lambda r: float(r["returned_value"])
+        )
+        out["raw_value"] = {
+            "status": "descriptive_only",
+            "units": "MHz" if arena_key == "2" else "USD/h (negated, penalized floor -50000)",
+            "n_instances": len(inst_ids_r),
+            "n_pairs": len(common_keys_r),
+            "arm_means": {a: float(mat_r[:, i].mean()) for i, a in enumerate(all_arms)},
+        }
         if arena_key != "2":
-            jf = {}
-            for a, b in [
-                ("A2_routing_cuts", "A2_cert_routing"),
-                ("M_full", "A2_cert_routing"),
-                ("M_full", "A2_routing_cuts"),
-                ("M_full", "M_no_res_fb"),
-                ("D_static_routed", "D_static"),
-                ("A2_cert_routing", "D_static_routed"),
-                ("M_full", "D_static_routed"),
-            ]:
-                common = sorted(set(by_arm[a]) & set(by_arm[b]))
-                vals = [
-                    float(by_arm[a][k]["returned_value"]) - float(by_arm[b][k]["returned_value"])
-                    for k in common
-                    if by_arm[a][k]["feasible"] and by_arm[b][k]["feasible"]
-                ]
-                jf[f"{a} - {b}"] = {
-                    "n_joint_pairs": len(vals),
-                    "n_total_pairs": len(common),
-                    "mean_diff": fmean(vals) if vals else None,
-                }
-            out["jointly_feasible_cost"] = jf
+            out["jointly_feasible_cost"] = _jointly_feasible_costs(
+                by_arm,
+                [
+                    ("A2_routing_cuts", "A2_cert_routing"),
+                    ("M_full", "A2_cert_routing"),
+                    ("M_full", "A2_routing_cuts"),
+                    ("M_full", "M_no_res_fb"),
+                    ("D_static_routed", "D_static"),
+                    ("A2_cert_routing", "D_static_routed"),
+                    ("M_full", "D_static_routed"),
+                ],
+            )
         xs = _cross_seed_exposure_arena(arena_key, by_arm, n_boot=n_boot, seed=seed + 10)
         if xs is not None:
             out["cross_seed_exposure"] = xs
@@ -543,29 +1060,50 @@ def _analyze_arena(
             ("feas_rate", lambda r: float(bool(r["feasible"]))),
             ("norm_u", lambda r: _norm_u(arena_key, r)),
             ("capped_ff_cpu", lambda r: _capped_ff(arena_key, r)),
-            ("raw_value", lambda r: float(r["returned_value"])),
             ("attained_60s", lambda r: _attained_at(60.0, r)),
         ]:
-            inst_ids, common_keys, mat = _instance_matrix(by_arm, all_arms, fn)
+            _, common_keys, mat, exact_mat = _instance_matrix_exact(by_arm, all_arms, fn)
             idx = {a: i for i, a in enumerate(all_arms)}
-            labels, cols = [], []
+            labels: list[str] = []
+            pair_specs: list[tuple[int, int]] = []
             if "A2_routing_cuts" in idx and "A2_cert_routing" in idx:
                 labels.append("A2_cuts - A2")
-                cols.append(mat[:, idx["A2_routing_cuts"]] - mat[:, idx["A2_cert_routing"]])
+                pair_specs.append((idx["A2_routing_cuts"], idx["A2_cert_routing"]))
             if "A2_cert_routing" in idx and "D_static_routed" in idx:
                 labels.append("A2 - D_routed")
-                cols.append(mat[:, idx["A2_cert_routing"]] - mat[:, idx["D_static_routed"]])
+                pair_specs.append((idx["A2_cert_routing"], idx["D_static_routed"]))
             if "A2_routing_cuts" in idx and "D_static_routed" in idx:
                 labels.append("A2_cuts - D_routed")
-                cols.append(mat[:, idx["A2_routing_cuts"]] - mat[:, idx["D_static_routed"]])
+                pair_specs.append((idx["A2_routing_cuts"], idx["D_static_routed"]))
+            exact_diffs = [[row[a_i] - row[b_i] for a_i, b_i in pair_specs] for row in exact_mat]
+            diff = np.asarray([[float(v) for v in row] for row in exact_diffs], dtype=np.float64)
             out[mname] = {
-                "n_instances": len(inst_ids),
+                "n_instances": len(exact_mat),
                 "n_pairs": len(common_keys),
                 "arm_means": {a: float(mat[:, i].mean()) for i, a in enumerate(all_arms)},
                 "bootstrap": _fixed_se_max_z_bootstrap(
-                    np.column_stack(cols), labels, n_boot=n_boot, seed=seed
+                    diff, labels, exact_diffs=exact_diffs, n_boot=n_boot, seed=seed
                 ),
             }
+        # Descriptive-only raw_value (NO bootstrap / sign-test inference)
+        inst_ids_r, common_keys_r, mat_r, _ = _instance_matrix_exact(
+            by_arm, all_arms, lambda r: float(r["returned_value"])
+        )
+        out["raw_value"] = {
+            "status": "descriptive_only",
+            "units": "USD/h (negated, penalized floor -50000)",
+            "n_instances": len(inst_ids_r),
+            "n_pairs": len(common_keys_r),
+            "arm_means": {a: float(mat_r[:, i].mean()) for i, a in enumerate(all_arms)},
+        }
+        out["jointly_feasible_cost"] = _jointly_feasible_costs(
+            by_arm,
+            [
+                ("A2_routing_cuts", "A2_cert_routing"),
+                ("A2_cert_routing", "D_static_routed"),
+                ("A2_routing_cuts", "D_static_routed"),
+            ],
+        )
     return out
 
 
@@ -590,12 +1128,13 @@ def _paired_regime_did(
         for iid, s in common:
             by_inst[iid].append(s)
         insts = sorted(by_inst)
-        rows = []
+        exact_diffs: list[list[Fraction]] = []
         for iid in insts:
             seeds = sorted(by_inst[iid])
 
-            def d(arm_map, arm):
-                return fmean(fn(arm_map[arm][(iid, s)]) for s in seeds)
+            def d(arm_map, arm) -> Fraction:
+                vals = [Fraction(float(fn(arm_map[arm][(iid, s)]))) for s in seeds]
+                return sum(vals, Fraction(0)) / len(vals)
 
             irc_a = (d(by_a, "A2_routing_cuts") - d(by_a, "A2_cert_routing")) - (
                 d(by_a, "A0_cuts_only") - d(by_a, "A0_scheduler_only")
@@ -607,10 +1146,11 @@ def _paired_regime_did(
             c_r1_b = d(by_b, "A2_routing_cuts") - d(by_b, "A2_cert_routing")
             r_a = d(by_a, "A2_cert_routing") - d(by_a, "A0_scheduler_only")
             r_b = d(by_b, "A2_cert_routing") - d(by_b, "A0_scheduler_only")
-            rows.append((irc_b - irc_a, c_r1_b - c_r1_a, r_b - r_a))
+            exact_diffs.append([irc_b - irc_a, c_r1_b - c_r1_a, r_b - r_a])
         labels = ["delta_I_RC", "delta_C_given_R1", "delta_R_given_B0C0"]
+        diff_arr = np.asarray([[float(v) for v in row] for row in exact_diffs], dtype=np.float64)
         out[mname] = _fixed_se_max_z_bootstrap(
-            np.asarray(rows, dtype=float), labels, n_boot=n_boot, seed=seed
+            diff_arr, labels, exact_diffs=exact_diffs, n_boot=n_boot, seed=seed
         )
     return out
 
@@ -636,61 +1176,63 @@ def _render_md(report: dict[str, Any]) -> str:
     lines = [
         "# Phase-1 Confirmatory Analysis — Fixed-Observed-SE max-|Z| Bootstrap",
         "",
-        f"Draws: `{report['n_boot']:,}` · Seed: `{report['seed']}` · Root: `{report['base_dir']}`",
+        f"Split: `{report['expected_split']}` (`n={report['expected_n_instances']}`/arena) · Draws: `{report['n_boot']:,}` · Seed: `{report['seed']}` · Root: `{report['base_dir']}`",
         "",
     ]
-    if "soundness_audit_total" in report:
-        lines.extend([
-            "## Soundness & Audit Coverage",
-            "",
-            "| Arena | Runs | False-Cut Flags | Cuts | Support Cuts | Oracle-Audited Cuts | Unaudited Cuts | Oracle-Audited Supp. Cuts | Unaudited Supp. Cuts | Max Overrun (s) |",
-            "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-        ])
-        for akey, adata in report["arenas"].items():
-            sa = adata["soundness_audit"]
-            lines.append(
-                f"| `{akey}` | {sa['total_runs']} | {sa['n_false_cut_flags']} | {sa['total_cuts']} | "
-                f"{sa['total_support_cuts']} | {sa['oracle_audited_cuts']} | {sa['unaudited_cuts']} | "
-                f"{sa['oracle_audited_support_cuts']} | {sa['unaudited_support_cuts']} | {sa['max_overrun_cpu_sec']:.4g} |"
-            )
-        st = report["soundness_audit_total"]
+    st = report["soundness_audit_total"]
+    gate_str = "PASS (`0` false-cut flags)" if st["n_false_cut_flags"] == 0 else f"**FAIL (`{st['n_false_cut_flags']}` false-cut flags!)**"
+    lines.extend([
+        "## Soundness & Audit Coverage",
+        "",
+        f"Hard soundness gate: {gate_str} *(all reported cuts remain unaudited by exhaustive finite oracle unless nonzero below)*",
+        "",
+        "| Arena | Runs | False-Cut Flags | Cuts | Support Cuts | Oracle-Audited Cuts | Unaudited Cuts | Oracle-Audited Supp. Cuts | Unaudited Supp. Cuts | Max Overrun (s) |",
+        "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    for akey, adata in report["arenas"].items():
+        sa = adata["soundness_audit"]
         lines.append(
-            f"| **Total** | **{st['total_runs']}** | **{st['n_false_cut_flags']}** | **{st['total_cuts']}** | "
-            f"**{st['total_support_cuts']}** | **{st['oracle_audited_cuts']}** | **{st['unaudited_cuts']}** | "
-            f"**{st['oracle_audited_support_cuts']}** | **{st['unaudited_support_cuts']}** | **{st['max_overrun_cpu_sec']:.4g}** |"
+            f"| `{akey}` | {sa['total_runs']} | {sa['n_false_cut_flags']} | {sa['total_cuts']} | "
+            f"{sa['total_support_cuts']} | {sa['oracle_audited_cuts']} | {sa['unaudited_cuts']} | "
+            f"{sa['oracle_audited_support_cuts']} | {sa['unaudited_support_cuts']} | {sa['max_overrun_cpu_sec']:.4g} |"
         )
-        lines.append("")
+    lines.append(
+        f"| **Total** | **{st['total_runs']}** | **{st['n_false_cut_flags']}** | **{st['total_cuts']}** | "
+        f"**{st['total_support_cuts']}** | **{st['oracle_audited_cuts']}** | **{st['unaudited_cuts']}** | "
+        f"**{st['oracle_audited_support_cuts']}** | **{st['unaudited_support_cuts']}** | **{st['max_overrun_cpu_sec']:.4g}** |"
+    )
+    lines.append("")
     for akey, adata in report["arenas"].items():
         primary = "norm_u" if akey == "2" else "feas_rate"
         lines.extend([f"## Arena `{akey}` (Primary: `{primary}`)", ""])
-        if "feas_rate" in adata:
-            arms = list(adata["feas_rate"]["arm_means"])
-            raw_label = "raw_value (MHz)" if akey == "2" else "raw_value (USD/h, desc.)"
-            has_60s = "attained_60s" in adata
-            hdr = f"| Arm | `feas_rate` | `norm_u` | `capped_ff_cpu` | `{raw_label}` |"
-            sep = "|:---|---:|---:|---:|---:|"
+        arms = list(adata["feas_rate"]["arm_means"])
+        raw_label = "raw_value (MHz, desc.)" if akey == "2" else "raw_value (USD/h, desc.)"
+        has_60s = "attained_60s" in adata
+        hdr = f"| Arm | `feas_rate` | `norm_u` | `capped_ff_cpu` | `{raw_label}` |"
+        sep = "|:---|---:|---:|---:|---:|"
+        if has_60s:
+            hdr += " `attained_60s` |"
+            sep += "---:|"
+        lines.extend(["### Arm Means (instance-averaged)", "", hdr, sep])
+        for arm in arms:
+            row = (
+                f"| `{arm}` | {adata['feas_rate']['arm_means'][arm]:.4f} | "
+                f"{adata['norm_u']['arm_means'][arm]:.4f} | "
+                f"{adata['capped_ff_cpu']['arm_means'][arm]:.3f} | "
+                f"{adata['raw_value']['arm_means'][arm]:.3f} |"
+            )
             if has_60s:
-                hdr += " `attained_60s` |"
-                sep += "---:|"
-            lines.extend(["### Arm Means (instance-averaged)", "", hdr, sep])
-            for arm in arms:
-                row = (
-                    f"| `{arm}` | {adata['feas_rate']['arm_means'][arm]:.4f} | "
-                    f"{adata['norm_u']['arm_means'][arm]:.4f} | "
-                    f"{adata['capped_ff_cpu']['arm_means'][arm]:.3f} | "
-                    f"{adata['raw_value']['arm_means'][arm]:.3f} |"
-                )
-                if has_60s:
-                    row += f" {adata['attained_60s']['arm_means'][arm]:.4f} |"
-                lines.append(row)
-            lines.append("")
+                row += f" {adata['attained_60s']['arm_means'][arm]:.4f} |"
+            lines.append(row)
+        lines.append("")
         for mname in ("feas_rate", "norm_u", "capped_ff_cpu", "attained_60s"):
             if mname not in adata:
                 continue
             blk = adata[mname]
             bs = blk["bootstrap"]
+            exact_tag = ", exact-int ties" if bs.get("exact_int_tie_resolution") else ""
             lines.extend([
-                f"### `{mname}` (`n_instances={blk['n_instances']}`, `n_pairs={blk['n_pairs']}`, `crit={_fmt_p(bs['critical_value'])}`)",
+                f"### `{mname}` (`n_instances={blk['n_instances']}`, `n_pairs={blk['n_pairs']}`, `crit={_fmt_p(bs['critical_value'])}{exact_tag}`)",
                 "",
                 "| Contrast | Mean Δ | SE | 95% max-\\|Z\\| CI | p (2-sided) | p (+1-sided) | Sign p (2-s) |",
                 "|:---|---:|---:|:---|---:|---:|---:|",
@@ -724,11 +1266,13 @@ def _render_md(report: dict[str, Any]) -> str:
             lines.append("")
     if "pooled_cross_seed_ols" in report:
         ols = report["pooled_cross_seed_ols"]
-        counts = ", ".join(f"`{k}`={v}" for k, v in ols["arena_instance_counts"].items())
+        strata = ", ".join(f"`{k}`={v}" for k, v in ols["cluster_strata_counts"].items())
         lines.extend([
             "## Pooled Grid Cross-Seed Exposure OLS",
             "",
-            f"Reference arena: `{ols['reference_arena']}` · Instances: {counts} (total `{ols['n_instances_total']}`, `{ols['n_directed_pairs']}` directed pairs) · Rank: `{ols['design_rank']}/{ols['n_features']}` · Stratified whole-instance cluster bootstrap (`{ols['n_boot']:,}` draws, seed `{ols['seed']}`)",
+            f"Reference arena: `{ols['reference_arena']}` · Independent cluster strata: {strata} (`{ols['n_independent_clusters']}` clusters, `{ols['n_directed_pairs']}` directed pairs) · Rank: `{ols['design_rank']}/{ols['n_features']}` · Paired-cluster stratified bootstrap (`{ols['n_boot']:,}` draws, seed `{ols['seed']}`)",
+            "",
+            f"*{ols['adjustment_note']}*",
             "",
             "| Feature | Δfeas Coef | Δfeas 95% CI | Δcapped_FF Coef | Δcapped_FF 95% CI |",
             "|:---|---:|:---|---:|:---|",
@@ -744,8 +1288,9 @@ def _render_md(report: dict[str, Any]) -> str:
     if "pair_30_2_minus_30_1" in report:
         lines.extend(["## Paired Regime Difference (`3_30_2 − 3_30_1`)", ""])
         for mname, bs in report["pair_30_2_minus_30_1"].items():
+            exact_tag = ", exact-int ties" if bs.get("exact_int_tie_resolution") else ""
             lines.extend([
-                f"### `{mname}` (`n_instances={bs['n_instances']}`, `crit={_fmt_p(bs['critical_value'])}`)",
+                f"### `{mname}` (`n_instances={bs['n_instances']}`, `crit={_fmt_p(bs['critical_value'])}{exact_tag}`)",
                 "",
                 "| Contrast | Mean Δ | SE | 95% max-\\|Z\\| CI | p (2-sided) | p (+1-sided) | Sign p (2-s) |",
                 "|:---|---:|---:|:---|---:|---:|---:|",
@@ -760,45 +1305,80 @@ def _render_md(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _infer_split(base_dir: Path) -> str:
+    name = base_dir.name.lower()
+    if "dev" in name:
+        return "phase1_dev"
+    return "phase1_eval"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Phase-1 confirmatory fixed-SE max-|Z| analysis")
     parser.add_argument("--base-dir", type=Path, required=True)
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, required=True)
+    parser.add_argument("--expected-split", choices=("phase1_eval", "phase1_dev"), default=None)
+    parser.add_argument("--expected-n-instances", type=int, default=None)
     parser.add_argument("--n-boot", type=int, default=50_000)
     parser.add_argument("--seed", type=int, default=20261231)
     args = parser.parse_args()
 
+    if not args.base_dir.is_dir():
+        raise ValueError(f"Input base directory does not exist: {args.base_dir}")
+
+    expected_split = args.expected_split or _infer_split(args.base_dir)
+    expected_n = args.expected_n_instances or SPLIT_N_INSTANCES[expected_split]
+
     loaded = {}
-    arenas_out = {}
-    for akey in ("2", "3_14s", "3_30_1", "3_30_2", "3_30_2_cov"):
-        adir = args.base_dir / akey
-        if not (adir / "runs").is_dir():
-            continue
-        by_arm = _load_arena(adir, akey)
+    all_input_paths: list[Path] = []
+    for akey in ARENA_ORDER:
+        by_arm, paths = _load_arena_strict(
+            args.base_dir / akey,
+            akey,
+            expected_split=expected_split,
+            expected_n_instances=expected_n,
+        )
         loaded[akey] = by_arm
-        arenas_out[akey] = _analyze_arena(akey, by_arm, n_boot=args.n_boot, seed=args.seed)
+        all_input_paths.extend(paths)
+
+    # Validate output destinations BEFORE writing anything
+    _validate_output_paths(args.out_json, args.out_md, all_input_paths, args.base_dir)
+
+    arenas_out = {
+        akey: _analyze_arena(akey, loaded[akey], n_boot=args.n_boot, seed=args.seed)
+        for akey in ARENA_ORDER
+    }
+    soundness_total = _aggregate_soundness({k: v["soundness_audit"] for k, v in arenas_out.items()})
 
     report: dict[str, Any] = {
         "base_dir": str(args.base_dir),
+        "expected_split": expected_split,
+        "expected_n_instances": expected_n,
         "n_boot": args.n_boot,
         "seed": args.seed,
         "method": "centered_fixed_observed_se_max_abs_z_bootstrap",
-        "soundness_audit_total": _aggregate_soundness(
-            {k: v["soundness_audit"] for k, v in arenas_out.items()}
-        ),
+        "soundness_gate_passed": soundness_total["n_false_cut_flags"] == 0,
+        "soundness_audit_total": soundness_total,
         "arenas": arenas_out,
     }
     pooled_ols = _pooled_cross_seed_ols(loaded, n_boot=args.n_boot, seed=args.seed)
     if pooled_ols is not None:
         report["pooled_cross_seed_ols"] = pooled_ols
-    if "3_30_1" in loaded and "3_30_2" in loaded:
-        report["pair_30_2_minus_30_1"] = _paired_regime_did(
-            loaded["3_30_1"], loaded["3_30_2"], n_boot=args.n_boot, seed=args.seed
-        )
+    report["pair_30_2_minus_30_1"] = _paired_regime_did(
+        loaded["3_30_1"], loaded["3_30_2"], n_boot=args.n_boot, seed=args.seed
+    )
+
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
+    args.out_md.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     args.out_md.write_text(_render_md(report), encoding="utf-8")
+
+    if soundness_total["n_false_cut_flags"] > 0:
+        print(
+            f"SOUNDNESS GATE FAILED: n_false_cut_flags={soundness_total['n_false_cut_flags']}",
+            file=sys.stderr,
+        )
+        return 2
     return 0
 
 
