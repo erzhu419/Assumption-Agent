@@ -48,8 +48,9 @@ geometry_evidence_bundle at every stage. Only the complete certification matrix
 and its producer attempt manifests can yield a prospective v4 approval.
 Use --retain-dev-retries when collecting the DEV inputs for v4/3 qualification.
 For prospective v4/4 DEV acquisition, also pass --protocol-version overlay-protocol-v4/4.
-Keep the <shard>.checkpoints.jsonl file and any B0 <shard>.calibration.jsonl
-ledger alongside each v4/4 attempt manifest.
+Keep <shard>.checkpoints.jsonl, <shard>.cumulative_journal.jsonl and any B0
+<shard>.calibration.jsonl alongside each v4/4 attempt manifest. On exit 78,
+replace the CARLA server, refresh HC_SERVER_INSTANCE_UID and use --resume.
 This checks the frozen roles and records the protocol pins before registration.
 DEV-Stress uses the 72 local assignments of dev_stress_factorial_v1_manifest.json.
 Use --manifest-criticality-v1 with --partition dev_criticality or its dev_stress
@@ -534,8 +535,10 @@ def _couple(base, trial):
 
 def _couple_v4(ref_row, cand_row):
     """Reconstruct prospective evidence from finalized rows in the offline worker."""
-    from hegel_contingency.overlay_screen import reconstruct_direct_edge_v4
+    from hegel_contingency.overlay_screen import reconstruct_direct_edge_v4, reconstruct_direct_edge_v44
 
+    if ref_row.get("protocol_version") == cand_row.get("protocol_version") == _V44:
+        return reconstruct_direct_edge_v44(ref_row, cand_row)
     return reconstruct_direct_edge_v4(ref_row, cand_row)
 
 
@@ -1155,9 +1158,13 @@ def _registration_document(registration):
 
 # The Python 3.8 launcher cannot import the scoring implementation.
 _V44 = "overlay-protocol-v4/4"
+_EMPIRICAL_SCHEMA = "empirical-overlay-registration/1"
+_EMPIRICAL_VERSION = "empirical-overlay-evaluation/1"
 _FROZEN_PROTOCOLS = ("overlay-protocol-v4/3", _V44)
 MAX_INFRA_RETRIES_V44 = 2
 MAX_STARTUP_DISCARDS_V44 = 8
+EXIT_CODE_PROACTIVE_SERVER_RECYCLE = 78
+DEFAULT_PROACTIVE_RECYCLE_THRESHOLD = 3
 MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44 = 16
 _PRE_DIV_CLASS_V44 = "PRE_DIVERGENCE_PHYSX_BISTABILITY_ZERO_CONTACT"
 _PRE_DIV_DIGESTS_V44 = ("pre_divergence_prefix_digest", "pre_divergence_mismatch_obs_digest",
@@ -1171,6 +1178,7 @@ _RETRY_BUDGETS_V44 = {
     ("DISCARDED", _PRE_DIV_CLASS_V44): ("pre_div_discards", MAX_PRE_DIVERGENCE_PHYSX_RETRIES_V44),
 }
 _REGISTRATION_PROTOCOLS = {
+    _EMPIRICAL_SCHEMA: _V44,
     "turn8-review-contract-draft/1": "v2",
     "turn8-overlay-registration/1": "v2",
     "turn10-overlay-registration-v3/1": "v3",
@@ -1179,6 +1187,26 @@ _REGISTRATION_PROTOCOLS = {
 _PROTOCOL_FAMILIES = {version: "v4" if version.startswith("overlay-protocol-v4/") else version
                       for version in _REGISTRATION_PROTOCOLS.values()}
 _PROTOCOL_FAMILIES["v4"] = "v4"
+
+
+def _empirical_acquisition_v44(reg):
+    """Bind /4 producer and replay pins to the complete signed empirical registration."""
+    return dict(schema="overlay-registration-v4/4", protocol_version=_V44,
+                protocol_digest=reg["contract"]["historical_v44_protocol_digest"],
+                empirical_registration_digest=canonical_digest(reg),
+                **{k: reg[k] for k in ("active_seals", "roster", "follower_cohort", "tree_artifacts",
+                                       "executable_commit", "native_backend_seal", "selection_manifest")})
+
+
+def _v4_stage_handlers(registration):
+    """Load adjudicators only in the offline worker."""
+    if registration.get("schema") == _EMPIRICAL_SCHEMA:
+        from hegel_contingency.empirical_eval_v1 import preflight_empirical_matrix_v1, evaluate_empirical_matrix_v1
+
+        return preflight_empirical_matrix_v1, evaluate_empirical_matrix_v1
+    from hegel_contingency.overlay_v4 import preflight_overlay_v4, evaluate_overlay_stage_v4
+
+    return preflight_overlay_v4, evaluate_overlay_stage_v4
 
 
 def _overlay_protocol(registration, requested=None):
@@ -1193,8 +1221,11 @@ def _overlay_protocol(registration, requested=None):
             if not isinstance(schema, str) or schema not in _REGISTRATION_PROTOCOLS:
                 raise ValueError("unknown overlay registration schema")
             version = _REGISTRATION_PROTOCOLS[schema]
-            if registration.get("protocol_version", version) != version:
+            declared = _EMPIRICAL_VERSION if schema == _EMPIRICAL_SCHEMA else version
+            if registration.get("protocol_version", declared) != declared:
                 raise ValueError("overlay registration schema conflicts with protocol_version")
+            if requested == declared:
+                requested = version
         elif registration and registration.keys() <= {"expected_native_backend", "native_backend_seal"}:
             # Unregistered legacy DEV preflight can supply only a native backend pin.
             version = "v2"
@@ -1223,8 +1254,8 @@ def _pinned_registration(args):
         requested = None
     protocol = _overlay_protocol(registration, requested)
     if protocol == "v4":
-        args.protocol_version_exact = registration.get(
-            "protocol_version", _REGISTRATION_PROTOCOLS.get(registration.get("schema"), protocol))
+        args.protocol_version_exact = _REGISTRATION_PROTOCOLS.get(
+            registration.get("schema"), registration.get("protocol_version", protocol))
         digest = canonical_digest(registration)
         if getattr(args, "expected_registration_digest", None) not in (None, digest):
             raise ValueError("v4 registration changed since protocol selection")
@@ -1296,6 +1327,124 @@ def _calibration_path_v44(path):
 def _append_durable_v44(stream, data):
     _append_jsonl_row(stream, data, False)
     os.fsync(stream.fileno())
+
+
+def _cumulative_journal_path_v1(entry):
+    path = getattr(entry, "cumulative_journal_jsonl", None) or Path(str(entry.out_jsonl) + ".cumulative_journal.jsonl")
+    assert_no_forbidden_eval_path(path)
+    return path.resolve()
+
+
+class _CumulativeAttemptJournalV1:
+    """One durable event per FINISH. All arms on a server share its startup streak."""
+
+    def __init__(self, path, campaign_uid, server_instance_uid=None, recycle_threshold=None, *, server_state=None):
+        self.path = Path(path) if path is not None else None
+        self.campaign_uid = campaign_uid
+        self.server_instance_uid = server_instance_uid or os.getenv("HC_SERVER_INSTANCE_UID") or uuid4().hex
+        self.server_state = server_state if server_state is not None else {}
+        if recycle_threshold is None:
+            recycle_threshold = os.getenv("HC_PROACTIVE_RECYCLE_THRESHOLD", DEFAULT_PROACTIVE_RECYCLE_THRESHOLD)
+        self.recycle_threshold = max(1, min(int(recycle_threshold), MAX_STARTUP_DISCARDS_V44 - 1))
+        self.state, self.attempts, self.verified = {}, {}, set()
+        if self.path is not None and self.path.exists():
+            self.restore(iter_jsonl(self.path))
+
+    def _next(self, cell, uid, status, kind):
+        if (not all(isinstance(value, str) and value.strip() for value in (cell, uid, kind))
+                or uid in self.attempts or status not in ("PASS", "DISCARDED", "FAIL")
+                or (status == "PASS") != (kind == "COMPLETE_PASS")
+                or status == "DISCARDED" and (status, kind) not in _RETRY_BUDGETS_V44):
+            raise ValueError("invalid cumulative attempt identity or class")
+        previous = self.state.get(cell, {})
+        if previous.get("first_complete_pass_uid"):
+            raise ValueError("cannot supersede a completed PASS")
+        if previous.get("startup_discards_cumulative", 0) >= MAX_STARTUP_DISCARDS_V44:
+            raise ValueError("cumulative startup discard cap reached")
+        startup = status == "DISCARDED" and kind == "STARTUP_BEFORE_EXPOSURE"
+        infra = status == "FAIL" and (status, kind) in _RETRY_BUDGETS_V44
+        return dict(schema="cumulative-attempt-journal/1", campaign_uid=self.campaign_uid,
+                    logical_cell_uid=cell, physical_attempt_uid=uid, status=status, attempt_class=kind,
+                    previous_attempt_uid=previous.get("last_attempt_uid"),
+                    first_complete_pass_uid=uid if status == "PASS" else None,
+                    startup_discards_cumulative=previous.get("startup_discards_cumulative", 0) + startup,
+                    infra_failures_cumulative=previous.get("infra_failures_cumulative", 0) + infra)
+
+    def _remember(self, event):
+        uid = event["physical_attempt_uid"]
+        self.state[event["logical_cell_uid"]] = dict(event, last_attempt_uid=uid)
+        self.attempts[uid] = event
+        if (event["server_instance_uid"] == self.server_instance_uid
+                and event["timestamp_utc"] >= self.server_state.get("timestamp_utc", "")):
+            self.server_state.update(event)
+        if event["startup_discards_cumulative"] >= MAX_STARTUP_DISCARDS_V44:
+            raise ValueError("cumulative startup discard cap reached")
+
+    def restore(self, records):
+        for event in records:
+            if not isinstance(event, Mapping):
+                raise ValueError("invalid cumulative journal event")
+            expected = self._next(event.get("logical_cell_uid"), event.get("physical_attempt_uid"),
+                                  event.get("status"), event.get("attempt_class"))
+            if (any(event.get(k) != v or k not in event for k, v in expected.items())
+                    or not event.get("server_instance_uid") or not event.get("timestamp_utc")
+                    or "restart_reason" not in event):
+                raise ValueError("inconsistent cumulative journal chain or counters")
+            self._remember(event)
+
+    def record(self, logical_cell_uid, physical_attempt_uid, status, attempt_class):
+        event = self._next(logical_cell_uid, physical_attempt_uid, status, attempt_class)
+        streak = (self.server_state.get("server_consecutive_startup_discards", 0) + 1
+                  if attempt_class == "STARTUP_BEFORE_EXPOSURE" else 0)
+        recycle = (streak >= self.recycle_threshold
+                   and event["startup_discards_cumulative"] < MAX_STARTUP_DISCARDS_V44)
+        reason = None
+        if recycle:
+            reason = "proactive_stale_server_recycle"
+        elif not self.server_state:
+            previous = self.state.get(logical_cell_uid, {})
+            if previous.get("restart_reason") != "proactive_stale_server_recycle":
+                reason = "resume_after_crash" if self.attempts else "initial"
+        event.update(server_instance_uid=self.server_instance_uid, restart_reason=reason,
+                     server_consecutive_startup_discards=streak, timestamp_utc=datetime.now(timezone.utc).isoformat())
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("ab") as stream:
+            _append_durable_v44(stream, event)
+        self._remember(event)
+        if recycle:
+            raise SystemExit(EXIT_CODE_PROACTIVE_SERVER_RECYCLE)
+        return event
+
+    def verify_pass(self, logical_cell_uid, attempt_uid):
+        if not attempt_uid or self.state.get(logical_cell_uid, {}).get("first_complete_pass_uid") != attempt_uid:
+            raise ValueError("mismatched first complete PASS UID in cumulative journal")
+
+    def verify_attempt(self, cell, row):
+        uid, status = row["attempt_uid"], row["status"]
+        if status == "PASS":
+            self.verify_pass(cell, uid)
+        event = self.attempts.get(uid)
+        if (not event or uid in self.verified or event["logical_cell_uid"] != cell or event["status"] != status
+                or event["attempt_class"] != ("COMPLETE_PASS" if status == "PASS" else row["attempt_class"])
+                or event["previous_attempt_uid"] != row["previous_attempt_uid"]):
+            raise ValueError("cumulative journal differs from retained attempt")
+        self.verified.add(uid)
+
+    def verify_complete(self):
+        if self.verified != self.attempts.keys():
+            raise ValueError("orphan cumulative journal attempt")
+
+
+def _logical_cell_uid_v1(partition, row, arm_label):
+    return "%s:%s:%s:%s:%s" % (partition, row["root_id"], row["regime"], row.get("timing", "exogenous"), arm_label)
+
+
+def _audit_cumulative_journal_v1(records, campaign_uid, partition, attempt_inventory):
+    journal = _CumulativeAttemptJournalV1(None, campaign_uid, recycle_threshold=DEFAULT_PROACTIVE_RECYCLE_THRESHOLD)
+    journal.restore(records)
+    for row in attempt_inventory:
+        journal.verify_attempt(_logical_cell_uid_v1(partition, row, row["arm"]), row)
+    journal.verify_complete()
 
 
 @contextmanager
@@ -2035,10 +2184,14 @@ def _attempt_event_v44(row, event, total, directory, checkpoints=(), *, manifest
 class _AttemptLedgerV44(_AttemptLedgerV4):
     def __init__(self, telemetry_dir=None):
         super().__init__(telemetry_dir)
+        self.journal = None
         self.blocked, self.prefixes, self.seen = set(), {}, set()
         self.infra_failures, self.startup_discards, self.pre_div_discards = Counter(), Counter(), Counter()
         self.active = None
         self.manifest_first_uid = None
+
+    def logical_cell(self, row):
+        return _logical_cell_uid_v1(self.partition, row, self.arm_labels[row["arm"]])
 
     def _event(self, row, event, checkpoints=()):
         return _attempt_event_v44(row, event, self.total, self.telemetry_dir, checkpoints,
@@ -2598,6 +2751,11 @@ def _publish_attempt_v4(entry, stream, row, baseline, *, writer=None):
                 elif not row["unobserved_final_rpc_effect"]:
                     # freeze() also delivers a dispatch racing this handoff.
                     _arm_late_revocation_v44(getattr(writer, "logs", ()), revoke)
+            if ledger.journal is not None:
+                # A recycle must leave both the manifest and the matching row resumable.
+                os.fsync(stream.fileno())
+                ledger.journal.record(ledger.logical_cell(row), row["attempt_uid"], row["status"],
+                                      "COMPLETE_PASS" if row["status"] == "PASS" else row["attempt_class"])
         else:
             _append_jsonl_row(entry.attempt_stream, entry.attempt_ledger.record(row), False)
             _append_jsonl_row(stream, row, entry.out_jsonl.suffix == ".gz")
@@ -2733,7 +2891,7 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
                     official_xmls=None, xodr_root=None, signing_key_file=None, follower_cohort="continuous_gap_delayed",
                     tree_json=None, leaf_support_json=None, selection_lock_json=None,
                     expected_selection_lock_digest=None, dual_dev_evidence_json=None, telemetry_dir=None,
-                    expected_registration_digest=None):
+                    expected_registration_digest=None, cumulative_journal_jsonl=None):
     """Check each timing separately against a crossed DEV panel.
 
     Expected IDs can be root/regime/timing strings or triples. Without a
@@ -2777,9 +2935,8 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
 
             preflight_overlay_v3(partition, follower_cohort=follower_cohort, **prerequisites)
         else:
-            from hegel_contingency.overlay_v4 import evaluate_overlay_stage_v4, preflight_overlay_v4
-
-            reg = preflight_overlay_v4(partition, follower_cohort=follower_cohort, **prerequisites)
+            preflight_stage, evaluate_stage = _v4_stage_handlers(registration)
+            reg = preflight_stage(partition, follower_cohort=follower_cohort, **prerequisites)
             prerequisites["registration"] = reg
         if signing_key_file is None:
             raise ValueError(protocol + " aggregation requires --signing-key-file")
@@ -2861,12 +3018,17 @@ def aggregate_jsonl(paths, summary_json=None, *, expected_episode_ids=None, expe
             if telemetry_dir and (len(manifests) != 1 or not manifests[0]
                                   or manifests[0][0].get("telemetry_dir") != str(Path(telemetry_dir).resolve())):
                 raise ValueError("supplied telemetry directory disagrees with producer attempt_manifest")
-            summary = evaluate_overlay_stage_v4(
+            inputs = paths + [_attempt_manifest_path_v4(p) for p in paths]
+            if reg.get("schema") == _EMPIRICAL_SCHEMA:
+                journals = ([Path(cumulative_journal_jsonl)] if cumulative_journal_jsonl else
+                            [_cumulative_journal_path_v1(SimpleNamespace(out_jsonl=p)) for p in paths])
+                inputs.extend(journals)
+                prerequisites["cumulative_journal"] = (row for path in journals for row in iter_jsonl(path))
+            summary = evaluate_stage(
                 partition, manifest, _attempt_rows_v4(paths, reg), **prerequisites,
                 attempt_manifest=manifests, signing_key=signing_key, official_xmls=official_xmls or None,
                 xodr_by_town=xodrs)
-            inputs = paths + [_attempt_manifest_path_v4(p) for p in paths]
-            if reg["protocol_version"] == _V44:
+            if reg["protocol_version"] in (_V44, _EMPIRICAL_VERSION):
                 inputs.extend(_checkpoint_path_v44(p) for p in paths)
                 inputs.extend(_calibration_path_v44(p) for p in paths)
             inputs.extend(Path(shard[0]["telemetry_dir"]) / name for shard in manifests
@@ -3062,7 +3224,7 @@ ALLOWED_REGIMES = {
     "certification": frozenset({"E", "N", "R", "E_R", "T"}),
 }
 WORKER_SCRIPT = SRC / "hegel_contingency" / "contingency_arms.py"
-_REUSE_REFERENCE = {"B0_emg": "B0", "HEGEL_TREE": "B0_emg"}
+_REUSE_REFERENCE = {"B0_emg": "B0", "B5": "B0", "HEGEL_TREE": "B0_emg"}
 MAX_T0_RETRIES = int(os.environ.get("HC_MAX_T0_RETRIES", "10"))
 if MAX_T0_RETRIES < 1:
     raise ValueError("HC_MAX_T0_RETRIES must be positive")
@@ -5321,6 +5483,8 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                     else:
                         _validate_infra_failure_v44(row)
                     attempt_ledger.remember(row)
+                    if attempt_ledger.journal is not None:
+                        attempt_ledger.journal.verify_attempt(attempt_ledger.logical_cell(row), row)
             if expected_partition is not None:
                 root, run = row.get("root"), row.get("run")
                 if (not isinstance(root, Mapping) or root.get("partition") != expected_partition
@@ -5807,6 +5971,7 @@ def _connect(args):
 
 def _new_run(args, root, name, regime, config, versions, source_manifest_digest):
     return dict(name=name, seed=fixtures.SEED + root["root_id"], config=config, actors={}, models={},
+               angular_velocity_unit="deg/s",
                snapshots=[], collisions=[], scene_contacts=[], rays=[], decisions=[], versions=versions,
                prehistory_s=root.get("prehistory_s", args.prehistory_s),
                source_manifest_digest=source_manifest_digest,
@@ -7096,8 +7261,8 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
         healthy = True
 
     # Only physical evidence crosses arms. Policy authority and retry history belong to this execution.
-    physical = ("actors", "collisions", "scene_contacts", "scene_sensor_roles", "snapshots", "rays",
-                "verified_transparent_triggers",
+    physical = ("actors", "angular_velocity_unit", "collisions", "scene_contacts", "scene_sensor_roles",
+                "snapshots", "rays", "verified_transparent_triggers",
                 "timeline", "origin_frame", "origin_m", "start_m", "reference_m", "largemap_ray_origin",
                 "largemap_origin_stabilized",
                 "posted_speed_limit_mps", "controller_speed_limit_mps", "follower_cohort", "follower_control",
@@ -7120,22 +7285,23 @@ def _try_shared_prefix_reuse(entry, root, name, regime, timing, plan, ref_row, v
     request = dict(rows=[ref_row, row], ref_arm=ref_arm, cand_arm=plan.arm,
                    allow_certification=getattr(entry, "partition", None) == "certification",
                    allow_sealed_replication=getattr(entry, "allow_sealed_replication", False))
-    if getattr(entry, "protocol_version", None) == "v4":
+    if getattr(entry, "protocol_version", None) == "v4" or version == _V44:
         # The reference already has its telemetry join keys. Match its
         # scenario identity before publishing the candidate's own attempt.
+        if "follower_cohort" in ref_row:
+            row["follower_cohort"] = run["follower_cohort"]
         for field in ("family_uid", "variant_uid"):
             if field in ref_row:
                 row[field] = root[field]
         request["protocol_version"] = "v4"
     if sys.version_info < (3, 10):
         # Receipt classes require 3.10+. Keep this offline check separate from the policy process.
-        # Retain the terminal snapshot and the measured /4 launch command.
+        # /4 direct replay needs every applied actor state, including the launch.
         for i, original in enumerate(request["rows"]):
             trimmed = {k: v for k, v in original["run"].items() if k not in ("rays", "verified_transparent_triggers")}
-            snapshots = trimmed["snapshots"]
-            initial = trimmed["timeline"]["observation_start_frame"]
-            launch = [s for s in snapshots[:-1] if s["frame"] == initial] if version == _V44 else []
-            request["rows"][i] = dict(original, run=dict(trimmed, snapshots=launch + snapshots[-1:]))
+            if version != _V44:
+                trimmed["snapshots"] = trimmed["snapshots"][-1:]
+            request["rows"][i] = dict(original, run=trimmed)
         subprocess.run([entry.worker_python, "-I", "-B", str(Path(__file__).resolve()), "--verify-shared-prefix"],
                        input=encode_msg(request), text=True, check=True)
     else:
@@ -7455,6 +7621,8 @@ def _load_arm_batch(args):
     inputs = set(_input_paths(args))
     inputs.update(p.resolve() for p in (args.xodr_root, args.manifest_v2, args.roots_cache) if p)
     outputs = [args.summary_json.resolve()] if args.summary_json else []
+    if getattr(args, "cumulative_journal_jsonl", None):
+        outputs.append(_cumulative_journal_path_v1(args))
     labels, shards = set(), []
     cli_digest = getattr(args, "require_prior_digest", None)
     for row in data["entries"]:
@@ -7500,6 +7668,8 @@ def _load_arm_batch(args):
             if getattr(args, "protocol_version_exact", None) == _V44:
                 outputs.append(_checkpoint_path_v44(entry.out_jsonl).resolve())
                 outputs.append(_calibration_path_v44(entry.out_jsonl).resolve())
+                if not getattr(args, "cumulative_journal_jsonl", None):
+                    outputs.append(_cumulative_journal_path_v1(entry))
         if entry.telemetry_dir:
             outputs.append(entry.telemetry_dir.resolve())
             for name in SIDECARS:
@@ -7551,6 +7721,8 @@ def _stage_regimes(args):
     design_v3 = getattr(args, "manifest_v3", None)
     design_v4 = getattr(args, "manifest_v4", None)
     if protocol == "v4":
+        if registration.get("schema") == _EMPIRICAL_SCHEMA and args.partition == "certification":
+            raise ValueError("empirical evaluation keeps certification sealed")
         if not getattr(args, "follower_cohort_explicit", False):
             args.follower_cohort = registration.get("follower_cohort")
         designs = {"selection_v4": design_v4, "replication_sealed": args.manifest_criticality_v1,
@@ -7736,14 +7908,13 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
 
     registration = read_document(registration)
     if v4:
-        from hegel_contingency.overlay_v4 import preflight_overlay_v4
-
+        preflight_stage, _ = _v4_stage_handlers(registration)
         if dual_dev_evidence_json is not None:
             raise ValueError("v4 DEV proof must be bound in the registration")
-        reg = preflight_overlay_v4(partition, registration=registration, selection_lock=selection_lock,
-                                   expected_lock_digest=expected_lock_digest, replication_report=replication_report,
-                                   confirmation_report=confirmation, manifest=manifest, official_xmls=official_xmls,
-                                   xodr_by_town=xodr_by_town, follower_cohort=follower_cohort)
+        reg = preflight_stage(partition, registration=registration, selection_lock=selection_lock,
+                              expected_lock_digest=expected_lock_digest, replication_report=replication_report,
+                              confirmation_report=confirmation, manifest=manifest, official_xmls=official_xmls,
+                              xodr_by_town=xodr_by_town, follower_cohort=follower_cohort)
         if plans is None and manifest_digest is None:
             return
         if manifest is None or manifest["sha256"] != manifest_digest:
@@ -7782,7 +7953,7 @@ def _preflight_seals(plans, partition, manifest_digest, registration=None, confi
     if not v4 and confirmation is not None and validate_confirmation_report(
             confirmation, registration, expected_lock_digest=expected_lock_digest) != winner:
         raise ValueError("confirmation winner differs from the Selection lock")
-    frozen = dev or v4 and reg["protocol_version"] in _FROZEN_PROTOCOLS
+    frozen = dev or v4 and reg["protocol_version"] in (*_FROZEN_PROTOCOLS, _EMPIRICAL_VERSION)
     if frozen:
         from hegel_contingency.tree_promotion import (
             OVERLAY_PROTOCOL_V4_3_DIGEST, OVERLAY_PROTOCOL_V4_3_SPEC, OVERLAY_PROTOCOL_V4_3_VERSION,
@@ -7905,6 +8076,7 @@ def _collect_matrix(args, shards, *, batch=False):
                     if amended:
                         outputs.append(_checkpoint_path_v44(entry.out_jsonl))
                         outputs.append(_calibration_path_v44(entry.out_jsonl))
+                        outputs.append(_cumulative_journal_path_v1(entry))
                 if entry.telemetry_dir:
                     outputs.extend(entry.telemetry_dir / name for name in SIDECARS)
                 if protected.intersection(p.resolve() for p in outputs):
@@ -7989,14 +8161,16 @@ def _collect_matrix(args, shards, *, batch=False):
             reg = receipt_request["registration"]
             if not isinstance(reset_digests, list) or len(reset_digests) != len(planned):
                 raise ValueError("missing registered v4 reset pins")
+            acquisition = _empirical_acquisition_v44(reg) if reg.get("schema") == _EMPIRICAL_SCHEMA else reg
+            acquisition_digest = canonical_digest(acquisition)
             pins = iter(reset_digests)
             for (entry, _), (_, seals) in zip(shards, checked):
                 if entry.follower_cohort != receipt_request["registration"]["follower_cohort"]:
                     raise ValueError("mismatched v4/2 plan follower cohort")
                 entry.v4_reset_pins = {arm: (seal, next(pins)) for arm, seal in seals.items()}
                 entry.v4_protocol_pins = dict(protocol_version=args.protocol_version_exact,
-                                              protocol_digest=reg["protocol_digest"],
-                                              registration_digest=args.expected_registration_digest)
+                                              protocol_digest=acquisition["protocol_digest"],
+                                              registration_digest=acquisition_digest)
     elif retain_attempts:
         # Python 3.8 obtains the same protocol pins used by the isolated evaluator.
         result = _preflight_seals(plans=planned, plan_labels=labels, partition=args.partition,
@@ -8019,8 +8193,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 if len(names) != 1:
                     raise ValueError("ambiguous v3 plan seal")
                 entry.v3_reset_pins[arm] = (seal, reg["active_seals"][names[0]])
+    roles = {d: n for n, d in reg["active_seals"].items()} if registered_worker else {}
     if batch:
-        roles = {d: n for n, d in reg["active_seals"].items()} if registered_worker else {}
         identities = []
         for (entry, _), (_, seals) in zip(shards, checked):
             for arm, seal in seals.items():
@@ -8057,12 +8231,26 @@ def _collect_matrix(args, shards, *, batch=False):
             and shards[0][1] == ["B5"],
             stabilized=t0_ref_stabilized, ref_rows=t0_ref_b0_rows)
     plans, old_roots = [], {}
+    journals, server_state = {}, {}
+    if amended:
+        server_uid = os.getenv("HC_SERVER_INSTANCE_UID") or uuid4().hex
     for index, (entry, arms) in enumerate(shards):
         configs, seals = checked[index]
         done, previous = set(), {}
         if entry.out_jsonl:
             ledger_type = _AttemptLedgerV44 if amended else _AttemptLedgerV4
             entry.attempt_ledger = ledger_type(entry.telemetry_dir) if retain_attempts else None
+            if amended:
+                ledger = entry.attempt_ledger
+                ledger.partition = "dev_stress" if getattr(args, "dev_stress", False) else args.partition
+                ledger.arm_labels = {a: roles[entry.v4_reset_pins[a][1]] if registered_worker
+                                     else getattr(entry, "arm_batch_label", a) for a in arms}
+                path = _cumulative_journal_path_v1(entry)
+                if path not in journals:
+                    campaign = entry.v4_protocol_pins.get("registration_digest") or canonical_digest(
+                        [str(entry.out_jsonl.resolve().parent), ledger.partition])
+                    journals[path] = _CumulativeAttemptJournalV1(path, campaign, server_uid, server_state=server_state)
+                ledger.journal = journals[path]
             done, previous = _completed(entry.out_jsonl, args.resume, seals, baselines=baselines,
                                         cohort=args.follower_cohort, t0_ref=t0_ref,
                                         worker_python=entry.worker_python,
@@ -8083,12 +8271,20 @@ def _collect_matrix(args, shards, *, batch=False):
         for arm in arms:
             plans.append(SimpleNamespace(index=index, args=entry, arm=arm, config=configs[arm],
                                          seal=seals[arm], done=done))
+    for journal in journals.values():
+        journal.verify_complete()
+    if server_state.get("restart_reason") == "proactive_stale_server_recycle":
+        raise SystemExit(EXIT_CODE_PROACTIVE_SERVER_RECYCLE)
     if preflight or getattr(args, "registration_json", None):
         by_id = {r["root_id"]: r for r in partition}
         if any(by_id.get(uid) != root for uid, root in old_roots.items()):
             raise ValueError("resumed shard outside registered partition")
         if selection_ids is None:
-            parse_roots(args.roots or ":", len(partition))
+            positions = parse_roots(args.roots or ":", len(partition))
+        if journals and args.resume:
+            requested = selection_ids if selection_ids is not None else [partition[i]["root_id"] for i in positions]
+            if all((i, r, t, p.arm) in p.done for i, r, t, p in product(requested, regimes, timings, plans)):
+                return
         if not registered_worker and not retain_attempts:
             selection_manifest = args.manifest_v2 or args.discover_manifest
             request = dict(plans=[(p.arm, p.config, p.seal) for p in plans], partition=args.partition,
@@ -8256,7 +8452,8 @@ def _collect_matrix(args, shards, *, batch=False):
                 candidate = None
                 ref_arm = _REUSE_REFERENCE.get(arm)
                 with _worker_phase(prefix_worker):
-                    if ref_arm in refs:
+                    # Earlier protocols measured B5 in its own live rollout.
+                    if ref_arm in refs and (arm != "B5" or amended):
                         candidate = _try_shared_prefix_reuse(
                             entry, root, name, regime, timing, plan, refs[ref_arm], versions,
                             source_manifest_digest, pool, transparent_cache=transparent_cache)
@@ -8414,6 +8611,8 @@ def _aggregation_options(args):
                        follower_cohort=args.follower_cohort)
     if family == "v4":
         options["expected_registration_digest"] = getattr(args, "expected_registration_digest", None)
+        if getattr(args, "cumulative_journal_jsonl", None):
+            options["cumulative_journal_jsonl"] = args.cumulative_journal_jsonl
         options["xodr_root"] = args.xodr_root
         options["telemetry_dir"] = args.telemetry_dir
     return options
@@ -8458,7 +8657,7 @@ def _matrix_parser(*, description=__doc__, probe=False):
                         help="read a sealed dev-criticality/1 design")
     parser.add_argument("--preflight-only", action="store_true", help="verify design and policy seals offline")
     parser.add_argument("--incremental-overlay", action="store_true")
-    parser.add_argument("--protocol-version", choices=tuple(_PROTOCOL_FAMILIES),
+    parser.add_argument("--protocol-version", choices=(*_PROTOCOL_FAMILIES, _EMPIRICAL_VERSION),
                         help="require a matching protocol (default: detect from registration)")
     parser.add_argument("--expected-selection-lock-digest", metavar="SHA256")
     parser.add_argument("--expected-registration-digest", help=argparse.SUPPRESS)
@@ -8562,6 +8761,8 @@ def _matrix_parser(*, description=__doc__, probe=False):
     parser.add_argument("--require-prior-digest", metavar="SHA256",
                         help="require this SHA-256 digest of --prior-model-json before any rollout")
     parser.add_argument("--out-jsonl", type=Path)
+    parser.add_argument("--cumulative-journal-jsonl", type=Path,
+                        help="v4/4 attempt journal shared by this invocation (default per output shard)")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--retain-dev-retries", action="store_true",
                         help="retain separate startup attempts for Discover, DEV-Criticality and DEV-Stress")
@@ -8646,6 +8847,7 @@ def _run_cli(parser, args):
         if getattr(args, "protocol_version_exact", None) == _V44:
             outputs.append(_checkpoint_path_v44(args.out_jsonl).resolve())
             outputs.append(_calibration_path_v44(args.out_jsonl).resolve())
+            outputs.append(_cumulative_journal_path_v1(args))
     inputs = _input_paths(args) + [p.resolve() for p in overlay_inputs]
     if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
         parser.error("cache, shard and summary paths must be distinct from one another and input files")
