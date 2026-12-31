@@ -9,7 +9,7 @@ The manifest binds protocol, gpu_execution_authorized, world_size, the CPU
 certificate, implementation and bank digests, canonical directory digests,
 and the three adapter identities returned by verify_frozen_adapter. The
 launcher records one JSONL row per new attempt, including failed attempts.
-Supply the launcher's final log digest for the first production settlement.
+Seal the launcher's final log digest with seal-outer-log before production replay.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -43,14 +44,14 @@ from .k352_eval_protocol import (
     current_k352_eval_implementation_files_sha256, enforce_k352_token_bounds, evaluate_k352_dev_gates,
 )
 from .neural_cli import _path
-from .neural_data import _BytePairs, _digest, _json
+from .neural_data import _digest, _json
 from .neural_protocol import (
     LOCKED_G0_DIGESTS, XpsrNeuralSession, _encode, encode_xpsr_prompt, load_xpsr_tokenizer,
     valid_sha256,
 )
 from .route_b_data import B1bPublicTeacher
 from .route_c_data import VAL_SEED, VAL_SPLIT, generate_c3p1_val_worlds
-from .route_c_p2_data import requires_check_prefix
+from .route_c_p2_data import VERB_TOKEN_IDS, requires_check_prefix
 from .route_c_p2_protocol import _read_record
 from .route_c_p2_runner import _file_digest, _prompt_hash, _write_artifact
 from .types import COSTS, H, LAMBDA_C
@@ -277,6 +278,17 @@ def _check_telemetry(rows, binding):
                  "Invalid K352 NVML evidence or memory limit exceeded")
 
 
+class _RehearsalTokenizer:
+    """Offline proxy preserving the CHECK newline, command opener and decision IDs."""
+
+    _pieces = re.compile(r'\["| ?[A-Za-z?]{1,2}|[0-9]{1,3}|[^\w\s]{1,3}|.', re.DOTALL)
+    _special = {'["': 1183, **VERB_TOKEN_IDS}
+
+    def encode(self, text, *, add_special_tokens=False):
+        return [self._special.get(piece, 2048 + int.from_bytes(piece.encode("ascii"), "big"))
+                for piece in self._pieces.findall(text)]
+
+
 @dataclass(frozen=True)
 class _RehearsalActor:
     """A CPU-only public policy, with no access to reference rows or private state."""
@@ -288,19 +300,19 @@ class _RehearsalActor:
         teacher = B1bPublicTeacher(self.arm)
         for prompt in prompts:
             if constrained:
-                yield dict(raw_text='["S"]', stop_reason="eos", actor_tokens=0)
+                yield dict(raw_text='["S"]', stop_reason="eos", actor_tokens=0, actor_ids=[])
                 continue
             text = format_check_v2_action(prompt, teacher.act(prompt), self.arm)
             if limit == K352_FAST_MAX_NEW_TOKENS:
-                # Stop at the decision, just as a prefix-only diagnostic may do.
+                # Include the closing quote even when the payload is truncated.
                 head, sep, command = text.partition("\n")
-                text = head + sep + command[:3]
+                text = head + sep + command[:4]
                 stop = "max_new_tokens"
             else:
                 stop = "eos"
-            count = len(_encode(self.tokenizer, text)) + int(stop == "eos")
-            _require(0 < count <= limit, "Rehearsal action exceeds the generation cap")
-            yield dict(raw_text=text, stop_reason=stop, actor_tokens=count)
+            actor_ids = list(self.tokenizer.encode(text, add_special_tokens=False))
+            _require(0 < len(actor_ids) <= limit, "Rehearsal action exceeds the generation cap")
+            yield dict(raw_text=text, stop_reason=stop, actor_tokens=len(actor_ids), actor_ids=actor_ids)
 
 
 def _check_prompt(tokenizer, prompt):
@@ -317,10 +329,11 @@ def _generate_batch(actor, prompts, *, max_new_tokens, constrained=False, do_sam
     if isinstance(actor, _RehearsalActor):
         return list(actor.generate(prompts, max_new_tokens, constrained))
     if constrained:
-        return [dict(raw_text=_json(wire), stop_reason="eos", actor_tokens=0)
+        return [dict(raw_text=_json(wire), stop_reason="eos", actor_tokens=0, actor_ids=[])
                 for wire in inference.xpsr_choose_terminal_sa_batch(actor, prompts)]
     # The frozen decoder performs an argmax over the complete vocabulary.
-    return [dict(raw_text=turn.text, stop_reason=turn.stop_reason, actor_tokens=len(turn.actor_ids))
+    return [dict(raw_text=turn.text, stop_reason=turn.stop_reason, actor_tokens=len(turn.actor_ids),
+                 actor_ids=list(turn.actor_ids))
             for turn in inference.xpsr_generate_batch(actor, prompts, max_new_tokens=max_new_tokens)]
 
 
@@ -329,6 +342,10 @@ def _parse(emission, *, required, limit, constrained=False):
     _require(isinstance(raw, str) and type(count) is int and stop in ("eos", "max_new_tokens")
              and ((count == 0 and stop == "eos" and raw in ('["S"]', '["A"]'))
                   if constrained else 0 < count <= limit), "Malformed or over-limit actor turn")
+    if limit == K352_FAST_MAX_NEW_TOKENS or "actor_ids" in emission:
+        ids = emission.get("actor_ids")
+        _require(isinstance(ids, list) and len(ids) == count and all(type(t) is int for t in ids),
+                 "Missing or malformed actor_ids")
     return parse_check_v2_action(raw, require_check=required)
 
 
@@ -359,7 +376,13 @@ def _width_summary(rows, predictions, arm, tokenizer):
             parsed = _parse(emission, required=True, limit=K352_FAST_MAX_NEW_TOKENS)
             check = _check_score(parsed, prompt, arm)["exact_full_tuple"]
             command = emission["raw_text"].partition("\n")[2]
-            verb = parsed["check_syntax_valid"] and command.startswith('["' + target["verb"])
+            verb = parsed["check_syntax_valid"] is True and command.startswith('["' + target["verb"] + '"')
+            if verb:
+                prefix_ids = list(tokenizer.encode(parsed["check_line"] + "\n", add_special_tokens=False))
+                actor_ids = emission["actor_ids"]
+                n = len(prefix_ids)
+                verb = (len(actor_ids) >= n + 2 and actor_ids[:n] == prefix_ids
+                        and actor_ids[n] == 1183 and actor_ids[n + 1] == VERB_TOKEN_IDS[target["verb"]])
             exact += check
             correct += verb
             by_kind[pair["kind"]].update(rows=1, exact_check_count=int(check), verb_correct=int(verb))
@@ -400,6 +423,8 @@ class _Trajectory:
         _require(event["wire"] == wire, "Parsed actor command differs from the host wire")
         turn = dict(event, raw_text=raw, actor_tokens=emission["actor_tokens"],
                     prompt_sha256=_prompt_hash(prompt), check_required=required)
+        if "actor_ids" in emission:
+            turn["actor_ids"] = emission["actor_ids"]
         if required:
             score = _check_score(parsed, prompt, self.arm)
             turn.update(check_syntax_valid=parsed["check_syntax_valid"], exact_full_tuple=score["exact_full_tuple"])
@@ -478,6 +503,7 @@ def _dev_summary(rows, traces, worlds, arm, tokenizer):
                 eligible and delivered == 1 and episode["classification"] == "rebind_reuse")
             utility += Fraction(episode["reward_exact"])
         rewards[row["parent_id"]].append(utility)
+    counts["integrity_errors"] += counts["generation_truncations"]
     n = counts["total_turns"]
     valid = n - counts["syntax_errors"]
     mean = sum(map(sum, rewards.values()), Fraction()) / len(rows)
@@ -560,7 +586,7 @@ def _run(stage, *, cell, datasets_dir, out_dir, synthetic=False, tokenizer=None,
         if synthetic:
             _require(model is None, "Rehearsals cannot load models")
             if tokenizer is None:
-                tokenizer = _BytePairs()
+                tokenizer = _RehearsalTokenizer()
         else:
             _require(model is not None and tokenizer is None, "Production requires the pinned model")
         campaign = _campaign(datasets_dir=datasets_dir, out_dir=out_dir, synthetic=synthetic,
@@ -625,35 +651,53 @@ def _sensitivity(reports):
     return compute_dev_sensitivity_tables(*by_cell, meta)
 
 
-def evaluate_saved_dev_gates(*, datasets_dir, out_dir, synthetic=False, tokenizer=None, registry_dir=None,
-                             launch_manifest=None, model=None, adapters_dir=None, outer_allocation_log=None,
-                             outer_log_sha256=None):
-    """Offline rank-zero replay. All fifteen shards are mandatory, including both comparators."""
+def _outer_log_path(out_dir, outer_allocation_log, *, optional=False):
+    if outer_allocation_log is not None:
+        return _path(outer_allocation_log)
+    path = _path(out_dir) / "outer_allocation_log.jsonl"
+    if optional and not path.exists() and not path.is_symlink():
+        return None
+    return path
+
+
+def seal_k352_outer_log(*, datasets_dir, out_dir, outer_allocation_log=None, outer_log_sha256=None,
+                        synthetic=False, registry_dir=None, launch_manifest=None, adapters_dir=None):
+    """Commit the final allocation digest under the registry lock, closing the campaign to stages."""
     campaign = _campaign(datasets_dir=datasets_dir, out_dir=out_dir, synthetic=synthetic,
                          launch_manifest=launch_manifest, adapters_dir=adapters_dir, registry_dir=registry_dir,
                          replay=True)
+    return campaign.ledger.budget(outer_allocation_log=_outer_log_path(out_dir, outer_allocation_log),
+                                  outer_log_sha256=outer_log_sha256, seal=True)
+
+
+def evaluate_saved_dev_gates(*, datasets_dir, out_dir, synthetic=False, tokenizer=None, registry_dir=None,
+                             launch_manifest=None, model=None, adapters_dir=None, outer_allocation_log=None,
+                             outer_log_sha256=None, require_sealed=None):
+    """Read-only replay of all fifteen shards. Production always requires a prior seal."""
+    campaign = _campaign(datasets_dir=datasets_dir, out_dir=out_dir, synthetic=synthetic,
+                         launch_manifest=launch_manifest, adapters_dir=adapters_dir, registry_dir=registry_dir,
+                         replay=True)
+    _require(require_sealed is None or type(require_sealed) is bool, "Invalid seal requirement")
+    before = campaign.ledger.read()
+    if not synthetic or require_sealed:
+        _require(valid_sha256(before.get("outer_log_sha256")),
+                 "K352 outer log must be sealed with seal-outer-log before replay")
     if synthetic:
         _require(model is None, "Rehearsal replay uses only a CPU tokenizer")
         if tokenizer is None:
-            tokenizer = _BytePairs()
+            tokenizer = _RehearsalTokenizer()
     else:
         _require(model is not None and tokenizer is None, "Replay requires the pinned tokenizer assets")
         tokenizer = load_xpsr_tokenizer(_path(model))
-    if outer_allocation_log is None:
-        path = _path(out_dir) / "outer_allocation_log.jsonl"
-        if not synthetic or path.exists() or path.is_symlink():
-            outer_allocation_log = path
-    else:
-        outer_allocation_log = _path(outer_allocation_log)
-    before = campaign.ledger.read()
     reports, widths = {}, {}
     for cell in K352_PRIMARY_CELLS:
         widths[cell] = _summarize(campaign, cell, _WIDTH, tokenizer)
         reports[cell] = dict(_ZERO, completed=True)
         for stage in _DEV:
             reports[cell][stage.removeprefix("dev_")] = _summarize(campaign, cell, stage, tokenizer)
+    log = _outer_log_path(out_dir, outer_allocation_log, optional=synthetic)
+    budget = campaign.ledger.budget(outer_allocation_log=log, outer_log_sha256=outer_log_sha256)
     _require(campaign.ledger.read() == before, "K352 ledger changed during replay")
-    budget = campaign.ledger.budget(outer_allocation_log=outer_allocation_log, outer_log_sha256=outer_log_sha256)
     digest = budget["outer_log_sha256"]
     gates = evaluate_k352_dev_gates(reports["H"], reports["G"], reports["C"], widths["H"],
                                     budget=budget, outer_log_sha256=digest, production_authorized=not synthetic)
@@ -677,15 +721,16 @@ def _parser():
     cpu.add_argument("--out-dir", type=_path, required=True)
     cpu.add_argument("--g-reord-preds-path", type=_path)
     cpu.add_argument("--g-reord-bank-path", type=_path)
-    for command in (*_STAGES, "evaluate-dev-gates"):
+    for command in (*_STAGES, "seal-outer-log", "evaluate-dev-gates"):
         sub = commands.add_parser(command, allow_abbrev=False)
         sub.add_argument("--datasets-dir", type=_path, required=True)
         sub.add_argument("--out-dir", type=_path, required=True)
         sub.add_argument("--synthetic", action="store_true")
-        sub.add_argument("--model", type=_path)
+        if command != "seal-outer-log":
+            sub.add_argument("--model", type=_path)
         sub.add_argument("--adapters-dir", type=_path, help="Parent of H_c2b, G_c2b and C_c2")
         sub.add_argument("--launch-manifest", type=_path, help="Requires the independently published launch pin")
-        if command == "evaluate-dev-gates":
+        if command in ("seal-outer-log", "evaluate-dev-gates"):
             sub.add_argument("--outer-allocation-log", type=_path)
             sub.add_argument("--outer-log-sha256")
         else:
@@ -720,6 +765,9 @@ def main(argv=None):
         digest = _file_digest(args["out_dir"] / K352_CPU_CERTIFICATE_NAME)
         print(_json(dict(report, cpu_certificate_sha256=digest)), flush=True)
         return int(not report["passed"])
+    if command == "seal-outer-log":
+        print(_json(seal_k352_outer_log(**args)), flush=True)
+        return 0
     if command == "evaluate-dev-gates":
         report = evaluate_saved_dev_gates(**args)
         print(_json(report), flush=True)

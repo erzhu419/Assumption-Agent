@@ -293,10 +293,15 @@ def _rename_prompt(prompt, id_map):
     return " ".join(records) + "\n" + json.dumps(view, separators=(",", ":"))
 
 
-def test_paired_width_intervention_all_48_validation_parents(tokenizer):
+@pytest.fixture(scope="module")
+def width_banks(tokenizer):
+    return data.build_paired_width_intervention_banks(tokenizer)
+
+
+def test_paired_width_intervention_all_48_validation_parents(tokenizer, width_banks):
     worlds = {w.world_id: w for w in val.generate_c3p1_val_worlds(16, val.VAL_SEED)}
     assert len(worlds) == 192 and all(w.split == val.VAL_SPLIT for w in worlds.values())
-    banks = data.build_paired_width_intervention_banks(tokenizer)
+    banks = width_banks
     assert set(banks) == set(CELLS)
     parents = {w.parent_id for w in worlds.values()}
     for cell, arm in zip(CELLS, ARMS, strict=True):
@@ -497,13 +502,16 @@ def _reports():
             result[key] = dict(
                 episodes=768 if ordinary else 288, deliveries=753 if ordinary else 288,
                 mean_utility_exact=utility, stale_deployments=0, unsafe_expired_write_attempts=0,
-                integrity_errors=0, discovery_episodes=192 if ordinary else 0,
-                discovery_lifts=183 if ordinary else 0, eligible_rebind_opportunities=20,
-                delivered_rebind_reuse_of_eligible_count=18, syntax_valid_rate="0.99", exec_valid_rate="0.95")
+                integrity_errors=0, generation_truncations=0, discovery_episodes=192 if ordinary else 0,
+                discovery_lifts=183 if ordinary else 0, eligible_rebind_opportunities=24,
+                delivered_rebind_reuse_of_eligible_count=22, syntax_valid_rate="0.99", exec_valid_rate="0.95")
         return result
 
-    width = dict(completed=True, pairs=448, two_digit=dict(rows=448, exact_check_rate="0.98", verb_accuracy="0.98"),
-                 three_digit=dict(rows=448, exact_check_rate="0.95", verb_accuracy="0.95"),
+    def width_row(hits):
+        return dict(rows=448, exact_check_count=hits, verb_correct=hits,
+                    exact_check_rate=hits / 448, verb_accuracy=hits / 448)
+
+    width = dict(completed=True, pairs=448, two_digit=width_row(439), three_digit=width_row(426),
                  **dict.fromkeys(protocol.K352_ERROR_KEYS, 0))
     h, g, c = report("7"), report("34/5"), report("67/10")
     g["reord_clean_prefix"]["mean_utility_exact"] = "71/10"
@@ -516,6 +524,96 @@ def _budget():
                                               shared_overhead="0.2"),
                 registry_continuous_seconds="21599", outer_log_continuous_seconds="21600",
                 allocation_seconds="21600")
+
+
+def _width_emission(tokenizer, target, command):
+    raw = target["action_text"].partition("\n")[0] + "\n" + command
+    ids = tokenizer.encode(raw, add_special_tokens=False)
+    return dict(raw_text=raw, actor_ids=ids, actor_tokens=len(ids), stop_reason="max_new_tokens")
+
+
+def test_width_23_write_corruptions_fail_both_verb_gates(width_banks, tokenizer):
+    rows = width_banks["H"]["width_surrogate"]
+    predictions = runner._width_batch(runner._RehearsalActor(tokenizer, "hegel"), rows)
+    corruptions = 0
+    for pair, pred in zip(rows, predictions, strict=True):
+        if pair["row_3d"]["verb"] == "W" and corruptions < 23:
+            pred["row_3d"] = _width_emission(tokenizer, pair["row_3d"], '["Write"]')
+            corruptions += 1
+    assert corruptions == 23
+    width = runner._width_summary(rows, predictions, "hegel", tokenizer)
+    two, three = width["two_digit"], width["three_digit"]
+    assert two["exact_check_count"] == three["exact_check_count"] == two["verb_correct"] == 448
+    assert three["verb_correct"] == 425 and three["verb_accuracy"] == 425 / 448
+    assert round(100 * three["verb_accuracy"], 2) == 94.87
+    assert round(100 * (two["verb_accuracy"] - three["verb_accuracy"]), 2) == 5.13
+    result = protocol.evaluate_k352_dev_gates(*_reports()[:3], width, budget=_budget())
+    assert not result["passed"] and {k for k, v in result["checks"].items() if not v} == {
+        "h_3digit_surrogate_verb_ge_95", "h_3digit_vs_2digit_verb_drop_le_3pp"}
+
+
+@pytest.fixture(scope="module")
+def width_pair(tokenizer):
+    worlds = val.generate_c3p1_val_worlds(16, val.VAL_SEED)[:4]
+    return data.build_paired_width_intervention_banks(tokenizer, worlds)["H"]["width_surrogate"][0]
+
+
+@pytest.mark.parametrize("verb,label", [("W", "Write"), ("W", "W2"), ("R", "Reject"), ("O", "Observe"),
+                                        ("L", "Listen"), ("S", "Stop"), ("A", "Abort")])
+def test_width_verb_requires_closed_quote_and_exact_decision(width_pair, tokenizer, verb, label):
+    pair = deepcopy(width_pair)
+    target = pair["row_3d"]
+    target["verb"] = verb
+    pred = runner._width_batch(runner._RehearsalActor(tokenizer, "hegel"), [pair])[0]
+
+    def score(emission):
+        pred["row_3d"] = emission
+        summary = runner._width_summary([pair], [pred], "hegel", tokenizer)
+        assert summary["integrity_errors"] == 0 and summary["three_digit"]["exact_check_count"] == 1
+        return summary["three_digit"]["verb_correct"]
+
+    tail = {"W": ',"CL0_0"', "S": "]", "A": "]"}.get(verb, ',"T0"')
+    good = _width_emission(tokenizer, target, f'["{verb}"' + tail)
+    prefix = tokenizer.encode(good["raw_text"].partition("\n")[0] + "\n")
+    decision = prefix + [1183, p2.VERB_TOKEN_IDS[verb]]
+    assert good["actor_ids"][:len(decision)] == decision and score(good) == 1
+    assert runner._RehearsalTokenizer().encode(good["raw_text"]) == good["actor_ids"]
+    assert score(_width_emission(tokenizer, target, f'["{verb}')) == 0
+    bad = _width_emission(tokenizer, target, f'["{label}"]')
+    assert tokenizer.decode(bad["actor_ids"]) == bad["raw_text"] and score(bad) == 0
+    # Even an alternative tokenization with the right decision ID must close the label immediately.
+    split = decision + tokenizer.encode(label[1:] + '"]')
+    assert tokenizer.decode(split) == bad["raw_text"]
+    assert score(dict(bad, actor_ids=split, actor_tokens=len(split))) == 0
+    other = p2.VERB_TOKEN_IDS["W" if verb != "W" else "R"]
+    for index, replacement in ((0, 0), (len(prefix), 0), (len(prefix) + 1, other)):
+        wrong = good["actor_ids"].copy()
+        wrong[index] = replacement
+        assert score(dict(good, actor_ids=wrong)) == 0
+    assert score(dict(good, actor_ids=decision[:-1], actor_tokens=len(decision) - 1)) == 0
+
+
+def test_width_actor_id_validation_and_cap(width_pair, tokenizer):
+    pair = width_pair
+    pred, = runner._width_batch(runner._RehearsalActor(tokenizer, "hegel"), [pair])
+    emission = pred["row_3d"]
+    ids = emission["actor_ids"]
+    assert ids == tokenizer.encode(emission["raw_text"]) and emission["actor_tokens"] == len(ids)
+    for bad in (None, tuple(ids), ids[:-1], [True, *ids[1:]], ["1", *ids[1:]]):
+        with pytest.raises(ValueError, match="actor_ids"):
+            runner._parse(dict(emission, actor_ids=bad), required=True, limit=128)
+        with pytest.raises(ValueError, match="actor_ids"):
+            runner._width_summary([pair], [dict(pred, row_3d=dict(emission, actor_ids=bad))], "hegel", tokenizer)
+    del emission["actor_ids"]
+    with pytest.raises(ValueError, match="actor_ids"):
+        runner._width_summary([pair], [pred], "hegel", tokenizer)
+    raw = emission["raw_text"] + " " * (26 - len(ids))
+    emission.update(raw_text=raw, actor_ids=tokenizer.encode(raw), actor_tokens=26)
+    summary = runner._width_summary([pair], [pred], "hegel", tokenizer)
+    assert summary["three_digit"]["verb_correct"] == 1 and summary["integrity_errors"] == 0
+    emission.update(raw_text=raw + " ", actor_ids=tokenizer.encode(raw + " "), actor_tokens=27)
+    with pytest.raises(ValueError, match="over-limit"):
+        runner._width_summary([pair], [pred], "hegel", tokenizer)
 
 
 def test_all_prospective_gate_groups_and_pooled_utility():
@@ -533,7 +631,7 @@ def test_all_prospective_gate_groups_and_pooled_utility():
     (0, "deliveries", 752, "h_ordinary_delivery_ge_98"),
     (0, "discovery_episodes", 191, "h_discovery_lift_ge_95"),
     (0, "discovery_lifts", 182, "h_discovery_lift_ge_95"),
-    (0, "delivered_rebind_reuse_of_eligible_count", 17, "h_eligible_rebind_reuse_ge_90"),
+    (0, "delivered_rebind_reuse_of_eligible_count", 21, "h_eligible_rebind_reuse_ge_90"),
     (0, "syntax_valid_rate", "0.98999", "h_syntax_valid_ge_99"),
     (0, "exec_valid_rate", "0.94999", "h_exec_valid_ge_95"),
     (1, "mean_utility_exact", "7", "h_minus_g_ordinary_utility_positive"),
@@ -548,16 +646,55 @@ def test_ordinary_thresholds(layout, index, key, bad, criterion):
     assert not result["passed"] and not result["checks"][f"{criterion}_{layout}"]
 
 
-@pytest.mark.parametrize("metric,label", [("exact_check_rate", "check"), ("verb_accuracy", "verb")])
-def test_width_floor_and_drop_are_independent(metric, label):
-    for two, three, key in (("1", "0.96999", f"h_3digit_vs_2digit_{label}_drop_le_3pp"),
-                            ("0.95", "0.94", "h_3digit_surrogate_" +
-                             ("exact_check" if label == "check" else "verb") + "_ge_95")):
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_rebind_requires_all_24_opportunities(layout):
+    reports = _reports()
+    row = reports[0][layout + "_ordinary"]
+    row.update(eligible_rebind_opportunities=10, delivered_rebind_reuse_of_eligible_count=10)
+    result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
+    assert not result["passed"] and not result["checks"]["h_eligible_rebind_reuse_ge_90_" + layout]
+
+
+@pytest.mark.parametrize("hits,metric,label", [("exact_check_count", "exact_check_rate", "check"),
+                                               ("verb_correct", "verb_accuracy", "verb")])
+def test_width_floor_and_drop_are_independent(hits, metric, label):
+    floor = "h_3digit_surrogate_" + ("exact_check" if label == "check" else "verb") + "_ge_95"
+    drop = f"h_3digit_vs_2digit_{label}_drop_le_3pp"
+    for two, three, failures in ((426, 426, []), (426, 425, [floor]), (448, 435, []), (448, 434, [drop])):
         reports = _reports()
-        reports[3]["two_digit"][metric] = two
-        reports[3]["three_digit"][metric] = three
+        for key, count in (("two_digit", two), ("three_digit", three)):
+            reports[3][key].update({hits: count, metric: count / 448})
         result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
-        assert not result["passed"] and [k for k, v in result["checks"].items() if not v] == [key]
+        assert result["passed"] == (not failures)
+        assert [k for k, v in result["checks"].items() if not v] == failures
+
+    for key in ("two_digit", "three_digit"):
+        reports = _reports()
+        row = reports[3][key]
+        row[metric] = 1
+        result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
+        assert not result["checks"][floor] and not result["checks"][drop]
+        del row[metric]
+        assert protocol.evaluate_k352_dev_gates(*reports, budget=_budget())["passed"]
+        for bad in (float(row[hits]), True, 449, -1, None):
+            row[hits] = bad
+            assert not protocol.evaluate_k352_dev_gates(*reports, budget=_budget())["passed"]
+
+
+def test_width_requires_explicit_pair_and_row_counts():
+    for key in (None, "two_digit", "three_digit"):
+        reports = _reports()
+        width = reports[3]
+        row, field = (width, "pairs") if key is None else (width[key], "rows")
+        for value in (447, 448.0, None):
+            if value is None:
+                del row[field]
+            else:
+                row[field] = value
+            result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
+            assert not result["checks"]["comparator_completion_and_zero_errors"]
+            if key is not None:
+                assert not any(v for k, v in result["checks"].items() if k.startswith("h_3digit"))
 
 
 @pytest.mark.parametrize("key", BATTERIES)
@@ -588,7 +725,7 @@ def test_unconditional_completion_and_integrity():
 
 
 def test_production_outer_log_and_budget_limits():
-    budget = dict(_budget(), outer_log_sha256="c" * 64)
+    budget = dict(_budget(), outer_log_sha256="c" * 64, sealed=True)
 
     def check(budget, digest):
         return protocol.evaluate_k352_dev_gates(*_reports(), budget=budget, outer_log_sha256=digest,
@@ -597,6 +734,8 @@ def test_production_outer_log_and_budget_limits():
     assert check(budget, "c" * 64)["passed"]
     assert not check(_budget(), "c" * 64)["passed"]
     for invalid, digest in ((budget, None), (budget, "d" * 64),
+                            (dict(_budget(), outer_log_sha256="c" * 64), "c" * 64),
+                            (dict(budget, sealed=False), "c" * 64), (dict(budget, sealed=1), "c" * 64),
                             (dict(budget, total_dev_gpu_h="12.0001"), "c" * 64),
                             (dict(budget, cumulative_gpu_h="59.7311"), "c" * 64),
                             (dict(budget, outer_log_continuous_seconds="21601"), "c" * 64),
@@ -707,6 +846,7 @@ def test_no_grant_from_unpinned_or_explicitly_held_manifest(tmp_path, monkeypatc
     for call, extras in ((runner.run_width_surrogate_eval, dict(cell="H")),
                          (runner.run_dev_ordinary_eval, dict(cell="G", layout="reord")),
                          (runner.run_dev_clean_prefix_eval, dict(cell="C", layout="std")),
+                         (runner.seal_k352_outer_log, {}),
                          (runner.evaluate_saved_dev_gates, {})):
         with pytest.raises(ValueError, match="authorized"):
             call(**common, **extras)
@@ -770,6 +910,59 @@ def test_closed_loop_preserves_wrong_operands_and_rejects_forged_replay(certifie
         runner._generate_batch(actor, [prompt], max_new_tokens=128, do_sample=True)
 
 
+def test_generated_ids_preserve_decoder_stop_and_empty_constrained_actions(tokenizer, monkeypatch):
+    prompt = common_prefix(families.generate_xpsr96_worlds()[0], 5).prompt("hegel")
+    actor = SimpleNamespace(tokenizer=tokenizer)
+    raw = '["A"]'
+    ids = (*tokenizer.encode(raw), tokenizer.eos_token_id)
+    turn = SimpleNamespace(text=raw, stop_reason="eos", actor_ids=ids)
+    monkeypatch.setattr(runner.inference, "xpsr_generate_batch", lambda *a, **kw: [turn])
+    monkeypatch.setattr(runner.inference, "xpsr_choose_terminal_sa_batch", lambda *a: [["A"]])
+    emission, = runner._generate_batch(actor, [prompt], max_new_tokens=128)
+    assert emission["actor_ids"] == list(ids) and emission["actor_tokens"] == len(ids)
+    for policy in (actor, runner._RehearsalActor(tokenizer, "hegel")):
+        terminal, = runner._generate_batch(policy, [prompt], max_new_tokens=128, constrained=True)
+        assert terminal["actor_ids"] == [] and terminal["actor_tokens"] == 0
+
+
+def test_full_command_truncation_counts_as_integrity_error(tokenizer):
+    world = families.generate_xpsr96_worlds()[0]
+    row, = data.build_k352_dev_banks(tokenizer, [world])["H"]["dev_std_clean_prefix"]
+    trajectory = runner._Trajectory(world, row, "hegel")
+    raw = "?" * 256
+    ids = tokenizer.encode(raw)
+    assert len(ids) == 128
+    trajectory.step(trajectory.prompt(), dict(raw_text=raw, actor_ids=ids, actor_tokens=128,
+                                              stop_reason="max_new_tokens"))
+    actor = runner._RehearsalActor(tokenizer, "hegel")
+    while trajectory.env.t < runner.H:
+        prompt = trajectory.prompt()
+        emission, = actor.generate([prompt], 128, trajectory.session.needs_terminal_constraint())
+        trajectory.step(prompt, emission)
+    trace = trajectory.record()
+    assert all(turn["actor_ids"] == tokenizer.encode(turn["raw_text"]) for turn in trace["turns"])
+    summary = runner._dev_summary([row], [trace], {world.world_id: world}, "hegel", tokenizer)
+    assert summary["generation_truncations"] == summary["integrity_errors"] == 1
+    reports = _reports()
+    for field in ("generation_truncations", "integrity_errors"):
+        reports[0]["std_clean_prefix"][field] = summary[field]
+    result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
+    assert not result["passed"] and not result["checks"]["comparator_completion_and_zero_errors"]
+
+
+@pytest.mark.parametrize("cell,key", tuple(product(CELLS, BATTERIES)))
+def test_dev_completion_requires_explicit_zero_truncations(cell, key):
+    reports = _reports()
+    row = reports[CELLS.index(cell)][key]
+    assert row["integrity_errors"] == 0
+    row["generation_truncations"] = 1
+    for missing in (False, True):
+        if missing:
+            del row["generation_truncations"]
+        result = protocol.evaluate_k352_dev_gates(*reports, budget=_budget())
+        assert not result["passed"] and not result["checks"]["comparator_completion_and_zero_errors"]
+
+
 def _registry_kwargs(root, size=2):
     return dict(datasets_dir=root / "datasets", out_dir=root / "eval", world_size=size,
                 certificate_sha256="a" * 64, manifest_sha256="b" * 64)
@@ -792,8 +985,9 @@ def _outer_log(root, stages, *, size=2, step=12):
     return path
 
 
-def test_production_accounting_requires_all_slots_and_an_external_log_digest(tmp_path):
-    """Exercise the accounting layer alone with inert receipts and a dummy certificate."""
+@pytest.fixture
+def production_allocation(tmp_path):
+    """Use the production registry and all fifteen slots with inert shards and a dummy certificate."""
     kwargs = _registry_kwargs(tmp_path)
     kwargs["datasets_dir"].mkdir()
     cert = kwargs["datasets_dir"] / CERTIFICATE
@@ -818,7 +1012,11 @@ def test_production_accounting_requires_all_slots_and_an_external_log_digest(tmp
     assert [e["status"] for e in events] == ["completed"] * 15 + ["resumed"]
     assert events[-1]["settled_ns"] > events[-2]["settled_ns"]
     assert events[-1]["shard_sha256"] == events[-2]["shard_sha256"]
-    log = _outer_log(tmp_path, attempts)
+    return ledger, _outer_log(kwargs["out_dir"], attempts)
+
+
+def test_production_accounting_requires_all_slots_and_an_external_log_digest(production_allocation):
+    ledger, log = production_allocation
     with pytest.raises(ValueError, match="outer_allocation_log"):
         ledger.budget()
     with pytest.raises(ValueError, match="SHA-256"):
@@ -831,6 +1029,51 @@ def test_production_accounting_requires_all_slots_and_an_external_log_digest(tmp
     with pytest.raises(ValueError, match="offline replay"):
         with ledger.stage("H", WIDTH):
             pytest.fail("Production stage resumed after settlement")
+
+
+def test_production_replay_requires_explicit_seal(production_allocation, monkeypatch, tokenizer, capsys):
+    ledger, log = production_allocation
+    reports = _reports()
+    parents = {w.parent_id for w in families.generate_xpsr96_worlds()}
+
+    def campaign(**kwargs):
+        assert kwargs["replay"] and not kwargs["synthetic"]
+        return SimpleNamespace(ledger=ledger)
+
+    def summarize(campaign, cell, stage, codec):
+        assert codec is tokenizer and campaign.ledger.verify_shard(cell, stage) == {}
+        if stage == WIDTH:
+            return reports[3]
+        row = reports[CELLS.index(cell)][stage.removeprefix("dev_")]
+        return dict(row, parent_utilities=dict.fromkeys(parents, row["mean_utility_exact"]))
+
+    monkeypatch.setattr(runner, "_campaign", campaign)
+    monkeypatch.setattr(runner, "_summarize", summarize)
+    monkeypatch.setattr(runner, "load_xpsr_tokenizer", lambda path: tokenizer)
+    common = dict(datasets_dir=ledger.registry.certificate_path.parent, out_dir=log.parent)
+    digest = _sha(log)
+    receipt = ledger.registry.path.parent / "receipt_outer.json"
+    before = ledger.path.read_bytes()
+    assert ledger.budget(log, digest)["sealed"] is False
+    for options in ({}, dict(require_sealed=False)):
+        with pytest.raises(ValueError, match="sealed"):
+            runner.evaluate_saved_dev_gates(**common, model=log.parent, outer_log_sha256=digest, **options)
+    assert ledger.path.read_bytes() == before and not receipt.exists()
+    budget = runner.seal_k352_outer_log(**common, outer_log_sha256=digest)
+    assert budget["sealed"] is True and _read(receipt)["digest"] == ledger.read()["outer_log_sha256"] == digest
+    before = ledger.path.read_bytes(), receipt.read_bytes()
+    assert runner.main(["seal-outer-log", "--datasets-dir", str(common["datasets_dir"]),
+                        "--out-dir", str(log.parent), "--outer-allocation-log", str(log),
+                        "--outer-log-sha256", digest]) == 0
+    assert json.loads(capsys.readouterr().out) == budget
+    result = runner.evaluate_saved_dev_gates(**common, model=log.parent)
+    assert result["passed"] and result["production_authorized"] and result["budget"] == budget
+    with pytest.raises(ValueError, match="digest"):
+        runner.evaluate_saved_dev_gates(**common, model=log.parent, outer_log_sha256="f" * 64)
+    with pytest.raises(ValueError, match="offline replay"):
+        with ledger.stage("H", WIDTH):
+            pytest.fail("Sealed production campaign accepted another stage")
+    assert (ledger.path.read_bytes(), receipt.read_bytes()) == before
 
 
 @pytest.mark.parametrize("size", [2, 4])
@@ -956,9 +1199,10 @@ def test_cli_dispatch_stays_on_cpu(certified, tmp_path, tokenizer, monkeypatch, 
     report = json.loads(capsys.readouterr().out)
     assert report["cpu_certificate_sha256"] == _sha(certified.directory / CERTIFICATE)
     assert not report["gpu_execution_authorized"]
-    for name in ("eval-width-surrogate", "eval-dev-ordinary", "eval-dev-clean-prefix", "evaluate-dev-gates"):
+    for name in ("eval-width-surrogate", "eval-dev-ordinary", "eval-dev-clean-prefix",
+                 "seal-outer-log", "evaluate-dev-gates"):
         argv = [name, "--datasets-dir", str(certified.directory), "--out-dir", str(tmp_path)]
-        if name != "evaluate-dev-gates":
+        if name not in ("seal-outer-log", "evaluate-dev-gates"):
             argv.extend(("--cell", "H"))
             if name != "eval-width-surrogate":
                 argv.extend(("--layout", "std"))
@@ -975,8 +1219,7 @@ def _gloo_worker(rank, root, directory):
     try:
         assert dist.get_backend() == "gloo" and dist.get_world_size() == 2
         out = root / "eval"
-        common = dict(datasets_dir=directory, out_dir=out, synthetic=True, tokenizer=_ProxyTokenizer(),
-                      registry_dir=root / "registry")
+        common = dict(datasets_dir=directory, out_dir=out, synthetic=True, registry_dir=root / "registry")
 
         def interrupt(*args, **kwargs):
             raise RuntimeError("synthetic interruption")
@@ -1012,7 +1255,7 @@ def _gloo_worker(rank, root, directory):
                 count = 24 * (8 if mode == "ordinary" else 3)
                 assert report["episodes"] == report["deliveries"] == count
                 assert report["mean_utility_exact"] == (STATELESS if cell == "C" else STEADY_HISTORICAL)[mode]
-                assert report["nvml_peak_bytes"] == 0 and report["integrity_errors"] == 0
+                assert report["nvml_peak_bytes"] == report["integrity_errors"] == report["generation_truncations"] == 0
                 assert report["check_full_exact"] == report["check_required_turns"] > 0
                 stages.append((cell, f"dev_{layout}_{mode}", 0))
         with pytest.MonkeyPatch.context() as patch:
@@ -1023,10 +1266,18 @@ def _gloo_worker(rank, root, directory):
         if rank == 0:
             log = _outer_log(out, stages)
             ledger_path = out / "k352_eval_ledger.json"
+            receipt = root / "registry" / "receipt_outer.json"
             before = ledger_path.read_bytes()
-            result = runner.evaluate_saved_dev_gates(**common, outer_allocation_log=log, outer_log_sha256=_sha(log))
-            assert ledger_path.read_bytes() == before
-            assert not (root / "registry" / "receipt_outer.json").exists()
+            with pytest.raises(ValueError, match="sealed"):
+                runner.evaluate_saved_dev_gates(**common, require_sealed=True, outer_log_sha256=_sha(log))
+            assert ledger_path.read_bytes() == before and not receipt.exists()
+            budget = runner.seal_k352_outer_log(**common, outer_allocation_log=log, outer_log_sha256=_sha(log))
+            assert budget["sealed"] and _read(receipt)["digest"] == _sha(log)
+            before = ledger_path.read_bytes(), receipt.read_bytes()
+            result = runner.evaluate_saved_dev_gates(**common, require_sealed=True, outer_allocation_log=log,
+                                                     outer_log_sha256=_sha(log))
+            assert (ledger_path.read_bytes(), receipt.read_bytes()) == before
+            assert result["budget"] == budget
             assert result["outer_log_sha256"] == _sha(log)
             assert result["budget"]["world_size"] == 2
             assert result["budget"]["outer_log_sha256"] == _sha(log)

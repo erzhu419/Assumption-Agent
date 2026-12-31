@@ -84,6 +84,7 @@ _LAYOUTS = ("std", "reord")
 _BATTERIES = {f"{layout}_{mode}": episodes for layout in _LAYOUTS
               for mode, episodes in (("ordinary", 768), ("clean_prefix", 288))}
 _WIDTH = "width_surrogate_eval"
+_WIDTH_ROWS = 448
 _BANKS = (_WIDTH, *("dev_" + k for k in _BATTERIES))
 _SETTLED = ("completed", "failed", "resumed")
 
@@ -202,6 +203,8 @@ def _within_budget(budget, digest, production):
     try:
         if type(production) is not bool or not isinstance(budget, dict):
             return False
+        if production and budget.get("sealed") is not True:
+            return False
         total = _amount(budget["total_dev_gpu_h"])
         cumulative = _amount(budget["cumulative_gpu_h"])
         if (total > _CAPS["dev_total_hard_cap"] or cumulative > _CAPS["prospective_cumulative_ceiling"]
@@ -253,6 +256,16 @@ def _rate(row, name):
     return None
 
 
+def _width_count(row, hits, metric):
+    if not _success(row, hits, "rows", 0, _WIDTH_ROWS):
+        return None
+    count = row[hits]
+    # Accept either an exact ratio or the runner's serialized floating-point rate.
+    if metric in row and _rate(row, metric) not in (Fraction(count, _WIDTH_ROWS), _fraction(count / _WIDTH_ROWS)):
+        return None
+    return count
+
+
 def _difference(h, comparator, battery):
     try:
         return _fraction(h[battery]["mean_utility_exact"]) - _fraction(comparator[battery]["mean_utility_exact"])
@@ -268,14 +281,14 @@ def _complete(report, *, width=False):
     if report.get("completed") is not True or not _zero_errors(report, top=True):
         return False
     if width:
-        if "pairs" in report and not _count(report["pairs"], 448):
+        if not _count(report.get("pairs"), _WIDTH_ROWS):
             return False
         return all(isinstance(report.get(k), dict) and _zero_errors(report[k])
-                   and _count(report[k].get("rows", 448), 448) for k in ("two_digit", "three_digit"))
+                   and _count(report[k].get("rows"), _WIDTH_ROWS) for k in ("two_digit", "three_digit"))
     for battery, size in _BATTERIES.items():
         row = _mapping(report.get(battery))
         if (not _success(row, "deliveries", "episodes", 0, size) or not _count(row.get("integrity_errors"), 0)
-                or not _zero_errors(row)):
+                or not _count(row.get("generation_truncations"), 0) or not _zero_errors(row)):
             return False
     return True
 
@@ -298,7 +311,7 @@ def evaluate_k352_dev_gates(h_report, g_report, c_report, width_h_report, *, bud
         record("discovery_lift", "h_discovery_lift_ge_95_" + layout,
                _success(row, "discovery_lifts", "discovery_episodes", 95, 192))
         record("eligible_rebind_reuse", "h_eligible_rebind_reuse_ge_90_" + layout,
-               _success(row, "delivered_rebind_reuse_of_eligible_count", "eligible_rebind_opportunities", 90))
+               _success(row, "delivered_rebind_reuse_of_eligible_count", "eligible_rebind_opportunities", 90, 24))
         for metric, minimum in (("syntax_valid", 99), ("exec_valid", 95)):
             rate = _rate(row, metric + "_rate")
             record(metric, f"h_{metric}_ge_{minimum}_{layout}", rate is not None and 100 * rate >= minimum)
@@ -320,11 +333,13 @@ def evaluate_k352_dev_gates(h_report, g_report, c_report, width_h_report, *, bud
            clean["pooled"] is not None and clean["pooled"] > 0
            and all(_count(_mapping(r.get(k + "_clean_prefix")).get("episodes"), 288)
                    for r in (h, g) for k in _LAYOUTS))
-    for metric, key, name in (("exact_check_rate", "exact_check", "check"), ("verb_accuracy", "verb", "verb")):
-        two, three = (_rate(_mapping(width.get(k)), metric) for k in ("two_digit", "three_digit"))
-        record("width", f"h_3digit_surrogate_{key}_ge_95", three is not None and three * 100 >= 95)
+    for hits, metric, key, name in (("exact_check_count", "exact_check_rate", "exact_check", "check"),
+                                    ("verb_correct", "verb_accuracy", "verb", "verb")):
+        two, three = (_width_count(_mapping(width.get(k)), hits, metric) for k in ("two_digit", "three_digit"))
+        valid = two is not None and three is not None
+        record("width", f"h_3digit_surrogate_{key}_ge_95", valid and three * 100 >= 95 * _WIDTH_ROWS)
         record("width", f"h_3digit_vs_2digit_{name}_drop_le_3pp",
-               two is not None and three is not None and (two - three) * 100 <= 3)
+               valid and (two - three) * 100 <= 3 * _WIDTH_ROWS)
     record("completion", "comparator_completion_and_zero_errors",
            all(_complete(r) for r in (h, g, c)) and _complete(width, width=True))
     record("budget", "budget_within_prospective_caps", _within_budget(budget, outer_log_sha256, production_authorized))
@@ -650,7 +665,7 @@ class K352EvalLedger:
                 if completed != set(product(K352_PRIMARY_CELLS, _BANKS)):
                     raise ValueError("Incomplete production K352 evaluation")
             if outer_allocation_log is None:
-                if not registry.synthetic or outer_log_sha256 is not None or state["outer_log_sha256"] is not None:
+                if seal or outer_log_sha256 is not None or state["outer_log_sha256"] is not None:
                     raise ValueError("K352 outer allocation log required")
                 outer, digest = Decimal(0), None
             else:
@@ -659,12 +674,14 @@ class K352EvalLedger:
                     raise ValueError("Changed K352 outer allocation log digest")
             interval = _elapsed(binding["launch_ns"], events[-1]["settled_ns"])
             wall, seconds, continuous, validation = _allocation(events, interval, registry.spgh, outer)
-            if seal and digest is not None and state["outer_log_sha256"] is None:
+            if seal and state["outer_log_sha256"] is None:
                 self._publish(state, dict(state, outer_log_sha256=digest))
+                state = self.read()
             elif not seal and self.read() != state:
                 raise ValueError("K352 ledger changed during budget replay")
             total = seconds / registry.spgh
             return dict(world_size=registry.world_size, outer_log_sha256=digest,
+                        sealed=state["outer_log_sha256"] is not None,
                         pre_reservation_validation_seconds=str(validation), allocation_seconds=str(seconds),
                         registry_continuous_seconds=str(continuous), outer_log_continuous_seconds=str(outer),
                         stage_gpu_h={k: str(v / registry.spgh) for k, v in wall.items()},
