@@ -5264,7 +5264,8 @@ def test_r14_p0_11_callbacks_match_strictly_before_numerical_mismatch():
 
 def test_r14_p0_12_unresolved_matched_edge_requires_explicit_fifo_delay():
     rows = _comparison_rows("identity")
-    rows[B5] = _row(B5)
+    # B5 reuses B0's poses. Keep its lane measurement windows identical too.
+    rows[B5] = _row(B5, [(115, 2), (151, 4)])
     rows[B5]["run"]["decisions"][1]["feedback_state"] = {"gear": 4}
     cell = _cell(rows)
     data = cell["edges"]["native_to_b5"].to_dict()
@@ -5680,7 +5681,8 @@ def test_r15_p0_02_confirmed_zero_decision_timeout_requires_registered_reset(nam
     with pytest.raises(screen.InvalidAttemptHistoryV4, match="reset identity"):
         reconcile()
     del run["server_confirmed_rpc_timeouts"]
-    del run["native_backend"], run["tree_sha256"]
+    for key in matrix._RESET_FIELDS_V44:
+        run.pop(key, None)
     reconcile()  # No drive RPC or acknowledgement on a pre-reset startup failure.
 
 
@@ -5903,3 +5905,303 @@ def test_r17_p0_11_local_role_has_one_id_except_external():
     row["run"]["collisions"][0]["other_actor_id"] = 1
     with pytest.raises(ValueError):
         extract_contact_profile(row["run"])
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_r18_a1_resume_requires_positive_pass_and_pass_class(tmp_path, empty):
+    row = _sealed_worker_row_v44(B, ticks=2)
+    if empty:
+        row, _ = _startup_attempt_v44(row, TimeoutError("CARLA RPC timeout"))
+        row.update(status="PASS", attempt_class="PASS")
+    else:
+        row["attempt_class"] = "STARTUP_BEFORE_EXPOSURE"
+    with pytest.raises(ValueError, match="invalid v4/4 PASS"):
+        _r15_resume_one(tmp_path / "resume.jsonl", row)
+
+
+def test_r18_a2_surviving_support_requires_complete_startup_reset(tmp_path):
+    passed = _sealed_worker_row_v44(V, ticks=2)
+    first, _ = _startup_attempt_v44(passed, TimeoutError("CARLA RPC timeout"))
+    run = first["run"]
+    for key in ("native_backend", "prior_sha256", "settings_digest", "tree_sha256"):
+        del run[key]
+    run["support_digest"] = "0" * 64
+    with pytest.raises(ValueError, match="native_backend"):
+        _r15_resume_one(tmp_path / "resume.jsonl", first, V)
+    with pytest.raises(screen.InvalidAttemptHistoryV4, match="native_backend"):
+        screen.reconcile_attempt_history_v4(
+            [(V, first), (V, passed)], {(1, "E", V)}, attempt_manifest=_attempts([first, passed]),
+            protocol_version=VERSION)
+
+
+def test_r18_a2_each_reset_field_binds_run_and_row_before_first_tick():
+    first, _ = _startup_attempt_v44(_sealed_worker_row_v44(V, ticks=1), TimeoutError("CARLA RPC timeout"))
+    run = first["run"]
+    run.update(wait_mode=run["config"]["wait_mode"], leaf_support_sha256=run["support_digest"])
+    fields = ("native_backend", "prior_sha256", "settings_digest", "tree_sha256", "tree_file_sha256",
+              "support_digest", "leaf_support_digest", "leaf_support_sha256", "compiled_bytecode_digest",
+              "authority_mode", "wait_mode")
+    matrix._verify_attempt_worker_v44(first, V)
+    for key in fields:
+        for source in (first, run):
+            with patch.dict(source, {key: "0" * 64}), pytest.raises(ValueError):
+                matrix._verify_attempt_worker_v44(first, V)
+            with patch.dict(run), patch.dict(first), pytest.raises(ValueError):
+                value = run[key]
+                for field in fields:
+                    del run[field]
+                source[key] = value
+                matrix._verify_attempt_worker_v44(first, V)
+
+
+def test_r18_b1_verified_terminal_prefix_requires_same_missing_roles():
+    left, right = (_row(n, [(155, 2)], ticks=195) for n in (M, V))
+    for row in (left, right):
+        _latch_earlier_task(row, 157)
+    same = screen.reconstruct_direct_edge_v44(left, right)
+    assert same.coupling.reason == "no_divergence"
+    run = right["run"]
+    last = run["snapshots"][-1]
+    last["actors"].pop(1)
+    last["missing_actor_ids"] = run["missing_actor_ids"] = [2]
+    numerical = screen.reconstruct_direct_edge_v44(left, right)
+    assert numerical.coupling.reason == "post_contact_numerical_divergence"
+    assert numerical.prefix_end_applied_frame == 195
+    arms = _edge_arms_v44(numerical, left, right)
+    for edge in (same, numerical):
+        with pytest.raises(ValueError, match="missing actor roles"):
+            v4._replay_edge(edge.to_dict(), *arms, v44=True)
+
+
+def test_r18_b2_equal_actor_states_bind_departure_across_the_episode():
+    rows = {n: _row(n, [(114, 2)], departure=140) for n in (B, B5, V)}
+    rows[M] = _row(M, [(114, 2)], changes=(128,))
+    cell = _cell(rows)
+    assert cell["candidate_post_contact_departure_veto"]
+    arms = cell["arms"]
+    assert arms[B]["physical_evidence_digest"] == arms[V]["physical_evidence_digest"]
+    arms[V]["first_illegal_applied_frame"] = 128
+    assert not v4._departure_v44(cell, dict(incremental_atoms=()))["candidate_post_contact_departure_veto"]
+    with pytest.raises(ValueError, match="legality chronology"):
+        v4.evaluate_episode_joint_containment_v44(E, cell)
+    # The live actor tape alone still binds the departure when observations differ.
+    arms[V].update(physical_evidence_digest="0" * 64, observation_feedback_digest="1" * 64)
+    with pytest.raises(ValueError, match="legality chronology"):
+        v4._verify_shared_commitments_v44(arms, {})
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_r18_b3_shared_braking_and_observations_have_zero_paired_cost(extended):
+    options = dict(ticks=195, hits=[(155, 2)]) if extended else {}
+    left = _row(B, regime="N", changes=(20,), **options)
+    right = _row(V, regime="N", changes=(20, 157) if extended else (20,), **options)
+    if extended:
+        for row in (left, right):
+            _latch_earlier_task(row, 157)
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    base, trial = _edge_arms_v44(edge, left, right)
+    burden = telemetry.paired_observed_horizon_burden_diagnostics(left, right, use_task_horizon=True)
+    burden["full_horizon_scalar"] = burden["paired_observed_horizon_burden"]
+    assert burden["legacy_profile_burden"] == burden["full_horizon_scalar"] == 0.
+    v4._replay_burden(burden, base, trial, amended=True, v44=True)
+    cost = 10 / 157
+    for values, reason in ((dict(C_brake=cost, legacy_brake_sum=10., legacy_effort=cost), "effort"),
+                           (dict(C_steer=cost, legacy_steer_sum=10., legacy_effort=cost), "effort"),
+                           (dict(C_progress=cost, legacy_speed_deficit=cost), "speed deficit")):
+        forged = dict(burden, full_horizon_scalar=cost, paired_observed_horizon_burden=cost,
+                      legacy_profile_burden=cost, **values)
+        with pytest.raises(ValueError, match=reason):
+            v4._replay_burden(forged, base, trial, amended=True, v44=True)
+
+
+def test_r18_p2_unresolved_failure_clock_binds_without_first_mismatch():
+    left, right = _row(M), _row(V, changes=(9,))
+    left["run"]["decisions"][2]["feedback_state"] = {"gear": 4}
+    edge = screen.reconstruct_direct_edge_v44(left, right)
+    assert edge.classification == "UNRESOLVED" and edge.prefix_end_applied_frame == 9
+    forged = dict(edge.to_dict(), first_mismatch_tick=None)
+    forged["strict_receipt"]["coupling_failure_tick"] = 10
+    with pytest.raises(ValueError, match="outside matched command prefix"):
+        DirectEdgeEvidenceV4.from_dict(historical._redigest(forged))
+
+
+def test_r18_c1_c3_readiness_without_episodes_binds_edge_counts_and_pass_censoring():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    del summary["episodes"]
+    families = {str(i): f"F{i}" for i in range(1, 49)}
+    expected = v4._expected(families, "discover", v4.ROSTER_V4_4)
+    rows = [(name, _row(name, regime=regime, root_id=uid, family=families[str(uid)], ticks=2))
+            for uid, regime, name in sorted(expected)]
+    _, inventory, digest = screen.reconcile_attempt_history_v4(
+        rows, expected, attempt_manifest=[_attempts([row]) for _, row in rows], protocol_version=VERSION)
+    counts = {name: dict(STRICT_CAUSAL=192, COMMON_PRIMARY_ONLY=0, IMPACT_INTERVAL_AMBIGUITY=0, UNRESOLVED=0)
+              for name in v4._direct_pairs(V)}
+    summary.update(root_families=families, n_families=48, n_exposure_failure_families=0,
+                   exposure_failure_ucb_95=cert.clopper_pearson_upper(0, 48), direct_pair_couplings=counts,
+                   attempt_inventory=inventory, attempt_inventory_digest=digest)
+    assert _r14_readiness(panels, summary) == (True, [])
+    emergency = counts["emergency_to_candidate"]
+    with patch.dict(emergency, STRICT_CAUSAL=180, COMMON_PRIMARY_ONLY=12):
+        assert not _r14_readiness(panels, summary)[0]
+        # One family covers at most four regimes, even with no failure IDs.
+        with patch.dict(summary, n_exposure_failure_families=1,
+                        exposure_failure_ucb_95=cert.clopper_pearson_upper(1, 48)):
+            assert not _r14_readiness(panels, summary)[0]
+
+    row = _row(B5, [(1, 2)], family="F1", ticks=2)
+    _, (hit,), _ = screen.reconcile_attempt_history_v4(
+        [(B5, row)], {(1, "E", B5)}, attempt_manifest=_attempts([row]), protocol_version=VERSION)
+    inventory[next(i for i, item in enumerate(inventory) if item["attempt_uid"] == hit["attempt_uid"])] = hit
+    summary["attempt_inventory_digest"] = canonical_digest(inventory)
+    assert _r14_readiness(panels, summary) == (False, ["discover.attempt_inventory"])
+
+
+def test_r18_c1_projected_diagnostic_counts_bind_failure_bound_without_ids():
+    panels, summary = _readiness_exposure_panel_v44()
+    for cell in summary["episodes"].values():
+        del cell["edges"]
+    del summary["n_exposure_failure_families"]
+    counts = dict(STRICT_CAUSAL=12, COMMON_PRIMARY_ONLY=0, IMPACT_INTERVAL_AMBIGUITY=0, UNRESOLVED=0)
+    for field in ("edge_counts", "by_edge"):
+        with patch.dict(summary["final_panel_compatibility_v4_4"], {field: {"emergency_to_candidate": counts}}):
+            assert _r14_readiness(panels, summary) == (True, [])
+            for label in ("COMMON_PRIMARY_ONLY", "IMPACT_INTERVAL_AMBIGUITY", "UNRESOLVED"):
+                with patch.dict(counts, STRICT_CAUSAL=11, **{label: 1}):
+                    assert _r14_readiness(panels, summary) == (False, ["discover.summary_counts"])
+
+
+def test_r18_c2_readiness_checks_commands_without_safe_or_profiles():
+    panels, summary = _readiness_exposure_panel_v44()
+    cell = summary["episodes"][E]
+    left, right = _row(M), _row(V)
+    for name, row in ((M, left), (V, right)):
+        del _replace_readiness_pass_v44(summary, name, row)["safe"]
+    cell["edges"]["emergency_to_candidate"] = screen.reconstruct_direct_edge_v44(left, right).to_dict()
+    foreign = screen.reconstruct_direct_edge_v44(left, _row(V, changes=(20,)))
+    assert foreign.coupling.diverged and foreign.classification == "STRICT_CAUSAL"
+    for retain_profiles in (True, False):
+        if not retain_profiles:
+            for name in (M, V):
+                arm = cell["arms"][name]
+                cell["arms"][name] = dict(attempt_uid=arm["attempt_uid"], censoring=arm["censoring"])
+        assert _r14_readiness(panels, summary) == (True, [])
+        with patch.dict(cell["edges"], emergency_to_candidate=foreign.to_dict()):
+            assert not _r14_readiness(panels, summary)[0]
+
+
+def test_r18_c4_c5_readiness_checks_lost_parent_and_incremental_contacts():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    cell = summary["episodes"][E]
+    cell["family_uid"] = "family"
+    for name in (B, M, P, V):
+        _replace_readiness_pass_v44(summary, name, _row(name, [(75, 2)]))
+    assert _r14_readiness(panels, summary) == (True, [])
+    for status in ("VIOLATED", "UNRESOLVED"):
+        with patch.dict(cell, joint_harm_containment=status):
+            assert not _r14_readiness(panels, summary)[0]
+    lost = deepcopy(summary)
+    _replace_readiness_pass_v44(lost, P, _row(P))
+    assert not _r14_readiness(panels, lost)[0]
+    del lost["episodes"][E]["arms"][P]["safe"]
+    assert not _r14_readiness(panels, lost)[0]
+    _replace_readiness_pass_v44(summary, V, _row(V, [(75, 2), (100, 4)]))
+    assert not _r14_readiness(panels, summary)[0]
+    for name in (B, M, V):
+        arm = cell["arms"][name]
+        cell["arms"][name] = dict(attempt_uid=arm["attempt_uid"], censoring=arm["censoring"])
+    assert not _r14_readiness(panels, summary)[0]
+
+
+def test_r18_c6_readiness_checks_departure_without_edges():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    cell = summary["episodes"][E]
+    for name in (B, M, P, V):
+        _replace_readiness_pass_v44(summary, name, _row(name, [(75, 2)], departure=100))
+    cell.update(first_applied_diff_vs_emg=None, binding_failure=False, candidate_post_contact_departure_veto=False)
+    assert _r14_readiness(panels, summary) == (True, [])
+    for flag in ("binding_failure", "candidate_post_contact_departure_veto"):
+        with patch.dict(cell, {flag: True}):
+            assert not _r14_readiness(panels, summary)[0]
+    with patch.dict(cell, first_applied_diff_vs_emg=110):
+        assert not _r14_readiness(panels, summary)[0]
+    _replace_readiness_pass_v44(summary, V, _row(V, [(75, 2)], departure=80, changes=(60,)))
+    cell["first_applied_diff_vs_emg"] = 60
+    assert not _r14_readiness(panels, summary)[0]
+
+
+def _r18_dev_cell_v44(regime, *, hits=()):
+    """One complete, worker-free DEV cell with producer PASS checkpoints."""
+    rows = {name: _row(name, hits, regime=regime) for name in v4.ROSTER_V4_4}
+    _, inventory, _ = screen.reconcile_attempt_history_v4(
+        rows.items(), {(1, regime, n) for n in rows},
+        attempt_manifest=[_attempts([r]) for r in rows.values()], protocol_version=VERSION)
+    panel = {}
+    for item in inventory:
+        name = item["arm"]
+        row = rows[name]
+        trace = screen._physical_trace_v44(row)
+        panel[name] = row, trace, dict(_arm(row, trace), trajectory_digest=item["row_digest"])
+    cell = v4._matched_cell_v4(panel, "family", regime, v4.ROSTER_V4_4, v4._direct_pairs(V),
+                               promotion.OVERLAY_PROTOCOL_V4_4_SPEC)
+    return cell, inventory
+
+
+@pytest.mark.parametrize("regime,field", [("N", "c_n"), ("R", "c_r")])
+def test_r18_c4_c7_readiness_replays_benign_completion_burden_and_mean(regime, field):
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    cell, inventory = _r18_dev_cell_v44(regime)
+    key = f"1/{regime}/exogenous"
+    cell = v4._serialize({key: cell})[key]
+    del cell["edges"], cell["emergency_candidate_identity_witness"]
+    summary.update(episodes={key: cell}, attempt_inventory=inventory,
+                   attempt_inventory_digest=canonical_digest(inventory), c_n=0., c_r=0.)
+    assert _r14_readiness(panels, summary) == (True, [])
+    with patch.dict(summary, {field: .01}):
+        assert not _r14_readiness(panels, summary)[0]
+    with patch.dict(cell["burden"], C_brake=.01):
+        assert not _r14_readiness(panels, summary)[0]
+    arm = cell["arms"][B5]
+    with patch.dict(arm, attempt_uid=arm["attempt_uid"], censoring=arm["censoring"], completed=False, clear=True):
+        assert not _r14_readiness(panels, summary)[0]
+
+
+def test_r18_c4_readiness_rejects_benign_contact_even_without_parent_loss():
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    cell, inventory = _r18_dev_cell_v44("N", hits=[(75, 2)])
+    assert all(a["completed"] and not a["safe"] for a in cell["arms"].values())
+    summary.update(episodes=v4._serialize({"1/N/exogenous": dict(regime="N", arms=cell["arms"], edges={})}),
+                   attempt_inventory=inventory, attempt_inventory_digest=canonical_digest(inventory))
+    assert _r14_readiness(panels, summary) == (False, ["discover.summary_counts"])
+
+
+def test_r18_c7_complete_dev_receipt_replays_score(monkeypatch):
+    # Keep all four regimes. Substitute a one-root design and synthetic worker
+    # pins so both compact replay and scoring run without the worker ladder.
+    panels, _, _ = _registration_panels_v44()
+    summary = deepcopy(panels["discover"])
+    families, ledger, inventory = {"1": "family"}, {}, []
+    for regime in v4._regimes("discover"):
+        ledger[f"1/{regime}/exogenous"], items = _r18_dev_cell_v44(regime)
+        inventory.extend(items)
+    inventory.sort(key=lambda item: item["attempt_uid"])
+    monkeypatch.setattr(v4, "_DEV", dict(v4._DEV, discover=(1, 1)))
+    monkeypatch.setattr(cert, "clopper_pearson_upper", lambda *args: .1)
+    monkeypatch.setattr(v4, "_verify_dev_tree_workers", lambda *args: None)
+    monkeypatch.setattr(v4, "_compact_limits_v43", lambda *args: {"1": (14., 3.5, 0)})
+    spec = promotion.OVERLAY_PROTOCOL_V4_4_SPEC
+    score = v4._score(ledger, "discover", expected_roots=families, protocol_version=VERSION)
+    summary.update(score, root_families=families, attempt_inventory=inventory,
+                   attempt_inventory_digest=canonical_digest(inventory), episodes=v4._serialize(ledger),
+                   schema=v4._receipt_schema("discover", VERSION), candidate=V, parent=P,
+                   adjudicator_version=spec["adjudicator_version"], tree_artifacts=spec["frozen_workers"]["tree_artifacts"])
+    assert _r14_readiness(panels, summary) == (True, [])
+    witness = summary["episodes"][E]["emergency_candidate_identity_witness"]
+    with patch.dict(witness, verified=False):
+        assert not _r14_readiness(panels, summary)[0]
+    summary["net_verified_E"] += 1
+    assert not _r14_readiness(panels, summary)[0]

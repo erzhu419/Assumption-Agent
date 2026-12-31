@@ -2273,14 +2273,20 @@ def _verify_attempt_fifo_v44(row):
     return fifo
 
 
+_RESET_FIELDS_V44 = frozenset((
+    "native_backend", "prior_sha256", "tree_sha256", "tree_file_sha256",
+    "support_digest", "leaf_support_sha256", "wait_mode", *_TREE_AUTHORITY_FIELDS,
+))
+
+
 def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=None):
     """Bind retained worker receipts even when the attempt never reached PASS ingestion."""
     run = row["run"]
     decisions = run["decisions"]
-    # A server confirmation proves drive() issued an RPC after reset, even
-    # when the first command never reached an observed frame.
-    reset_fields = {"native_backend", "prior_sha256", "settings_digest", "tree_sha256"}
-    no_reset = not run.get("server_confirmed_rpc_timeouts") and reset_fields.isdisjoint(run)
+    # Any surviving acknowledgement or a confirmed drive RPC proves reset,
+    # even when the first command never reached an observed frame.
+    no_reset = not run.get("server_confirmed_rpc_timeouts") and all(
+        _RESET_FIELDS_V44.isdisjoint(source) for source in (run, row))
     if no_reset and not decisions:
         return
     if sys.version_info < (3, 10):
@@ -2332,8 +2338,16 @@ def _verify_attempt_worker_v44(row, worker_role, *, resume=False, worker_python=
             or run["settings_digest"] != pins["settings_digest"][worker_role]):
         raise ValueError("worker reset disagrees with registered attempt role")
     _verify_v43_tree_settings(worker_role, run.get("config", {}), sealed_settings=settings)
+    # Bind optional aliases and row-level copies to the verified reset. The
+    # support file hash and the parsed leaf_support_digest are distinct pins.
+    expected = dict(native_backend=backend, prior_sha256=run["prior_sha256"],
+                    settings_digest=run["settings_digest"], wait_mode=history_config.get("wait_mode", "full_wait"))
     if arm == "HEGEL_TREE":
-        _verify_tree_reset_artifacts(pins, run)
+        expected.update(_verify_tree_reset_artifacts(pins, run), authority_mode=pins["authority_mode"],
+                        leaf_support_sha256=history_config["leaf_support_sha256"])
+    if any(source[key] != expected.get(key)
+           for source in (run, row) for key in _RESET_FIELDS_V44.intersection(source)):
+        raise ValueError("worker reset metadata disagrees with registered attempt role")
     if not decisions:
         return
     if row["status"] == "PASS" and not resume:
@@ -5262,6 +5276,9 @@ def _completed(path, resume, seals, *, baselines=None, cohort="irreversible_lega
                     if row["unobserved_final_rpc_effect"] or cell in attempt_ledger.blocked:
                         raise ValueError("invalid v4/4 retry or mismatched resume plan")
                     if row["status"] == "PASS":
+                        if (row.get("attempt_class") != "PASS" or not row["run"]["decisions"]
+                                or row["checkpoint"]["last_confirmed_frame"] <= 0):
+                            raise ValueError("invalid v4/4 PASS")
                         attempt_ledger.verify_recovery(row)
                     elif row["status"] == "DISCARDED":
                         if row["attempt_class"] == _PRE_DIV_CLASS_V44:

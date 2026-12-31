@@ -543,8 +543,9 @@ def _validate_direct_edge_v44(edge, outcome, flags, data):
         # Post-drift ticks are exclusive to COMMON_PRIMARY_ONLY. Even an
         # unattributed command change ends the shared applied prefix.
         earliest = min((t for t in (p, gear) if t is not None), default=None)
-        if (first is not None and first != outcome.coupling_failure_tick
-                or earliest is not None and any(t is not None and t > earliest for t in (end, first))):
+        failure = outcome.coupling_failure_tick
+        if (first is not None and first != failure
+                or earliest is not None and any(t is not None and t > earliest for t in (end, first, failure))):
             raise ValueError("unresolved v4/4 mismatch outside matched command prefix")
         return
     if (not data["prefix_verified"] or data["missing_gear_tick"] is not None
