@@ -35,7 +35,10 @@ else:
     from hegel_contingency.track_n_vad import Command
 
 
-ARMS = ("B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full")
+ARMS = (
+    "B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full",
+    "B0_V6_full_fixed_delay", "B0_V6_full_shuffled",
+)
 
 
 def get_entry_point():
