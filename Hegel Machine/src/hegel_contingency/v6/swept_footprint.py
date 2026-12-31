@@ -184,7 +184,8 @@ def motion_hypotheses(track, times, *, measurement_age_s=0.0):
         v_in = inward * vy
         sin_in = inward * sin(track.yaw_rad)
         if (x + track.length_m / 2.0 > -1.0 and abs(y) > 0.5
-                and (v_in > 0.35 or (vx > 0.3 and sin_in > 0.14))):
+                and vx > 1.0 and abs(vy) < 0.7 * vx
+                and (v_in > 0.35 or sin_in > 0.14)):
             rate = min(1.5, max(0.5, v_in + 0.35))
             shift = inward * np.minimum(min(abs(y), 2.5), rate * t)
             angle = inward * atan2(rate, max(0.5, speed)) * np.minimum(t, 1.0)

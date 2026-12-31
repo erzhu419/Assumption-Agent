@@ -135,13 +135,19 @@ def _road_clearance(obs, bank, distance, eps, *, actions=None, prefix_ticks=10):
                     swept_pre = verify_rollouts(pre_bank, ego, ahead_segments, eps_hard=eps)
                     nat_clear = np.minimum(swept_pre.visible, swept_pre.rear)
                     if bank.x.shape[-1] > prefix + 1:
-                        post_bank = replace(
-                            bank, t=bank.t[prefix:], x=x[..., prefix:],
-                            y=y[..., prefix:], yaw=heading[..., prefix:],
-                            speed=bank.speed[..., prefix:], steer=bank.steer[..., prefix:],
-                            accel=bank.accel[..., prefix:])
-                        swept_post = verify_rollouts(post_bank, ego, ahead_segments, eps_hard=eps)
-                        nat_clear = np.minimum(nat_clear, np.minimum(swept_post.visible, swept_post.rear))
+                        moving_post = (distance[..., -1] - distance[..., prefix]).max(axis=0) > 1e-6
+                        reached = distance[..., prefix:] >= 1.5
+                        if moving_post.any() and np.any(reached):
+                            post_bank = replace(
+                                bank, t=bank.t[prefix:],
+                                x=np.where(reached, x[..., prefix:], bank.x[..., prefix:]),
+                                y=np.where(reached, y[..., prefix:], bank.y[..., prefix:]),
+                                yaw=np.where(reached, heading[..., prefix:], bank.yaw[..., prefix:]),
+                                speed=bank.speed[..., prefix:], steer=bank.steer[..., prefix:],
+                                accel=bank.accel[..., prefix:])
+                            swept_post = verify_rollouts(post_bank, ego, ahead_segments, eps_hard=eps)
+                            post_clear = np.minimum(swept_post.visible, swept_post.rear)
+                            nat_clear = np.where(moving_post, np.minimum(nat_clear, post_clear), nat_clear)
                 else:
                     swept_nat = verify_rollouts(bank, ego, ahead_segments, eps_hard=eps)
                     nat_clear = np.minimum(swept_nat.visible, swept_nat.rear)

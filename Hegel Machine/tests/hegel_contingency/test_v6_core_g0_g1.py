@@ -462,6 +462,31 @@ def test_g1_hold_returns_directly_to_base_after_3_open_clear_ticks():
     assert t3.progress_state == "BASE" and t3.shield_status == "BASE_PASS"
 
 
+def test_g0_perpendicular_crossing_car_does_not_generate_lateral_cut_in():
+    # A perpendicular intersection crosser (vx=0, vy=-8) clears ego's lane via
+    # constant_velocity; it must NOT get a slow lateral_cut_in parked at y=0.
+    crosser = TrackV6(track_id="cross", center_xy=(10.0, 6.0), yaw_rad=-math.pi / 2.0,
+                      velocity_xy=(0.0, -8.0), classification="vehicle")
+    names = {m.name for m in motion_hypotheses(crosser, [0.0, 1.0, 2.0])}
+    assert "constant_velocity" in names
+    assert "lateral_cut_in" not in names
+
+
+def test_g0_stationary_ego_before_curved_route_does_not_rotate_in_place_into_curb():
+    # At v=0 before an angled route ahead, post_bank must not rotate the stopped
+    # box in place onto route heading(0) and falsely reject a_base/a_stop.
+    curb = MapPolylineV6(((-4.0, 1.45), (20.0, 1.45)), "boundary")
+    obs = replace(
+        _frame(0, command=(1.0, 0.0, 0.04), speed=0.0, right_boundary_m=1.45,
+               left_boundary_m=-2.05, geometry_source="map"),
+        route_waypoints_local=((4.0, 2.0), (10.0, 5.0)),
+        map_polylines=(curb,),
+    )
+    tick = VisibleShield().tick(obs)
+    assert tick.first_rejection_reason_by_candidate.get("a_stop") != "road/boundary"
+    assert tick.first_rejection_reason_by_candidate.get("a_base") != "road/boundary"
+
+
 @pytest.mark.parametrize("source", ["map", "perception"])
 def test_g0_steer_change_checks_the_full_corridor_without_polylines(source):
     obs = _frame(0, speed=6., geometry_source=source)
