@@ -4226,7 +4226,8 @@ def test_r5_settled_arm_and_audit_boundaries(tmp_path, monkeypatch):
                 gate()
 
 
-@pytest.mark.parametrize("release,trigger", [(90., "21824.000000000"), (100., "21814.000000000")])
+@pytest.mark.parametrize("release,trigger",
+    [(90., "21824.000000000"), (100., "21814.000000000"), (120., "21794.000000000")])
 def test_r5_cli_and_watchdog_use_external_stop_trigger(tmp_path, monkeypatch, release, trigger):
     m, path, pin = _r5_inputs(tmp_path, monkeypatch, external_release_allowance_seconds=release)
     assert m["timing_reserves"] == dict(shutdown_margin_seconds=30., kill_timeout_seconds=5.,
@@ -4614,3 +4615,99 @@ def test_r5_two_rank_gloo_replay_quarantine_and_release(tmp_path, monkeypatch, s
             _write(out / launch.POST_RELEASE_RECEIPT, proto.sign_c2c_receipt(changed, out / launch.OUTER_KEY))
             with pytest.raises(ValueError):
                 launch.verify_completed_c2c_campaign(out, synthetic=True)
+
+
+@pytest.mark.parametrize("mode", [
+    "early_show", "show_twice", "show_floor", "cancel_unknown", "lost_ack", "slow_chain", "no_status",
+    "fresh_clock",
+])
+def test_r5_controller_rpc_deadlines_and_recovery(tmp_path, mode):
+    """Mock only RPCs, queue and time. Exercise default scheduler and remote probe paths."""
+    from unittest.mock import patch
+
+    job, node, host = "t300005", "fixture-node", "fixture-host"
+    state, evidence, marker = (tmp_path / f for f in ("queue.json", "evidence.json", "done"))
+    slow = mode in ("slow_chain", "lost_ack")
+    trigger = Decimal(21794 if mode == "slow_chain" else 21824)
+    now = Decimal({"early_show": "21000", "show_twice": "21000", "show_floor": "21823.95"}.get(mode, str(trigger)))
+    task = dict(id=job, node=node, status="running", submitted_at=0, started_at=1)
+    owner = dict(nodes=[node], owner_task_id=job, until_file=str(marker), created_at=0)
+    calls, cancels = [], []
+
+    def save(active=True):
+        _write(state, dict(tasks=[task], node_reservations=[owner] if active else []))
+
+    def advance(seconds):
+        nonlocal now
+        now += Decimal(str(seconds))
+
+    def output(args, timeout_seconds=10):
+        kind = args[4] if args[0] == "ssh" else args[2]
+        budget = Decimal(str(timeout_seconds))
+        assert budget > 0
+        calls.append(kind)
+        if kind == "cancel":
+            cancels.append(now)
+            if mode == "cancel_unknown" and len(cancels) == 1:
+                advance(budget)
+                raise subprocess.TimeoutExpired(args, timeout_seconds)
+            if slow:
+                advance(min(budget, Decimal("59.9")))
+            task.update(status="cancelled", finished_at=float(now))
+            save()
+            if slow and budget < Decimal("59.9"):
+                raise subprocess.TimeoutExpired(args, timeout_seconds)
+            return ""
+        if kind == "show":
+            if mode == "fresh_clock":
+                assert budget == Decimal("0.4")
+            if (mode == "no_status" or (mode in ("early_show", "show_floor") and len(calls) == 1)
+                    or (mode == "show_twice" and len(calls) <= 2)):
+                advance(budget)
+                raise subprocess.TimeoutExpired(args, timeout_seconds)
+        if slow:
+            assert budget >= Decimal("9.9")
+            advance("9.9")
+        if kind == "show":
+            return json.dumps(task)
+        if kind == "hostname":
+            return host
+        if kind == "ps":
+            return "28000"
+        if kind == "nvidia-smi":
+            assert args[6] == "0,1" and not marker.exists()
+            return ""
+        assert kind == "release-node" and marker.exists()
+        save(False)
+        return ""
+
+    def delayed_cancel(job_id):
+        assert job_id == job
+        cancels.append(now)
+        advance("39.6")
+        task.update(status="cancelled", finished_at=float(now))
+        save()
+
+    save()
+    with patch.object(launch, "_scheduler_output", output):
+        try:
+            result = launch.supervise_c2c_scheduler_allocation(
+                job_id=job, evidence_path=evidence, state_path=state, scheduler_path=tmp_path / "scheduler.py",
+                reserve_until_file=marker, common_exclusive_start_epoch=0, host=host, owner_pid=501,
+                worker_pids=[502, 503], clock_fn=lambda: now, sleep_fn=advance,
+                cancel_task_fn=delayed_cancel if mode == "fresh_clock" else None,
+                external_stop_trigger_seconds=trigger, cancel_timeout_seconds=70 if mode == "slow_chain" else 60)
+        except TimeoutError:
+            assert mode == "no_status" and now <= 21864 and cancels == [trigger]
+            assert "release-node" not in calls and not marker.exists() and not evidence.exists()
+            return
+    assert mode != "no_status" and result["within_gross_cap_seconds"] is True
+    assert result["evidence"]["idle_gpu_indices"] == [0, 1] and calls.count("release-node") == 1
+    assert Decimal(result["exclusive_reservation_seconds"]) == now <= 21914
+    assert cancels[0] < trigger if mode == "show_twice" else cancels[0] == trigger
+    if mode == "cancel_unknown":
+        assert calls[:4] == ["cancel", "show", "cancel", "show"]
+    else:
+        assert len(cancels) == 1
+    if mode == "slow_chain":
+        assert now == Decimal("21903.4")

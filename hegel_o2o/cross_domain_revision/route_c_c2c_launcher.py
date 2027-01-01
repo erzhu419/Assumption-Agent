@@ -2983,41 +2983,66 @@ def supervise_c2c_scheduler_allocation(*, job_id, evidence_path, common_exclusiv
     sleep = time.sleep if sleep_fn is None else sleep_fn
     script = Path(scheduler_path or _SCHEDULEURM).expanduser()
     default_show = show_task_fn is None
-    if cancel_task_fn is None:
-        cancel_task_fn = lambda j: _scheduler_output(
-            ["python3", str(script), "cancel", j, "--force", "--force-lock-wait"], timeout_seconds=float(cancel_timeout))
-
+    # Keep 10 seconds for clocks/polling and 50 for the release path
+    # (hostname, ps, GPU probe, release-node and optional confirmation).
+    # One deadline covers cancellation AND confirmation, including any retry.
+    rpc_errors = (OSError, subprocess.SubprocessError, ValueError, RuntimeError)
     triggered_at = stop_elapsed = None
     gate = None
+    show_errors = 0
+    request_cancel = cancel_uncertain = False
+
+    def time_left():
+        # Even a controller resumed past its cutoff must request an emergency
+        # stop. Never interpret a missed deadline as permission to release.
+        latest = max(triggered_at + Decimal("10"), effective_start + cap - Decimal("60"))
+        deadline = min(triggered_at + cancel_timeout, latest)
+        remaining = deadline - _amount(clock())
+        if remaining <= 0:
+            raise TimeoutError("Controller cancel did not terminate task within timeout")
+        return remaining
+
     while True:
         if ready_gate_path is not None and Path(ready_gate_path).expanduser().exists():
             gate = ready_gate_path
             effective_start = min(effective_start, Decimal(_file(gate).stat().st_mtime_ns) * _NANO)
         now = _amount(clock())
         elapsed = now - effective_start
-        if triggered_at is None and elapsed >= trigger:
+        if triggered_at is None and (elapsed >= trigger or show_errors >= 2):
             triggered_at, stop_elapsed = now, elapsed
-            cancel_task_fn(job_id)
+            request_cancel = True
+        if request_cancel:
+            # A lost acknowledgement can mean the job is already terminal.
+            # Check it before reissuing a cancel for the same live job.
+            request_cancel = cancel_uncertain = False
+            remaining = time_left()
+            wait = max(remaining / 2, remaining - Decimal("10"))
+            try:
+                if cancel_task_fn is None:
+                    _scheduler_output(["python3", str(script), "cancel", job_id, "--force", "--force-lock-wait"],
+                                      timeout_seconds=float(wait))
+                else:
+                    cancel_task_fn(job_id)
+            except rpc_errors:
+                cancel_uncertain = True
+        budget = time_left() if triggered_at is not None else trigger - elapsed
         try:
             if default_show:
-                budget = (triggered_at + cancel_timeout - now) if triggered_at is not None else (trigger - elapsed)
-                task = _scheduleurm(script, "show", job_id, timeout_seconds=max(.1, min(10., float(budget))))
+                task = _scheduleurm(script, "show", job_id, timeout_seconds=min(10., float(budget)))
             else:
                 task = show_task_fn(job_id)
-        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
-            now = _amount(clock())
-            elapsed = now - effective_start
-            if triggered_at is None and elapsed >= trigger:
-                triggered_at, stop_elapsed = now, elapsed
-                cancel_task_fn(job_id)
-                continue
+            _require(isinstance(task, dict) and task.get("id") == job_id, "Unknown scheduler task")
+        except rpc_errors:
+            show_errors += 1
             if triggered_at is not None:
-                remaining = triggered_at + cancel_timeout - now
-                if remaining <= 0:
-                    raise TimeoutError("Controller cancel did not terminate task within timeout")
-                sleep(float(min(cancel_poll, remaining)))
-                continue
-            raise
+                # No reliable status yet. Re-poll before any retry of cancel.
+                sleep(float(min(cancel_poll, time_left())))
+            elif show_errors < 2:
+                remaining = trigger - (_amount(clock()) - effective_start)
+                if remaining > 0:
+                    sleep(float(min(poll, remaining)))
+            continue
+        show_errors = 0
         # Keep the earliest observation even if a later scheduler snapshot omits it.
         for key in ("submitted_at", "started_at"):
             if task.get(key) is not None:
@@ -3027,14 +3052,9 @@ def supervise_c2c_scheduler_allocation(*, job_id, evidence_path, common_exclusiv
         now = _amount(clock())
         elapsed = now - effective_start
         if triggered_at is not None:
-            remaining = triggered_at + cancel_timeout - now
-            if remaining <= 0:
-                raise TimeoutError("Controller cancel did not terminate task within timeout")
-            sleep(float(min(cancel_poll, remaining)))
-        elif elapsed >= trigger:
-            triggered_at, stop_elapsed = now, elapsed
-            cancel_task_fn(job_id)
-        else:
+            request_cancel = cancel_uncertain
+            sleep(float(min(cancel_poll, time_left())))
+        elif elapsed < trigger:
             sleep(float(min(poll, trigger - elapsed)))
 
     evidence = release_scheduler_reservation(
