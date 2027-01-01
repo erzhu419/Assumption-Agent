@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 import ctypes
 from functools import lru_cache
+import gc
 from hashlib import sha256
 import math
 import os
@@ -88,7 +89,8 @@ def _manifest(path, cell, stage):
              "Unapproved C2c protocol, implementation or balance")
     from . import route_c_c2c_launcher as launcher
 
-    if manifest.get("amendment_id") == launcher.AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
+    if manifest.get("amendment_id") in (launcher.AMENDED_OPTION_R4_OPT_AMENDMENT_ID,
+                                       launcher.AMENDED_OPTION_R5_OPT_B12_SYMM_AMENDMENT_ID):
         launcher._check_manifest(manifest, synthetic=False, expected_host=socket.gethostname())
     return manifest, digest
 
@@ -468,23 +470,42 @@ class _AuditEpisode:
                     integrity_errors=sum(t["stop_reason"] != "eos" for t in self.turns), **deltas)
 
 
-def _is_width_batch(rows):
-    is_width = bool(rows) and rows[0]["kind"] == "width_surrogate"
-    _require(all((r["kind"] == "width_surrogate") is is_width for r in rows),
-             "Mixed width and closed-loop C2c audit batch")
-    return is_width
+def _build_homogeneous_audit_groups(banks):
+    """Keep original indices while splitting the interleaved hidden controls by kind."""
+    groups = {}
+    names = proto.C2C_CANARY_TIMING_BANKS if banks.keys() == data._CANARY_COUNTS.keys() else banks
+    for name in names:
+        rows = banks[name]
+        kind = name.removeprefix("train_audit_")
+        if kind == "regression_controls":
+            controls = ("discovery", "settlement", "routing")
+            _require(all(row["kind"] in controls for row in rows), "Unknown C2c regression control kind")
+            for control in controls:
+                tags = [(name, i) for i, row in enumerate(rows) if row["kind"] == control]
+                if tags:
+                    groups[f"regression_controls:{control}"] = tags
+        else:
+            kinds = {row["kind"] for row in rows}
+            _require(len(kinds) == 1 and (kind not in data._CANARY_COUNTS or kind in kinds),
+                     "Mixed or misplaced C2c audit row kinds in bank")
+            groups[name] = [(name, i) for i in range(len(rows))]
+    expected = {(name, i) for name, rows in banks.items() for i in range(len(rows))}
+    assigned = [tag for tags in groups.values() for tag in tags]
+    _require(len(assigned) == len(expected) and set(assigned) == expected,
+             "Duplicate or missing C2c audit group indices")
+    return groups
 
 
 def _audit_batch(actor, rows, worlds, arm, *, active_batch_sizes=None):
     _require(len(rows) > 0, "Empty C2c audit batch")
-    is_width = _is_width_batch(rows)
+    _require(len({r["kind"] for r in rows}) == 1, "Mixed C2c audit row kinds in batch")
     for row in rows:
         _require_train_row(row, True)
         w = worlds[row["world_id"]]
         _require(w.split == SPLIT and w.development_only is True
                  and (w.parent_id, w.domain, w.shock) == (row["parent_id"], row["domain"], row["shock"]),
                  "Foreign C2c audit source")
-    if is_width:
+    if rows[0]["kind"] == "width_surrogate":
         for row in rows:
             env = data.audit_env(worlds[row["world_id"]], row)
             _require(data.render_prompt(env, arm, row) == row["prompt_text"],
@@ -514,28 +535,21 @@ def _audit_batch(actor, rows, worlds, arm, *, active_batch_sizes=None):
 
 
 def _audit(bundle, banks, arm, *, tiny, audit_batch_size=_AUDIT_BATCH, width_batch_size=_WIDTH_BATCH,
-           combine_timing_controls=False, return_timing=False):
-    _require(all(type(n) is int and n >= 1 for n in (audit_batch_size, width_batch_size)),
+           return_timing=False):
+    _require(all(type(n) is int and 1 <= n <= limit
+                 for n, limit in ((audit_batch_size, _AUDIT_BATCH), (width_batch_size, _WIDTH_BATCH))),
              "Invalid C2c audit batch size")
-    if combine_timing_controls:
-        _require({name: len(rows) for name, rows in banks.items()} == data._CANARY_COUNTS
-                 and all(row["kind"] == name for name, rows in banks.items() for row in rows),
-                 "Expected seven C2c canary timing banks")
-        controls = ("discovery", "settlement", "routing")
-        groups = {name: (name,) for name in data._CANARY_COUNTS if name not in controls}
-        groups["regression_controls_timing"] = controls
-    else:
-        groups = {name: (name,) for name in banks}
+    groups = _build_homogeneous_audit_groups(banks)
     actor = k352._RehearsalActor(bundle.tokenizer, arm) if tiny else bundle
     worlds = {w.world_id: w for w in data.train_worlds()}
     rank, size = ranks.rank(), ranks.world_size()
     results = {name: [None] * len(rows) for name, rows in banks.items()}
     timing = {}
-    for group, names in groups.items():
+    for group, tags in groups.items():
         begin = time.perf_counter()
-        tags = [(name, i) for name in names for i in range(len(banks[name]))]
         rows = [banks[name][i] for name, i in tags]
-        per_rank = width_batch_size if _is_width_batch(rows) else audit_batch_size
+        kind = rows[0]["kind"]
+        per_rank = width_batch_size if kind == "width_surrogate" else audit_batch_size
         local, initial_sizes, active_sizes = [], [], []
         # All ranks exchange errors per batch, even when their episodes take different turn counts.
         for start in range(0, len(rows), size * per_rank):
@@ -550,22 +564,49 @@ def _audit(bundle, banks, arm, *, tiny, audit_batch_size=_AUDIT_BATCH, width_bat
                 check_c2c_health()
                 _heartbeat()
         ordered = sorted((item for part in ranks.gather(local) for item in part), key=lambda item: item[0])
-        _require([i for i, _ in ordered] == list(range(len(rows)))
-                 and all(_prompt_hash(rows[i]["prompt_text"]) == rec["prompt_sha256"] for i, rec in ordered),
-                 "Duplicate, changed or missing C2c audit attempts")
+        _require([i for i, _ in ordered] == list(range(len(rows))), "Duplicate or missing C2c audit attempts")
         for pos, record in ordered:
             name, index = tags[pos]
+            _require(results[name][index] is None, "Duplicate C2c audit scatter index")
+            _require(_prompt_hash(banks[name][index]["prompt_text"]) == record["prompt_sha256"],
+                     "Changed C2c audit prompt at scatter")
             results[name][index] = record
         if return_timing:
             samples = ranks.gather((time.perf_counter() - begin, initial_sizes, active_sizes))
-            timing[group] = dict(seconds=max(s[0] for s in samples), rows=len(rows),
+            timing[group] = dict(seconds=max(s[0] for s in samples), rows=len(rows), kind=kind,
                                  per_rank_batch_size=per_rank, initial_groups=len(initial_sizes),
                                  local_initial_sizes=[s[1] for s in samples], active_batch_sizes=[s[2] for s in samples])
+    _require(all(rec is not None for recs in results.values() for rec in recs), "Missing C2c audit scatter index")
     return (results, timing) if return_timing else results
 
 
-def _compare_canary_audit_traces(sample, ref_results, opt_results):
-    """Compare every canonical field, including complete, ordered per-turn emissions."""
+def _reset_inference_state(bundle):
+    """Each sweep builds fresh hosts and decoder caches inside _audit."""
+    gc.collect()
+    if bundle.device.type == "cuda":
+        _release_cuda_cache()
+
+
+def _shape_histogram(timing):
+    histogram = {}
+    for group, info in sorted(timing.items()):
+        counts = Counter(size for rank_sizes in info["active_batch_sizes"] for size in rank_sizes)
+        histogram[group] = {str(size): count for size, count in sorted(counts.items())}
+    return histogram
+
+
+def _ordered_trace_sha256(sample, results):
+    return _digest([[name, i, results[name][i]] for name in sorted(sample) for i in range(len(sample[name]))])
+
+
+def _full_command_truncations(results):
+    return sum(1 for name, recs in results.items() if name != "width_surrogate"
+               for rec in recs for turn in rec["turns"] if turn["stop_reason"] != "eos")
+
+
+def _compare_canary_replay_traces(sample, pass1_results, pass2_results, *, pass1_timing, pass2_timing,
+                                  adapter_hashes, expected_adapter_sha256):
+    """Compare ordered emissions and host outcomes without publishing private traces."""
     compared = mismatches = 0
     first = []
 
@@ -578,31 +619,60 @@ def _compare_canary_audit_traces(sample, ref_results, opt_results):
     def differences(a, b):
         return sorted(k for k in a.keys() | b.keys() if k not in a or k not in b or _json(a[k]) != _json(b[k]))
 
-    counts = {k: len(rows) for k, rows in sample.items()}
-    if counts != data._CANARY_COUNTS or any(
-            {k: len(rows) for k, rows in results.items()} != counts for results in (ref_results, opt_results)):
+    def counts(banks):
+        return {name: len(rows) for name, rows in banks.items()}
+
+    if any(counts(banks) != data._CANARY_COUNTS for banks in (sample, pass1_results, pass2_results)):
         mismatch(reason="bank keys or row counts")
-    for name, rows in sample.items():
-        for i, (row, ref, opt) in enumerate(zip(rows, ref_results.get(name, ()), opt_results.get(name, ()))):
+    for name in proto.C2C_CANARY_TIMING_BANKS:
+        pairs = zip(sample.get(name, ()), pass1_results.get(name, ()), pass2_results.get(name, ()))
+        for i, (row, left, right) in enumerate(pairs):
             compared += 1
             prompt = _prompt_hash(row["prompt_text"])
-            if ref.get("prompt_sha256") != prompt or opt.get("prompt_sha256") != prompt:
-                mismatch(bank=name, index=i, fields=["prompt_sha256"])
-            elif _json(ref) != _json(opt):
-                fields = differences(ref, opt)
-                detail = dict(bank=name, index=i, fields=fields[:5])
-                if "turns" in fields:
-                    a, b = ref.get("turns", []), opt.get("turns", [])
-                    for turn, (left, right) in enumerate(zip(a, b)):
-                        if changed := differences(left, right):
-                            detail.update(turn=turn, turn_fields=changed[:5])
-                            break
-                    else:
-                        detail["turn_counts"] = [len(a), len(b)]
-                mismatch(**detail)
-    return dict(canary_equivalence_passed=mismatches == 0 and compared == 96,
-                canary_equivalence_rows_compared=compared, canary_equivalence_mismatch_count=mismatches,
-                canary_equivalence_first_mismatches=first)
+            if _json(left) == _json(right) and left.get("prompt_sha256") == prompt:
+                continue
+            fields = differences(left, right)
+            if left.get("prompt_sha256") != prompt and "prompt_sha256" not in fields:
+                fields.append("prompt_sha256")
+            a, b = left["turns"], right["turns"]
+            detail = dict(bank=name, index=i, fields=fields, turn_counts=[len(a), len(b)],
+                          turn=min(len(a), len(b)) if len(a) != len(b) else None, turn_fields=[])
+            for turn, (x, y) in enumerate(zip(a, b)):
+                if changed := differences(x, y):
+                    detail.update(turn=turn, turn_fields=changed)
+                    break
+            mismatch(**detail)
+
+    def summarize(results, timing):
+        return dict(rows=sum(map(len, results.values())),
+                    integrity_errors=sum(rec["integrity_errors"] for records in results.values() for rec in records),
+                    full_command_truncations=_full_command_truncations(results),
+                    shape_histogram=_shape_histogram(timing),
+                    trace_sha256=_ordered_trace_sha256(sample if counts(results) == counts(sample) else results,
+                                                       results))
+
+    one, two = summarize(pass1_results, pass1_timing), summarize(pass2_results, pass2_timing)
+    before, between, after = adapter_hashes
+    errors = one["integrity_errors"] + two["integrity_errors"]
+    truncations = one["full_command_truncations"] + two["full_command_truncations"]
+    passed = (compared == one["rows"] == two["rows"] == 96 and mismatches == 0
+              and one["integrity_errors"] == two["integrity_errors"] == 0
+              and one["full_command_truncations"] == two["full_command_truncations"] == 0
+              and one["trace_sha256"] == two["trace_sha256"]
+              and one["shape_histogram"] == two["shape_histogram"]
+              and proto._valid_shape_histogram(one["shape_histogram"])
+              and all(pass1_timing[g][k] == pass2_timing[g][k] for g in proto.C2C_CANARY_TIMING_BANKS
+                      for k in ("local_initial_sizes", "active_batch_sizes"))
+              and valid_sha256(expected_adapter_sha256) and before == between == after == expected_adapter_sha256)
+    return dict(canary_replay_version=proto.C2C_CANARY_REPLAY_VERSION,
+                canary_replay_policy_version=proto.C2C_INFERENCE_POLICY_VERSION,
+                canary_replay_grouping_version=proto.C2C_GROUPING_POLICY_VERSION,
+                canary_replay_passed=passed, canary_replay_rows_compared=compared,
+                canary_replay_mismatch_count=mismatches, canary_replay_first_mismatches=first,
+                canary_audit_integrity_errors=errors, canary_replay_full_command_truncations=truncations,
+                canary_replay_adapter_sha256_before=before, canary_replay_adapter_sha256_between=between,
+                canary_replay_adapter_sha256_after=after,
+                **{f"canary_replay_pass{n}_{k}": v for n, info in enumerate((one, two), 1) for k, v in info.items()})
 
 
 def _summarize(banks, results):
@@ -680,6 +750,8 @@ def _read_receipt(directory, cell, stage, ledger, state):
     _require(verify_c2c_receipt(receipt, ledger.key_path)
              and receipt["protocol"] == ROUTE_C_C2C_PROTOCOL and receipt["ledger_id"] == state["ledger_id"]
              and receipt["cell"] == cell and receipt["stage"] == stage and receipt["schedule"] == SCHEDULE
+             and receipt.get("inference_config") == metadata.get("inference_config") == proto.C2C_INFERENCE_CONFIG
+             and receipt["cpu_certificate_sha256"] == state["cpu_certificate_sha256"]
              and receipt["hardware_profile"] == state["hardware_profile"]
              and receipt["adapter_sha256"] == metadata["adapter_sha256"]
              and receipt["implementation_files_sha256"] == current_c2c_implementation_files_sha256(),
@@ -766,16 +838,17 @@ def _reprice(report, stats, caps, elapsed):
     projected = (gradient * gradient_work / first
                  + plain * (fit("") - gradient_work) / (fit("canary_") - first))
     overhead = max(0., report["fit_seconds"] - gradient - plain)
+    slower = report["canary_replay_slower_seconds"]
     seconds = dict(canary=elapsed + report["pre_reservation_validation_seconds"] + C2C_MARGIN_SECONDS,
                    train=setup + overhead + projected,
-                   train_audit=setup + report["audit_seconds"] * decode("") / decode("canary_"))
+                   train_audit=setup + slower * decode("") / decode("canary_"))
     costs = {k: v * report["world_size"] / 3600 for k, v in seconds.items()}
     costs["total"] = sum(costs.values())
     stressed = proto.compute_stressed_c2c_repricing(
         report["cell"], raw_canary_gpu_h=costs["canary"], raw_train_gpu_h=costs["train"],
         raw_train_audit_gpu_h=costs["train_audit"], synthetic=report.get("synthetic", False))
     return dict(train_tokens_per_second=fit("canary_") / report["fit_seconds"],
-                audit_work_units_per_second=decode("canary_") / report["audit_seconds"],
+                audit_work_units_per_second=decode("canary_") / slower if slower else None,
                 settlement_margin_seconds=C2C_MARGIN_SECONDS, live_projected_gpu_h=costs,
                 train_proj_gpu_h=costs["train"], train_audit_proj_gpu_h=costs["train_audit"],
                 stressed_projected_gpu_h={k: float(stressed[k]) for k in costs},
@@ -939,7 +1012,7 @@ def _monitor(report, lease, deadline):
 
 def _stage_work(bundle, banks, report, stats, tiny, directory):
     stage, cell = report["stage"], report["cell"]
-    report["inference_config"] = proto.C2C_INFERENCE_CONFIG
+    report["inference_config"] = deepcopy(proto.C2C_INFERENCE_CONFIG)
     if stage in ("canary", "train"):
         start = time.perf_counter()
         fit = _fit(bundle, banks, canary=stage == "canary", tiny=tiny, stats=stats, directory=directory, cell=cell)
@@ -947,39 +1020,44 @@ def _stage_work(bundle, banks, report, stats, tiny, directory):
     if stage == "train":
         return
 
-    sample = data.canary_audit(banks) if stage == "canary" else banks
-
-    def audit_pass(batch_size, width_size, combine):
-        start = time.perf_counter()
-        results, timing = _audit(bundle, sample, report["arm"], tiny=tiny,
-                                 audit_batch_size=batch_size, width_batch_size=width_size,
-                                 combine_timing_controls=combine, return_timing=True)
-        elapsed = max(ranks.gather(time.perf_counter() - start))
+    def checked_adapter(message):
         with ranks.sync_errors():
-            _require(ranks.weights_sha256(bundle.trainable) == report["adapter_sha256"],
-                     "Changed C2c weights during inference")
+            digest = ranks.weights_sha256(bundle.trainable)
+        _require(len(set(ranks.gather(digest))) == 1 and digest == report["adapter_sha256"], message)
+        return digest
+
+    def audit_pass(rows):
+        start = time.perf_counter()
+        results, timing = _audit(bundle, rows, report["arm"], tiny=tiny,
+                                 audit_batch_size=_AUDIT_BATCH, width_batch_size=_WIDTH_BATCH, return_timing=True)
+        elapsed = max(ranks.gather(time.perf_counter() - start))
         return results, timing, elapsed
 
-    def integrity_errors(results):
-        return sum(rec["integrity_errors"] for records in results.values() for rec in records)
-
     if stage == "canary":
-        reference = proto.C2C_REFERENCE_AUDIT_BATCH_SIZE
-        ref_results, ref_timing, ref_seconds = audit_pass(reference, reference, False)
-        report.update(reference_audit_seconds=ref_seconds, reference_audit_rows=sum(map(len, ref_results.values())),
-                      reference_audit_integrity_errors=integrity_errors(ref_results),
-                      reference_audit_timing_breakdown=ref_timing)
-    results, timing, elapsed = audit_pass(_AUDIT_BATCH, _WIDTH_BATCH, stage == "canary")
-    report.update(audit_seconds=elapsed, audit_rows=sum(map(len, results.values())))
-    if stage == "canary":
-        report.update(canary_audit_integrity_errors=integrity_errors(results),
-                      optimized_audit_timing_breakdown=timing,
-                      audit_speedup_ratio=ref_seconds / elapsed if elapsed > 0 else None,
-                      **_compare_canary_audit_traces(sample, ref_results, results))
+        sample = data.canary_audit(banks)
+        before = checked_adapter("Changed C2c weights before canary replay")
+        _reset_inference_state(bundle)
+        first, timing1, seconds1 = audit_pass(deepcopy(sample))
+        between = checked_adapter("Changed C2c weights during inference")
+        _reset_inference_state(bundle)
+        second, timing2, seconds2 = audit_pass(deepcopy(sample))
+        after = checked_adapter("Changed C2c weights during inference")
+        slower = max(seconds1, seconds2)
+        replay = _compare_canary_replay_traces(
+            sample, first, second, pass1_timing=timing1, pass2_timing=timing2,
+            adapter_hashes=(before, between, after), expected_adapter_sha256=report["adapter_sha256"])
+        report.update(replay, audit_seconds=slower, audit_rows=replay["canary_replay_pass1_rows"],
+                      canary_replay_pass1_seconds=seconds1, canary_replay_pass2_seconds=seconds2,
+                      canary_replay_slower_seconds=slower, canary_replay_pass1_timing_breakdown=timing1,
+                      canary_replay_pass2_timing_breakdown=timing2)
     else:
-        scores = _summarize(sample, results)
+        results, timing, elapsed = audit_pass(banks)
+        checked_adapter("Changed C2c weights during inference")
+        scores = _summarize(banks, results)
+        report.update(audit_seconds=elapsed, audit_rows=sum(map(len, results.values())))
         report.update(scores=scores, screen=evaluate_c2c_hidden_train_audit(scores),
-                      audit_timing_breakdown=timing, rows_seen=report["audit_rows"])
+                      audit_timing_breakdown=timing, audit_shape_histogram=_shape_histogram(timing),
+                      rows_seen=report["audit_rows"])
         report["predictions_sha256"] = _persist(_artifact(directory, cell, "train_audit_predictions"),
                                                  dict(report, predictions=results))
 
@@ -990,12 +1068,12 @@ def _publish(directory, report, ledger, ticket):
         receipt = sign_c2c_receipt(report, ledger.key_path)
     _require(len(set(ranks.gather(receipt["hmac_sha256"]))) == 1, "Ranks disagree on C2c receipt")
     digest = _persist(_artifact(directory, cell, stage + "_receipt"), receipt)
-    keys = ["adapter_sha256", "completed_updates", "nvml_peak_bytes", "nvml_peak_gb",
+    keys = ["inference_config", "adapter_sha256", "completed_updates", "nvml_peak_bytes", "nvml_peak_gb",
             "pre_reservation_validation_seconds", "overflow_skips", *C2C_PROVENANCE]
     if stage == "canary":
-        keys += ["repricing_passed", "canary_audit_integrity_errors", "train_proj_gpu_h", "train_audit_proj_gpu_h",
-                 "canary_equivalence_passed", "canary_equivalence_mismatch_count", "canary_equivalence_rows_compared",
-                 "reference_audit_integrity_errors", "reference_audit_seconds", "audit_seconds",
+        keys += [k for k in report if k.startswith("canary_replay_")]
+        keys += ["synthetic", "repricing_passed", "canary_audit_integrity_errors", "audit_seconds",
+                 "train_proj_gpu_h", "train_audit_proj_gpu_h",
                  "canary_admit_gpu_h_exact", "train_admit_gpu_h_exact", "train_audit_admit_gpu_h_exact",
                  "total_admit_gpu_h_exact"]
     elif stage == "train":
@@ -1008,13 +1086,17 @@ def _publish(directory, report, ledger, ticket):
 
 def _run(stage, *, cell, out_dir, datasets_dir, synthetic=False, model=None, tokenizer=None, bundle=None,
          source_adapter=None, parent_ledger=None, campaign_registry_dir=None, stage_caps=None,
-         launch_manifest=None, _launch_start=None):
+         launch_manifest=None, synthetic_allocation=None, _launch_start=None):
     import torch.distributed as dist
 
     start = _launch_start if _launch_start is not None else time.perf_counter()
-    _require(type(synthetic) is bool and cell in C2C_CELLS, "Invalid C2c cell or launch mode")
+    _require(type(synthetic) is bool and cell in C2C_CELLS and (synthetic or synthetic_allocation is None),
+             "Invalid C2c cell or launch mode")
     manifest, pin = (None, None) if synthetic else _manifest(launch_manifest, cell, stage)
     with _job(manifest) as lease, ExitStack() as scope:
+        lease_id = lease["lease_id"] if lease else None
+        if synthetic_allocation is not None:
+            lease_id, pin = synthetic_allocation
         with ranks.sync_errors():
             size = ranks.world_size()
             _require(dist.is_initialized() and size in C2C_WORLD_SIZES
@@ -1066,7 +1148,9 @@ def _run(stage, *, cell, out_dir, datasets_dir, synthetic=False, model=None, tok
                 names = data._AUDIT
             elif stage == "train":
                 canary = _read_receipt(directory, cell, "canary", ledger, ledger.verify_no_overruns())
-                _require(canary["cpu_certificate_sha256"] == digest and canary["repricing_passed"] is True,
+                _require(canary["cpu_certificate_sha256"] == digest and canary["repricing_passed"] is True
+                         and canary["lease_id"] == lease_id and canary["launch_manifest_sha256"] == pin
+                         and proto._passed_canary_checks(canary),
                          "Failed or mismatched C2c canary")
                 names = data._BLOCKS
             elif stage == "canary":
@@ -1079,7 +1163,8 @@ def _run(stage, *, cell, out_dir, datasets_dir, synthetic=False, model=None, tok
             sources = dict(source_adapter_sha256=ranks.weights_sha256(bundle.trainable),
                            source_parent_ledger_sha256=_digest(dict(synthetic=True, seed=_SEED)))
         binding = dict(sources, cpu_certificate_sha256=digest, world_size=size, hardware_profile=hardware_profile,
-                       implementation_files_sha256=cert["implementation_files_sha256"])
+                       implementation_files_sha256=cert["implementation_files_sha256"],
+                       inference_config=deepcopy(proto.C2C_INFERENCE_CONFIG))
         cfg = C2C_CELL_CONFIG[cell]
         report = dict(binding, protocol=ROUTE_C_C2C_PROTOCOL, cell=cell, stage=stage, arm=cfg["arm"],
                       synthetic=synthetic, schedule=SCHEDULE, loss_weights=cfg["loss_weights"],
@@ -1087,7 +1172,7 @@ def _run(stage, *, cell, out_dir, datasets_dir, synthetic=False, model=None, tok
                       c2c_schedule_order_sha256=cert["c2c_schedule_order_sha256"],
                       carry_in_gpu_h_exact=str(proto.PRIOR_CUMULATIVE_CARRY_IN_GPU_H),
                       stage_caps=ledger.caps, seed=_SEED, no_asymmetric_checkpoint_selection=True,
-                      launch_manifest_sha256=pin, lease_id=lease["lease_id"] if lease else None,
+                      launch_manifest_sha256=pin, lease_id=lease_id,
                       public_teacher_rehearsal=tiny, **C2C_PROVENANCE)
         launches = ranks.gather((_digest(report), os.getpid(), time.perf_counter() - start))
         _require(len({key for key, _, _ in launches}) == 1 and
@@ -1175,7 +1260,7 @@ def _parser():
     return parser
 
 
-def main(argv=None):
+def main(argv=None, *, synthetic_allocation=None):
     start = time.perf_counter()
     args = vars(_parser().parse_args(argv))
     command = args.pop("command")
@@ -1193,7 +1278,7 @@ def main(argv=None):
         # Require the external pin and active PID lease before CUDA discovery.
         _lease(_manifest(args["launch_manifest"], args["cell"], command.replace("-", "_"))[0])
     with k352._rehearsal_group() if args["synthetic"] else nt.xpsr_distributed():
-        report = _STAGES[command](**args, _launch_start=start)
+        report = _STAGES[command](**args, synthetic_allocation=synthetic_allocation, _launch_start=start)
         if ranks.rank() == 0:
             print(_json(report), flush=True)
     return int(command == "canary" and not report["repricing_passed"])

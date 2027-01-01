@@ -36,6 +36,9 @@ TIMING_COUNTS = dict(d2_twins=16, expired_t7=24, missing_peer_vs_focal=16,
 AUDITS = dict(train_audit_d2_twins=1152, train_audit_expired_t7=1152,
               train_audit_missing_peer_vs_focal=96, train_audit_width_surrogate=896,
               train_audit_regression_controls=864)
+CONTROLS = dict(discovery=288, settlement=192, routing=384)
+AUDIT_GROUPS = {**{k: n for k, n in AUDITS.items() if k != "train_audit_regression_controls"},
+                **{"regression_controls:" + k: n for k, n in CONTROLS.items()}}
 BRANCHES = dict(renewed="WS", obs_only="OWS", missing="OLS")
 FLAGS = dict(exposed_dev_informed=True, dev_openings=0, val_used_in_training=0,
              rloo_updates=0, confirm_worlds_generated=0, gpu_execution_authorized=False)
@@ -70,7 +73,11 @@ def test_closure_and_fresh_b1b_only():
                                     "hegel_o2o/_g1_model.py", "hegel_o2o/canary.py"))
     assert helpers == {path: sha256((DOCS.parents[1] / path).read_bytes()).hexdigest() for path in helpers}
     assert protocol.C2C_INFERENCE_CONFIG == dict(
-        train_micro_batch_size=4, audit_batch_size=12, width_batch_size=8, reference_audit_batch_size=4,
+        policy_version="r5_opt_b12_symm_v1", grouping_policy_version="homogeneous_kind_stable_order_no_length_sort_v1",
+        canary_replay_version="dual_same_policy_12_8_replay_v1",
+        train_micro_batch_size=4, audit_batch_size=12, width_batch_size=8, canary_replay_passes=2,
+        homogeneous_control_grouping=True, sort_by_prompt_length=False, cross_batch_b4_equivalence_enabled=False,
+        pricing_sweep_rule="slower_of_two_canonical_sweeps",
         train_progress_interval=16, train_stress_multiplier="1.73", audit_stress_multiplier="1.25",
         r3_cpu_train_anchor_gpu_h=dict(H="2.464542768", G="2.635043936"))
     assert protocol.ROUTE_C_C2C_PROTOCOL == "xpsr96_route_c_c2c_v1"
@@ -149,21 +156,41 @@ def test_carry_in_and_exact_token_repricing():
         protocol.estimate_c2c_cpu_budget_repricing(stats)
 
 
-def _forecast(*, raw_audit="1.920000000", reference=80., **overrides):
+def _replay_metadata():
+    histogram = {name: {str(n // 2): 2} for name, n in TIMING_COUNTS.items()}
+    return dict(
+        inference_config=deepcopy(protocol.C2C_INFERENCE_CONFIG), adapter_sha256="a" * 64,
+        canary_replay_version=protocol.C2C_CANARY_REPLAY_VERSION,
+        canary_replay_policy_version=protocol.C2C_INFERENCE_POLICY_VERSION,
+        canary_replay_grouping_version=protocol.C2C_GROUPING_POLICY_VERSION,
+        canary_replay_passed=True, canary_replay_rows_compared=96, canary_replay_mismatch_count=0,
+        canary_replay_pass1_rows=96, canary_replay_pass2_rows=96,
+        canary_replay_pass1_integrity_errors=0, canary_replay_pass2_integrity_errors=0,
+        canary_audit_integrity_errors=0, canary_replay_pass1_full_command_truncations=0,
+        canary_replay_pass2_full_command_truncations=0, canary_replay_full_command_truncations=0,
+        canary_replay_pass1_seconds=70., canary_replay_pass2_seconds=75.,
+        canary_replay_slower_seconds=75., audit_seconds=75.,
+        canary_replay_pass1_shape_histogram=histogram, canary_replay_pass2_shape_histogram=deepcopy(histogram),
+        canary_replay_pass1_trace_sha256="f" * 64, canary_replay_pass2_trace_sha256="f" * 64,
+        canary_replay_adapter_sha256_before="a" * 64, canary_replay_adapter_sha256_between="a" * 64,
+        canary_replay_adapter_sha256_after="a" * 64, overflow_skips=0)
+
+
+def _forecast(*, raw_audit="2.560000000", faster=40., slow_first=False, **overrides):
     stats = dict(train_actor_tokens=528, train_prompt_tokens=528, canary_train_actor_tokens=8,
                  canary_train_prompt_tokens=8, audit_turns=64, audit_actor_tokens=64, audit_prompt_tokens=2048,
                  canary_audit_turns=1, canary_audit_actor_tokens=1, canary_audit_prompt_tokens=32)
     # Decode work scales by exactly 64. Both passes run inside the canary interval.
-    optimized = float((Decimal(raw_audit) * 1800 - 30) / 64)
-    report = dict(cell="H", world_size=2, synthetic=False, pre_reservation_validation_seconds=0.,
+    slower = float((Decimal(raw_audit) * 1800 - 30) / 64)
+    report = dict(_replay_metadata(), cell="H", world_size=2, synthetic=False, pre_reservation_validation_seconds=0.,
                   setup_seconds=0., fit_seconds=1., gradient_step_seconds=.125, plain_steps_seconds=.875,
-                  gradient_step_tokens=2, audit_seconds=optimized, reference_audit_seconds=reference,
-                  overflow_skips=0, reference_audit_integrity_errors=0, canary_audit_integrity_errors=0,
-                  canary_equivalence_mismatch_count=0, canary_equivalence_passed=True)
+                  gradient_step_tokens=2, audit_seconds=slower, canary_replay_slower_seconds=slower,
+                  canary_replay_pass1_seconds=slower if slow_first else faster,
+                  canary_replay_pass2_seconds=faster if slow_first else slower)
     report.update(overrides)
-    caps = dict(canary=Decimal(".25"), train=Decimal("2.75"), train_audit=Decimal("2.40"),
-                total=Decimal("5.35"))
-    return runner._reprice(report, stats, caps, 1. + reference + optimized)
+    caps = dict(canary=Decimal(".25"), train=Decimal("2.75"), train_audit=Decimal("3.20"),
+                total=Decimal("5.95"))
+    return runner._reprice(report, stats, caps, 1. + faster + slower)
 
 
 @pytest.mark.parametrize("cell,floor", [("H", "2.464542768"), ("G", "2.635043936")])
@@ -188,20 +215,21 @@ def test_stressed_canary_floor_and_decimal_admission(cell, floor):
             assert prices[name + "_admit_gpu_h_exact"] == format(prices[name], ".9f")
 
 
-def test_runner_forecasts_optimized_time_only_and_rejects_stressed_overrun():
-    at_cap, slower_reference = _forecast(), _forecast(reference=160.)
+def test_runner_prices_both_sweeps_and_extrapolates_only_the_slower():
+    at_cap, longer_canary = _forecast(), _forecast(faster=60.)
+    assert at_cap == _forecast(slow_first=True)
     assert at_cap["repricing_passed"] is True
     assert at_cap["train_admit_gpu_h_exact"] == "2.464542768"
-    assert at_cap["train_audit_admit_gpu_h_exact"] == "2.400000000"
+    assert at_cap["train_audit_admit_gpu_h_exact"] == "3.200000000"
     for key in ("live_projected_gpu_h", "stressed_projected_gpu_h"):
-        assert at_cap[key]["train_audit"] == slower_reference[key]["train_audit"]
-        assert at_cap[key]["canary"] < slower_reference[key]["canary"]
-    exceeded = _forecast(raw_audit="1.920000001")
-    assert exceeded["train_audit_proj_gpu_h"] < 2.40
-    assert exceeded["stressed_projected_gpu_h"]["train_audit"] > 2.40
+        assert at_cap[key]["train_audit"] == longer_canary[key]["train_audit"]
+        assert at_cap[key]["canary"] < longer_canary[key]["canary"]
+    exceeded = _forecast(raw_audit="2.560000001")
+    assert exceeded["train_audit_proj_gpu_h"] < 3.20
+    assert exceeded["stressed_projected_gpu_h"]["train_audit"] > 3.20
     assert exceeded["repricing_passed"] is False
-    for change in (dict(canary_equivalence_passed=False), dict(canary_equivalence_mismatch_count=1),
-                   dict(reference_audit_integrity_errors=1), dict(canary_audit_integrity_errors=1),
+    for change in (dict(canary_replay_passed=False), dict(canary_replay_mismatch_count=1),
+                   dict(canary_replay_pass1_integrity_errors=1), dict(canary_audit_integrity_errors=1),
                    dict(overflow_skips=1)):
         assert _forecast(**change)["repricing_passed"] is False
 
@@ -256,6 +284,7 @@ def test_internal_screen_exact_denominators_and_thresholds():
 def test_pair_release_is_joint_terminal_and_never_selects_on_the_gap():
     def audit(cell):
         return dict(cell=cell, completed_updates=528, cpu_certificate_sha256="c" * 64,
+                    inference_config=deepcopy(protocol.C2C_INFERENCE_CONFIG),
                     implementation_files_sha256=protocol.current_c2c_implementation_files_sha256(),
                     schedule=protocol.ROUTE_C_C2C_SCHEDULE, no_asymmetric_checkpoint_selection=True,
                     adapter_sha256=("a" if cell == "H" else "b") * 64, scores=_scores(), **FLAGS)
@@ -283,7 +312,7 @@ def test_pair_release_is_joint_terminal_and_never_selects_on_the_gap():
         assert release(dict(h, scores=scores), g)[key] is False
     for change in (dict(completed_updates=527), dict(no_asymmetric_checkpoint_selection=False),
                    dict(schedule=dict(g["schedule"], updates=384)), dict(cpu_certificate_sha256="d" * 64),
-                   dict(hardware_profile=dict(host="different")),
+                   dict(hardware_profile=dict(host="different")), dict(inference_config={}),
                    dict(implementation_files_sha256={}), dict(dev_openings=1), dict(exposed_dev_informed=False),
                    dict(scores=dict(g["scores"], integrity_errors=1)), dict(scores={})):
         assert release(h, dict(g, **change))[key] is False
@@ -303,10 +332,8 @@ def _ledger_inputs(root):
 
 
 def _canary_metadata(*, cell="H", synthetic=True, **updates):
-    meta = dict(nvml_peak_bytes=9_500_000_000, repricing_passed=True, train_proj_gpu_h=.2,
-                train_audit_proj_gpu_h=.1, canary_audit_integrity_errors=0, overflow_skips=0,
-                reference_audit_integrity_errors=0, canary_equivalence_passed=True,
-                canary_equivalence_mismatch_count=0, **FLAGS)
+    meta = dict(_replay_metadata(), nvml_peak_bytes=9_500_000_000, repricing_passed=True,
+                train_proj_gpu_h=.2, train_audit_proj_gpu_h=.1, **FLAGS)
     meta.update(updates)
     stressed = protocol.compute_stressed_c2c_repricing(
         cell, raw_canary_gpu_h=.05, raw_train_gpu_h=meta["train_proj_gpu_h"],
@@ -325,6 +352,7 @@ def test_single_use_registry_accounting_and_hmac(tmp_path):
     assert event["stage"] == "canary" and event["status"] == "completed"
     assert state["total_gpu_h_actual"] == 0 and state["total_spent"] >= .125 / 1800
     assert args["registry"].read()["cells"]["H"]["ledger_id"] == state["ledger_id"]
+    assert args["registry"].read()["inference_config"] == state["inference_config"] == protocol.C2C_INFERENCE_CONFIG
     assert state["hardware_profile"] == args["registry"].read()["hardware_profile"] == dict(
         host="synthetic", world_size=2, synthetic=True)
     receipt = protocol.sign_c2c_receipt(dict(cell="H", ledger_id=state["ledger_id"], **FLAGS), ledger.key_path)
@@ -334,6 +362,32 @@ def test_single_use_registry_accounting_and_hmac(tmp_path):
     for instance in (ledger, protocol.RouteCC2cLedger(tmp_path / "other" / "h.json", cell="H", synthetic=True)):
         with pytest.raises(ValueError), instance.stage("canary", **args):
             pytest.fail("duplicate campaign reservation")
+
+
+def test_signed_receipt_and_ledger_reject_stale_inference_policy(tmp_path):
+    ledger, args = _ledger_inputs(tmp_path)
+    with ledger.stage("canary", **args) as ticket:
+        ticket["metadata"] = _canary_metadata()
+    state = ledger.read()
+    receipt_path = runner._artifact(tmp_path, "H", "canary_receipt")
+    body = dict(ticket["metadata"], protocol=state["protocol"], cell="H", stage="canary",
+                ledger_id=state["ledger_id"], schedule=state["schedule"], hardware_profile=state["hardware_profile"],
+                implementation_files_sha256=state["implementation_files_sha256"],
+                cpu_certificate_sha256=state["cpu_certificate_sha256"])
+    stale = dict(protocol.C2C_INFERENCE_CONFIG, policy_version="r4")
+    for change in ({}, dict(inference_config=stale), dict(cpu_certificate_sha256="d" * 64)):
+        receipt = protocol.sign_c2c_receipt(dict(body, **change), ledger.key_path)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        signed_state = deepcopy(state)
+        signed_state["events"][0]["metadata"]["receipt_sha256"] = runner._file_digest(receipt_path)
+        with pytest.raises(ValueError) if change else nullcontext():
+            assert runner._read_receipt(tmp_path, "H", "canary", ledger, signed_state) == receipt
+    unsigned = {k: v for k, v in state.items() if k not in ("ledger_sha256", "receipt_sha256", "hmac_sha256")}
+    unsigned["inference_config"] = stale
+    ledger.path.write_text(json.dumps(protocol.sign_c2c_receipt(
+        dict(unsigned, ledger_sha256=protocol._digest(unsigned)), ledger.key_path)), encoding="utf-8")
+    with pytest.raises(ValueError, match="ledger authentication or identity"):
+        ledger.read()
 
 
 def test_train_requires_both_canaries_passing_repricing(tmp_path):
@@ -366,11 +420,12 @@ def test_ledger_rejects_invalid_metadata_and_consumes_attempt(tmp_path, bad):
         pytest.fail("accepted retry of a failed stage")
 
 
-@pytest.mark.parametrize("key", ["canary_audit_integrity_errors", "reference_audit_integrity_errors",
-                                 "overflow_skips", "canary_equivalence_mismatch_count", "canary_equivalence_passed"])
+@pytest.mark.parametrize("key", [*_replay_metadata(), "repricing_passed"])
 def test_ledger_requires_explicit_canary_evidence(tmp_path, key):
     ledger, args = _ledger_inputs(tmp_path)
-    for value in (None, False, 1):
+    reference = _canary_metadata()[key]
+    invalid = (False, True, -1, 0., 1) if type(reference) is int else (0, 1)
+    for value in (None, *invalid):
         meta = _canary_metadata()
         if value is None:
             del meta[key]
@@ -388,6 +443,79 @@ def test_ledger_requires_explicit_canary_evidence(tmp_path, key):
             ledger.verify_no_overruns(require_canary=True)
 
 
+def test_ledger_rejects_legacy_fields_even_on_a_veto(tmp_path):
+    ledger, _ = _ledger_inputs(tmp_path)
+    legacy = dict(canary_equivalence_passed=True, canary_equivalence_mismatch_count=0,
+                  canary_equivalence_rows_compared=96, canary_equivalence_first_mismatches=[],
+                  reference_audit_seconds=1., reference_audit_rows=96, reference_audit_integrity_errors=0,
+                  reference_audit_timing_breakdown={}, audit_speedup_ratio=1.)
+    assert protocol.LEGACY_R4_EQUIVALENCE_FIELDS == legacy.keys()
+    for key, value in legacy.items():
+        for passed in (False, True):
+            meta = _canary_metadata(repricing_passed=passed, canary_replay_passed=passed, **{key: value})
+            assert protocol._has_legacy_r4_equivalence_fields(meta)
+            assert not protocol._passed_canary_checks(meta)
+            with pytest.raises(ValueError):
+                ledger._completion("canary", meta, Decimal(".01"), [], {}, Decimal(0))
+
+
+def test_ledger_rejects_malformed_replay_totals_shapes_versions_and_clocks(tmp_path):
+    ledger, _ = _ledger_inputs(tmp_path)
+    hist = _replay_metadata()["canary_replay_pass1_shape_histogram"]
+    bad_histograms = [dict(hist, discovery=value) for value in
+                      ({}, {4: 2}, {"4": True}, {"4": 0}, {"4": -1}, {"x": 2}, {"0": 2})]
+    bad_histograms.extend((dict(hist, extra={"4": 2}), {k: v for k, v in hist.items() if k != "discovery"}))
+    changes = [
+        dict(inference_config=dict(protocol.C2C_INFERENCE_CONFIG, sort_by_prompt_length=True)),
+        dict(canary_replay_version="r4"), dict(canary_replay_grouping_version="pooled"),
+        dict(canary_replay_policy_version="r4"), dict(canary_replay_pass1_integrity_errors=1),
+        dict(canary_replay_full_command_truncations=1), dict(canary_replay_pass2_full_command_truncations=1),
+        dict(canary_replay_adapter_sha256_between="bad"), dict(canary_replay_pass2_trace_sha256="bad"),
+        dict(canary_replay_slower_seconds=70., audit_seconds=70.), dict(audit_seconds=70.),
+        dict(overflow_skips=1), *(dict(canary_replay_pass1_shape_histogram=h) for h in bad_histograms),
+        *(dict(canary_replay_pass1_seconds=v) for v in (-.1, float("nan"), float("inf"), False)),
+    ]
+    for change in changes:
+        meta = _canary_metadata(**change)
+        assert not protocol._passed_canary_checks(meta)
+        meta.update(repricing_passed=False, canary_replay_passed=False)
+        with pytest.raises(ValueError):
+            ledger._completion("canary", meta, Decimal(".01"), [], {}, Decimal(0))
+    production = protocol.RouteCC2cLedger(tmp_path / "prod.json", cell="H",
+                                          stage_caps=dict(canary=.25, train=2.75, train_audit=3.2, total=5.95))
+    meta = _canary_metadata(synthetic=False, canary_replay_pass1_seconds=0.)
+    with pytest.raises(ValueError):
+        production._completion("canary", meta, Decimal(".01"), [], {}, Decimal(0))
+
+
+def test_ledger_records_signed_replay_veto_without_admitting_training(tmp_path):
+    shape = _replay_metadata()["canary_replay_pass1_shape_histogram"]
+    for i, change in enumerate((
+            dict(canary_replay_mismatch_count=1), dict(canary_replay_adapter_sha256_between="b" * 64),
+            dict(canary_replay_pass2_trace_sha256="b" * 64), dict(canary_replay_rows_compared=95),
+            dict(canary_replay_pass1_rows=95), dict(canary_replay_pass2_rows=95),
+            dict(canary_replay_pass1_shape_histogram=dict(shape, routing={"4": 3})),
+            dict(canary_replay_pass1_integrity_errors=1, canary_audit_integrity_errors=1),
+            dict(canary_replay_pass2_full_command_truncations=1, canary_replay_full_command_truncations=1))):
+        ledger, args = _ledger_inputs(tmp_path / str(i))
+        meta = _canary_metadata(**change)
+        assert not protocol._passed_canary_checks(meta)
+        with pytest.raises(ValueError):
+            ledger._completion("canary", meta, Decimal(".01"), [], {}, Decimal(0))
+        meta.update(repricing_passed=False, canary_replay_passed=False)
+        with ledger.stage("canary", **args) as ticket:
+            ticket["metadata"] = meta
+        event, = ledger.read()["events"]
+        assert event["status"] == "completed" and event["metadata"] == meta
+        receipt = protocol.sign_c2c_receipt(meta, ledger.key_path)
+        assert protocol.verify_c2c_receipt(receipt, ledger.key_path)
+        with pytest.raises(ValueError, match=CANARY_REQUIRED), ledger.stage("train", **args):
+            pytest.fail("training after a replay veto")
+    for key, value in _replay_metadata().items():
+        if type(value) is int and value == 0:
+            assert not protocol._clean_counters({"metadata": {key: 1}})
+
+
 def test_ledger_stressed_stage_and_residual_caps_and_exact_admits(tmp_path):
     # 0.24 + 1.73 * 1.50 + 1.25 * 1.92 = 5.235. Isolate the residual from individual caps.
     ledger = protocol.RouteCC2cLedger(tmp_path / "H.json", cell="H", synthetic=True,
@@ -402,8 +530,8 @@ def test_ledger_stressed_stage_and_residual_caps_and_exact_admits(tmp_path):
     with pytest.raises(ValueError, match="Invalid C2c canary repricing"):
         complete(charge=".240000001")
     for bad in (dict(train_admit_gpu_h_exact="2.595"), dict(train_audit_admit_gpu_h_exact="2.399999999"),
-                dict(train_proj_gpu_h=1.500000001), dict(reference_audit_integrity_errors=1),
-                dict(canary_equivalence_mismatch_count=1)):
+                dict(train_proj_gpu_h=1.500000001), dict(canary_replay_pass1_integrity_errors=1),
+                dict(canary_replay_mismatch_count=1)):
         with pytest.raises(ValueError, match="Invalid C2c canary repricing"):
             complete(**bad)
     # The residual permits both raw estimates. In each case one individual stressed cap fails.
@@ -681,7 +809,7 @@ def test_run_c2c_canary_never_requests_hidden_banks(tmp_path, monkeypatch):
     assert len(requested) == 1
 
 
-def _cpu_decoder_bundle():
+def _cpu_decoder_bundle(*, prompt_lengths=None, margin=None):
     """Use the real padded inputs, KV selection and causal scorer around a tiny CPU model."""
     import torch
 
@@ -689,7 +817,8 @@ def _cpu_decoder_bundle():
         pad_token_id, eos_token_id = 0, 1
 
         def encode(self, text, *, add_special_tokens=False):
-            return {'["S"]': [3], '["A"]': [4]}.get(text, [2] * len(text))
+            n = len(text) if prompt_lengths is None else prompt_lengths.get(text, 4 if "\n" in text else 1)
+            return {'["S"]': [3], '["A"]': [4]}.get(text, [2] * n)
 
         def decode(self, ids, *, skip_special_tokens):
             return "".join(chr(64 + i) for i in ids)
@@ -707,7 +836,15 @@ def _cpu_decoder_bundle():
         def forward(self, input_ids, *, attention_mask, position_ids, use_cache, return_dict,
                     past_key_values=None):
             assert not self.training and not torch.is_grad_enabled() and return_dict
-            history = input_ids if past_key_values is None else torch.cat((past_key_values[0], input_ids), dim=1)
+            if past_key_values is None:
+                history = input_ids
+                assert input_ids.shape == attention_mask.shape
+            else:
+                (keys, values), = past_key_values
+                assert input_ids.shape == (len(keys), 1)
+                assert keys.shape == values.shape == (len(input_ids), 1, attention_mask.size(1) - 1, 1)
+                assert torch.equal(keys + 100, values)
+                history = torch.cat((keys[:, 0, :, 0], input_ids), dim=1)
             mask = history.ne(0)
             assert torch.equal(mask, attention_mask.bool())
             positions = (mask.cumsum(1) - 1).masked_fill(~mask, 0)
@@ -721,6 +858,9 @@ def _cpu_decoder_bundle():
                 step = mask.sum(1) - lengths + 1
                 token = torch.where((step == lengths) & (lengths < 12), 1, lengths + 4)
                 logits[torch.arange(len(token)), -1, token] = 7.
+                if margin is not None and past_key_values is None:
+                    # A controlled perturbation from an eight-token prefill, independent of the target row.
+                    logits[:, -1, 3] = 7. - margin + (.002 if input_ids.size(1) == 8 else 0.)
             else:
                 assert past_key_values is None and torch.all(mask[:, :-1] >= mask[:, 1:])
                 index = torch.arange(len(lengths))
@@ -728,7 +868,8 @@ def _cpu_decoder_bundle():
                 self.terminal.append(history[index, lengths].tolist())
                 # The options tie on the decision token. Only odd-length A prefixes favor EOS.
                 logits[:, :, 1] = 7. * (input_ids == 4) * (lengths % 2)[:, None]
-            return SimpleNamespace(last_hidden_state=logits, past_key_values=(history,) if use_cache else None)
+            keys = history[:, None, :, None]
+            return SimpleNamespace(last_hidden_state=logits, past_key_values=((keys, keys + 100),) if use_cache else None)
 
     model = LM()
     return neural_train.ModelBundle(model, {"adapters.default.w": model.adapters["default"]["w"]},
@@ -736,12 +877,26 @@ def _cpu_decoder_bundle():
 
 
 @pytest.mark.parametrize("limit", [26, 128])
-def test_cpu_greedy_padding_cache_compaction_and_terminal_ties(limit):
+def test_cpu_greedy_padding_cache_compaction_and_terminal_ties(monkeypatch, limit):
     bundle = _cpu_decoder_bundle()
     lengths = [4, 9, 1, 7, 11, 10, 3, 2, 6, 5, 12, 8]
     prompts = ["x" * n for n in lengths]
-    combined = neural_train.xpsr_generate_batch(bundle, prompts, max_new_tokens=limit)
+    selections = []
+    select = neural_train._select_cache
+
+    def track_selection(cache, indices):
+        before = cache[0][0]
+        compact = select(cache, indices)
+        assert compact[0][0].equal(before.index_select(0, indices))
+        selections.append(indices.tolist())
+        return compact
+
+    with monkeypatch.context() as patch:
+        patch.setattr(neural_train, "_select_cache", track_selection)
+        combined = neural_train.xpsr_generate_batch(bundle, prompts, max_new_tokens=limit)
     assert bundle.model.active == [[n for n in lengths if n > i or n == 12] for i in range(limit)]
+    assert selections == [[i for i, n in enumerate(active) if n > step]
+                          for step, active in enumerate(bundle.model.active[:11], 1)]
     for n, turn in zip(lengths, combined, strict=True):
         assert turn.prefix_ids == (2,) * n
         assert turn.stop_reason == ("eos" if n < 12 else "max_new_tokens")
@@ -801,40 +956,98 @@ def test_audit_rejects_mixed_or_incomplete_batches_and_duplicate_indices(timing_
     bundle = SimpleNamespace(tokenizer=data.SyntheticTokenizer())
     with pytest.raises(ValueError, match="Empty C2c audit batch"):
         runner._audit_batch(bundle, [], {}, "hegel")
-    for rows in (mixed, mixed[::-1]):
-        with pytest.raises(ValueError, match="Mixed width and closed-loop"):
+    for rows in (mixed, mixed[::-1], [banks["discovery"][0], banks["routing"][0]]):
+        with pytest.raises(ValueError, match="Mixed C2c audit row kinds"):
             runner._audit_batch(bundle, rows, {}, "hegel")
-    for key, value in product(("audit_batch_size", "width_batch_size"), (0, True, 1.5)):
+    for key, value in (*product(("audit_batch_size", "width_batch_size"), (0, True, 1.5)),
+                       ("audit_batch_size", 13), ("width_batch_size", 9)):
         with pytest.raises(ValueError, match="batch size"):
             runner._audit(bundle, banks, "hegel", tiny=True, **{key: value})
     for incorrect in (dict(banks, routing=[]), dict(banks, discovery=banks["routing"]), dict(banks, extra=[])):
-        with pytest.raises(ValueError, match="timing banks"):
-            runner._audit(bundle, incorrect, "hegel", tiny=True, combine_timing_controls=True)
+        with pytest.raises(ValueError, match="audit row kinds"):
+            runner._build_homogeneous_audit_groups(incorrect)
+    with pytest.raises(ValueError, match="Unknown C2c regression control kind"):
+        runner._build_homogeneous_audit_groups(dict(regression_controls=mixed))
     monkeypatch.setattr(runner.ranks, "gather", lambda part: [part, part])
     with pytest.raises(ValueError, match="Duplicate"):
         runner._audit(bundle, {"d2_twins": banks["d2_twins"][:2]}, "hegel", tiny=True)
 
 
+def test_audit_rejects_duplicate_and_missing_scatter_indices_and_swapped_rows(monkeypatch):
+    banks = dict(discovery=[dict(kind="discovery", prompt_text=text) for text in ("long prompt", "x")])
+
+    def indexed_batch(actor, rows, worlds, arm, **kwargs):
+        return [dict(prompt_sha256=runner._prompt_hash(row["prompt_text"])) for row in rows]
+
+    monkeypatch.setattr(data, "train_worlds", lambda: [])
+    monkeypatch.setattr(runner, "_audit_batch", indexed_batch)
+    for expected, indices in (("Duplicate", [0, 0]), ("Missing", [0])):
+        groups = dict(discovery=[("discovery", i) for i in indices])
+        with monkeypatch.context() as patch:
+            patch.setattr(runner, "_build_homogeneous_audit_groups", lambda banks: groups)
+            with pytest.raises(ValueError, match=expected + " C2c audit scatter index"):
+                runner._audit(None, banks, "hegel", tiny=False)
+    monkeypatch.setattr(runner, "_audit_batch", lambda *args, **kwargs: indexed_batch(*args, **kwargs)[::-1])
+    with pytest.raises(ValueError, match="Changed C2c audit prompt"):
+        runner._audit(None, banks, "hegel", tiny=False)
+
+
+def _compare_replay(sample, first, second, timing, other_timing, hashes=("a" * 64,) * 3):
+    return runner._compare_canary_replay_traces(
+        sample, first, second, pass1_timing=timing, pass2_timing=other_timing,
+        adapter_hashes=hashes, expected_adapter_sha256="a" * 64)
+
+
+def test_controlled_logit_margins_across_batches_and_dual_canonical_replay(timing_rows):
+    sample = data.canary_audit({TIMING: timing_rows["H"]})
+    target, peer, longer = [r["prompt_text"] for r in sample["discovery"][:3]]
+    different = sample["settlement"][0]["prompt_text"]
+    lengths = {target: 2, peer: 2, longer: 5, different: 8}
+    lengths.update({r["prompt_text"]: 12 for r in sample["width_surrogate"]})
+    batches = [[target], [target, peer], [target, longer], [target, different]]
+    for margin in (1., .001):
+        bundle = _cpu_decoder_bundle(prompt_lengths=lengths, margin=margin)
+        emissions = [runner.k352._generate_batch(bundle, prompts, max_new_tokens=128)[0] for prompts in batches]
+        alone, homogeneous, padded, mixed = emissions
+        assert alone == homogeneous == padded
+        assert alone["actor_ids"] == [6, 1]
+        if margin == 1.:
+            assert mixed == alone
+        else:
+            assert mixed["actor_ids"] == [3, 1]
+
+    # Under the near tie, repeat the declared grouping on all seven banks with the same causal model.
+    first, timing = runner._audit(bundle, deepcopy(sample), "hegel", tiny=False, return_timing=True)
+    runner._reset_inference_state(bundle)
+    second, timing2 = runner._audit(bundle, deepcopy(sample), "hegel", tiny=False, return_timing=True)
+    evidence = _compare_replay(sample, first, second, timing, timing2)
+    assert list(timing) == list(timing2) == list(TIMING_COUNTS)
+    assert timing["width_surrogate"]["local_initial_sizes"] == [[8, 8]]
+    assert timing["expired_t7"]["local_initial_sizes"] == [[12, 12]]
+    assert all(turn["actor_tokens"] == 26 and turn["stop_reason"] == "max_new_tokens"
+               for row in first["width_surrogate"] for turn in row["turns"])
+    assert evidence["canary_replay_passed"] and evidence["canary_replay_rows_compared"] == 96
+    assert evidence["canary_replay_full_command_truncations"] == evidence["canary_audit_integrity_errors"] == 0
+    assert first["discovery"][0]["turns"][0]["actor_ids"] == alone["actor_ids"]
+
+
 def test_null_and_rejected_turns_shrink_the_active_set_and_force_terminal(monkeypatch, timing_rows):
     rows = data.canary_audit({TIMING: timing_rows["H"]})["expired_t7"][:2]
-    actor = runner.k352._RehearsalActor(data.SyntheticTokenizer(), "hegel")
+    actor = _cpu_decoder_bundle(prompt_lengths={rows[0]["prompt_text"]: 2})
     worlds = {w.world_id: w for w in data.train_worlds()}
     active = []
 
-    def emit(actor, prompts, *, constrained, **kwargs):
-        if constrained:
-            return [dict(raw_text='["S"]', actor_ids=[], actor_tokens=0, stop_reason="eos")]
-        outputs = []
-        for i, prompt in enumerate(prompts):
-            # The first row reaches the syntax limit. The second repeatedly probes the wrong scope.
-            text = "!" if i == 0 and len(prompts) == 2 else grammar.format_check_v2_action(prompt, ["O", "Q", 1])
-            ids = list(actor.tokenizer.encode(text))
-            outputs.append(dict(raw_text=text, actor_ids=ids, actor_tokens=len(ids), stop_reason="eos"))
-        return outputs
+    def decode(ids, *, skip_special_tokens):
+        # The first row reaches the syntax limit. The second repeatedly probes the wrong scope.
+        if ids == [6]:
+            return "!"
+        assert ids == [8] * 3
+        return grammar.format_check_v2_action(rows[1]["prompt_text"], ["O", "Q", 1])
 
-    monkeypatch.setattr(runner.k352, "_generate_batch", emit)
+    monkeypatch.setattr(actor.tokenizer, "decode", decode)
     invalid, rejected = runner._audit_batch(actor, rows, worlds, "hegel", active_batch_sizes=active)
     assert active == [2] * 3 + [1] * 10
+    assert actor.model.terminal == [[3], [4]]
     assert len(invalid["turns"]) == 3 and all(t["wire"] is None for t in invalid["turns"])
     assert invalid["accepted_path"] == "" and invalid["plan_exact"] is False
     assert rejected["emitted_verbs"] == "O" * 12 + "S" and rejected["accepted_path"] == "S"
@@ -846,50 +1059,100 @@ def test_null_and_rejected_turns_shrink_the_active_set_and_force_terminal(monkey
 
 def test_canary_trace_gate_checks_each_turn_and_blocks_training(tmp_path, timing_rows):
     sample = data.canary_audit({TIMING: timing_rows["H"]})
-    ref = runner._audit(SimpleNamespace(tokenizer=data.SyntheticTokenizer()), sample, "hegel",
-                        tiny=True, audit_batch_size=4, width_batch_size=4)
+    ref, timing = runner._audit(SimpleNamespace(tokenizer=data.SyntheticTokenizer()), sample, "hegel",
+                                tiny=True, return_timing=True)
 
     def compare(changed):
-        return runner._compare_canary_audit_traces(sample, ref, changed)
+        return _compare_replay(sample, ref, changed, timing, timing)
 
-    assert compare(ref)["canary_equivalence_passed"] is True
-    for field in ("actor_ids", "wire", "raw_cost_exact", "prompt_sha256"):
+    assert compare(ref)["canary_replay_passed"] is True
+    expected = runner._digest([[name, i, rec] for name in sorted(sample) for i, rec in enumerate(ref[name])])
+    assert compare(ref)["canary_replay_pass1_trace_sha256"] == expected
+    for field in ("actor_ids", "wire", "raw_cost_exact", "prompt_sha256", "delivery", "turns"):
         changed = deepcopy(ref)
         row = changed["expired_t7"][0]
         if field == "actor_ids":
             row["turns"][-1]["actor_ids"][0] += 1
         elif field == "wire":
             row["turns"][-1]["wire"] = ["A"]
+        elif field == "delivery":
+            row["delivery"] = 1 - row["delivery"]
+        elif field == "turns":
+            row["turns"].pop()
         else:
             row[field] += "0"
         evidence = compare(changed)
-        assert evidence["canary_equivalence_rows_compared"] == 96
-        assert evidence["canary_equivalence_passed"] is False
-        assert evidence["canary_equivalence_mismatch_count"] == 1
-        assert len(evidence["canary_equivalence_first_mismatches"]) == 1
+        assert evidence["canary_replay_rows_compared"] == 96
+        assert evidence["canary_replay_passed"] is False
+        assert evidence["canary_replay_mismatch_count"] == 1
+        assert evidence["canary_replay_pass1_trace_sha256"] != evidence["canary_replay_pass2_trace_sha256"]
+        detail, = evidence["canary_replay_first_mismatches"]
+        assert detail["bank"] == "expired_t7" and detail["index"] == 0
+        assert detail["turn_counts"] == [len(ref["expired_t7"][0]["turns"]), len(row["turns"])]
         if field in ("actor_ids", "wire"):
-            detail = evidence["canary_equivalence_first_mismatches"][0]
             assert detail["turn"] == len(row["turns"]) - 1 and detail["turn_fields"] == [field]
+        else:
+            assert detail["fields"] == [field]
         admitted = _forecast(**evidence)["repricing_passed"]
         assert admitted is False
         h, args = _ledger_inputs(tmp_path / field)
         with h.stage("canary", **args) as ticket:
             ticket["metadata"] = _canary_metadata(repricing_passed=admitted, **evidence)
-        g = protocol.RouteCC2cLedger(tmp_path / field / "g.json", cell="G", synthetic=True)
-        g_args = dict(args, source_adapter_sha256=protocol.C2C_CELL_CONFIG["G"]["source_adapter_sha256"])
-        with g.stage("canary", **g_args) as ticket:
-            ticket["metadata"] = _canary_metadata(cell="G")
+        assert list(args["registry"].read()["cells"]) == ["H"]
         with pytest.raises(ValueError, match=CANARY_REQUIRED), h.stage("train", **args):
             pytest.fail("training after a changed canary trace")
     for changed in (dict(ref, routing=ref["routing"][:-1]), dict(ref, extra=[])):
-        assert compare(changed)["canary_equivalence_passed"] is False
+        assert compare(changed)["canary_replay_passed"] is False
     changed = deepcopy(ref)
     for row in changed["discovery"]:
         row["turns"][0]["raw_text"] = "altered private text"
     evidence = compare(changed)
-    assert evidence["canary_equivalence_mismatch_count"] == 8
-    assert len(evidence["canary_equivalence_first_mismatches"]) == 5
+    assert evidence["canary_replay_mismatch_count"] == 8
+    assert [d["index"] for d in evidence["canary_replay_first_mismatches"]] == list(range(5))
     assert "altered private text" not in json.dumps(evidence)
+
+
+def test_canary_replay_rejects_shape_order_and_adapter_drift(timing_rows):
+    sample = data.canary_audit({TIMING: timing_rows["H"]})
+    results, timing = runner._audit(SimpleNamespace(tokenizer=data.SyntheticTokenizer()), sample, "hegel",
+                                    tiny=True, return_timing=True)
+    timing["discovery"].update(local_initial_sizes=[[4], [4]], active_batch_sizes=[[4, 3, 1], [4, 2, 1]])
+    assert runner._shape_histogram(timing)["discovery"] == {"1": 2, "2": 1, "3": 1, "4": 2}
+    for changed in (dict(local_initial_sizes=[[3], [5]]), dict(active_batch_sizes=[[4, 2, 1], [4, 3, 1]]),
+                    dict(active_batch_sizes=[[4, 2, 1], [4, 2, 1]])):
+        other = deepcopy(timing)
+        other["discovery"].update(changed)
+        evidence = _compare_replay(sample, results, results, timing, other)
+        assert evidence["canary_replay_mismatch_count"] == 0 and not evidence["canary_replay_passed"]
+        assert not _forecast(**evidence)["repricing_passed"]
+    incomplete = dict(timing)
+    del incomplete["routing"]
+    assert not _compare_replay(sample, results, results, incomplete, incomplete)["canary_replay_passed"]
+    for hashes in (("a", "b", "a"), ("b", "b", "b")):
+        evidence = _compare_replay(sample, results, results, timing, timing, tuple(x * 64 for x in hashes))
+        assert not evidence["canary_replay_passed"] and not _forecast(**evidence)["repricing_passed"]
+
+
+def test_canary_adapter_mutation_aborts_before_second_pass(monkeypatch, tmp_path, timing_rows):
+    import torch
+
+    bundle = _cpu_decoder_bundle()
+    digest = runner.ranks.weights_sha256(bundle.trainable)
+    calls = []
+
+    def mutate(bundle, sample, arm, **options):
+        calls.append(options)
+        with torch.no_grad():
+            next(iter(bundle.trainable.values())).add_(1.)
+        return {}, {}
+
+    monkeypatch.setattr(runner, "_fit", lambda *a, **kw: dict(adapter_sha256=digest))
+    monkeypatch.setattr(runner, "_audit", mutate)
+    report = dict(cell="H", arm="hegel", stage="canary", world_size=2, synthetic=True)
+    with pytest.raises(ValueError, match="Changed C2c weights during inference"):
+        runner._stage_work(bundle, {TIMING: timing_rows["H"]}, report, {}, True, tmp_path)
+    assert calls == [dict(tiny=True, audit_batch_size=12, width_batch_size=8, return_timing=True)]
+    assert "canary_replay_passed" not in report and not list(tmp_path.iterdir())
 
 
 def test_canary_full_command_truncation_fails_repricing(monkeypatch, tmp_path, timing_rows):
@@ -922,18 +1185,20 @@ def test_canary_full_command_truncation_fails_repricing(monkeypatch, tmp_path, t
                  audit_prompt_tokens=10000, audit_actor_tokens=2000, canary_train_prompt_tokens=200,
                  canary_train_actor_tokens=56, canary_audit_turns=100, canary_audit_prompt_tokens=1000,
                  canary_audit_actor_tokens=200)
-    runner._stage_work(SimpleNamespace(tokenizer=tokenizer, trainable={}), {TIMING: timing_rows["H"]},
-                       report, stats, True, tmp_path)
-    assert verified == [{}, {}]
-    assert truncated and report["reference_audit_rows"] == report["audit_rows"] == 96
+    bundle = SimpleNamespace(tokenizer=tokenizer, trainable={}, device=SimpleNamespace(type="cpu"))
+    runner._stage_work(bundle, {TIMING: timing_rows["H"]}, report, stats, True, tmp_path)
+    assert verified == [{}, {}, {}]
+    assert truncated and report["canary_replay_pass1_rows"] == report["canary_replay_pass2_rows"] == 96
     # All 16 width probes deliberately stop at the short limit and contribute no errors.
-    assert report["reference_audit_integrity_errors"] == 1
-    assert report["canary_audit_integrity_errors"] == 0
-    assert not report["canary_equivalence_passed"] and report["canary_equivalence_mismatch_count"] == 1
+    assert report["canary_replay_pass1_integrity_errors"] == report["canary_audit_integrity_errors"] == 1
+    assert report["canary_replay_pass1_full_command_truncations"] == report["canary_replay_full_command_truncations"] == 1
+    assert report["canary_replay_pass2_integrity_errors"] == report["canary_replay_pass2_full_command_truncations"] == 0
+    assert not report["canary_replay_passed"] and report["canary_replay_mismatch_count"] == 1
     caps = dict.fromkeys(("canary", "train", "train_audit", "total"), Decimal("100"))
     assert runner._reprice(report, stats, caps, 5)["repricing_passed"] is False
-    clean = dict(report, reference_audit_integrity_errors=0, canary_equivalence_passed=True,
-                 canary_equivalence_mismatch_count=0)
+    clean = dict(report)
+    runner._stage_work(bundle, {TIMING: timing_rows["H"]}, clean, stats, True, tmp_path)
+    assert clean["canary_replay_passed"] and clean["canary_replay_full_command_truncations"] == 0
     assert runner._reprice(clean, stats, caps, 5)["repricing_passed"] is True
 
 
@@ -1491,6 +1756,7 @@ def _assert_geometry(timing, counts, groups, *, reference=False):
     assert set(timing) == set(counts)
     for name, expected in zip(counts, groups, strict=True):
         group = timing[name]
+        assert group["kind"] == name.removeprefix("train_audit_").split(":")[-1]
         size = 4 if reference else (8 if name.endswith("width_surrogate") else 12)
         assert group["seconds"] >= 0 and group["rows"] == counts[name]
         assert group["per_rank_batch_size"] == size and group["initial_groups"] == expected
@@ -1503,17 +1769,37 @@ def _assert_geometry(timing, counts, groups, *, reference=False):
                 assert active == [per_rank] * expected
 
 
+def _interleaved_controls(counts):
+    kinds = [kind for i in range(max(counts.values())) for kind in reversed(counts) if i < counts[kind]]
+    return [dict(kind=kind, index=i, prompt_text=f"{kind}:{i}" + "x" * ((7 * i) % 19))
+            for i, kind in enumerate(kinds)]
+
+
+@pytest.mark.parametrize("name", ["regression_controls", "train_audit_regression_controls"])
+def test_homogeneous_control_partition_preserves_interleaved_order(name):
+    controls = _interleaved_controls(CONTROLS)
+    groups = runner._build_homogeneous_audit_groups({name: controls})
+    assert list(groups) == ["regression_controls:" + k for k in CONTROLS]
+    for kind, n in CONTROLS.items():
+        tags = groups["regression_controls:" + kind]
+        assert tags == [(name, i) for i, r in enumerate(controls) if r["kind"] == kind]
+        assert len(tags) == n
+    assert sorted(index for tags in groups.values() for _, index in tags) == list(range(864))
+
+
 def _gloo_audit_index_rehearsal(rank):
     """Identify each emitted position independently of the host policy and test an empty rank tail."""
     def rows(counts):
-        return {k: [dict(kind=k.removeprefix("train_audit_"), prompt_text=f"{k}:{i}", index=i)
-                    for i in range(n)] for k, n in counts.items()}
+        return {k: (_interleaved_controls(CONTROLS) if k == "train_audit_regression_controls"
+                    else [dict(kind=k.removeprefix("train_audit_"), prompt_text=f"{k}:{i}", index=i)
+                          for i in range(n)]) for k, n in counts.items()}
+
+    seen = defaultdict(list)
 
     def indexed_batch(actor, batch, worlds, arm, *, active_batch_sizes):
         active_batch_sizes.append(len(batch))
-        if batch[0]["kind"] == "discovery":
-            assert [row["kind"] for row in batch] == [k for k in ("discovery", "settlement", "routing")
-                                                      for _ in range(4)]
+        kind, = {r["kind"] for r in batch}
+        seen[kind].extend(r["index"] for r in batch)
         return [dict(prompt_sha256=runner._prompt_hash(row["prompt_text"]), index=row["index"], rank=rank)
                 for row in batch]
 
@@ -1522,17 +1808,29 @@ def _gloo_audit_index_rehearsal(rank):
         patch.setattr(data, "train_worlds", lambda: [])
         opts = dict(tiny=False, return_timing=True)
         _, baseline = runner._audit(None, rows(AUDITS), "hegel", audit_batch_size=4, width_batch_size=4, **opts)
-        _assert_geometry(baseline, AUDITS, (144, 144, 12, 112, 108), reference=True)
+        _assert_geometry(baseline, AUDIT_GROUPS, (144, 144, 12, 112, 36, 24, 48), reference=True)
         assert sum(b["initial_groups"] for b in baseline.values()) == 520
-        for counts, combine in ((TIMING_COUNTS, True), ({"expired_t7": 25, "width_surrogate": 19}, False)):
-            results, timing = runner._audit(None, rows(counts), "hegel", combine_timing_controls=combine, **opts)
+        for counts in (TIMING_COUNTS, {"expired_t7": 25, "width_surrogate": 19}):
+            results, timing = runner._audit(None, rows(counts), "hegel", **opts)
             assert list(results) == list(counts)
             for name, n in counts.items():
                 assert [(rec["index"], rec["rank"]) for rec in results[name]] == [(i, i % 2) for i in range(n)]
-            if not combine:
+            if counts == TIMING_COUNTS:
+                _assert_geometry(timing, counts, (1,) * 7)
+            else:
                 assert timing["expired_t7"]["local_initial_sizes"] == [[12, 1], [12, 0]]
                 assert timing["expired_t7"]["active_batch_sizes"] == [[12, 1], [12]]
                 assert timing["width_surrogate"]["local_initial_sizes"] == [[8, 2], [8, 1]]
+        for counts, sizes in ((dict.fromkeys(CONTROLS, 24), (1, 1, 1)), (CONTROLS, (12, 8, 16))):
+            seen.clear()
+            controls = _interleaved_controls(counts)
+            results, timing = runner._audit(None, dict(regression_controls=controls), "hegel", **opts)
+            _assert_geometry(timing, {"regression_controls:" + k: n for k, n in counts.items()}, sizes)
+            assert [r["index"] for r in results["regression_controls"]] == list(range(len(controls)))
+            for kind in counts:
+                indices = [i for i, r in enumerate(controls) if r["kind"] == kind]
+                assert seen[kind] == indices[rank::2]
+                assert [results["regression_controls"][i]["rank"] for i in indices] == [0, 1] * (len(indices) // 2)
 
 
 def _worker(rank, directory, root):
@@ -1559,17 +1857,18 @@ def _worker(rank, directory, root):
         for cell in CELLS:
             canary = runner.run_c2c_canary(cell=cell, **opts)
             _assert_fit(canary, 8)
-            assert canary["repricing_passed"] and canary["audit_rows"] == canary["reference_audit_rows"] == 96
-            assert canary["canary_audit_integrity_errors"] == canary["reference_audit_integrity_errors"] == 0
-            assert canary["canary_equivalence_passed"] and canary["canary_equivalence_rows_compared"] == 96
-            assert canary["canary_equivalence_mismatch_count"] == 0 and not canary["canary_equivalence_first_mismatches"]
-            assert canary["audit_speedup_ratio"] == canary["reference_audit_seconds"] / canary["audit_seconds"]
+            assert canary["repricing_passed"] and canary["audit_rows"] == 96
+            assert protocol._passed_canary_checks(canary) and not protocol._has_legacy_r4_equivalence_fields(canary)
+            assert canary["canary_replay_passed"] and canary["canary_replay_rows_compared"] == 96
+            assert canary["canary_replay_mismatch_count"] == 0 and not canary["canary_replay_first_mismatches"]
+            assert canary["canary_audit_integrity_errors"] == canary["canary_replay_full_command_truncations"] == 0
+            assert canary["audit_seconds"] == canary["canary_replay_slower_seconds"] == max(
+                canary["canary_replay_pass1_seconds"], canary["canary_replay_pass2_seconds"])
             assert canary["inference_config"] == protocol.C2C_INFERENCE_CONFIG
-            _assert_geometry(canary["reference_audit_timing_breakdown"], TIMING_COUNTS,
-                             (2, 3, 2, 2, 1, 1, 1), reference=True)
-            _assert_geometry(canary["optimized_audit_timing_breakdown"],
-                             dict(d2_twins=16, expired_t7=24, missing_peer_vs_focal=16,
-                                  width_surrogate=16, regression_controls_timing=24), (1,) * 5)
+            for i in (1, 2):
+                timing = canary[f"canary_replay_pass{i}_timing_breakdown"]
+                _assert_geometry(timing, TIMING_COUNTS, (1,) * 7)
+                assert canary[f"canary_replay_pass{i}_shape_histogram"] == runner._shape_histogram(timing)
             assert not list(root.glob("*train_progress*"))
             assert not (root / protocol.c2c_filename(cell, "train_last_step.json")).exists()
             canary_weights[cell] = canary["adapter_sha256"]
@@ -1589,7 +1888,8 @@ def _worker(rank, directory, root):
             _provenance(audit)
             assert audit["adapter_sha256"] == terminal[cell] and audit["terminal_pair"] == terminal
             assert audit["rows_seen"] == 4160 and audit["completed_updates"] == 528
-            _assert_geometry(audit["audit_timing_breakdown"], AUDITS, (48, 48, 4, 56, 36))
+            _assert_geometry(audit["audit_timing_breakdown"], AUDIT_GROUPS, (48, 48, 4, 56, 12, 8, 16))
+            assert audit["audit_shape_histogram"] == runner._shape_histogram(audit["audit_timing_breakdown"])
             assert sum(b["initial_groups"] for b in audit["audit_timing_breakdown"].values()) == 192
             assert audit["screen"]["passed"] is True
             assert audit["scores"]["d2_twins"]["both_admitted"] == 576
@@ -1611,8 +1911,9 @@ def test_gloo_synthetic_two_rank_terminal_pair_and_receipts(certified, tmp_path,
         meta = state["events"][0]["metadata"]
         canary = json.loads((tmp_path / protocol.c2c_filename(cell, "canary_receipt.json")).read_bytes())
         assert protocol.verify_c2c_receipt(canary, ledger.key_path)
-        for key in ("canary_audit_integrity_errors", "canary_equivalence_passed", "canary_equivalence_mismatch_count",
-                    "reference_audit_integrity_errors", "reference_audit_seconds", "audit_seconds", "overflow_skips",
+        assert protocol._passed_canary_checks(meta) and not protocol._has_legacy_r4_equivalence_fields(meta)
+        assert state["inference_config"] == protocol.C2C_INFERENCE_CONFIG
+        for key in (*_replay_metadata(), "repricing_passed",
                     "train_admit_gpu_h_exact", "train_audit_admit_gpu_h_exact", "canary_admit_gpu_h_exact",
                     "total_admit_gpu_h_exact"):
             assert meta[key] == canary[key]
@@ -1635,6 +1936,7 @@ def test_gloo_synthetic_two_rank_terminal_pair_and_receipts(certified, tmp_path,
         for stage in ("train", "train_audit"):
             receipt = json.loads((tmp_path / protocol.c2c_filename(cell, stage + "_receipt.json")).read_bytes())
             assert protocol.verify_c2c_receipt(receipt, ledger.key_path)
+            assert receipt["inference_config"] == protocol.C2C_INFERENCE_CONFIG
             assert result["terminal_pair"][cell] == receipt["adapter_sha256"]
     for path in (tmp_path / protocol.c2c_filename("H", "train_audit_receipt.json"),
                  tmp_path / "models" / "G_c2c" / "xpsr96_adapter.json",

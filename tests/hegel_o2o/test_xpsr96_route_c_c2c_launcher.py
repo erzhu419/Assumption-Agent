@@ -2,7 +2,9 @@
 
 import ast
 from contextlib import nullcontext
+from copy import deepcopy
 from decimal import Decimal, ROUND_DOWN
+from functools import cache
 from hashlib import sha256
 import json
 import os
@@ -25,6 +27,9 @@ from hegel_o2o.cross_domain_revision import (
 DOCS = Path(__file__).resolve().parents[2] / "docs" / "hegel_o2o"
 CERT = proto.ROUTE_C_C2C_CPU_CERTIFICATE_NAME
 R3_CERT = "xpsr96_route_c_c2c_r3_cpu_certificate.json"
+R4_CERT = "xpsr96_route_c_c2c_r4_cpu_certificate.json"
+R5 = "option_r5_opt_b12_symm"
+NANO = Decimal("0.000000001")
 CELLS = ("H", "G")
 STAGES = ("canary", "train", "train_audit")
 TIMING = dict(poll_interval_seconds=.02, shutdown_margin_seconds=.2, kill_timeout_seconds=.4,
@@ -62,7 +67,7 @@ def _inputs(root, *, synthetic=True, job_id="job-37", **kwargs):
                                      implementation_files_sha256=proto.current_c2c_implementation_files_sha256(),
                                      **proto.C2C_PROVENANCE))
     else:
-        source_cert = DOCS / (CERT if kwargs.get("amendment") == "option_r4_opt" else R3_CERT)
+        source_cert = DOCS / {"option_r4_opt": R4_CERT, R5: CERT}.get(kwargs.get("amendment"), R3_CERT)
         (datasets / CERT).write_bytes(source_cert.read_bytes())
         (root / "model").mkdir()
         (root / "parent.json").write_text("{}")
@@ -106,11 +111,15 @@ def test_certified_29_file_closure_and_r3_certificate_unchanged():
     r3_raw = (DOCS / R3_CERT).read_bytes()
     assert sha256(r3_raw).hexdigest() == launch.PUBLISHED_C2C_R3_CERTIFICATE_SHA256 == (
         "a7c0c22f9b806ddf5dc391b133cf1bd9f986d48f0c98b563f6c891f06e181e29")
-    r4_raw = (DOCS / CERT).read_bytes()
+    r4_raw = (DOCS / R4_CERT).read_bytes()
     assert sha256(r4_raw).hexdigest() == launch.PUBLISHED_C2C_R4_CERTIFICATE_SHA256 == (
         "eb67f46a06796dde228dd528f179087cd00142cc9a723dc783b637f3df41b1a8")
-    assert launch.PUBLISHED_C2C_R4_CERTIFICATE_SHA256 != launch.PUBLISHED_C2C_R3_CERTIFICATE_SHA256
-    r3_cert, r4_cert = json.loads(r3_raw), json.loads(r4_raw)
+    r5_raw = (DOCS / CERT).read_bytes()
+    assert sha256(r5_raw).hexdigest() == launch.PUBLISHED_C2C_R5_CERTIFICATE_SHA256 == (
+        "4a73e56049e8a6650409523189f63094c827cfb61cd186627213b976cd27a244")
+    assert len({launch.PUBLISHED_C2C_R3_CERTIFICATE_SHA256, launch.PUBLISHED_C2C_R4_CERTIFICATE_SHA256,
+                launch.PUBLISHED_C2C_R5_CERTIFICATE_SHA256}) == 3
+    r3_cert, r4_cert, r5_cert = json.loads(r3_raw), json.loads(r4_raw), json.loads(r5_raw)
     files = proto.current_c2c_implementation_files_sha256()
     previous = r3_cert["implementation_files_sha256"]
     assert len(files) == 29 and files.keys() == previous.keys()
@@ -118,12 +127,17 @@ def test_certified_29_file_closure_and_r3_certificate_unchanged():
         "route_c_c2c_protocol.py", "route_c_c2c_runner.py"}
     assert r4_cert["passed"] is True and r4_cert["synthetic"] is False
     assert r4_cert["gpu_execution_authorized"] is False
-    assert r4_cert["implementation_files_sha256"] == files
-    assert r4_cert["cells"] == r3_cert["cells"]
-    assert r4_cert["per_cell_stats"] == r3_cert["per_cell_stats"]
-    assert r4_cert["budget_repricing"] == r3_cert["budget_repricing"]
+    assert {k for k in files if r4_cert["implementation_files_sha256"][k] != files[k]} == {
+        "route_c_c2c_protocol.py", "route_c_c2c_runner.py"}
+    assert r5_cert["passed"] is True and r5_cert["synthetic"] is False and r5_cert["gpu_execution_authorized"] is False
+    assert r5_cert["implementation_files_sha256"] == files
+    assert r4_cert["cells"] == r5_cert["cells"] == r3_cert["cells"]
+    assert r4_cert["per_cell_stats"] == r5_cert["per_cell_stats"] == r3_cert["per_cell_stats"]
+    assert r4_cert["budget_repricing"] == r5_cert["budget_repricing"] == r3_cert["budget_repricing"]
     assert sha256((DOCS / "XPSR96_ROUTE_C_C2C_CPU_CERTIFICATION_REPORT.md").read_bytes()).hexdigest() == (
         "03e764356ff7ffb07f89c14630554e93a710302a5c8b8dd8e130fd8eb2298388")
+    assert sha256((DOCS / "XPSR96_ROUTE_C_C2C_R4_OPT_CPU_CERTIFICATION_REPORT.md").read_bytes()).hexdigest() == (
+        "eaf4259b6f960e363a62dd0a7d605e2f520373ad3e0dfbfabeb4793c57fc6a6f")
     caps = launch.AUTHORIZED_STAGE_CAPS_EXACT
     assert caps == {c: {k: str(v) for k, v in row.items()}
                     for c, row in r3_cert["budget_repricing"]["caps"].items()}
@@ -134,12 +148,12 @@ def test_certified_29_file_closure_and_r3_certificate_unchanged():
     assert launch.RATIFIED_CARRY_IN_GPU_H == Decimal("54.222579194")
 
 
-def _use_historical_closure(monkeypatch):
-    """Exercise legacy production validation against the original R3 certificate."""
-    files = _load(DOCS / R3_CERT)["implementation_files_sha256"]
+def _use_historical_closure(monkeypatch, certificate=R3_CERT):
+    """Exercise historical production validation with the corresponding implementation."""
+    files = _load(DOCS / certificate)["implementation_files_sha256"]
     for module in (proto, runner):
         monkeypatch.setattr(module, "current_c2c_implementation_files_sha256", lambda: files.copy())
-    monkeypatch.setattr(runner, "_PUBLISHED_C2C_CERTIFICATE", DOCS / R3_CERT)
+    monkeypatch.setattr(runner, "_PUBLISHED_C2C_CERTIFICATE", DOCS / certificate)
 
 
 def _archived_run1(root, monkeypatch):
@@ -1126,15 +1140,27 @@ def test_invalid_allocation_start_is_sealed_without_spawning(tmp_path, epoch):
     assert receipt["status"] == "preflight_failed" and not receipt["worker_pids"]
 
 
-def _admission_fields(cell, train, audit, canary=.1):
+@cache
+def _contract_fixtures():
+    return runpy.run_path(str(Path(__file__).with_name("test_xpsr96_route_c_c2c.py")))
+
+
+def _admission_fields(cell, train, audit, canary=.1, *, historical=False):
     stressed = proto.compute_stressed_c2c_repricing(
         cell, raw_canary_gpu_h=canary, raw_train_gpu_h=train, raw_train_audit_gpu_h=audit, synthetic=True)
+    if historical:
+        replay = dict(reference_audit_integrity_errors=0, canary_equivalence_passed=True,
+                      canary_equivalence_rows_compared=96, canary_equivalence_mismatch_count=0,
+                      audit_seconds=1., reference_audit_seconds=2.)
+    else:
+        replay = _contract_fixtures()["_replay_metadata"]()
+        replay["adapter_sha256"] = ("b" if cell == "H" else "d") * 64
+        for position in ("before", "between", "after"):
+            replay["canary_replay_adapter_sha256_" + position] = replay["adapter_sha256"]
     return dict(train_proj_gpu_h=train, train_audit_proj_gpu_h=audit,
-                reference_audit_integrity_errors=0, canary_equivalence_passed=True,
-                canary_equivalence_rows_compared=96, canary_equivalence_mismatch_count=0,
-                audit_seconds=1., reference_audit_seconds=2.,
                 live_projected_gpu_h=dict(canary=canary, train=train, train_audit=audit,
                                           total=canary + train + audit),
+                **replay,
                 **{key: value for key, value in stressed.items() if key.endswith("_admit_gpu_h_exact")})
 
 
@@ -1148,7 +1174,7 @@ def _dispatch_fields(cell, train, audit, canary):
     return fields
 
 
-def _canaries(m, *, change=None, projections=None, stressed=False):
+def _canaries(m, *, change=None, projections=None, stressed=False, allocation=None):
     out = Path(m["out_dir"])
     out.mkdir(exist_ok=True)
     for cell in CELLS:
@@ -1163,16 +1189,23 @@ def _canaries(m, *, change=None, projections=None, stressed=False):
                     train_proj_gpu_h=2., train_audit_proj_gpu_h=2.)
         if projections:
             meta["train_proj_gpu_h"], meta["train_audit_proj_gpu_h"] = projections[cell]
-        if stressed:
-            meta.update(_admission_fields(cell, meta["train_proj_gpu_h"], meta["train_audit_proj_gpu_h"]))
-        caps = proto._stage_caps(m["caps"][cell], True)
-        receipt = dict(binding, stage="canary", stage_caps={k: float(v) for k, v in caps.items()}, **meta)
+        r5 = m.get("amendment_id") == launch.AMENDED_OPTION_R5_OPT_B12_SYMM_AMENDMENT_ID
+        if stressed or r5:
+            meta.update(_admission_fields(cell, meta["train_proj_gpu_h"], meta["train_audit_proj_gpu_h"],
+                                          historical=not r5))
+        caps = ledger.stage_caps if allocation else proto._stage_caps(m["caps"][cell], True)
+        receipt = dict(binding, stage="canary", stage_caps={k: float(v) for k, v in caps.items()}, **deepcopy(meta))
+        if allocation:
+            receipt.update(lease_id=allocation["lease_id"], launch_manifest_sha256=allocation["manifest_sha256"])
         if cell == "G" and change:
             change(receipt, meta)
         signed = proto.sign_c2c_receipt(receipt, ledger.key_path)
         meta["receipt_sha256"] = _write(runner._artifact(out, cell, "canary_receipt"), signed)
-        state = dict(binding, caps_exact=m["caps"][cell], events=[dict(stage="canary", status="completed", metadata=meta)],
+        state = dict(binding, caps_exact={k: str(v) for k, v in caps.items()},
+                     events=[dict(stage="canary", status="completed", gpu_hours_exact="0.1", metadata=meta)],
                      total_spent_exact="0.1")
+        if r5:
+            state["inference_config"] = proto.C2C_INFERENCE_CONFIG
         _write(ledger.path, proto.sign_c2c_receipt(state, ledger.key_path))
 
 
@@ -1366,9 +1399,10 @@ def _option_a_dispatch(tmp_path, monkeypatch, h_audit=2.70, g_audit=2.70):
                           source_adapter_sha256=proto.C2C_CELL_CONFIG[cell]["source_adapter_sha256"]) as ticket:
             now += {"canary": 360, "train": 5040 if cell == "H" else 5400, "train_audit": 4752}[name]
             meta = dict(nvml_peak_bytes=0, overflow_skips=0, adapter_sha256=("b" if cell == "H" else "d") * 64,
+                        inference_config=proto.C2C_INFERENCE_CONFIG,
                         **proto.C2C_PROVENANCE)
             if name == "canary":
-                meta.update(canary_audit_integrity_errors=0, repricing_passed=True,
+                meta.update(repricing_passed=True,
                             **_dispatch_fields(cell, 2.70, h_audit if cell == "H" else g_audit, .2))
             else:
                 meta["completed_updates"] = 528
@@ -2113,13 +2147,20 @@ def _tiny_gloo(scenario):
     import torch
 
     torch.set_num_threads(1)
-    scores = runpy.run_path(str(Path(__file__).with_name("test_xpsr96_route_c_c2c.py")))["_scores"]
+    scores = _contract_fixtures()["_scores"]
 
     def banks(directory, cell, cert, *, banks_required):
         assert cert["synthetic"] is True and torch.distributed.get_backend() == "gloo"
         assert torch.distributed.get_world_size() == 2
         assert tuple(banks_required) in (runner.data._BLOCKS, runner.data._AUDIT,
                                          (runner.data._BLOCKS[0], runner.data._CANARY))
+        if tuple(banks_required) == runner.data._AUDIT:
+            hidden = {bank: [dict(cell=cell, kind=bank.removeprefix("train_audit_"), prompt_text=f"{bank}-{i}")
+                             for i in range(16)] for bank in runner.data._AUDIT[:-1]}
+            hidden[runner.data._AUDIT[-1]] = [
+                dict(cell=cell, kind=kind, prompt_text=f"hidden-{kind}-{i}") for i in range(24)
+                for kind in ("routing", "discovery", "settlement")]
+            return hidden
         return {"cell": cell}
 
     def fit(bundle, banks, *, canary, tiny, stats, directory, cell):
@@ -2143,20 +2184,25 @@ def _tiny_gloo(scenario):
         return {kind: [dict(kind=kind, prompt_text=f"{kind}-{i}") for i in range(count)]
                 for kind, count in runner.data._CANARY_COUNTS.items()}
 
-    def audit(bundle, banks, arm, *, tiny, return_timing=False, **geometry):
-        assert tiny and return_timing
-        if "cell" in banks:
-            return {banks["cell"]: [dict(integrity_errors=0)]}, {}
-        rows = {kind: [dict(prompt_sha256=runner._prompt_hash(r["prompt_text"]), turns=[dict(actor_ids=[1])],
-                            integrity_errors=0)
-                       for r in group] for kind, group in banks.items()}
-        if scenario == "token_diff" and geometry["combine_timing_controls"]:
-            rows["routing"][0]["turns"][0]["actor_ids"][0] = 2
-        return rows, {}
+    seen = set()
+
+    def audit_batch(actor, rows, worlds, arm, *, active_batch_sizes):
+        assert len({row["kind"] for row in rows}) == 1
+        active_batch_sizes.append(len(rows))
+        records = []
+        for row in rows:
+            prompt = row["prompt_text"]
+            changed = scenario == "token_diff" and prompt == "discovery-5" and prompt in seen
+            seen.add(prompt)
+            stop = "max_new_tokens" if row["kind"] == "width_surrogate" else "eos"
+            records.append(dict(prompt_sha256=runner._prompt_hash(prompt), integrity_errors=0,
+                                turns=[dict(actor_ids=[2 if changed else 1], stop_reason=stop)],
+                                delivery=0 if changed else 1))
+        return records
 
     def summarize(banks, results):
         census = scores()
-        if banks["cell"] == "H":
+        if banks[runner.data._AUDIT[0]][0]["cell"] == "H":
             if scenario == "scientific":
                 census["width_surrogate"]["check_3"] = 425
             if scenario == "integrity":
@@ -2165,8 +2211,9 @@ def _tiny_gloo(scenario):
 
     runner.data.load_c2c_cell_datasets = banks
     runner.data.canary_audit = sample
+    runner.data.train_worlds = lambda: ()
     runner._fit = fit
-    runner._audit = audit
+    runner._audit_batch = audit_batch
     runner._summarize = summarize
 
 
@@ -2270,9 +2317,7 @@ def test_full_synthetic_two_rank_gloo_campaign_and_scientific_failure_continuati
         launch.verify_completed_c2c_campaign(out, synthetic=True, require_post_release=True)
 
 
-_RUN2_H_TIMINGS = dict(cell="H", world_size=2, canary_audit_integrity_errors=0, overflow_skips=0,
-                       reference_audit_integrity_errors=0, canary_equivalence_passed=True,
-                       canary_equivalence_mismatch_count=0,
+_RUN2_H_TIMINGS = dict(cell="H", world_size=2,
                        pre_reservation_validation_seconds=2.7785242650134023,
                        setup_seconds=11.341541233006865, fit_seconds=48.78600167200784,
                        gradient_step_seconds=15.19958389000385, plain_steps_seconds=33.42345789200044,
@@ -2280,13 +2325,22 @@ _RUN2_H_TIMINGS = dict(cell="H", world_size=2, canary_audit_integrity_errors=0, 
 _RUN2_H_ELAPSED = 222.0634008580000
 
 
+def _price_historical_timing(report, stats, caps, elapsed):
+    # Exercise the current price rule with a clean replay at the historical measured rate.
+    timing = dict(_contract_fixtures()["_replay_metadata"](), **report)
+    timing.update(canary_replay_pass1_seconds=report["audit_seconds"],
+                  canary_replay_pass2_seconds=report["audit_seconds"],
+                  canary_replay_slower_seconds=report["audit_seconds"])
+    return runner._reprice(timing, stats, caps, elapsed)
+
+
 def test_option_b2_replays_run2_h_against_certified_work():
-    stats = _load(DOCS / CERT)["per_cell_stats"]["H"]
+    stats = _load(DOCS / R3_CERT)["per_cell_stats"]["H"]
     for row, passed in ((launch.AMENDED_OPTION_A_STAGE_CAPS_EXACT["H"], False),
                         (launch.AMENDED_OPTION_B2_STAGE_CAPS_EXACT["H"], True)):
         caps = proto._stage_caps(row, True)
-        replay = runner._reprice(_RUN2_H_TIMINGS, stats, caps, _RUN2_H_ELAPSED)
-        # R2/R3 used raw projections. These same timings fail stressed R4 admission.
+        replay = _price_historical_timing(_RUN2_H_TIMINGS, stats, caps, _RUN2_H_ELAPSED)
+        # R2/R3 used raw projections. These same timings fail stressed admission.
         assert all(Decimal(str(v)) <= caps[k] for k, v in replay["live_projected_gpu_h"].items()) is passed
         assert replay["repricing_passed"] is False
         assert replay["live_projected_gpu_h"]["total"] == pytest.approx(5.4154, abs=.0002)
@@ -2301,7 +2355,7 @@ def test_option_b2_replays_run2_h_against_certified_work():
 def test_option_b2_g_decode_sensitivity_and_dual_gate(tmp_path, monkeypatch, speed, audit, total,
                                                       passes_b2, passes_a2):
     m, _, _ = _b2_inputs(tmp_path, monkeypatch)
-    stats = _load(DOCS / CERT)["per_cell_stats"]
+    stats = _load(DOCS / R3_CERT)["per_cell_stats"]
     h = _RUN2_H_TIMINGS
     # Preserve H's fit throughput and vary only G's decode throughput per certified work unit.
     def tokens(cell):
@@ -2323,7 +2377,7 @@ def test_option_b2_g_decode_sensitivity_and_dual_gate(tmp_path, monkeypatch, spe
     for cell, report, duration in (("H", h, _RUN2_H_ELAPSED), ("G", g, elapsed)):
         for row, passed in ((dict(m["caps"][cell], **a2[cell]), passes_a2), (m["caps"][cell], passes_b2)):
             caps = proto._stage_caps(row, True)
-            replay = runner._reprice(report, stats[cell], caps, duration)
+            replay = _price_historical_timing(report, stats[cell], caps, duration)
             expected = cell == "H" or passed
             assert replay["repricing_passed"] is False
             costs[cell] = replay["live_projected_gpu_h"]
@@ -2379,9 +2433,10 @@ def _b2_dispatch(tmp_path, monkeypatch, *, veto=None, missing=None, g_audit=4.97
                           source_adapter_sha256=proto.C2C_CELL_CONFIG[cell]["source_adapter_sha256"]) as ticket:
             now += {"H": dict(canary=360, train=2700), "G": dict(canary=504, train=3420)}[cell][name]
             meta = dict(nvml_peak_bytes=0, overflow_skips=0, adapter_sha256=("b" if cell == "H" else "d") * 64,
+                        inference_config=proto.C2C_INFERENCE_CONFIG,
                         **proto.C2C_PROVENANCE)
             if name == "canary":
-                meta.update(canary_audit_integrity_errors=0, repricing_passed=cell != veto or bool(missing),
+                meta.update(repricing_passed=cell != veto or bool(missing),
                             **_dispatch_fields(cell, 1.5 if cell == "H" else 1.8,
                                                3.8 if cell == "H" else g_audit, .20 if cell == "H" else .28))
                 if cell == veto and missing:
@@ -2485,7 +2540,7 @@ def _r3_timeout(campaign):
         ledger = launch._ledger(out, cell, m, True)
         proto._create_receipt_key(ledger.key_path)
         uid = f"r3-{cell}"
-        binding = dict(synthetic=True, world_size=2,
+        binding = dict(synthetic=True, world_size=2, inference_config=proto.C2C_INFERENCE_CONFIG,
                        hardware_profile=dict(host="synthetic", world_size=2, synthetic=True),
                        source_parent_ledger_sha256=proto.SOURCE_PARENT_LEDGER_SHA256,
                        source_adapter_sha256=proto.C2C_CELL_CONFIG[cell]["source_adapter_sha256"],
@@ -2511,7 +2566,7 @@ def _r3_timeout(campaign):
         _write(ledger.path, ledger._snapshot(uid, binding, events))
 
 
-def _r4_inputs(root, monkeypatch, **kwargs):
+def _r4_inputs(root, monkeypatch, *, job_id="t300004", **kwargs):
     for name in launch._SCHEDULER_JOB_VARS:
         monkeypatch.delenv(name, raising=False)
     with monkeypatch.context() as previous:
@@ -2526,7 +2581,7 @@ def _r4_inputs(root, monkeypatch, **kwargs):
         is_allocation_active=lambda _: False, allocation_wall_seconds=Decimal("2.034887919") * 1800)
     assert final["combined_c2c_gross_gpu_h"] == "2.288757569"
     r1, r2 = m["archived_prior_attempts"]
-    return _inputs(root, amendment="option_r4_opt", job_id="t300004",
+    return _inputs(root, amendment="option_r4_opt", job_id=job_id,
                    prior_out_dir=r1["prior_out_dir"], prior_lease_path=r1["prior_lease_path"],
                    prior_run2_out_dir=r2["prior_out_dir"], prior_run2_lease_path=r2["prior_lease_path"],
                    prior_run3_out_dir=m["out_dir"], prior_run3_lease_path=m["lease_path"], **kwargs)
@@ -2783,6 +2838,7 @@ def test_r4_opt_consumes_once_before_entry_and_across_destinations(tmp_path, mon
 
 
 def test_r4_opt_production_certificate_and_device_identity(tmp_path, monkeypatch):
+    _use_historical_closure(monkeypatch, R4_CERT)
     inventory = {i: (f"fixture-card-{i}", "NVIDIA GeForce RTX 3080 Ti") for i in (0, 1)}
     hashes = sorted(sha256(card.encode("ascii")).hexdigest() for card, _ in inventory.values())
     m, path, pin = _inputs(tmp_path, synthetic=False, amendment="option_r4_opt",
@@ -2798,7 +2854,7 @@ def test_r4_opt_production_certificate_and_device_identity(tmp_path, monkeypatch
     assert all(card not in path.read_text() for card, _ in inventory.values())
     run3 = m["archived_prior_attempts"][-1]
     assert run3["task_id"] == "t246088" and run3["lease_id"] == "7d81cb20804841d2a125d925a053054f"
-    # Published R4 certificate passes directly without monkeypatching once pinned.
+    # The preserved R4 closure still validates against its original certificate.
     assert m["cpu_certificate_sha256"] == launch.PUBLISHED_C2C_R4_CERTIFICATE_SHA256
     assert launch.validate_c2c_launch_manifest(path, pin) == m
     with monkeypatch.context() as unpinned:
@@ -2813,7 +2869,7 @@ def test_r4_opt_production_certificate_and_device_identity(tmp_path, monkeypatch
                      implementation_files_sha256=proto.current_c2c_implementation_files_sha256())
         with pytest.raises(ValueError):
             launch.validate_c2c_launch_manifest(path, _pin(path, stale))
-    (Path(m["datasets_dir"]) / CERT).write_bytes((DOCS / CERT).read_bytes())
+    (Path(m["datasets_dir"]) / CERT).write_bytes((DOCS / R4_CERT).read_bytes())
     _pin(path, m)
     for changes in (dict(expected_gpu_uuid_sha256s=[]), dict(expected_gpu_uuid_sha256s=[hashes[0]] * 2),
                     dict(caps=dict(m["caps"], H=dict(m["caps"]["H"], train="2.750000001"))),
@@ -2917,7 +2973,7 @@ def test_r4_opt_rechecks_stressed_residual_after_h_training(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("scenario", ["paired", "token_diff"])
-def test_r4_opt_matched_gloo_requires_equivalence_and_released_lease(tmp_path, monkeypatch, scenario):
+def test_r4_opt_matched_gloo_requires_replay_and_released_lease(tmp_path, monkeypatch, scenario):
     m, path, pin = _r4_inputs(tmp_path, monkeypatch)
     _inject_worker_fixture(monkeypatch, scenario)
     result = _r4_launch(path, pin, m, poll_interval_seconds=.02)
@@ -2929,7 +2985,7 @@ def test_r4_opt_matched_gloo_requires_equivalence_and_released_lease(tmp_path, m
         assert [(stage["cell"], stage["stage"]) for stage in outer["stages"]] == [("H", "canary")]
         folder = out / launch._QUARANTINE / "H_canary"
         report = _load(runner._artifact(folder, "H", "canary_report"))
-        assert report["canary_equivalence_mismatch_count"] == 1 and not report["repricing_passed"]
+        assert report["canary_replay_mismatch_count"] == 1 and not report["repricing_passed"]
         assert not any(path.exists() for cell in CELLS for path in launch._stage_outputs(out, cell, "train"))
         return
     assert result == 0 and outer["status"] == "completed"
@@ -2937,12 +2993,12 @@ def test_r4_opt_matched_gloo_requires_equivalence_and_released_lease(tmp_path, m
     assert len(set(outer["worker_pids"])) == 2 and outer["worker_returncodes"] == [0, 0]
     for cell in CELLS:
         report = _load(runner._artifact(out, cell, "canary_report"))
-        assert report["canary_equivalence_rows_compared"] == report["reference_audit_rows"] == report["audit_rows"] == 96
-        assert report["canary_equivalence_passed"] and report["repricing_passed"]
+        assert report["canary_replay_rows_compared"] == report["canary_replay_pass1_rows"] == report["audit_rows"] == 96
+        assert report["canary_replay_passed"] and report["repricing_passed"]
         meta = _load(runner._artifact(out, cell, "gpu_hours"))["events"][0]["metadata"]
-        for key in ("canary_equivalence_passed", "canary_equivalence_mismatch_count", "reference_audit_integrity_errors",
-                    "reference_audit_seconds", "audit_seconds", "canary_admit_gpu_h_exact", "train_admit_gpu_h_exact",
-                    "train_audit_admit_gpu_h_exact", "total_admit_gpu_h_exact"):
+        for key in ("canary_replay_passed", "canary_replay_mismatch_count", "canary_audit_integrity_errors",
+                    "canary_replay_slower_seconds", "audit_seconds", "canary_admit_gpu_h_exact",
+                    "train_admit_gpu_h_exact", "train_audit_admit_gpu_h_exact", "total_admit_gpu_h_exact"):
             assert meta[key] == report[key]
     with pytest.raises(ValueError, match="Missing post-release"):
         launch.verify_completed_c2c_campaign(out, synthetic=True)
@@ -3442,6 +3498,32 @@ def test_controller_release_and_worker_evidence_floors(tmp_path, monkeypatch, ca
         assert _load(options["lease_path"])["status"] == "released"
 
 
+@pytest.mark.parametrize("created,submitted", [(820, 860), (860, 820)])
+def test_reservation_start_includes_creation_and_submission_before_ready_gate(tmp_path, monkeypatch, created, submitted):
+    job, node = "t300005", socket.gethostname()
+    gate, marker, state = tmp_path / "ready", tmp_path / "done", tmp_path / "queue.json"
+    gate.touch()
+    os.utime(gate, (900, 900))
+    task = dict(id=job, status="done", node=node, submitted_at=submitted, started_at=1000, finished_at=2800,
+                reserve_until_file=str(marker))
+    owned = dict(owner_task_id=job, nodes=[node], until_file=str(marker), created_at=created)
+    _write(state, dict(tasks=[task], node_reservations=[owned]))
+    for supplied in (None, "900"):
+        assert launch._reservation_start(task, 1000, marker, owned, supplied, gate) == 820
+
+    def release(owner):
+        assert owner == job and marker.exists()
+        _write(state, dict(tasks=[task], node_reservations=[]))
+
+    monkeypatch.setattr(launch, "_scheduleurm", lambda *args: task)
+    monkeypatch.setattr(launch, "_epoch", lambda: Decimal(2980))
+    evidence = launch.release_scheduler_reservation(
+        job_id=job, evidence_path=tmp_path / "release.json", state_path=state, ready_gate_path=gate,
+        reservation_start_epoch="900", gpu_indices=[0, 1], gpu_process_probe=lambda: [], release_node_fn=release)
+    assert Decimal(evidence["reservation_start_epoch"]) == 820
+    assert Decimal(evidence["exclusive_reservation_seconds"]) == 2160
+
+
 @pytest.mark.parametrize("marker_time,expected,plain", [(2980, 2980, False), (2980, 2980, True), (2790, 2800, True)])
 def test_controller_recovers_before_evidence_publication_with_successor(
         tmp_path, monkeypatch, marker_time, expected, plain):
@@ -3626,11 +3708,63 @@ def test_release_coverage_before_local_mutation(tmp_path, monkeypatch, leased):
 def test_release_controller_requires_both_devices(tmp_path, monkeypatch):
     path = tmp_path / "release.json"
     monkeypatch.setattr(launch, "_scheduleurm", lambda *a: pytest.fail("scheduler called on incomplete coverage"))
+    with pytest.raises(ValueError, match="both GPUs"):
+        launch.release_scheduler_reservation(job_id="t300004", evidence_path=path, worker_pids=[], gpu_indices=[0])
     for indices in ([], ["0"], ["0", "0"], ["0", "2"], ["0", "1", "2"]):
         with pytest.raises(ValueError, match="both GPUs"):
             launch.main(["release-scheduler-reservation", "--job-id", "t300004", "--evidence-path", str(path),
                          "--owner-pid", "41", "--worker-pids", "42", *(["--gpu-indices", *indices] if indices else [])])
     assert not path.exists()
+
+
+def test_r5_failed_production_preflight_verifies_both_gpus_before_release(tmp_path, monkeypatch):
+    for name in launch._SCHEDULER_JOB_VARS:
+        monkeypatch.delenv(name, raising=False)
+    out, job, node = tmp_path / "out", "t300005", socket.gethostname()
+    start = int(launch._epoch()) - 1
+    assert launch.run_c2c_campaign(
+        tmp_path / "missing.json", out_dir=out, expected_job_id=job, amendment=R5, allocation_start_epoch=start,
+        consumption_marker_path=tmp_path / launch.OPTION_R5_OPT_B12_SYMM_CONSUMPTION_MARKER_NAME) == 1
+    outer = launch.verify_outer_receipt(out)
+    assert not outer["synthetic"] and outer["status"] == "preflight_failed" and outer["amendment_id"] == launch._R5
+    assert outer["lease_id"] is None and outer["worker_pids"] == [] and "gpu_indices" not in outer
+    with pytest.raises(ValueError, match="scheduler release evidence"):
+        launch.finalize_post_release_reconciliation(out, is_allocation_active=lambda _: False, is_pid_alive=lambda _: False)
+
+    state, marker = tmp_path / "queue.json", tmp_path / "done"
+    evidence, receipt = out / f"c2c_release_evidence_{job}.json", out / launch.POST_RELEASE_RECEIPT
+    task = dict(id=job, node=node, status="failed", started_at=start, finished_at=start + 15,
+                reserve_until_file=str(marker))
+    owner = dict(owner_task_id=job, nodes=[node], until_file=str(marker))
+    _write(state, dict(tasks=[task], node_reservations=[owner]))
+    probes, released = [], []
+
+    def probe(indices):
+        assert not marker.exists() and not released
+        probes.append(list(indices))
+        return [88] if busy_gpu in indices else []
+
+    def release(owner_id):
+        assert _load(marker) == dict(job_id=job, idle_gpu_indices=[0, 1])
+        released.append(owner_id)
+        _write(state, dict(tasks=[task], node_reservations=[]))
+
+    monkeypatch.setattr(launch, "_scheduleurm", lambda *args: task)
+    monkeypatch.setattr(launch, "_epoch", lambda: Decimal(start + 30))
+    monkeypatch.setattr(launch, "_default_gpu_process_probe", probe)
+    args = dict(job_id=job, state_path=state, is_pid_alive=lambda _: False, release_node_fn=release)
+    for busy_gpu in (0, 1):
+        with pytest.raises(ValueError, match="Active compute processes"):
+            launch.finalize_c2c_scheduler_allocation(out, **args)
+        assert not marker.exists() and not released and _load(state)["node_reservations"] == [owner]
+        assert not evidence.exists() and not receipt.exists()
+    busy_gpu = None
+    final = launch.finalize_c2c_scheduler_allocation(out, **args)
+    record = _load(evidence)
+    assert probes == [[0, 1]] * 3 and released == [job]
+    assert record["released"] is True and record["gpu_idle_verified"] is True and record["idle_gpu_indices"] == [0, 1]
+    assert final == _load(receipt) and final["sealed"] and final["release_evidence_sha256"] == record["evidence_sha256"]
+    assert proto.verify_c2c_receipt(final, out / launch.OUTER_KEY)
 
 
 def test_release_owner_only_marker_crash_retry(tmp_path, monkeypatch):
@@ -3659,6 +3793,8 @@ def test_release_owner_only_marker_crash_retry(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="controller lost"):
         launch.release_scheduler_reservation(**opts)
     assert not path.exists() and marker.exists()
+    locator = _load(path.with_name(path.name + ".owner.json"))
+    assert locator == dict(job_id=job, reserve_until_file=str(marker), reservation_start_epoch="820")
     with pytest.raises(ValueError, match="Mismatched reservation"):
         launch.release_scheduler_reservation(**opts, reserve_until_file=tmp_path / "wrong")
     record = launch.release_scheduler_reservation(**opts)
@@ -3666,3 +3802,815 @@ def test_release_owner_only_marker_crash_retry(tmp_path, monkeypatch):
     assert record["gpu_idle_verified"] is True and record["idle_gpu_indices"] == [0, 1]
     assert Decimal(record["exclusive_reservation_seconds"]) == 2160
     assert _load(state)["node_reservations"] == [successor]
+
+
+def _r4_veto(campaign):
+    """The Run-4 H canary settled internally, then failed at the outer admission gate."""
+    m, out = campaign.manifest, campaign.out
+    owner = proto.JobLifetimeReservationSupervisor(m["lease_path"]).acquire(m["job_id"], os.getpid(), [47, 48])
+    campaign.body.update(status="stage_failed", trigger="rank_failure", lease_id=owner["lease_id"],
+                         worker_pids=owner["worker_pids"], no_successful_publication_for_aborted_stage=True)
+    campaign.active = dict(cell="H", stage="canary", status="failed", trigger="rank_failure", published_success=False,
+                           start_mono="0", end_mono="319.260499756", no_successful_publication_for_aborted_stage=True)
+    campaign.body["stages"].append(campaign.active)
+    ledger = launch._ledger(out, "H", m, True)
+    proto._create_receipt_key(ledger.key_path)
+    binding = dict(synthetic=True, world_size=2, hardware_profile=dict(host="synthetic", world_size=2, synthetic=True),
+                   source_parent_ledger_sha256=proto.SOURCE_PARENT_LEDGER_SHA256,
+                   source_adapter_sha256=proto.C2C_CELL_CONFIG["H"]["source_adapter_sha256"],
+                   cpu_certificate_sha256=m["cpu_certificate_sha256"],
+                   implementation_files_sha256=m["implementation_files_sha256"], inference_config=m["inference_config"])
+    meta = dict(adapter_sha256="b" * 64, completed_updates=8, overflow_skips=0, canary_audit_integrity_errors=0,
+                reference_audit_integrity_errors=0, repricing_passed=False, canary_equivalence_passed=False,
+                canary_equivalence_rows_compared=96, canary_equivalence_mismatch_count=1,
+                audit_seconds=91.86190668700146, reference_audit_seconds=162.33995042400784, **proto.C2C_PROVENANCE)
+    body = dict(protocol=m["protocol"], stage="canary", cell="H", ledger_id="r4-H", lease_id=owner["lease_id"],
+                launch_manifest_sha256=campaign.body["manifest_sha256"], schedule=proto.ROUTE_C_C2C_SCHEDULE,
+                stage_caps=ledger.caps, canary_equivalence_first_mismatches=[
+                    dict(bank="discovery", index=5, turn=1, fields=["delivery"], turn_fields=["actor_ids"])],
+                **binding, **meta)
+    receipt, report = launch._stage_outputs(out, "H", "canary")
+    digest = _write(receipt, proto.sign_c2c_receipt(body, ledger.key_path))
+    _write(report, dict(body, receipt_file_sha256=digest, wall_seconds=313.8720167680003))
+    event = dict(stage="canary", status="completed", pre_reservation_validation_seconds=2.693792379985098,
+                 wall_seconds=313.8720167680003, gpu_hours=.175869893971103, gpu_hours_exact="0.175869893971103",
+                 metadata=dict(meta, receipt_sha256=digest))
+    _write(ledger.marker_paths["canary"], ledger._marker(body["ledger_id"], [], "canary"))
+    _write(ledger.path, ledger._snapshot(body["ledger_id"], binding, [event]))
+    assert not campaign.quarantine()
+
+
+def _controller_settlement(m, outer, monkeypatch, *, wall="900", exclusive="1800"):
+    start = Decimal(outer["allocation_start_epoch"])
+    releases = []
+    with monkeypatch.context() as controller:
+        controller.setattr(launch, "_epoch", lambda: start + Decimal(exclusive))
+        final = launch.finalize_c2c_scheduler_allocation(
+            m["out_dir"], job_id=m["job_id"], lease_path=m["lease_path"], lease_id=outer["lease_id"],
+            reservation_start_epoch=start, allocation_wall_seconds=wall, release_node_fn=releases.append,
+            is_pid_alive=lambda _: False, is_allocation_active=lambda _: not releases, gpu_process_probe=lambda: [])
+    assert releases == [m["job_id"]] and _load(Path(m["lease_path"]))["status"] == "released"
+    assert final["wall_source"] == "release_evidence"
+    return final
+
+
+def _r5_inputs(root, monkeypatch, **kwargs):
+    devices = list(launch.ARCHIVED_RUN4_GPU_UUID_SHA256S)
+    for name in launch._SCHEDULER_JOB_VARS:
+        monkeypatch.delenv(name, raising=False)
+    with monkeypatch.context() as previous:
+        _use_historical_closure(previous, R4_CERT)
+        r4_config = {k: v for k, v in proto.C2C_INFERENCE_CONFIG.items() if k in (
+            "audit_batch_size", "width_batch_size", "train_micro_batch_size", "train_stress_multiplier",
+            "audit_stress_multiplier", "r3_cpu_train_anchor_gpu_h", "train_progress_interval")}
+        previous.setattr(proto, "C2C_INFERENCE_CONFIG", dict(r4_config, reference_audit_batch_size=4))
+        m, path, pin = _r4_inputs(root / "run4", previous, job_id="t246107", expected_gpu_uuid_sha256s=devices)
+        previous.setattr(launch._Campaign, "execute", _r4_veto)
+        assert _r4_launch(path, pin, m) == 1
+    outer = _outer(m)
+    assert outer["stages"][0]["inner_status"] == "completed" and outer["status"] == "stage_failed"
+    assert "ledger_errors" not in outer
+    final = _controller_settlement(m, outer, monkeypatch, wall="319.8819904", exclusive="382.205976274")
+    assert final["final_reconciled_gpu_h"] == final["exclusive_reservation_gpu_h"] == "0.212336654"
+    prior = dict(prior_run4_out_dir=m["out_dir"], prior_run4_lease_path=m["lease_path"])
+    for prefix, attempt in zip(("prior", "prior_run2", "prior_run3"), m["archived_prior_attempts"], strict=True):
+        prior[prefix + "_out_dir"] = attempt["prior_out_dir"]
+        prior[prefix + "_lease_path"] = attempt["prior_lease_path"]
+    return _inputs(root, amendment=R5, job_id="t300005", expected_gpu_uuid_sha256s=devices, **prior, **kwargs)
+
+
+def _r5_launch(path, pin, m, **kwargs):
+    options = dict(synthetic=True, out_dir=m["out_dir"], amendment=R5, expected_job_id=m["job_id"],
+                   consumption_marker_path=m["consumption_marker_path"], **m["timing_reserves"])
+    return launch.run_c2c_campaign(path, pin, **(options | kwargs))
+
+
+def test_r5_preserved_run4_production_pins_and_certificate_hold(tmp_path, monkeypatch):
+    devices = ["2d63193c5035e354fa3037ae9f1eb94806fed34bc522b5bf6f3e0adb6e411037",
+               "762106553d155013fa6a5a1db0eeb881d969cf9052f705748c5baed1d522b2bc"]
+    assert tuple(devices) == launch.ARCHIVED_RUN4_GPU_UUID_SHA256S
+    prior = {}
+    for n, prefix in enumerate(("prior", "prior_run2", "prior_run3", "prior_run4"), 1):
+        prior[prefix + "_out_dir"] = tmp_path / f"r{n}"
+        prior[prefix + "_lease_path"] = tmp_path / f"r{n}.json"
+    m, _, _ = _inputs(tmp_path, synthetic=False, amendment=R5, expected_gpu_uuid_sha256s=devices, **prior)
+    assert m["cpu_certificate_sha256"] == launch.PUBLISHED_C2C_R5_CERTIFICATE_SHA256
+    launch._check_manifest(m, False, socket.gethostname())
+    with monkeypatch.context() as unpinned:
+        unpinned.setattr(launch, "PUBLISHED_C2C_R5_CERTIFICATE_SHA256", None)
+        with pytest.raises(ValueError, match="R5 CPU certificate"):
+            launch._check_manifest(m, False, socket.gethostname())
+    r4 = m["archived_prior_attempts"][-1]
+    pins = dict(
+        task_id="t246107", lease_id="c5114d1471af493497c7b4761ea4b76d", final_reconciled_gpu_h="0.212336654",
+        manifest_sha256="d9554a29f73fa6353e346e62d08e29974ac03302d22af79dafd5863296d43fe4",
+        outer_receipt_file_sha256="2e8986b211f08d7d5fdcb08c31a24493c6aa6ea4ff7212774ba5e5d1eee169ea",
+        outer_receipt_sha256="87cc265d8ca0b5625f570f669c55714f7281f577f59ae99678e893c1542c690e",
+        post_release_file_sha256="38510a7f066bb72208a1c4ef0d95c728699b8e535627eac053e75caa638c40c5",
+        post_release_receipt_sha256="50518f5ae93da54063c7b88af665d2abc06ec0d20603edd1f860f5c90c16779f",
+        release_evidence_file_sha256="930ab7a19b3bb854979dae5c89e3a13d8f2888eabdd632d72525b8645de2d2f1",
+        option_r4_opt_consumed_file_sha256="dd10719620ed2b2290c4947cbf5f14ede35a674819e5f06f203ed30c38c5e75e",
+        h_ledger_file_sha256="0d452851079bb3ba36656cbe355c8cb96fe64611a3a051cc7f22fcbe8e8c8253",
+        quarantined_h_canary_receipt_file_sha256="305f730363252aa44ec56da5eb4805cff0b6caa06ac9c2c4c0f43e4db675eb82",
+        quarantined_h_canary_report_file_sha256="a8afc9215f31f1d240d96087c43e1c420796fe793176c4674c55609335c1fffe")
+    assert {k: r4[k] for k in pins} == pins
+    assert launch.ARCHIVED_RUN4_RELEASE_EVIDENCE_SHA256 == (
+        "fd88a0984c2ed22af7453fa2180949e1ff21f22a161f49ae793b3d1e8dd97644")
+    # Neither historical certificate can authorize this policy, even if mistakenly pinned.
+    for certificate in (R3_CERT, R4_CERT):
+        _use_historical_closure(monkeypatch, certificate)
+        data = (DOCS / certificate).read_bytes()
+        (Path(m["datasets_dir"]) / CERT).write_bytes(data)
+        m.update(cpu_certificate_sha256=sha256(data).hexdigest(),
+                 implementation_files_sha256=proto.current_c2c_implementation_files_sha256())
+        for pin in (None, m["cpu_certificate_sha256"]):
+            monkeypatch.setattr(launch, "PUBLISHED_C2C_R5_CERTIFICATE_SHA256", pin)
+            with pytest.raises(ValueError):
+                launch._check_manifest(m, False, socket.gethostname())
+
+
+def test_r5_archive_chain_and_separate_planning_reserves(tmp_path, monkeypatch):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch)
+    assert launch.validate_c2c_launch_manifest(path, pin, synthetic=True) == m
+    launch._authenticate_r5_opt_b12_symm_archives(m, True)
+    assert m["amendment_id"] == "c2c_v1_r5_opt_b12_symm"
+    assert m["inference_config"] == proto.C2C_INFERENCE_CONFIG
+    assert [r["task_id"] for r in m["archived_prior_attempts"]] == ["t246043", "t246081", "t246088", "t246107"]
+    r4 = m["archived_prior_attempts"][3]
+    marker = Path(m["consumption_marker_path"])
+    assert marker == Path(r4["prior_out_dir"]).parent / "c2c_option_r5_opt_b12_symm_amendment_consumed.json"
+    assert not marker.exists() and Path(r4["option_r4_opt_consumed_marker_path"]).exists()
+    assert m["idle_reservation_adjustment"] == launch._idle_adjustment()
+    assert m["archived_prior_debit_gpu_h"] == "2.707788223" and m["effective_carry_in_gpu_h"] == "56.930367417"
+    assert m["external_planning_reserves"] == dict(
+        r1_r3_pre_gate_reserve_gpu_h="0.002808000", run4_start_clock_reserve_gpu_h="0.000067326",
+        total_external_reserves_gpu_h="0.002875326", posted_archived_prior_debit_gpu_h="2.707788223",
+        planning_archived_prior_debit_gpu_h="2.710663549", planning_effective_carry_in_gpu_h="56.933242743")
+    assert m["gross_hard_cap_gpu_h"] == "12.180000000" and m["combined_gross_hard_cap_gpu_h"] == "14.900000000"
+    assert m["cumulative_ceiling_gpu_h"] == "69.150000000"
+    assert m["caps"] == {
+        "H": dict(canary="0.250000000", train="2.750000000", train_audit="3.200000000", total="5.950000000"),
+        "G": dict(canary="0.250000000", train="2.850000000", train_audit="3.200000000", total="6.100000000")}
+    for section in ("idle_reservation_adjustment", "external_planning_reserves"):
+        for field in m[section]:
+            changed = dict(m, **{section: dict(m[section], **{field: "0"})})
+            with pytest.raises(ValueError):
+                launch.validate_c2c_launch_manifest(path, _pin(path, changed), synthetic=True)
+    for field in ("archived_prior_debit_gpu_h", "effective_carry_in_gpu_h", "combined_gross_hard_cap_gpu_h"):
+        for delta in (-NANO, NANO):
+            with pytest.raises(ValueError):
+                launch._check_budget(dict(m, **{field: str(Decimal(m[field]) + delta)}), True)
+
+
+@pytest.mark.parametrize("fault", [
+    "outer_receipt_file_sha256", "post_release_file_sha256", "manifest_sha256", "h_ledger_file_sha256",
+    "quarantined_h_canary_receipt_file_sha256", "quarantined_h_canary_report_file_sha256",
+    "option_r4_opt_consumed_file_sha256", "release_evidence_file_sha256", "manifest_bytes", "active_lease",
+    "h_terminal", "g_terminal", "g_ledger", "published_receipt", "published_report", "debit", "devices", "campaign",
+    "ledger_key", "outer_key", "inner_failed",
+])
+def test_r5_rejects_changed_run4_before_dispatch(tmp_path, monkeypatch, fault):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch)
+    r4 = m["archived_prior_attempts"][-1]
+    out = Path(r4["prior_out_dir"])
+    if fault.endswith("_sha256"):
+        r4[fault] = "0" * 64
+    elif fault == "manifest_bytes":
+        historical = Path(_load(Path(r4["option_r4_opt_consumed_marker_path"]))["manifest_path"])
+        historical.write_bytes(historical.read_bytes() + b" ")
+    elif fault == "active_lease":
+        lease = Path(r4["prior_lease_path"])
+        owner = _load(lease)
+        del owner["lease_sha256"]
+        owner.update(status="active", released_at_utc=None)
+        _write(lease, dict(owner, lease_sha256=proto._digest(owner)))
+    elif fault.endswith("_terminal"):
+        runner._checkpoint(out, fault[0].upper()).mkdir(parents=True)
+    elif fault == "g_ledger":
+        runner._artifact(out, "G", "gpu_hours").touch()
+    elif fault.startswith("published_"):
+        runner._artifact(out, "H", fault.replace("published_", "canary_")).touch()
+    elif fault == "devices":
+        m["expected_gpu_uuid_sha256s"] = ["a" * 64, "b" * 64]
+    elif fault == "campaign":
+        m["campaign_id"] = launch.verify_outer_receipt(out)["campaign_id"]
+    elif fault in ("ledger_key", "outer_key"):
+        key = out / (launch.OUTER_KEY if fault == "outer_key" else proto.c2c_filename("H", "receipt_key.hex"))
+        key.unlink()
+        proto._create_receipt_key(key)
+    elif fault == "inner_failed":
+        ledger = Path(r4["h_ledger_path"])
+        state = _load(ledger)
+        del state["receipt_sha256"], state["hmac_sha256"], state["ledger_sha256"]
+        state["events"][0]["status"] = "failed"
+        signed = proto.sign_c2c_receipt(dict(state, ledger_sha256=proto._digest(state)),
+                                        out / proto.c2c_filename("H", "receipt_key.hex"))
+        r4["h_ledger_file_sha256"] = _write(ledger, signed)
+    else:
+        assert fault == "debit"
+        final = out / launch.POST_RELEASE_RECEIPT
+        record = _load(final)
+        del record["receipt_sha256"], record["hmac_sha256"]
+        record["final_reconciled_gpu_h"] = "0.212336655"
+        signed = proto.sign_c2c_receipt(record, out / launch.OUTER_KEY)
+        r4.update(post_release_file_sha256=_write(final, signed), post_release_receipt_sha256=signed["receipt_sha256"])
+    _pin(path, m)
+    dispatched = []
+    monkeypatch.setattr(launch._Campaign, "execute", lambda campaign: dispatched.append(campaign))
+    assert _r5_launch(path, pin, m) == 1
+    outer = _outer(m)
+    assert not dispatched and outer["status"] == "preflight_failed" and not outer["stages"] and not outer["worker_pids"]
+    assert Path(m["consumption_marker_path"]).exists()
+
+
+def test_r5_posted_and_planning_boundaries_to_one_nanohour():
+    prior, carry = Decimal("2.707788223"), Decimal("56.930367417")
+    planning, planned_carry = Decimal("2.710663549"), Decimal("56.933242743")
+    gross, combined, ceiling = Decimal("12.180000000"), Decimal("14.900000000"), Decimal("69.150000000")
+    bounds = dict(within_gross_cap=gross, within_combined_gross_cap=combined - prior,
+                  within_cumulative_ceiling=ceiling - carry, within_planning_combined_gross_cap=combined - planning,
+                  within_planning_cumulative_ceiling=ceiling - planned_carry)
+    for limit in bounds.values():
+        for delta in (-NANO, 0, NANO):
+            debit = limit + delta
+            record = launch.reconcile_c2c_allocation(
+                continuous_allocation_seconds=debit * 1800, stages=[], world_size=2, inner_ledger_sum_gpu_h=0,
+                archived_prior_debit_gpu_h=prior, amendment_id=launch.AMENDED_OPTION_R5_OPT_B12_SYMM_AMENDMENT_ID,
+                gross_hard_cap_gpu_h=gross, cumulative_ceiling_gpu_h=ceiling)
+            assert record["reconciled_gpu_h"] == debit
+            assert record["combined_c2c_gross_gpu_h"] == prior + debit
+            assert record["reconciled_cumulative_gpu_h"] == carry + debit
+            assert record["planning_archived_prior_debit_gpu_h"] == planning
+            assert record["planning_combined_c2c_gross_gpu_h"] == planning + debit
+            assert record["planning_cumulative_gpu_h"] == planned_carry + debit
+            for field, threshold in bounds.items():
+                assert record[field] is (debit <= threshold)
+            assert launch._within_limits(record) is (debit <= gross)
+            if debit == gross:
+                assert record["planning_combined_c2c_gross_gpu_h"] == Decimal("14.890663549")
+                assert record["planning_cumulative_gpu_h"] == Decimal("69.113242743")
+                for field in bounds:
+                    assert not launch._within_limits(dict(record, **{field: False}))
+
+
+def test_r5_admission_requires_current_evidence(tmp_path, monkeypatch):
+    m, _, pin = _r5_inputs(tmp_path, monkeypatch)
+    allocation = dict(lease_id="r5-test", manifest_sha256=pin.read_text().strip())
+    projections = dict.fromkeys(CELLS, (.2, .3))
+
+    def gate(change=None):
+        _canaries(m, change=change, projections=projections, allocation=allocation)
+        return launch.verify_dual_canary_receipts_for_training(
+            m["out_dir"], manifest=m, synthetic=True, gross_elapsed_seconds=1, **allocation)
+
+    assert Decimal(gate()["projected_gpu_h"]) == Decimal("1.442")
+    for key, value in (("lease_id", "another-lease"), ("launch_manifest_sha256", "0" * 64),
+                       ("cpu_certificate_sha256", "0" * 64), ("inference_config", {})):
+        with pytest.raises(ValueError):
+            gate(lambda receipt, meta: receipt.update({key: value}))
+    # Re-sign both records to exercise semantic rejection independently of the HMAC and file digest.
+    for side in (0, 1):
+        fields = dict(canary_replay_adapter_sha256_between="b" * 64, canary_replay_pass2_trace_sha256="e" * 64,
+                      canary_replay_mismatch_count=False, canary_replay_pass1_integrity_errors=-1,
+                      canary_replay_pass2_rows=True, canary_replay_pass1_full_command_truncations=None,
+                      canary_replay_version=None, inference_config={}, canary_equivalence_passed=True,
+                      canary_equivalence_mismatch_count=0, reference_audit_seconds=1.)
+        for key, value in fields.items():
+            def change(*records):
+                if value is None:
+                    del records[side][key]
+                else:
+                    records[side][key] = value
+            with pytest.raises(ValueError):
+                gate(change)
+    for stage in (*STAGES, "total"):
+        for delta in (-NANO, NANO):
+            def change(*records):
+                key = stage + "_admit_gpu_h_exact"
+                for record in records:
+                    record[key] = str(Decimal(record[key]) + delta)
+            with pytest.raises(ValueError):
+                gate(change)
+
+
+def _r5_h_canary(tmp_path, monkeypatch, *, synthetic):
+    m, _, pin = _r5_inputs(tmp_path, monkeypatch, synthetic=synthetic)
+    campaign = launch._Campaign(time.perf_counter(), proto._utc_now(), synthetic, None)
+    campaign.manifest, campaign.out = m, Path(m["out_dir"])
+    campaign.out.mkdir()
+    campaign.acquire = campaign.check_time = lambda: None
+    campaign.body.update(manifest_sha256=pin.read_text().strip(), lease_id="lease-r5")
+    campaign.lease = dict(lease_id=campaign.body["lease_id"])
+    ledger = launch._ledger(campaign.out, "H", m, synthetic)
+    proto._create_receipt_key(ledger.key_path)
+    _write(ledger.marker_paths["canary"], ledger._marker("r5-H", [], "canary"))
+    profile = None if synthetic else dict(host=m["host"], world_size=2, gpu_indices=m["gpu_indices"],
+                                          gpu_uuid_sha256s=m["expected_gpu_uuid_sha256s"])
+    binding = dict(synthetic=synthetic, world_size=2, hardware_profile=proto._hardware_profile(profile, 2, synthetic),
+                   source_parent_ledger_sha256=proto.SOURCE_PARENT_LEDGER_SHA256,
+                   source_adapter_sha256=proto.C2C_CELL_CONFIG["H"]["source_adapter_sha256"],
+                   cpu_certificate_sha256=m["cpu_certificate_sha256"],
+                   implementation_files_sha256=m["implementation_files_sha256"])
+
+    def settle(meta):
+        body = dict(protocol=m["protocol"], stage="canary", cell="H", ledger_id="r5-H", lease_id="lease-r5",
+                    launch_manifest_sha256=campaign.body["manifest_sha256"], schedule=proto.ROUTE_C_C2C_SCHEDULE,
+                    stage_caps=ledger.caps, **binding, **meta)
+        signed = proto.sign_c2c_receipt(body, ledger.key_path)
+        digest = _write(runner._artifact(campaign.out, "H", "canary_receipt"), signed)
+        event = dict(stage="canary", status="completed", pre_reservation_validation_seconds=0.,
+                     wall_seconds=180., gpu_hours=.1, gpu_hours_exact="0.1", metadata=dict(meta, receipt_sha256=digest))
+        _write(ledger.path, ledger._snapshot("r5-H", binding, [event]))
+
+    return campaign, settle
+
+
+def test_r5_h_to_g_admission_reserves_training_floor_and_rechecks_time(tmp_path, monkeypatch):
+    campaign, settle = _r5_h_canary(tmp_path, monkeypatch, synthetic=False)
+    settle(dict(_admission_fields("H", 1.5, 2.4), repricing_passed=True, **proto.C2C_PROVENANCE))
+    # Stressed H costs are 2.595 for training and 3.0 for audit.
+    h_outstanding, g_floor = Decimal("5.595"), Decimal("2.635043936")
+    usable = (Decimal("21824") / 1800).quantize(NANO, rounding=ROUND_DOWN)
+    cutoff = usable - h_outstanding - g_floor
+
+    def dispatch(cell, stage):
+        nonlocal elapsed
+        assert stage == "canary"
+        events.append(cell)
+        if cell == "G":
+            raise launch._Stop("G canary dispatched")
+        campaign.active = dict(cell=cell, stage=stage)
+        campaign.authenticate(cell, stage)
+        campaign.active = None
+        events.append("H authenticated")
+        elapsed += delay * 1800
+
+    campaign.stage = dispatch
+    campaign.allocation_elapsed = lambda: elapsed
+    for delta, delay in ((-NANO, 0), (0, 0), (NANO, 0), (0, NANO)):
+        events = []
+        elapsed = (cutoff + delta) * 1800
+        assert cutoff + delta + delay + h_outstanding <= usable
+        if delta + delay <= 0:
+            with pytest.raises(launch._Stop, match="G canary dispatched"):
+                campaign.execute()
+            assert events == ["H", "H authenticated", "G"]
+        else:
+            with pytest.raises(ValueError, match="watchdog allowance before G canary"):
+                campaign.execute()
+            assert events == (["H", "H authenticated"] if delay else ["H"])
+
+
+def test_r5_inconsistent_signed_h_replay_blocks_g_canary(tmp_path, monkeypatch):
+    campaign, settle = _r5_h_canary(tmp_path, monkeypatch, synthetic=True)
+    baseline = dict(_admission_fields("H", .2, .3), repricing_passed=True, **proto.C2C_PROVENANCE)
+    dispatched = []
+
+    def authenticate(cell, stage):
+        dispatched.append((cell, stage))
+        campaign.active = dict(cell=cell, stage=stage)
+        campaign.authenticate(cell, stage)
+
+    campaign.stage = authenticate
+    settle(baseline)
+    authenticate("H", "canary")
+    dispatched.clear()
+    with monkeypatch.context() as clock:
+        clock.setattr(campaign, "allocation_elapsed", lambda: Decimal("21820"))
+        with pytest.raises(ValueError, match="watchdog allowance before G canary"):
+            campaign.execute()
+    assert dispatched == [("H", "canary")]
+    changed_shapes = dict(baseline["canary_replay_pass2_shape_histogram"], discovery={"3": 2})
+    for change in (dict(canary_replay_pass2_shape_histogram=changed_shapes),
+                   dict(canary_replay_adapter_sha256_after="e" * 64),
+                   dict(canary_replay_pass1_full_command_truncations=1, canary_replay_full_command_truncations=1),
+                   dict(canary_replay_pass2_integrity_errors=1, canary_audit_integrity_errors=1),
+                   dict(canary_replay_mismatch_count=False), dict(canary_equivalence_passed=True)):
+        dispatched.clear()
+        settle(dict(baseline, **change))
+        with pytest.raises(ValueError):
+            campaign.execute()
+        assert dispatched == [("H", "canary")]
+
+
+def test_r5_settled_arm_and_audit_boundaries(tmp_path, monkeypatch):
+    m, _, _ = _r5_inputs(tmp_path, monkeypatch)
+    out = Path(m["out_dir"])
+
+    def gate():
+        return launch.verify_dual_canary_receipts_for_training(out, manifest=m, synthetic=True,
+                                                               gross_elapsed_seconds=0)
+
+    for cell, residual in (("H", "0.155"), ("G", "0.132")):
+        for delta in (-NANO, 0, NANO):
+            projections = {"H": (1.5, 2.56), "G": (1.6, 2.56)}
+            # Stressed train charges are 2.595 and 2.768. Settle the canary at the remaining arm limit.
+            _canaries(m, projections=projections)
+            ledger = launch._ledger(out, cell, m, True)
+            state = _load(ledger.path)
+            del state["receipt_sha256"], state["hmac_sha256"]
+            state["total_spent_exact"] = state["events"][0]["gpu_hours_exact"] = str(Decimal(residual) + delta)
+            _write(ledger.path, proto.sign_c2c_receipt(state, ledger.key_path))
+            with nullcontext() if delta <= 0 else pytest.raises(ValueError):
+                gate()
+            # A signed balance must equal the actual settled events on both sides of the boundary.
+            if delta:
+                state["total_spent_exact"] = str(Decimal(residual) - delta)
+                _write(ledger.path, proto.sign_c2c_receipt(state, ledger.key_path))
+                with pytest.raises(ValueError):
+                    gate()
+            raw_audit = float((Decimal("3.2") + delta) / Decimal("1.25"))
+            projections[cell] = (1.5, raw_audit)
+            _canaries(m, projections=projections)
+            with nullcontext() if delta <= 0 else pytest.raises(ValueError):
+                gate()
+
+
+@pytest.mark.parametrize("release,trigger", [(90., "21824.000000000"), (100., "21814.000000000")])
+def test_r5_cli_and_watchdog_use_external_stop_trigger(tmp_path, monkeypatch, release, trigger):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch, external_release_allowance_seconds=release)
+    assert m["timing_reserves"] == dict(shutdown_margin_seconds=30., kill_timeout_seconds=5.,
+                                         external_release_allowance_seconds=release, clock_poll_uncertainty_seconds=10.)
+    assert m["gross_cap_seconds"] == "21924.000000000"
+    assert Decimal(m["effective_external_reserve_seconds"]) == release + 10
+    assert m["external_stop_trigger_seconds"] == trigger
+    for key in ("external_release_allowance_seconds", "clock_poll_uncertainty_seconds"):
+        for delta in (-NANO, NANO):
+            value = float(Decimal(str(launch._R5_RESERVES[key])) + delta)
+            candidate = dict(m, timing_reserves=dict(m["timing_reserves"], **{key: value}))
+            if delta < 0:
+                with pytest.raises(ValueError):
+                    launch._r5_timing(candidate)
+            else:
+                candidate.update(launch._r5_timing(candidate))
+                launch._check_manifest(candidate, True, None)
+    # Use the last representable charge under the trigger, then exceed it by one nanohour.
+    _canaries(m, projections=dict.fromkeys(CELLS, (1.5, 2.56)))
+    projected = Decimal("11.59")
+    cutoff = (Decimal(trigger) / 1800).quantize(NANO, rounding=ROUND_DOWN)
+    for delta in (0, NANO):
+        with nullcontext() if delta == 0 else pytest.raises(ValueError, match="watchdog"):
+            gate = launch.verify_dual_canary_receipts_for_training(
+                m["out_dir"], manifest=m, synthetic=True, gross_elapsed_seconds=(cutoff - projected + delta) * 1800)
+            assert Decimal(gate["projected_gpu_h"]) == projected
+    # The watchdog consumes a separate fresh destination under the same one-use amendment.
+    cli_path = tmp_path / "from-cli.json"
+    out = tmp_path / "watchdog"
+    common = ["--synthetic", "--manifest", str(cli_path), "--job-id", m["job_id"], "--out-dir", str(out),
+              "--amendment", R5, "--consumption-marker", m["consumption_marker_path"],
+              "--external-release-allowance-seconds", str(release), "--clock-poll-uncertainty-seconds", "10"]
+    archive = []
+    for prefix, prior in zip(("prior", "prior-run2", "prior-run3", "prior-run4"), m["archived_prior_attempts"],
+                             strict=True):
+        archive.extend([f"--{prefix}-out-dir", prior["prior_out_dir"],
+                        f"--{prefix}-lease-path", prior["prior_lease_path"]])
+    assert launch.main(["build-manifest", *common, "--datasets-dir", m["datasets_dir"], "--gpu-indices", "0", "1",
+                        "--lease-path", m["lease_path"], "--campaign-id", m["campaign_id"], *archive,
+                        "--expected-gpu-uuid-sha256s", *m["expected_gpu_uuid_sha256s"]]) == 0
+    cli = _load(cli_path)
+    deadlines, survived_before_trigger = [], []
+
+    def at_deadline(campaign):
+        deadlines.append(campaign.gross_deadline)
+        campaign.allocation_elapsed = lambda: Decimal(trigger) - NANO
+        campaign.check_time()
+        survived_before_trigger.append(True)
+        campaign.allocation_elapsed = lambda: Decimal(trigger)
+        campaign.check_time()
+
+    monkeypatch.setattr(launch._Campaign, "execute", at_deadline)
+    assert launch.main(["launch", *common, "--pin-path", str(_pin(cli_path, cli))]) == 1
+    outer = _outer(cli)
+    assert deadlines == [Decimal(trigger)]
+    assert survived_before_trigger == [True]
+    assert outer["status"] == "gross_cap_exceeded" and not outer["worker_pids"]
+    assert outer["external_stop_trigger_seconds"] == outer["gross_deadline_seconds"] == trigger
+    marker = Path(cli["consumption_marker_path"])
+    consumed = marker.read_bytes()
+    retry = dict(cli, campaign_id="another-campaign", out_dir=str(tmp_path / "retry"),
+                 registry_dir=str(tmp_path / "new-registry"), lease_path=str(tmp_path / "new-lease.json"))
+    assert _r5_launch(path, _pin(path, retry), retry) == 1
+    assert deadlines == [Decimal(trigger)] and marker.read_bytes() == consumed
+
+
+def test_r5_supervisor_cancels_stalled_worker_and_verifies_release(tmp_path, monkeypatch):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch)
+    job, node = m["job_id"], socket.gethostname()
+    start = int(launch._epoch()) - 180
+    now = Decimal(start + 21821)
+    marker, state, evidence = tmp_path / "done", tmp_path / "queue.json", tmp_path / "release.json"
+    task = dict(id=job, node=node, status="running", submitted_at=start, started_at=start + 180,
+                reserve_until_file=str(marker))
+    owner = dict(owner_task_id=job, nodes=[node], until_file=str(marker), created_at=start)
+    _write(state, dict(tasks=[task], node_reservations=[owner]))
+    probes, releases = [], []
+
+    def advance(seconds):
+        nonlocal now
+        now += Decimal(str(seconds))
+
+    def cancel(job_id):
+        assert job_id == job and now == start + 21824 and proto._posix_alive(child.pid)
+        child.terminate()
+        assert child.wait(timeout=5) == 1 and not proto._posix_alive(child.pid)
+        advance(12)
+        task.update(status="cancelled", finished_at=int(now))
+        _write(state, dict(tasks=[task], node_reservations=[owner]))
+
+    def probe(indices):
+        assert not proto._posix_alive(child.pid) and not marker.exists()
+        probes.append(indices)
+        return []
+
+    def release(job_id):
+        assert _load(marker) == dict(job_id=job, idle_gpu_indices=[0, 1]) and probes == [[0, 1]]
+        releases.append(job_id)
+        advance(78)
+        _write(state, dict(tasks=[task], node_reservations=[]))
+
+    # Stall inside the actual launcher, leaving only its SIGTERM handler and receipt sealing live.
+    bootstrap = """
+import time
+from hegel_o2o.cross_domain_revision import route_c_c2c_launcher as launch
+
+def stall(campaign):
+    print(campaign.body["allocation_start_epoch"], flush=True)
+    while not campaign.interrupt:
+        time.sleep(.01)
+
+launch._Campaign.execute = stall
+raise SystemExit(launch.main())
+"""
+    args = [sys.executable, "-c", bootstrap, "launch", "--synthetic", "--manifest", str(path), "--pin-path", str(pin),
+            "--amendment", R5, "--job-id", job, "--consumption-marker", m["consumption_marker_path"],
+            "--out-dir", m["out_dir"], "--allocation-start-epoch", str(start)]
+    monkeypatch.setattr(launch, "_default_gpu_process_probe", probe)
+    with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as child:
+        try:
+            assert child.stdout.readline().strip() == str(start)
+            result = launch.supervise_c2c_scheduler_allocation(
+                job_id=job, evidence_path=evidence, common_exclusive_start_epoch=start, state_path=state,
+                owner_pid=child.pid, show_task_fn=lambda _: task, cancel_task_fn=cancel, clock_fn=lambda: now,
+                sleep_fn=advance, release_node_fn=release)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert result["external_stop_triggered"] is True and Decimal(result["external_stop_elapsed_seconds"]) == 21824
+    assert Decimal(result["external_stop_triggered_at_epoch"]) == start + 21824
+    assert result["within_gross_cap_seconds"] is True and Decimal(result["exit_to_release_seconds"]) == 78
+    record = result["evidence"]
+    assert releases == [job] and record == _load(evidence) and record["released"] is True
+    assert record["gpu_idle_verified"] is True and record["idle_gpu_indices"] == [0, 1]
+    assert Decimal(record["exclusive_reservation_seconds"]) == 21914 <= 21924
+    outer = _outer(m)
+    assert outer["status"] == "interrupted" and outer["trigger"] == "SIGTERM" and outer["owner_pid"] == child.pid
+    final = launch.finalize_post_release_reconciliation(m["out_dir"], release_evidence_path=evidence)
+    assert result["common_exclusive_start_epoch"] == outer["allocation_start_epoch"] == final["common_exclusive_start_epoch"]
+    assert final["start_clock_gap_seconds"] == "0" and final["release_evidence_sha256"] == record["evidence_sha256"]
+
+
+@pytest.mark.parametrize("overrun", [False, True])
+def test_r5_supervisor_cli_normal_completion_and_release_overrun(tmp_path, monkeypatch, capsys, overrun):
+    job, node = "t300005", socket.gethostname()
+    state, gate, marker = tmp_path / "queue.json", tmp_path / "ready", tmp_path / "done"
+    evidence, script = tmp_path / "release.json", tmp_path / "scheduler.py"
+    gate.touch()
+    os.utime(gate, (820, 820))
+    task = dict(id=job, node=node, status="running" if overrun else "done", submitted_at=850, started_at=1000)
+    if not overrun:
+        task["finished_at"] = 2800
+    owner = dict(owner_task_id=job, nodes=[node], until_file=str(marker))
+    _write(state, dict(tasks=[task], node_reservations=[owner]))
+    now = Decimal(820 + 21824 if overrun else 2980)
+    cancelled = []
+
+    def output(args, timeout_seconds=10):
+        nonlocal now
+        assert args[:2] == ["python3", str(script)]
+        if args[2:] == ["show", job]:
+            return json.dumps(task)
+        if args[2:] == ["cancel", job, "--force", "--force-lock-wait"]:
+            cancelled.append(job)
+            task.update(status="cancelled", finished_at=int(now))
+            _write(state, dict(tasks=[task], node_reservations=[owner]))
+            return "cancelled"
+        assert args[2:] == ["release-node", "--owner-task", job]
+        _write(state, dict(tasks=[task], node_reservations=[]))
+        if overrun:
+            now += 100 + NANO
+        return "released"
+
+    monkeypatch.setattr(launch, "_scheduler_output", output)
+    monkeypatch.setattr(launch, "_epoch", lambda: now)
+    monkeypatch.setattr(launch, "_default_gpu_process_probe", lambda indices: [])
+    monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("Unexpected sleep"))
+    args = ["supervise-allocation", "--job-id", job, "--release-evidence", str(evidence),
+            "--reservation-start-epoch", "900", "--ready-gate-path", str(gate), "--state-path", str(state),
+            "--scheduler-path", str(script), "--reserve-until-file", str(marker)]
+    assert launch.main(args) == int(overrun)
+    result = json.loads(capsys.readouterr().out)
+    assert result["evidence"] == _load(evidence) and result["evidence"]["gpu_idle_verified"] is True
+    assert result["external_stop_triggered"] is overrun and cancelled == ([job] if overrun else [])
+    assert result["within_gross_cap_seconds"] is (not overrun)
+    assert Decimal(result["common_exclusive_start_epoch"]) == 820
+    assert Decimal(result["exclusive_reservation_seconds"]) == (21924 + NANO if overrun else 2160)
+
+
+def test_r5_supervisor_enforces_reserve_and_cancel_timeout(tmp_path):
+    job, now = "t300005", Decimal(21824)
+    evidence = tmp_path / "release.json"
+    cancelled = []
+
+    def advance(seconds):
+        nonlocal now
+        now += Decimal(str(seconds))
+
+    args = dict(job_id=job, evidence_path=evidence, common_exclusive_start_epoch=900,
+                show_task_fn=lambda j: dict(id=j, status="running", submitted_at=0, started_at=100),
+                cancel_task_fn=cancelled.append, clock_fn=lambda: now, sleep_fn=advance)
+    with pytest.raises(ValueError, match="100 seconds"):
+        launch.supervise_c2c_scheduler_allocation(**args, external_stop_trigger_seconds=21824 + NANO)
+    assert not cancelled
+    with pytest.raises(TimeoutError, match="Controller cancel did not terminate task within timeout"):
+        launch.supervise_c2c_scheduler_allocation(**args, cancel_timeout_seconds=1.25)
+    assert now == Decimal("21825.25") and cancelled == [job] and not evidence.exists()
+
+
+@pytest.mark.parametrize("mode", ["wake_at_trigger", "slow_show_timeout"])
+def test_r5_supervisor_cancels_at_trigger_without_waiting_on_blocking_show(tmp_path, monkeypatch, mode):
+    job, node = "t300005", socket.gethostname()
+    state, marker = tmp_path / "queue.json", tmp_path / "done"
+    evidence, script = tmp_path / "release.json", tmp_path / "scheduler.py"
+    start = Decimal(1000)
+    now = start + Decimal(21822)
+    task = dict(id=job, node=node, status="running", submitted_at=int(start), started_at=int(start))
+    owner = dict(owner_task_id=job, nodes=[node], until_file=str(marker))
+    _write(state, dict(tasks=[task], node_reservations=[owner]))
+    events, releases = [], []
+
+    def advance(seconds):
+        nonlocal now
+        events.append(("sleep", float(seconds), now - start))
+        now += Decimal(str(seconds))
+
+    def show(j):
+        nonlocal now
+        assert j == job
+        events.append(("show", now - start))
+        if mode == "slow_show_timeout" and not any(e[0] == "cancel" for e in events):
+            now = start + Decimal(21824)
+            raise subprocess.TimeoutExpired(["python3", str(script), "show", job], timeout=2.0)
+        return dict(task)
+
+    def cancel(j):
+        nonlocal now
+        assert j == job
+        events.append(("cancel", now - start))
+        task.update(status="cancelled", finished_at=int(now))
+        _write(state, dict(tasks=[task], node_reservations=[owner]))
+
+    def release(j):
+        nonlocal now
+        releases.append(j)
+        now += Decimal(50)
+        _write(state, dict(tasks=[task], node_reservations=[]))
+
+    result = launch.supervise_c2c_scheduler_allocation(
+        job_id=job, evidence_path=evidence, common_exclusive_start_epoch=start,
+        state_path=state, scheduler_path=script, reserve_until_file=marker,
+        poll_interval_seconds=2.0, cancel_poll_interval_seconds=0.5, cancel_timeout_seconds=10.0,
+        show_task_fn=show, cancel_task_fn=cancel, clock_fn=lambda: now, sleep_fn=advance,
+        is_pid_alive=lambda _: False, gpu_process_probe=lambda: [], release_node_fn=release)
+    assert result["external_stop_triggered"] is True
+    assert Decimal(result["external_stop_elapsed_seconds"]) == Decimal(21824)
+    assert result["within_gross_cap_seconds"] is True
+    assert Decimal(result["exclusive_reservation_seconds"]) == Decimal(21874)
+    assert releases == [job] and result["evidence"]["gpu_idle_verified"] is True
+    assert result["evidence"]["idle_gpu_indices"] == [0, 1]
+    if mode == "wake_at_trigger":
+        # After waking at 21,824 s, cancel MUST fire BEFORE the next blocking show.
+        cancel_idx = next(i for i, e in enumerate(events) if e[0] == "cancel")
+        assert events[cancel_idx - 1][0] == "sleep" and events[cancel_idx] == ("cancel", Decimal(21824))
+    else:
+        assert ("cancel", Decimal(21824)) in events
+
+
+def test_r5_release_requires_common_earliest_start_and_authoritative_end(tmp_path, monkeypatch):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch)
+    out, lease = Path(m["out_dir"]), Path(m["lease_path"])
+
+    def stop(campaign):
+        owner = proto.JobLifetimeReservationSupervisor(lease).acquire(m["job_id"], os.getpid(), [51, 52])
+        campaign.body.update(status="stage_failed", lease_id=owner["lease_id"], worker_pids=owner["worker_pids"])
+
+    monkeypatch.setattr(launch._Campaign, "execute", stop)
+    assert _r5_launch(path, pin, m) == 1
+    outer = _outer(m)
+    # Model the production controller's release checks with an isolated signed worker fixture.
+    del outer["receipt_sha256"], outer["hmac_sha256"]
+    outer = proto.sign_c2c_receipt(dict(outer, synthetic=False), out / launch.OUTER_KEY)
+    _write(out / launch.OUTER_RECEIPT, outer)
+    args = dict(lease_path=lease, lease_id=outer["lease_id"], is_pid_alive=lambda _: False,
+                gpu_process_probe=lambda: [])
+    with pytest.raises(ValueError):
+        launch.finalize_post_release_reconciliation(out, **args)
+    start, end = map(Decimal, (outer["allocation_start_epoch"], outer["alloc_end_epoch"]))
+    evidence = out / "controller.json"
+    record = dict(job_id=m["job_id"], scheduler_kind="scheduleurm", released=True, gpu_idle_verified=True,
+                  idle_gpu_indices=[0, 1], reservation_start_epoch=str(start), task_wall_seconds="900",
+                  authoritative_released_at_epoch=str(start + 1800), authoritative_released_at_utc=proto._utc_now(),
+                  exclusive_reservation_seconds="1800")
+    for change in (dict(reservation_start_epoch=str(start + NANO)),
+                   dict(authoritative_released_at_epoch=str(end - NANO)),
+                   dict(exclusive_reservation_seconds=str(Decimal(1800) - NANO)),
+                   dict(gpu_idle_verified=False), dict(idle_gpu_indices=[0]), dict(idle_gpu_indices=[0, 0])):
+        changed = dict(record, **change)
+        _write(evidence, dict(changed, evidence_sha256=proto._digest(changed)))
+        with pytest.raises(ValueError):
+            launch.finalize_post_release_reconciliation(out, release_evidence_path=evidence, **args)
+        assert _load(lease)["status"] == "active" and not (out / launch.POST_RELEASE_RECEIPT).exists()
+    record.update(reservation_start_epoch=str(start - Decimal(".25")), exclusive_reservation_seconds="1800.25")
+    _write(evidence, dict(record, evidence_sha256=proto._digest(record)))
+    final = launch.finalize_post_release_reconciliation(out, release_evidence_path=evidence, **args)
+    assert final["common_exclusive_start_epoch"] == record["reservation_start_epoch"]
+    assert final["start_clock_gap_seconds"] == "0" and _load(lease)["status"] == "released"
+    assert Decimal(final["exclusive_reservation_seconds"]) == Decimal("1800.25")
+    assert final == launch.finalize_post_release_reconciliation(out, release_evidence_path=evidence, **args)
+
+
+@pytest.mark.parametrize("scenario", ["paired", "token_diff"])
+def test_r5_two_rank_gloo_replay_quarantine_and_release(tmp_path, monkeypatch, scenario):
+    m, path, pin = _r5_inputs(tmp_path, monkeypatch)
+    _inject_worker_fixture(monkeypatch, scenario)
+    start = launch._epoch() - 1
+    result = _r5_launch(path, pin, m, poll_interval_seconds=.02, allocation_start_epoch=start)
+    outer, out = _outer(m), Path(m["out_dir"])
+    assert len(set(outer["worker_pids"])) == 2
+    assert outer["archived_prior_attempts"] == m["archived_prior_attempts"]
+    assert outer["inference_config"] == m["inference_config"] == proto.C2C_INFERENCE_CONFIG
+    assert outer["gross_deadline_seconds"] == outer["external_stop_trigger_seconds"] == "21824.000000000"
+    assert _load(Path(m["lease_path"]))["status"] == "active"
+    final = _controller_settlement(m, outer, monkeypatch)
+    evidence = _load(out / f"c2c_release_evidence_{m['job_id']}.json")
+    assert evidence["gpu_idle_verified"] is True and evidence["idle_gpu_indices"] == [0, 1]
+    assert final["release_evidence_sha256"] == evidence["evidence_sha256"]
+    assert final["authoritative_released_at_utc"] == evidence["authoritative_released_at_utc"]
+    assert outer["allocation_start_epoch"] == final["common_exclusive_start_epoch"] == str(start)
+    assert final["start_clock_gap_seconds"] == "0"
+    for key in ("external_planning_reserves", "idle_reservation_adjustment"):
+        assert final[key] == outer[key] == m[key]
+    assert final["final_reconciled_gpu_h"] == "1.000000000" and final["final_cumulative_gpu_h"] == "57.930367417"
+    assert final["planning_combined_c2c_gross_gpu_h"] == "3.710663549"
+    assert final["planning_cumulative_gpu_h"] == "57.933242743"
+    stages = [(item["cell"], item["stage"]) for item in outer["stages"]]
+    if scenario == "token_diff":
+        assert result == 1 and outer["status"] == "stage_failed" and outer["trigger"] == "rank_failure"
+        assert stages == [("H", "canary")] and outer["stages"][0]["inner_status"] == "completed"
+        assert not outer["forced_sigkill_pids"] and not outer["unreaped_pids"]
+        assert len(outer["quarantined_artifacts"]) == 2 and outer["no_successful_publication_for_aborted_stage"]
+        assert not any(path.exists() for path in launch._stage_outputs(out, "H", "canary"))
+        assert not runner._artifact(out, "G", "gpu_hours").exists()
+        assert not any(path.exists() for cell in CELLS for path in launch._stage_outputs(out, cell, "train"))
+        quarantine = out / launch._QUARANTINE / "H_canary"
+        receipt, report = map(_load, launch._stage_outputs(quarantine, "H", "canary"))
+        assert proto.verify_c2c_receipt(receipt, out / proto.c2c_filename("H", "receipt_key.hex"))
+        assert receipt["canary_replay_passed"] is report["repricing_passed"] is False
+        assert report["canary_replay_mismatch_count"] == 1 and report["canary_replay_rows_compared"] == 96
+        mismatch, = report["canary_replay_first_mismatches"]
+        assert (mismatch["bank"], mismatch["index"]) == ("discovery", 5)
+        assert "delivery" in mismatch["fields"] and "actor_ids" in mismatch["turn_fields"]
+        with pytest.raises(ValueError):
+            launch.verify_completed_c2c_campaign(out, synthetic=True)
+        return
+    assert result == 0 and outer["status"] == "completed" and stages == list(launch.AUTHORIZED_STAGE_SEQUENCE)
+    assert outer["worker_returncodes"] == [0, 0] and all(s["published_success"] for s in outer["stages"])
+    pair = runner.evaluate_c2c_pair(out_dir=out, synthetic=True)
+    assert pair["pair_complete_for_prospective_dev_request"] and pair == outer["pair_evaluation"]
+    assert launch.verify_completed_c2c_campaign(out, synthetic=True) == pair
+    for cell in CELLS:
+        state = _load(runner._artifact(out, cell, "gpu_hours"))
+        assert state["total_gpu_h_actual"] == 0 and state["inference_config"] == m["inference_config"]
+        for stage, event in zip(STAGES, state["events"], strict=True):
+            receipt = _load(runner._artifact(out, cell, stage + "_receipt"))
+            assert receipt["lease_id"] == outer["lease_id"]
+            assert receipt["launch_manifest_sha256"] == outer["manifest_sha256"]
+            assert receipt["inference_config"] == event["metadata"]["inference_config"] == m["inference_config"]
+        report = _load(runner._artifact(out, cell, "canary_report"))
+        assert proto._passed_canary_checks(report) and proto._passed_canary_checks(state["events"][0]["metadata"])
+        assert report["repricing_passed"] and report["canary_replay_rows_compared"] == 96
+        assert report["audit_seconds"] == max(report[f"canary_replay_pass{n}_seconds"] for n in (1, 2))
+        audit = _load(runner._artifact(out, cell, "train_audit_receipt"))
+        for kind in ("discovery", "settlement", "routing"):
+            for n in (1, 2):
+                timing = report[f"canary_replay_pass{n}_timing_breakdown"]
+                assert timing[kind]["local_initial_sizes"] == [[4], [4]]
+            group = "regression_controls:" + kind
+            assert audit["audit_timing_breakdown"][group]["local_initial_sizes"] == [[12], [12]]
+            assert audit["audit_shape_histogram"][group] == {"12": 2}
+    del final["receipt_sha256"], final["hmac_sha256"]
+    for key in ("combined_c2c_gross_gpu_h", "planning_combined_c2c_gross_gpu_h", "planning_cumulative_gpu_h"):
+        for delta in (-NANO, NANO):
+            changed = dict(final, **{key: str(Decimal(final[key]) + delta)})
+            _write(out / launch.POST_RELEASE_RECEIPT, proto.sign_c2c_receipt(changed, out / launch.OUTER_KEY))
+            with pytest.raises(ValueError):
+                launch.verify_completed_c2c_campaign(out, synthetic=True)

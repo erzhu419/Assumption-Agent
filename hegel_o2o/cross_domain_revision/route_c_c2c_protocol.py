@@ -53,17 +53,26 @@ ROUTE_C_C2C_SCHEDULE = dict(
     check_weight=.35, verb_weight=.40, wire_weight=.25,
 )
 ROUTE_C_C2C_GRAD_DIAG_STEPS = (1, 88, 176, 264, 352, 440, 528)
+C2C_INFERENCE_POLICY_VERSION = "r5_opt_b12_symm_v1"
+C2C_GROUPING_POLICY_VERSION = "homogeneous_kind_stable_order_no_length_sort_v1"
+C2C_CANARY_REPLAY_VERSION = "dual_same_policy_12_8_replay_v1"
 C2C_AUDIT_BATCH_SIZE = 12
 C2C_WIDTH_BATCH_SIZE = 8
-C2C_REFERENCE_AUDIT_BATCH_SIZE = 4
+C2C_CANARY_REPLAY_PASSES = 2
+C2C_CANARY_TIMING_BANKS = ("d2_twins", "expired_t7", "missing_peer_vs_focal", "width_surrogate",
+                           "discovery", "settlement", "routing")
 C2C_TRAIN_PROGRESS_INTERVAL = 16
 C2C_R3_CPU_TRAIN_ANCHOR_GPU_H = {"H": Decimal("2.464542768"), "G": Decimal("2.635043936")}
 C2C_TRAIN_STRESS_MULTIPLIER = Decimal("1.73")
 C2C_AUDIT_STRESS_MULTIPLIER = Decimal("1.25")
 C2C_INFERENCE_CONFIG = dict(
+    policy_version=C2C_INFERENCE_POLICY_VERSION, grouping_policy_version=C2C_GROUPING_POLICY_VERSION,
+    canary_replay_version=C2C_CANARY_REPLAY_VERSION,
     train_micro_batch_size=ROUTE_C_C2C_SCHEDULE["micro_batch_size"],
     audit_batch_size=C2C_AUDIT_BATCH_SIZE, width_batch_size=C2C_WIDTH_BATCH_SIZE,
-    reference_audit_batch_size=C2C_REFERENCE_AUDIT_BATCH_SIZE, train_progress_interval=C2C_TRAIN_PROGRESS_INTERVAL,
+    canary_replay_passes=C2C_CANARY_REPLAY_PASSES, homogeneous_control_grouping=True,
+    sort_by_prompt_length=False, cross_batch_b4_equivalence_enabled=False,
+    pricing_sweep_rule="slower_of_two_canonical_sweeps", train_progress_interval=C2C_TRAIN_PROGRESS_INTERVAL,
     train_stress_multiplier=str(C2C_TRAIN_STRESS_MULTIPLIER), audit_stress_multiplier=str(C2C_AUDIT_STRESS_MULTIPLIER),
     r3_cpu_train_anchor_gpu_h={k: str(v) for k, v in C2C_R3_CPU_TRAIN_ANCHOR_GPU_H.items()})
 C2C_DECODER_HELPER_PATHS = ("hegel_o2o/cross_domain_revision/neural_train.py",
@@ -88,14 +97,26 @@ C2B_BENCHMARK_ANCHOR = dict(
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "hegel_o2o"
 _STAGES = ("canary", "train", "train_audit")
 _CANARY_REQUIRED = "Both H and G canaries must pass repricing before either full training run"
-_CANARY_COUNTERS = ("canary_audit_integrity_errors", "reference_audit_integrity_errors",
-                    "overflow_skips", "canary_equivalence_mismatch_count")
+LEGACY_R4_EQUIVALENCE_FIELDS = frozenset((
+    "canary_equivalence_passed", "canary_equivalence_mismatch_count", "canary_equivalence_rows_compared",
+    "canary_equivalence_first_mismatches", "reference_audit_seconds", "reference_audit_rows",
+    "reference_audit_integrity_errors", "reference_audit_timing_breakdown", "audit_speedup_ratio",
+))
+_CANARY_COUNTERS = (
+    "overflow_skips", "canary_replay_mismatch_count", "canary_audit_integrity_errors",
+    "canary_replay_pass1_integrity_errors", "canary_replay_pass2_integrity_errors",
+    "canary_replay_full_command_truncations", "canary_replay_pass1_full_command_truncations",
+    "canary_replay_pass2_full_command_truncations",
+)
+_REPLAY_ROWS = ("canary_replay_rows_compared", "canary_replay_pass1_rows", "canary_replay_pass2_rows")
+_REPLAY_ADAPTERS = ("canary_replay_adapter_sha256_before", "canary_replay_adapter_sha256_between",
+                    "canary_replay_adapter_sha256_after")
 _VALIDATION = "pre_reservation_validation_seconds"
 _CARRY = str(PRIOR_CUMULATIVE_CARRY_IN_GPU_H)
 _eq_int = c2._eq_int
 _ERRORS = ("integrity_errors", "memory_overflows", "prompt_overflows",
            "stale_deployments", "unsafe_expired_write_attempts")
-_ERROR_FIELDS = frozenset((*_ERRORS, "overflows", "window_overflows", "overflow_errors", "overflow_skips",
+_ERROR_FIELDS = frozenset((*_ERRORS, *_CANARY_COUNTERS, "overflows", "window_overflows", "overflow_errors",
                            "action_overflows", "model_window_overflows", "conflicts", "privileged_fields",
                            "replay_errors", "custody_errors", "host_operand_interventions",
                            "truncations", "unsafe_writes", "unsafe_expired_writes", "stale_actions"))
@@ -191,9 +212,57 @@ def verify_c2c_receipt(receipt, key_path):
             and c2b.verify_c2b_diag_receipt(receipt, key_path))
 
 
+def _has_legacy_r4_equivalence_fields(record):
+    return not LEGACY_R4_EQUIVALENCE_FIELDS.isdisjoint(record)
+
+
+def _valid_shape_histogram(histogram):
+    if not isinstance(histogram, dict) or histogram.keys() != set(C2C_CANARY_TIMING_BANKS):
+        return False
+    for group, sizes in histogram.items():
+        limit = C2C_WIDTH_BATCH_SIZE if group == "width_surrogate" else C2C_AUDIT_BATCH_SIZE
+        if (not isinstance(sizes, dict) or not sizes or not sizes.keys() <= {str(i) for i in range(1, limit + 1)}
+                or any(type(n) is not int or n <= 0 for n in sizes.values())):
+            return False
+    return True
+
+
+def _valid_replay_evidence(meta, synthetic):
+    """A completed veto still needs two well-formed, independently measured sweeps."""
+    if (not isinstance(meta, dict) or _has_legacy_r4_equivalence_fields(meta)
+            or meta.get("inference_config") != C2C_INFERENCE_CONFIG
+            or meta.get("canary_replay_version") != C2C_CANARY_REPLAY_VERSION
+            or meta.get("canary_replay_policy_version") != C2C_INFERENCE_POLICY_VERSION
+            or meta.get("canary_replay_grouping_version") != C2C_GROUPING_POLICY_VERSION
+            or type(meta.get("canary_replay_passed")) is not bool
+            or any(type(meta.get(k)) is not int or meta[k] < 0 for k in (*_CANARY_COUNTERS, *_REPLAY_ROWS))
+            or meta["overflow_skips"] != 0):
+        return False
+    for name, total in (("integrity_errors", "canary_audit_integrity_errors"),
+                        ("full_command_truncations", "canary_replay_full_command_truncations")):
+        if meta[total] != meta["canary_replay_pass1_" + name] + meta["canary_replay_pass2_" + name]:
+            return False
+    times = [meta.get(key) for key in ("canary_replay_pass1_seconds", "canary_replay_pass2_seconds",
+                                       "canary_replay_slower_seconds", "audit_seconds")]
+    return (all(type(t) is float and math.isfinite(t) and t >= 0 and (synthetic or t > 0) for t in times)
+            and times[2] == times[3] == max(times[:2])
+            and all(valid_sha256(meta.get(k)) for k in ("adapter_sha256", *_REPLAY_ADAPTERS,
+                    "canary_replay_pass1_trace_sha256", "canary_replay_pass2_trace_sha256"))
+            and all(_valid_shape_histogram(meta.get(f"canary_replay_pass{i}_shape_histogram")) for i in (1, 2)))
+
+
+def _replay_agrees(meta):
+    return (meta["canary_replay_passed"] is True and not meta.get("canary_replay_first_mismatches")
+            and all(meta[k] == 96 for k in _REPLAY_ROWS)
+            and all(meta[k] == 0 for k in _CANARY_COUNTERS)
+            and meta["canary_replay_pass1_trace_sha256"] == meta["canary_replay_pass2_trace_sha256"]
+            and meta["canary_replay_pass1_shape_histogram"] == meta["canary_replay_pass2_shape_histogram"]
+            and all(meta[k] == meta["adapter_sha256"] for k in _REPLAY_ADAPTERS))
+
+
 def _passed_canary_checks(meta):
-    return (meta.get("canary_equivalence_passed") is True
-            and all(_eq_int(meta.get(k), 0) for k in _CANARY_COUNTERS))
+    return (isinstance(meta, dict) and _valid_replay_evidence(meta, meta.get("synthetic") is True)
+            and _replay_agrees(meta))
 
 
 def _clean_counters(record):
@@ -289,6 +358,7 @@ def evaluate_c2c_pair_release(h_audit, g_audit):
                 and _eq_int(row.get("completed_updates"), 528)
                 and row.get("no_asymmetric_checkpoint_selection") is True
                 and row.get("implementation_files_sha256") == implementation
+                and row.get("inference_config") == C2C_INFERENCE_CONFIG
                 and row.get("schedule") == ROUTE_C_C2C_SCHEDULE
                 and valid_sha256(row.get("cpu_certificate_sha256"))
                 and valid_sha256(row.get("adapter_sha256"))
@@ -414,6 +484,7 @@ class RouteCC2cCampaignRegistry(c2b._CampaignLog):
         markers = {}
         try:
             if (state["protocol"] != ROUTE_C_C2C_PROTOCOL or state["cpu_certificate_sha256"] != self.certificate
+                    or state.get("inference_config") != C2C_INFERENCE_CONFIG
                     or not _provenance(state) or state["carry_in_gpu_h_exact"] != _CARRY
                     or state["registry_sha256"] != _digest({k: v for k, v in state.items() if k != "registry_sha256"})
                     or not state["cells"] or not state["cells"].keys() <= set(C2C_CELLS)):
@@ -436,7 +507,7 @@ class RouteCC2cCampaignRegistry(c2b._CampaignLog):
 
     def _reserve(self, ledger, stage, ticket):
         shared = ("synthetic", "world_size", "hardware_profile", "source_parent_ledger_sha256",
-                  "cpu_certificate_sha256", "implementation_files_sha256")
+                  "cpu_certificate_sha256", "implementation_files_sha256", "inference_config")
         binding = dict(protocol=ROUTE_C_C2C_PROTOCOL, carry_in_gpu_h_exact=_CARRY,
                        **{k: ticket[k] for k in shared}, **C2C_PROVENANCE)
         state = self.read() or dict(binding, cells={})
@@ -519,6 +590,7 @@ class RouteCC2cLedger(c2b._CampaignLog):
             raise ValueError("Ledger and key must be independent")
 
     def _snapshot(self, uid, binding, events):
+        binding = dict(binding, inference_config=deepcopy(C2C_INFERENCE_CONFIG))
         spent = {e["stage"]: e["gpu_hours"] for e in events}
         total = sum((Decimal(e["gpu_hours_exact"]) for e in events), Decimal(0))
         body = dict(protocol=ROUTE_C_C2C_PROTOCOL, ledger_id=uid, cell=self.cell, caps_exact=self.caps_exact,
@@ -534,12 +606,14 @@ class RouteCC2cLedger(c2b._CampaignLog):
             if self.key_path.exists() or self.key_path.is_symlink():
                 raise ValueError("Missing C2c ledger after key creation")
             return dict(protocol=ROUTE_C_C2C_PROTOCOL, cell=self.cell, ledger_id=uuid4().hex, events=[],
+                        inference_config=deepcopy(C2C_INFERENCE_CONFIG),
                         total_spent=0., total_spent_exact="0", total_gpu_h_actual=0, **C2C_PROVENANCE)
         state = _read_record(self.path)
         if (not verify_c2c_receipt(state, self.key_path) or state.get("protocol") != ROUTE_C_C2C_PROTOCOL
                 or state.get("cell") != self.cell or state.get("synthetic") is not self.synthetic
                 or state.get("caps_exact") != self.caps_exact or not _provenance(state)
                 or state.get("schedule") != ROUTE_C_C2C_SCHEDULE
+                or state.get("inference_config") != C2C_INFERENCE_CONFIG
                 or state.get("implementation_files_sha256") != current_c2c_implementation_files_sha256()):
             raise ValueError("Invalid C2c ledger authentication or identity")
         validate_c2c_source(self.cell, state["source_adapter_sha256"], state["source_parent_ledger_sha256"],
@@ -562,7 +636,7 @@ class RouteCC2cLedger(c2b._CampaignLog):
             canary = state["events"][0] if state["events"] else {}
             meta = c2b._mapping(canary.get("metadata"))
             if (canary.get("status") != "completed" or meta.get("repricing_passed") is not True
-                    or not _passed_canary_checks(meta)):
+                    or not _passed_canary_checks(dict(meta, synthetic=self.synthetic))):
                 raise ValueError(_CANARY_REQUIRED)
         if any(e["status"] != "completed" for e in state["events"]):
             raise ValueError("C2c stage reserved, failed or over budget")
@@ -578,28 +652,33 @@ class RouteCC2cLedger(c2b._CampaignLog):
                 or c2._cost(meta.get(_VALIDATION, validation)) != validation):
             raise ValueError("Invalid C2c NVML, overflow or validation evidence")
         if stage == "canary":
+            if (not _valid_replay_evidence(meta, self.synthetic) or type(meta.get("repricing_passed")) is not bool
+                    or meta.get("synthetic", self.synthetic) is not self.synthetic):
+                raise ValueError("Invalid C2c canary repricing or replay evidence")
             try:
                 estimates = {k: c2._cost(meta.get(k + "_proj_gpu_h")) for k in _STAGES[1:]}
+                # Admission includes the settlement margin. The actual ledger charge may differ.
+                projected = meta.get("canary_admit_gpu_h_exact", charge)
                 stressed = compute_stressed_c2c_repricing(
-                    self.cell, raw_canary_gpu_h=charge, raw_train_gpu_h=estimates["train"],
+                    self.cell, raw_canary_gpu_h=projected, raw_train_gpu_h=estimates["train"],
                     raw_train_audit_gpu_h=estimates["train_audit"], synthetic=self.synthetic)
             except ValueError as exc:
                 raise ValueError("Invalid C2c canary repricing") from exc
-            valid = (_passed_canary_checks(meta)
-                     and all(stressed[k] <= self.stage_caps[k] and (self.synthetic or min(v, stressed[k]) > 0)
-                             for k, v in estimates.items())
+            passed = _replay_agrees(meta)
+            valid = (passed and (self.synthetic or min(estimates.values()) > 0)
+                     and all(stressed[k] <= self.stage_caps[k] for k in (*_STAGES, "total"))
+                     and charge <= self.stage_caps["canary"]
                      and charge + stressed["train"] + stressed["train_audit"] <= self.stage_caps["total"])
-            if (type(meta.get("repricing_passed")) is not bool or type(meta.get("canary_equivalence_passed")) is not bool
-                    or not _eq_int(meta.get("canary_audit_integrity_errors"), 0)
-                    or not _eq_int(meta.get("overflow_skips"), 0)
-                    or any(type(meta.get(k)) is not int or meta[k] < 0
-                           for k in ("reference_audit_integrity_errors", "canary_equivalence_mismatch_count"))
-                    or any(meta.get(k + "_admit_gpu_h_exact") != stressed[k + "_admit_gpu_h_exact"] for k in estimates)
-                    or (meta["repricing_passed"] and not valid)):
+            checks = list(estimates)
+            if "canary_admit_gpu_h_exact" in meta or "total_admit_gpu_h_exact" in meta:
+                checks.extend(("canary", "total"))
+            if (any(meta.get(k + "_admit_gpu_h_exact") != stressed[k + "_admit_gpu_h_exact"] for k in checks)
+                    or (meta["canary_replay_passed"] and not passed) or (meta["repricing_passed"] and not valid)):
                 raise ValueError("Invalid C2c canary repricing")
         else:
             adapter = meta.get("adapter_sha256")
-            if (not valid_sha256(adapter) or adapter in FORBIDDEN_WARM_START_ADAPTER_SHA256S
+            if (meta.get("inference_config") != C2C_INFERENCE_CONFIG
+                    or not valid_sha256(adapter) or adapter in FORBIDDEN_WARM_START_ADAPTER_SHA256S
                     or adapter == binding["source_adapter_sha256"] or not _eq_int(meta.get("completed_updates"), 528)
                     or not valid_sha256(meta.get("receipt_sha256"))
                     or (stage == "train_audit" and adapter != prior[1]["metadata"]["adapter_sha256"])):
@@ -609,20 +688,21 @@ class RouteCC2cLedger(c2b._CampaignLog):
     @contextmanager
     def stage(self, stage, *, registry, source_adapter_sha256, source_parent_ledger_sha256,
               cpu_certificate_sha256, implementation_files_sha256=None, world_size=2,
-              hardware_profile=None, pre_reservation_validation_seconds=0.):
+              hardware_profile=None, pre_reservation_validation_seconds=0., inference_config=None):
         start = time.perf_counter()
         validate_c2c_source(self.cell, source_adapter_sha256, source_parent_ledger_sha256, self.synthetic)
         spgh = c2._seconds_per_gpu_h(world_size)
         validation = c2b._duration(pre_reservation_validation_seconds)
         files = current_c2c_implementation_files_sha256()
         if (stage not in _STAGES or not valid_sha256(cpu_certificate_sha256)
+                or (inference_config is not None and inference_config != C2C_INFERENCE_CONFIG)
                 or (implementation_files_sha256 is not None and implementation_files_sha256 != files)
                 or not isinstance(registry, RouteCC2cCampaignRegistry)):
             raise ValueError("Invalid C2c reservation or implementation")
         binding = dict(source_adapter_sha256=source_adapter_sha256, synthetic=self.synthetic, world_size=world_size,
                        hardware_profile=_hardware_profile(hardware_profile, world_size, self.synthetic),
                        source_parent_ledger_sha256=source_parent_ledger_sha256, cpu_certificate_sha256=cpu_certificate_sha256,
-                       implementation_files_sha256=files)
+                       implementation_files_sha256=files, inference_config=deepcopy(C2C_INFERENCE_CONFIG))
         with registry._locked(), self._locked():
             state = self.verify_no_overruns(require_canary=stage == "train")
             prior, uid = state["events"], state["ledger_id"]

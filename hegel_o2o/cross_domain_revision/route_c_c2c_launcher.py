@@ -39,6 +39,7 @@ AUTHORIZED_CUMULATIVE_CEILING_GPU_H = Decimal("66.6500")
 RATIFIED_CARRY_IN_GPU_H = proto.PRIOR_CUMULATIVE_CARRY_IN_GPU_H
 PUBLISHED_C2C_R3_CERTIFICATE_SHA256 = "a7c0c22f9b806ddf5dc391b133cf1bd9f986d48f0c98b563f6c891f06e181e29"
 PUBLISHED_C2C_R4_CERTIFICATE_SHA256 = "eb67f46a06796dde228dd528f179087cd00142cc9a723dc783b637f3df41b1a8"
+PUBLISHED_C2C_R5_CERTIFICATE_SHA256 = "4a73e56049e8a6650409523189f63094c827cfb61cd186627213b976cd27a244"
 AUTHORIZED_STAGE_CAPS_EXACT = {
     "H": dict(canary="0.141448331", train="2.834224184", train_audit="2.714399547", total="5.690072062"),
     "G": dict(canary="0.144610995", train="3.030300527", train_audit="3.512632431", total="6.687543953"),
@@ -115,13 +116,66 @@ AMENDED_OPTION_R4_OPT_STAGE_CAPS_EXACT = {
     "G": dict(canary="0.250000000", train="2.850000000", train_audit="2.400000000", total="5.450000000"),
 }
 OPTION_R4_OPT_CONSUMPTION_MARKER_NAME = "c2c_option_r4_opt_amendment_consumed.json"
+AMENDED_OPTION_R5_OPT_B12_SYMM_AMENDMENT_ID = "c2c_v1_r5_opt_b12_symm"
+OPTION_R5_OPT_B12_SYMM_CONSUMPTION_MARKER_NAME = "c2c_option_r5_opt_b12_symm_amendment_consumed.json"
+ARCHIVED_RUN4_TASK_ID = "t246107"
+ARCHIVED_RUN4_LEASE_ID = "c5114d1471af493497c7b4761ea4b76d"
+ARCHIVED_RUN4_MANIFEST_SHA256 = "d9554a29f73fa6353e346e62d08e29974ac03302d22af79dafd5863296d43fe4"
+ARCHIVED_RUN4_OUTER_RECEIPT_FILE_SHA256 = "2e8986b211f08d7d5fdcb08c31a24493c6aa6ea4ff7212774ba5e5d1eee169ea"
+ARCHIVED_RUN4_OUTER_RECEIPT_SHA256 = "87cc265d8ca0b5625f570f669c55714f7281f577f59ae99678e893c1542c690e"
+ARCHIVED_RUN4_POST_RELEASE_FILE_SHA256 = "38510a7f066bb72208a1c4ef0d95c728699b8e535627eac053e75caa638c40c5"
+ARCHIVED_RUN4_POST_RELEASE_SHA256 = "50518f5ae93da54063c7b88af665d2abc06ec0d20603edd1f860f5c90c16779f"
+ARCHIVED_RUN4_RELEASE_EVIDENCE_FILE_SHA256 = "930ab7a19b3bb854979dae5c89e3a13d8f2888eabdd632d72525b8645de2d2f1"
+ARCHIVED_RUN4_RELEASE_EVIDENCE_SHA256 = "fd88a0984c2ed22af7453fa2180949e1ff21f22a161f49ae793b3d1e8dd97644"
+ARCHIVED_RUN4_OPTION_R4_OPT_CONSUMED_FILE_SHA256 = "dd10719620ed2b2290c4947cbf5f14ede35a674819e5f06f203ed30c38c5e75e"
+ARCHIVED_RUN4_H_LEDGER_FILE_SHA256 = "0d452851079bb3ba36656cbe355c8cb96fe64611a3a051cc7f22fcbe8e8c8253"
+ARCHIVED_RUN4_QUARANTINED_H_CANARY_RECEIPT_SHA256 = "305f730363252aa44ec56da5eb4805cff0b6caa06ac9c2c4c0f43e4db675eb82"
+ARCHIVED_RUN4_QUARANTINED_H_CANARY_REPORT_SHA256 = "a8afc9215f31f1d240d96087c43e1c420796fe793176c4674c55609335c1fffe"
+ARCHIVED_RUN4_DEBIT_GPU_H = Decimal("0.212336654")
+ARCHIVED_RUN4_GPU_UUID_SHA256S = (
+    "2d63193c5035e354fa3037ae9f1eb94806fed34bc522b5bf6f3e0adb6e411037",
+    "762106553d155013fa6a5a1db0eeb881d969cf9052f705748c5baed1d522b2bc",
+)
+AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H = (
+    AMENDED_OPTION_R4_OPT_ARCHIVED_PRIOR_DEBIT_GPU_H + ARCHIVED_RUN4_DEBIT_GPU_H)
+AMENDED_OPTION_R5_OPT_B12_SYMM_EFFECTIVE_CARRY_IN_GPU_H = (
+    RATIFIED_CARRY_IN_GPU_H + AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H)
+ARCHIVED_R1_R3_PRE_GATE_RESERVE_GPU_H = Decimal("0.002808000")
+ARCHIVED_RUN4_START_CLOCK_RESERVE_GPU_H = Decimal("0.000067326")
+AMENDED_OPTION_R5_OPT_B12_SYMM_EXTERNAL_RESERVES_TOTAL_GPU_H = (
+    ARCHIVED_R1_R3_PRE_GATE_RESERVE_GPU_H + ARCHIVED_RUN4_START_CLOCK_RESERVE_GPU_H)
+AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H = (
+    AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H + AMENDED_OPTION_R5_OPT_B12_SYMM_EXTERNAL_RESERVES_TOTAL_GPU_H)
+AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_CARRY_IN_GPU_H = (
+    RATIFIED_CARRY_IN_GPU_H + AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H)
+AMENDED_OPTION_R5_OPT_B12_SYMM_COMBINED_GROSS_CAP_GPU_H = Decimal("14.900000000")
+AMENDED_OPTION_R5_OPT_B12_SYMM_CUMULATIVE_CEILING_GPU_H = Decimal("69.150000000")
+AMENDED_OPTION_R5_OPT_B12_SYMM_GROSS_HARD_CAP_GPU_H = Decimal("12.180000000")
+AMENDED_OPTION_R5_OPT_B12_SYMM_STAGE_CAPS_EXACT = {
+    "H": dict(canary="0.250000000", train="2.750000000", train_audit="3.200000000", total="5.950000000"),
+    "G": dict(canary="0.250000000", train="2.850000000", train_audit="3.200000000", total="6.100000000"),
+}
+assert AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H == Decimal("2.707788223")
+assert AMENDED_OPTION_R5_OPT_B12_SYMM_EFFECTIVE_CARRY_IN_GPU_H == Decimal("56.930367417")
+assert AMENDED_OPTION_R5_OPT_B12_SYMM_EXTERNAL_RESERVES_TOTAL_GPU_H == Decimal("0.002875326")
+assert AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H == Decimal("2.710663549")
+assert AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_CARRY_IN_GPU_H == Decimal("56.933242743")
+assert (AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H + AMENDED_OPTION_R5_OPT_B12_SYMM_GROSS_HARD_CAP_GPU_H
+        == Decimal("14.890663549") <= AMENDED_OPTION_R5_OPT_B12_SYMM_COMBINED_GROSS_CAP_GPU_H)
+assert (AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_CARRY_IN_GPU_H + AMENDED_OPTION_R5_OPT_B12_SYMM_GROSS_HARD_CAP_GPU_H
+        == Decimal("69.113242743") <= AMENDED_OPTION_R5_OPT_B12_SYMM_CUMULATIVE_CEILING_GPU_H)
+
+_R5 = AMENDED_OPTION_R5_OPT_B12_SYMM_AMENDMENT_ID
 _B2_RESERVES = dict(shutdown_margin_seconds=30., kill_timeout_seconds=5.)
+_R5_RESERVES = dict(**_B2_RESERVES, external_release_allowance_seconds=90., clock_poll_uncertainty_seconds=10.)
 _SCHEDULER_JOB_VARS = ("SLURM_JOB_ID", "SCHEDULER_TASK_ID", "SCHEDULEURM_TASK_ID")
 _AMENDMENTS = {None: None, "option_a": AMENDED_OPTION_A_AMENDMENT_ID, "option_b2": AMENDED_OPTION_B2_AMENDMENT_ID,
-               "option_r4_opt": AMENDED_OPTION_R4_OPT_AMENDMENT_ID}
-_SINGLE_USE = {AMENDED_OPTION_B2_AMENDMENT_ID: "Option B2", AMENDED_OPTION_R4_OPT_AMENDMENT_ID: "Option R4-OPT"}
+               "option_r4_opt": AMENDED_OPTION_R4_OPT_AMENDMENT_ID, "option_r5_opt_b12_symm": _R5}
+_SINGLE_USE = {AMENDED_OPTION_B2_AMENDMENT_ID: "Option B2", AMENDED_OPTION_R4_OPT_AMENDMENT_ID: "Option R4-OPT",
+               _R5: "Option R5-OPT-B12-SYMM"}
 _MARKER_PROFILES = {OPTION_B2_CONSUMPTION_MARKER_NAME: AMENDED_OPTION_B2_AMENDMENT_ID,
-                    OPTION_R4_OPT_CONSUMPTION_MARKER_NAME: AMENDED_OPTION_R4_OPT_AMENDMENT_ID}
+                    OPTION_R4_OPT_CONSUMPTION_MARKER_NAME: AMENDED_OPTION_R4_OPT_AMENDMENT_ID,
+                    OPTION_R5_OPT_B12_SYMM_CONSUMPTION_MARKER_NAME: _R5}
 AUTHORIZED_STAGE_SEQUENCE = (
     ("H", "canary"), ("G", "canary"), ("H", "train"), ("G", "train"),
     ("H", "train_audit"), ("G", "train_audit"),
@@ -159,6 +213,12 @@ class _Budget(NamedTuple):
 
 
 def _budget(amendment_id):
+    if amendment_id == _R5:
+        return _Budget(AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H,
+                       AMENDED_OPTION_R5_OPT_B12_SYMM_GROSS_HARD_CAP_GPU_H,
+                       AMENDED_OPTION_R5_OPT_B12_SYMM_COMBINED_GROSS_CAP_GPU_H,
+                       AMENDED_OPTION_R5_OPT_B12_SYMM_CUMULATIVE_CEILING_GPU_H,
+                       AMENDED_OPTION_R5_OPT_B12_SYMM_STAGE_CAPS_EXACT)
     if amendment_id is None:
         return _Budget(Decimal(0), AUTHORIZED_GROSS_HARD_CAP_GPU_H, AUTHORIZED_GROSS_HARD_CAP_GPU_H,
                        AUTHORIZED_CUMULATIVE_CEILING_GPU_H, AUTHORIZED_STAGE_CAPS_EXACT)
@@ -219,7 +279,13 @@ def canonical_option_r4_opt_consumption_marker(prior_run3_out_dir):
     return _path(prior_run3_out_dir).parent / OPTION_R4_OPT_CONSUMPTION_MARKER_NAME
 
 
+def canonical_option_r5_opt_b12_symm_consumption_marker(prior_run4_out_dir):
+    return _path(prior_run4_out_dir).parent / OPTION_R5_OPT_B12_SYMM_CONSUMPTION_MARKER_NAME
+
+
 def _archive_marker(amendment_id, folders):
+    if amendment_id == _R5:
+        return canonical_option_r5_opt_b12_symm_consumption_marker(folders[3])
     if amendment_id == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
         return canonical_option_r4_opt_consumption_marker(folders[2])
     return canonical_option_b2_consumption_marker(folders[1])
@@ -229,18 +295,21 @@ def _header_marker(header, amendment_id):
     """Recover the single-use destination from the relevant archive before pin validation."""
     if not header:
         return None
-    r4 = amendment_id == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
+    index, canonical, previous = {
+        AMENDED_OPTION_B2_AMENDMENT_ID: (1, canonical_option_b2_consumption_marker, AMENDED_OPTION_A_AMENDMENT_ID),
+        AMENDED_OPTION_R4_OPT_AMENDMENT_ID: (2, canonical_option_r4_opt_consumption_marker, AMENDED_OPTION_B2_AMENDMENT_ID),
+        _R5: (3, canonical_option_r5_opt_b12_symm_consumption_marker, AMENDED_OPTION_R4_OPT_AMENDMENT_ID),
+    }[amendment_id]
     try:
-        if r4 and header.get("amendment_id") == AMENDED_OPTION_B2_AMENDMENT_ID:
-            # A historical B2 manifest identifies Run 3 by its own output directory.
-            return canonical_option_r4_opt_consumption_marker(_resolved(header["out_dir"]))
-        attempt = header["archived_prior_attempts"][2 if r4 else 1]
+        if index >= 2 and header.get("amendment_id") == previous:
+            return canonical(_resolved(header["out_dir"]))
+        attempt = header["archived_prior_attempts"][index]
         out = _resolved(attempt["prior_out_dir"])
-        marker = canonical_option_r4_opt_consumption_marker(out) if r4 else canonical_option_b2_consumption_marker(out)
+        marker = canonical(out)
         if str(marker) == header.get("consumption_marker_path"):
             return marker
         # A damaged archive record can disagree with its own canary location.
-        receipt = attempt.get("h_canary_receipt_path" if r4 else "quarantined_h_canary_receipt_path")
+        receipt = attempt.get("h_canary_receipt_path" if index == 2 else "quarantined_h_canary_receipt_path")
         if receipt is not None and not Path(receipt).is_relative_to(out):
             return None
         return marker
@@ -253,6 +322,20 @@ def _idle_adjustment():
                 idle_reservation_adjustment_gpu_h=str(ARCHIVED_IDLE_RESERVATION_ADJUSTMENT_GPU_H),
                 archived_idle_holds_gpu_h={k: str(v) for k, v in ARCHIVED_IDLE_RESERVATION_HOLDS_GPU_H.items()},
                 archived_prior_debit_gpu_h=str(AMENDED_OPTION_R4_OPT_ARCHIVED_PRIOR_DEBIT_GPU_H))
+
+
+def _r5_external_planning_reserves():
+    return dict(r1_r3_pre_gate_reserve_gpu_h=str(ARCHIVED_R1_R3_PRE_GATE_RESERVE_GPU_H),
+                run4_start_clock_reserve_gpu_h=str(ARCHIVED_RUN4_START_CLOCK_RESERVE_GPU_H),
+                total_external_reserves_gpu_h=str(AMENDED_OPTION_R5_OPT_B12_SYMM_EXTERNAL_RESERVES_TOTAL_GPU_H),
+                posted_archived_prior_debit_gpu_h=str(AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H),
+                planning_archived_prior_debit_gpu_h=str(AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H),
+                planning_effective_carry_in_gpu_h=str(AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_CARRY_IN_GPU_H))
+
+
+def _r5_accounting_adjustments():
+    return dict(idle_reservation_adjustment=_idle_adjustment(),
+                external_planning_reserves=_r5_external_planning_reserves())
 
 
 def _campaign_marker(manifest):
@@ -336,11 +419,42 @@ def _run3_attempt(out2, out, lease, synthetic):
     return prior
 
 
+def _run4_attempt(out3, out, lease, synthetic):
+    prior = dict(task_id=ARCHIVED_RUN4_TASK_ID, lease_id=ARCHIVED_RUN4_LEASE_ID,
+                 prior_out_dir=str(out), prior_lease_path=str(lease), manifest_sha256=ARCHIVED_RUN4_MANIFEST_SHA256,
+                 outer_receipt_file_sha256=ARCHIVED_RUN4_OUTER_RECEIPT_FILE_SHA256,
+                 outer_receipt_sha256=ARCHIVED_RUN4_OUTER_RECEIPT_SHA256,
+                 post_release_file_sha256=ARCHIVED_RUN4_POST_RELEASE_FILE_SHA256,
+                 post_release_receipt_sha256=ARCHIVED_RUN4_POST_RELEASE_SHA256,
+                 final_reconciled_gpu_h=str(ARCHIVED_RUN4_DEBIT_GPU_H),
+                 release_evidence_sha256=ARCHIVED_RUN4_RELEASE_EVIDENCE_SHA256,
+                 option_r4_opt_consumed_marker_path=str(canonical_option_r4_opt_consumption_marker(out3)),
+                 option_r4_opt_consumed_file_sha256=ARCHIVED_RUN4_OPTION_R4_OPT_CONSUMED_FILE_SHA256)
+    if synthetic:
+        prior.update(_synthetic_attempt(out), manifest_sha256=_read_record(out / OUTER_RECEIPT)["manifest_sha256"],
+                     option_r4_opt_consumed_file_sha256=runner._file_digest(_file(prior["option_r4_opt_consumed_marker_path"])),
+                     release_evidence_sha256=_read_record(out / POST_RELEASE_RECEIPT)["release_evidence_sha256"])
+    receipt, report = _stage_outputs(out / _QUARANTINE / "H_canary", "H", "canary")
+    for name, path, pin in (
+            ("release_evidence", out / f"c2c_release_evidence_{prior['task_id']}.json",
+             ARCHIVED_RUN4_RELEASE_EVIDENCE_FILE_SHA256),
+            ("h_ledger", runner._artifact(out, "H", "gpu_hours"), ARCHIVED_RUN4_H_LEDGER_FILE_SHA256),
+            ("quarantined_h_canary_receipt", receipt, ARCHIVED_RUN4_QUARANTINED_H_CANARY_RECEIPT_SHA256),
+            ("quarantined_h_canary_report", report, ARCHIVED_RUN4_QUARANTINED_H_CANARY_REPORT_SHA256)):
+        prior[name + "_path"] = str(path)
+        prior[name + "_file_sha256"] = runner._file_digest(_file(path)) if synthetic else pin
+    return prior
+
+
 def _verify_released_lease(outer, final):
     lease = proto.JobLifetimeReservationSupervisor(_file(outer["lease_path"])).recover_after_restart()
     _require(lease is not None and lease["status"] == "released" and lease["lease_id"] == outer["lease_id"]
              and lease["job_id"] == outer["job_id"] and lease["released_at_utc"] == final["released_at_utc"],
              "Expected matching released C2c lease")
+    if outer.get("amendment_id") in (AMENDED_OPTION_R4_OPT_AMENDMENT_ID, _R5):
+        _require(lease.get("acquired_at_utc") and len(lease["worker_pids"]) == outer["world_size"]
+                 and all(lease[k] == outer[k] for k in ("worker_pids", "owner_pid", "host", "gpu_indices")),
+                 "Missing activated lease or changed C2c allocation identity")
 
 
 def _archived_receipts(prior, synthetic):
@@ -382,31 +496,60 @@ def _paths_overlap(a, b):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
+def _effective_reserve(shutdown_margin_seconds, kill_timeout_seconds,
+                       external_release_allowance_seconds=0, clock_poll_uncertainty_seconds=0):
+    return max(_amount(shutdown_margin_seconds) + _amount(kill_timeout_seconds),
+               _amount(external_release_allowance_seconds) + _amount(clock_poll_uncertainty_seconds))
+
+
+def _r5_timing(m):
+    reserves = m["timing_reserves"]
+    _require(isinstance(reserves, dict) and reserves.keys() == _R5_RESERVES.keys()
+             and all(type(v) in (int, float) and math.isfinite(v) for v in reserves.values())
+             and all(reserves[k] == v for k, v in _B2_RESERVES.items())
+             and all(reserves[k] >= v for k, v in _R5_RESERVES.items())
+             and reserves["external_release_allowance_seconds"] >= sum(_B2_RESERVES.values()),
+             "Invalid R5 external timing reserves")
+    _require(type(m["world_size"]) is int and m["world_size"] in proto.C2C_WORLD_SIZES, "Invalid allocation size")
+    gross = _amount(m["gross_hard_cap_gpu_h"]) * (Decimal(3600) / m["world_size"])
+    reserve = _effective_reserve(**reserves)
+    _require(gross > reserve, "No usable R5 allocation interval")
+    return dict(gross_cap_seconds=str(gross), effective_external_reserve_seconds=str(reserve),
+                external_stop_trigger_seconds=str(gross - reserve))
+
+
 def _check_archive_bindings(m, synthetic):
     """Validate launcher settings and ordered pins without opening the historical archives."""
     reserves = m["timing_reserves"]
     amendment = m["amendment_id"]
-    r4 = amendment == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
+    r5 = amendment == _R5
+    through_r3 = amendment in (AMENDED_OPTION_R4_OPT_AMENDMENT_ID, _R5)
     _require(amendment in _SINGLE_USE and (synthetic or m["world_size"] == 2)
              and m.get("expected_gpu_model") == AMENDED_OPTION_B2_EXPECTED_GPU_MODEL
              and m["launcher_sha256"] == sha256(Path(__file__).read_bytes()).hexdigest()
              and m["authorized_stage_sequence"] == [list(pair) for pair in AUTHORIZED_STAGE_SEQUENCE]
-             and isinstance(reserves, dict) and reserves.keys() == _B2_RESERVES.keys()
+             and isinstance(reserves, dict) and reserves.keys() == (_R5_RESERVES if r5 else _B2_RESERVES).keys()
              and all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in reserves.values())
-             and reserves["kill_timeout_seconds"] > 0 and (synthetic or reserves == _B2_RESERVES),
+             and reserves["kill_timeout_seconds"] > 0 and (r5 or synthetic or reserves == _B2_RESERVES),
              "Invalid C2c launcher, GPU model, ranks, order or reserves")
-    if r4:
+    if through_r3:
         _require(m.get("decoder_helper_files_sha256") == proto.current_c2c_decoder_helper_files_sha256()
                  and m.get("inference_config") == proto.C2C_INFERENCE_CONFIG
                  and m.get("idle_reservation_adjustment") == _idle_adjustment(),
-                 "Changed R4-OPT decoder, inference configuration or idle reservation adjustment")
+                 "Changed C2c decoder, inference configuration or idle reservation adjustment")
         hashes = m.get("expected_gpu_uuid_sha256s")
         _require((synthetic and hashes is None) or
                  (isinstance(hashes, list) and len(hashes) == m["world_size"]
                   and all(map(proto.valid_sha256, hashes)) and hashes == sorted(set(hashes))),
-                 "Expected sorted R4-OPT GPU identity digests")
+                 "Expected sorted C2c GPU identity digests")
+    if r5:
+        _require(m.get("external_planning_reserves") == _r5_external_planning_reserves()
+                 and all(m.get(k) == v for k, v in _r5_timing(m).items()), "Changed R5 planning or timing reserves")
+        _require(synthetic or (hashes == list(ARCHIVED_RUN4_GPU_UUID_SHA256S) and m["gpu_indices"] == [0, 1]),
+                 "R5 requires both Run-4 GPU identities")
     attempts = m["archived_prior_attempts"]
-    _require(isinstance(attempts, list) and len(attempts) == (3 if r4 else 2) and "archived_prior_attempt" not in m,
+    count = 4 if r5 else 3 if through_r3 else 2
+    _require(isinstance(attempts, list) and len(attempts) == count and "archived_prior_attempt" not in m,
              "Incorrect C2c archive count")
     folders = [_resolved(r["prior_out_dir"]) for r in attempts]
     leases = [_resolved(r["prior_lease_path"]) for r in attempts]
@@ -421,8 +564,12 @@ def _check_archive_bindings(m, synthetic):
              and len(prior_ids) == 2 * len(attempts) and prior_ids.isdisjoint((m["job_id"], m["campaign_id"])),
              "Overlapping C2c archives, allocation or marker")
     expected = [_prior_attempt(folders[0], leases[0], False), _run2_attempt(folders[0], folders[1], leases[1], False)]
-    if r4:
+    if through_r3:
         expected.append(_run3_attempt(folders[1], folders[2], leases[2], False))
+    if r5:
+        expected.append(_run4_attempt(folders[2], folders[3], leases[3], False))
+        if synthetic:
+            expected[-1]["release_evidence_path"] = str(folders[3] / f"c2c_release_evidence_{attempts[3]['task_id']}.json")
     for prior, pins in zip(attempts, expected):
         if synthetic:
             for name in pins:
@@ -458,26 +605,42 @@ def _authenticate_b2_archives(m, synthetic):
              and all(marker[k] == outer2[k] for k in ("amendment_id", "job_id", "campaign_id", "registry_dir",
                                                         "lease_path", "manifest_sha256", "archived_prior_attempt")),
              "Mismatched C2c Option A consumption marker")
-    out2 = Path(r2["prior_out_dir"])
-    artifacts = []
-    for name, original in zip(("receipt", "report"), _stage_outputs(out2, "H", "canary")):
-        _unused(original)
-        path = _file(r2[f"quarantined_h_canary_{name}_path"])
-        digest = r2[f"quarantined_h_canary_{name}_file_sha256"]
-        _require(runner._file_digest(path) == digest, "Changed Run-2 H canary quarantine")
-        artifacts.append(dict(original_path=str(original), path=str(path), sha256=digest))
-    _require(outer2["quarantined_artifacts"] == artifacts, "Invalid Run-2 H canary quarantine")
-    receipt = _read_record(Path(artifacts[0]["path"]))
-    key = _file(out2 / proto.c2c_filename("H", "receipt_key.hex"))
+    receipt, _, key = _archived_quarantine(r2, outer2, "Run-2")
     _require(proto.verify_c2c_receipt(receipt, key) and receipt["cell"] == "H" and receipt["stage"] == "canary"
              and receipt["repricing_passed"] is False and receipt["lease_id"] == outer2["lease_id"]
              and receipt["launch_manifest_sha256"] == r2["manifest_sha256"], "Invalid Run-2 H canary veto")
     return outer1, outer2
 
 
-def _authenticate_r4_opt_archives(m, synthetic):
+def _archived_quarantine(prior, outer, label):
+    out = Path(prior["prior_out_dir"])
+    artifacts = []
+    records = []
+    for name, original in zip(("receipt", "report"), _stage_outputs(out, "H", "canary")):
+        _unused(original)
+        path = _file(prior[f"quarantined_h_canary_{name}_path"])
+        digest = prior[f"quarantined_h_canary_{name}_file_sha256"]
+        records.append(_read_record(path, digest))
+        artifacts.append(dict(original_path=str(original), path=str(path), sha256=digest))
+    _require(outer["quarantined_artifacts"] == artifacts, f"Invalid {label} H canary quarantine")
+    return records[0], records[1], _file(out / proto.c2c_filename("H", "receipt_key.hex"))
+
+
+def _archived_consumption_marker(prior, outer, option):
+    path, digest = prior[option + "_consumed_marker_path"], prior[option + "_consumed_file_sha256"]
+    marker = _read_record(_file(path), digest)
+    _require(outer["consumption_marker_path"] == path and outer["consumption_marker_sha256"] == digest
+             and marker["out_dir"] == prior["prior_out_dir"]
+             and all(marker[k] == outer[k] for k in ("protocol", "amendment_id", "job_id", "owner_pid",
+                     "alloc_start_utc", "alloc_start_epoch", "archived_prior_debit_gpu_h", "gross_hard_cap_gpu_h",
+                     "combined_gross_hard_cap_gpu_h", "cumulative_ceiling_gpu_h")),
+             f"Mismatched C2c {_SINGLE_USE[outer['amendment_id']]} consumption marker")
+    return marker
+
+
+def _authenticate_r3_archive(m, synthetic):
     outer1, outer2 = _authenticate_b2_archives(m, synthetic)
-    r1, r2, r3 = m["archived_prior_attempts"]
+    r1, r2, r3 = m["archived_prior_attempts"][:3]
     outer, final = _archived_receipts(r3, synthetic)
     _require(outer["status"] == "stage_failed"
              and outer["amendment_id"] == final["amendment_id"] == AMENDED_OPTION_B2_AMENDMENT_ID
@@ -488,16 +651,9 @@ def _authenticate_r4_opt_archives(m, synthetic):
              and final["archived_prior_debit_gpu_h"] == str(AMENDED_OPTION_B2_ARCHIVED_PRIOR_DEBIT_GPU_H)
              and final["combined_c2c_gross_gpu_h"] == str(ARCHIVED_R1_R2_R3_TASK_DEBIT_GPU_H)
              and final["final_cumulative_gpu_h"] == str(RATIFIED_CARRY_IN_GPU_H + ARCHIVED_R1_R2_R3_TASK_DEBIT_GPU_H)
-             and m["archived_prior_debit_gpu_h"] == m["idle_reservation_adjustment"]["archived_prior_debit_gpu_h"],
+             and m["archived_prior_debit_gpu_h"] == str(_budget(m["amendment_id"]).archived),
              "Invalid C2c Run-3 linkage or debit")
-    marker = _read_record(_file(r3["option_b2_consumed_marker_path"]), r3["option_b2_consumed_file_sha256"])
-    _require(outer["consumption_marker_path"] == r3["option_b2_consumed_marker_path"]
-             and outer["consumption_marker_sha256"] == r3["option_b2_consumed_file_sha256"]
-             and marker["out_dir"] == r3["prior_out_dir"]
-             and all(marker[k] == outer[k] for k in ("protocol", "amendment_id", "job_id", "owner_pid",
-                     "alloc_start_utc", "alloc_start_epoch", "archived_prior_debit_gpu_h", "gross_hard_cap_gpu_h",
-                     "combined_gross_hard_cap_gpu_h", "cumulative_ceiling_gpu_h")),
-             "Mismatched C2c Option B2 consumption marker")
+    _archived_consumption_marker(r3, outer, "option_b2")
     out = Path(r3["prior_out_dir"])
     for path in _stage_outputs(out, "H", "train"):
         _unused(path)
@@ -523,6 +679,74 @@ def _authenticate_r4_opt_archives(m, synthetic):
                  f"Invalid Run-3 {cell} canary or ledger")
         _check_zeros(receipt)
         _check_zeros(events[0]["metadata"])
+    return outer1, outer2, outer
+
+
+def _authenticate_r4_opt_archives(m, synthetic):
+    _require(m["amendment_id"] == AMENDED_OPTION_R4_OPT_AMENDMENT_ID, "Expected R4-OPT amendment")
+    _authenticate_r3_archive(m, synthetic)
+
+
+def _authenticate_r5_opt_b12_symm_archives(m, synthetic):
+    """Verify the completed H canary and the failed outer Run-4 attempt independently."""
+    _require(m["amendment_id"] == _R5, "Expected R5-OPT-B12-SYMM amendment")
+    previous = _authenticate_r3_archive(m, synthetic)
+    r4 = m["archived_prior_attempts"][3]
+    outer, final = _archived_receipts(r4, synthetic)
+    _require(outer["status"] == "stage_failed" and outer["trigger"] == "rank_failure"
+             and outer["amendment_id"] == final["amendment_id"] == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
+             and outer["manifest_sha256"] == r4["manifest_sha256"]
+             and outer["archived_prior_attempts"] == m["archived_prior_attempts"][:3]
+             and len({r["campaign_id"] for r in (*previous, outer, m)}) == 5
+             and outer.get("expected_gpu_uuid_sha256s") == m.get("expected_gpu_uuid_sha256s")
+             and outer["idle_reservation_adjustment"] == final["idle_reservation_adjustment"] == _idle_adjustment()
+             and final["final_reconciled_gpu_h"] == r4["final_reconciled_gpu_h"] == final["exclusive_reservation_gpu_h"]
+             and final["archived_prior_debit_gpu_h"] == str(AMENDED_OPTION_R4_OPT_ARCHIVED_PRIOR_DEBIT_GPU_H)
+             and final["combined_c2c_gross_gpu_h"] == str(AMENDED_OPTION_R5_OPT_B12_SYMM_ARCHIVED_PRIOR_DEBIT_GPU_H)
+             and final["final_cumulative_gpu_h"] == str(AMENDED_OPTION_R5_OPT_B12_SYMM_EFFECTIVE_CARRY_IN_GPU_H)
+             and final["wall_source"] == "release_evidence", "Invalid C2c Run-4 linkage or debit")
+    marker = _archived_consumption_marker(r4, outer, "option_r4_opt")
+    historical = _read_record(_file(marker["manifest_path"]), r4["manifest_sha256"])
+    _require(historical["out_dir"] == r4["prior_out_dir"] and all(historical[k] == outer[k] for k in
+             ("amendment_id", "campaign_id", "job_id", "lease_path", "archived_prior_attempts", "cpu_certificate_sha256",
+              "implementation_files_sha256", "inference_config", "consumption_marker_path")),
+             "Invalid archived Run-4 manifest")
+    evidence = _read_release_evidence(r4["release_evidence_path"], outer["job_id"], "scheduleurm",
+                                      r4["release_evidence_file_sha256"])
+    _require(evidence["evidence_sha256"] == final["release_evidence_sha256"] == r4["release_evidence_sha256"]
+             and evidence["exclusive_reservation_seconds"] == final["exclusive_reservation_seconds"]
+             and (synthetic or (evidence.get("gpu_idle_verified") is True
+                                and _covers_gpus(evidence.get("idle_gpu_indices"), (0, 1)))),
+             "Invalid Run-4 authoritative release evidence")
+
+    out = Path(r4["prior_out_dir"])
+    for cell in _CELLS:
+        _unused(runner._checkpoint(out, cell))
+    _unused(runner._artifact(out, "G", "gpu_hours"))
+    stages = outer["stages"]
+    _require(outer["no_successful_publication_for_aborted_stage"] is True and len(stages) == 1
+             and stages[0]["cell"] == "H" and stages[0]["stage"] == "canary"
+             and stages[0]["published_success"] is False and stages[0]["status"] == "failed"
+             and stages[0]["inner_status"] == "completed", "Invalid Run-4 H canary stop")
+    receipt, report, key = _archived_quarantine(r4, outer, "Run-4")
+    ledger = _read_record(_file(r4["h_ledger_path"]), r4["h_ledger_file_sha256"])
+    for record in (receipt, ledger):
+        _require(proto.verify_c2c_receipt(record, key) and record["synthetic"] is synthetic,
+                 "Invalid Run-4 H authentication")
+        _binding(record, outer, "H")
+    _require(receipt["stage"] == "canary" and receipt["repricing_passed"] is False
+             and receipt["canary_equivalence_passed"] is False
+             and proto._eq_int(receipt["canary_equivalence_mismatch_count"], 1)
+             and receipt["lease_id"] == outer["lease_id"] and receipt["launch_manifest_sha256"] == r4["manifest_sha256"]
+             and all(report.get(k) == v for k, v in receipt.items() if k not in ("receipt_sha256", "hmac_sha256")),
+             "Invalid Run-4 quarantined H canary veto")
+    events = ledger["events"]
+    _require([(e["stage"], e["status"]) for e in events] == [("canary", "completed")]
+             and ledger["ledger_id"] == receipt["ledger_id"] and ledger["hardware_profile"] == receipt["hardware_profile"]
+             and events[0]["metadata"]["receipt_sha256"] == report["receipt_file_sha256"]
+             == r4["quarantined_h_canary_receipt_file_sha256"]
+             and all(receipt.get(k) == v for k, v in events[0]["metadata"].items() if k != "receipt_sha256"),
+             "Invalid Run-4 completed H ledger")
 
 
 def build_c2c_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, registry_dir=None,
@@ -531,18 +755,22 @@ def build_c2c_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, regi
                               amendment=None, prior_out_dir=None, prior_lease_path=None,
                               prior_run2_out_dir=None, prior_run2_lease_path=None, consumption_marker=None,
                               prior_run3_out_dir=None, prior_run3_lease_path=None, expected_gpu_uuid_sha256s=None,
+                              prior_run4_out_dir=None, prior_run4_lease_path=None,
                               shutdown_margin_seconds=30., kill_timeout_seconds=5.,
+                              external_release_allowance_seconds=90., clock_poll_uncertainty_seconds=10.,
                               caps=None, gross_hard_cap_gpu_h=None, cumulative_ceiling_gpu_h=None):
     """Return JSON-ready fields. Building the manifest never installs the launch pin."""
     out, datasets = _path(out_dir), _path(datasets_dir)
     certificate = _file(datasets / proto.ROUTE_C_C2C_CPU_CERTIFICATE_NAME)
-    single_use = amendment in ("option_b2", "option_r4_opt")
-    r4 = amendment == "option_r4_opt"
+    single_use = _AMENDMENTS.get(amendment) in _SINGLE_USE
+    r5 = amendment == "option_r5_opt_b12_symm"
+    through_r3 = r5 or amendment == "option_r4_opt"
     _require(amendment in _AMENDMENTS
              and all((p is not None) == bool(amendment) for p in (prior_out_dir, prior_lease_path))
              and all((p is not None) == single_use for p in (prior_run2_out_dir, prior_run2_lease_path))
-             and all((p is not None) == r4 for p in (prior_run3_out_dir, prior_run3_lease_path))
-             and (r4 or expected_gpu_uuid_sha256s is None)
+             and all((p is not None) == through_r3 for p in (prior_run3_out_dir, prior_run3_lease_path))
+             and all((p is not None) == r5 for p in (prior_run4_out_dir, prior_run4_lease_path))
+             and (through_r3 or expected_gpu_uuid_sha256s is None)
              and (single_use or consumption_marker is None),
              "Expected matching C2c amendment, prior paths and consumption marker")
     budget = _budget(_AMENDMENTS[amendment])
@@ -573,13 +801,17 @@ def build_c2c_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, regi
         if single_use:
             out2 = _path(prior_run2_out_dir)
             attempts = [run1, _run2_attempt(out1, out2, _path(prior_run2_lease_path), synthetic)]
-            if r4:
-                attempts.append(_run3_attempt(out2, _path(prior_run3_out_dir), _path(prior_run3_lease_path), synthetic))
+            if through_r3:
+                out3 = _path(prior_run3_out_dir)
+                attempts.append(_run3_attempt(out2, out3, _path(prior_run3_lease_path), synthetic))
                 manifest.update(idle_reservation_adjustment=_idle_adjustment(),
                                 decoder_helper_files_sha256=proto.current_c2c_decoder_helper_files_sha256(),
                                 inference_config=deepcopy(proto.C2C_INFERENCE_CONFIG))
                 if expected_gpu_uuid_sha256s is not None:
                     manifest["expected_gpu_uuid_sha256s"] = sorted(expected_gpu_uuid_sha256s)
+            if r5:
+                attempts.append(_run4_attempt(out3, _path(prior_run4_out_dir), _path(prior_run4_lease_path), synthetic))
+                manifest["external_planning_reserves"] = _r5_external_planning_reserves()
             if consumption_marker is None:
                 consumption_marker = _archive_marker(manifest["amendment_id"], [r["prior_out_dir"] for r in attempts])
             manifest.update(archived_prior_attempts=attempts, combined_gross_hard_cap_gpu_h=str(budget.combined),
@@ -589,6 +821,11 @@ def build_c2c_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, regi
                                                  kill_timeout_seconds=kill_timeout_seconds),
                             launcher_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
                             consumption_marker_path=str(_path(consumption_marker)))
+            if r5:
+                manifest["timing_reserves"].update(external_release_allowance_seconds=external_release_allowance_seconds,
+                                                   clock_poll_uncertainty_seconds=clock_poll_uncertainty_seconds)
+                manifest.update(_r5_timing(manifest))
+                _check_budget(manifest, synthetic)
             _check_archive_bindings(manifest, synthetic)
         else:
             manifest["archived_prior_attempt"] = run1
@@ -616,6 +853,11 @@ def _check_budget(manifest, synthetic):
     if amendment == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
         _require(manifest.get("idle_reservation_adjustment") == _idle_adjustment(),
                  "Inconsistent R4-OPT idle reservation adjustment")
+    if amendment == _R5:
+        _require(all(manifest.get(k) == v for k, v in _r5_accounting_adjustments().items())
+                 and AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H + gross <= budget.combined
+                 and AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_CARRY_IN_GPU_H + gross <= ceiling,
+                 "Inconsistent R5 planning reserves or budget")
     if amendment in _SINGLE_USE or "combined_gross_hard_cap_gpu_h" in manifest:
         _require(manifest.get("combined_gross_hard_cap_gpu_h") == str(budget.combined),
                  "Unapproved C2c combined allocation")
@@ -633,8 +875,11 @@ def _check_budget(manifest, synthetic):
     _require(set(caps) == set(_CELLS) and (synthetic or caps == budget.caps),
              "Unapproved C2c stage caps")
     total = Decimal(0)
-    for row in caps.values():
+    for cell, row in caps.items():
         _require(set(_STAGES) <= row.keys() <= {*_STAGES, "total"}, "Invalid C2c stages")
+        if amendment == _R5:
+            _require(all(_amount(value) <= _amount(budget.caps[cell][k]) for k, value in row.items()),
+                     "Unapproved R5 stage or arm cap")
         limits = [_amount(row[k], positive=True) for k in _STAGES]
         arm = _arm_limit(row)
         if amendment:
@@ -683,10 +928,18 @@ def _check_manifest(m, synthetic, expected_host):
     _require(m["implementation_files_sha256"] == files and len(files) == 29 and m["cpu_certificate_sha256"] == digest,
              "C2c certificate or implementation changed")
     if not synthetic:
-        if m.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
+        if m.get("amendment_id") == _R5:
+            _require(PUBLISHED_C2C_R5_CERTIFICATE_SHA256 is not None
+                     and digest == PUBLISHED_C2C_R5_CERTIFICATE_SHA256
+                     and digest not in (PUBLISHED_C2C_R3_CERTIFICATE_SHA256, PUBLISHED_C2C_R4_CERTIFICATE_SHA256)
+                     and runner._file_digest(_file(runner._PUBLISHED_C2C_CERTIFICATE)) == digest,
+                     "R5-OPT-B12-SYMM requires a pinned, published R5 CPU certificate")
+        elif m.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
+            preserved = runner._PUBLISHED_C2C_CERTIFICATE.with_name("xpsr96_route_c_c2c_r4_cpu_certificate.json")
+            published = preserved if preserved.exists() else runner._PUBLISHED_C2C_CERTIFICATE
             _require(PUBLISHED_C2C_R4_CERTIFICATE_SHA256 is not None
                      and digest == PUBLISHED_C2C_R4_CERTIFICATE_SHA256 != PUBLISHED_C2C_R3_CERTIFICATE_SHA256
-                     and runner._file_digest(_file(runner._PUBLISHED_C2C_CERTIFICATE)) == digest,
+                     and runner._file_digest(_file(published)) == digest,
                      "R4-OPT requires a pinned, published R4 CPU certificate")
         else:
             _require(digest == PUBLISHED_C2C_R3_CERTIFICATE_SHA256, "C2c certificate or implementation changed")
@@ -787,6 +1040,15 @@ def _balance(debit, archived, gross, ceiling, *, amendment_id=None):
                   within_cumulative_ceiling=cumulative <= ceiling)
     if amendment_id in _SINGLE_USE:
         fields["combined_gross_hard_cap_gpu_h"] = budget.combined
+    if amendment_id == _R5:
+        planning_prior = AMENDED_OPTION_R5_OPT_B12_SYMM_PLANNING_PRIOR_DEBIT_GPU_H
+        planning_combined = planning_prior + debit
+        planning_cumulative = _round(RATIFIED_CARRY_IN_GPU_H + planning_combined)
+        fields.update(planning_archived_prior_debit_gpu_h=planning_prior,
+                      planning_combined_c2c_gross_gpu_h=planning_combined,
+                      planning_cumulative_gpu_h=planning_cumulative,
+                      within_planning_combined_gross_cap=planning_combined <= budget.combined,
+                      within_planning_cumulative_ceiling=planning_cumulative <= ceiling)
     return fields
 
 
@@ -795,8 +1057,11 @@ def _json_amounts(values):
 
 
 def _within_limits(record):
+    planning = record.get("amendment_id") == _R5 or "planning_archived_prior_debit_gpu_h" in record
     return (record["within_gross_cap"] is True and record["within_cumulative_ceiling"] is True
-            and record.get("within_combined_gross_cap", True) is True)
+            and record.get("within_combined_gross_cap", True) is True
+            and record.get("within_planning_combined_gross_cap", not planning) is True
+            and record.get("within_planning_cumulative_ceiling", not planning) is True)
 
 
 def reconcile_c2c_allocation(*, continuous_allocation_seconds, stages, world_size, inner_ledger_sum_gpu_h,
@@ -832,6 +1097,9 @@ def _binding(record, manifest, cell):
              and all(record[k] == manifest[k] for k in
                      ("world_size", "implementation_files_sha256", "cpu_certificate_sha256")),
              "C2c evidence differs from manifest")
+    if manifest.get("amendment_id") == _R5:
+        _require(record.get("inference_config") == manifest.get("inference_config") == proto.C2C_INFERENCE_CONFIG,
+                 "Changed R5 inference configuration")
 
 
 def _capture_event(entry, event):
@@ -845,7 +1113,10 @@ def _capture_event(entry, event):
         entry["wall_seconds"] = event["wall_seconds"]
 
 
-def _check_zeros(record):
+def _check_zeros(record, *, replay=False):
+    if replay or "canary_replay_version" in record:
+        _require(not proto._has_legacy_r4_equivalence_fields(record) and proto._passed_canary_checks(record),
+                 "Failed R5 canary replay or legacy equivalence evidence")
     for key in ("canary_audit_integrity_errors", "overflow_skips"):
         _require(type(record.get(key)) is int and record[key] == 0, f"Expected explicit integer zero for {key}")
     _require(record.get("repricing_passed") is True, "C2c repricing failed")
@@ -918,33 +1189,58 @@ def _worker_environment(manifest, synthetic, *, probe_timeout_seconds=5.0):
 
 
 def _canary_forecast(cell, receipt, meta, manifest, synthetic):
-    _check_zeros(meta)
-    _check_zeros(receipt)
+    replay = (manifest.get("amendment_id") == _R5
+              or any("canary_replay_version" in r for r in (receipt, meta)))
+    for record in (receipt, meta):
+        _check_zeros(record, replay=replay)
+    if replay:
+        _require(all(r.get("synthetic", synthetic) is synthetic for r in (receipt, meta))
+                 and all(receipt.get(k) == meta.get(k) for k in receipt.keys() | meta.keys()
+                         if k.startswith("canary_replay_") or k in ("audit_seconds", "adapter_sha256")),
+                 "R5 canary replay differs from ledger")
     costs = {}
     for stage in ("train", "train_audit"):
         key = stage + "_proj_gpu_h"
         costs[stage] = _amount(receipt[key], positive=not synthetic)
         _require(costs[stage] == _amount(meta[key]), "Canary projection differs from ledger")
-    # Archived receipts predate the replay and stressed admission fields.
-    if (manifest.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
+    if (replay or manifest.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
             or any(k + "_admit_gpu_h_exact" in r for k in costs for r in (receipt, meta))):
-        _require(all(proto._passed_canary_checks(r) for r in (receipt, meta)),
-                 "Failed C2c canary equivalence or integrity")
+        if not replay:
+            _require(all(r.get("canary_equivalence_passed") is True
+                         and proto._eq_int(r.get("canary_equivalence_mismatch_count"), 0)
+                         and proto._eq_int(r.get("reference_audit_integrity_errors"), 0) for r in (receipt, meta)),
+                     "Failed historical C2c canary equivalence or integrity")
         stressed = proto.compute_stressed_c2c_repricing(
             cell, raw_canary_gpu_h=receipt["live_projected_gpu_h"]["canary"],
             raw_train_gpu_h=costs["train"], raw_train_audit_gpu_h=costs["train_audit"], synthetic=synthetic)
-        for stage in costs:
+        for stage in ((*_STAGES, "total") if replay else costs):
             key = stage + "_admit_gpu_h_exact"
             _require(receipt.get(key) == meta.get(key) == stressed[key], "Incorrect stressed C2c admission charge")
-            costs[stage] = stressed[stage]
+            if stage in costs:
+                costs[stage] = stressed[stage]
+        if replay:
+            row = manifest["caps"][cell]
+            _require(stressed["canary"] <= _amount(row["canary"]) and stressed["total"] <= _arm_limit(row),
+                     "Canary projection exceeds stage cap or arm total")
     _require(all(cost <= _amount(manifest["caps"][cell][k]) for k, cost in costs.items()),
              "Canary projection exceeds stage cap")
     return costs
 
 
+def _settled_amount(state, manifest, cell):
+    settled = _amount(state["total_spent_exact"])
+    if manifest.get("amendment_id") == _R5:
+        row = manifest["caps"][cell]
+        charges = {e["stage"]: _amount(e["gpu_hours_exact"]) for e in state["events"]}
+        _require(sum(charges.values()) == settled and all(v <= _amount(row[k]) for k, v in charges.items()),
+                 "Inconsistent R5 settled balance or stage cap")
+    return settled
+
+
 def verify_dual_canary_receipts_for_training(out_dir, *, manifest, gross_elapsed_seconds, synthetic=False,
                                              remaining_stages=None, shutdown_margin_seconds=0,
-                                             kill_timeout_seconds=0, manifest_sha256=None, lease_id=None):
+                                             kill_timeout_seconds=0, manifest_sha256=None, lease_id=None,
+                                             external_release_allowance_seconds=0, clock_poll_uncertainty_seconds=0):
     """Reprice the unsettled suffix against both arms and the live allocation."""
     out = _path(out_dir)
     remaining = AUTHORIZED_STAGE_SEQUENCE[2:] if remaining_stages is None else tuple(remaining_stages)
@@ -952,7 +1248,20 @@ def verify_dual_canary_receipts_for_training(out_dir, *, manifest, gross_elapsed
     _require(index >= 2 and remaining and remaining == AUTHORIZED_STAGE_SEQUENCE[index:],
              "Invalid remaining training and audit stages")
     profiles, projected, inner = [], Decimal(0), Decimal(0)
+    r5 = manifest.get("amendment_id") == _R5
+    reserves = dict(shutdown_margin_seconds=shutdown_margin_seconds, kill_timeout_seconds=kill_timeout_seconds,
+                    external_release_allowance_seconds=external_release_allowance_seconds,
+                    clock_poll_uncertainty_seconds=clock_poll_uncertainty_seconds)
     try:
+        if r5:
+            _check_budget(manifest, synthetic)
+            _require(all(manifest.get(k) == v for k, v in _r5_timing(manifest).items()),
+                     "Changed R5 stop trigger")
+            for key, value in manifest["timing_reserves"].items():
+                minimum = _amount(value)
+                reserves[key] = _amount(reserves[key]) or minimum
+                _require(reserves[key] == minimum if key in _B2_RESERVES else reserves[key] >= minimum,
+                         "R5 timing reserves differ from manifest")
         for cell in _CELLS:
             ledger = _ledger(out, cell, manifest, synthetic)
             state = _read_record(_file(ledger.path))
@@ -970,7 +1279,7 @@ def verify_dual_canary_receipts_for_training(out_dir, *, manifest, gross_elapsed
             _binding(receipt, manifest, cell)
             # The production receipt binds the job through the independently pinned
             # manifest and live lease. Gloo workers use the frozen CLI's default caps.
-            if not synthetic:
+            if not synthetic or (r5 and (manifest_sha256 is not None or lease_id is not None)):
                 _require(lease_id and receipt["lease_id"] == lease_id and manifest_sha256
                          and receipt["launch_manifest_sha256"] == manifest_sha256,
                          "Canary belongs to another allocation")
@@ -989,7 +1298,7 @@ def verify_dual_canary_receipts_for_training(out_dir, *, manifest, gross_elapsed
                      "Unsettled or mismatched canary")
             profiles.append(proto._hardware_profile(receipt["hardware_profile"], manifest["world_size"], synthetic))
             costs = _canary_forecast(cell, receipt, meta, manifest, synthetic)
-            settled = _amount(state["total_spent_exact"])
+            settled = _settled_amount(state, manifest, cell)
             inner += settled
             outstanding = sum(cost for stage, cost in costs.items() if (cell, stage) in remaining)
             _require(settled + outstanding <= _arm_limit(row), f"{cell} arm exceeds remaining allocation")
@@ -1005,7 +1314,7 @@ def verify_dual_canary_receipts_for_training(out_dir, *, manifest, gross_elapsed
                  "Combined canary projection exceeds remaining gross allocation")
         # Each projection already includes its settlement margin. Reserve shutdown once.
         seconds_per_hour = Decimal(3600) / manifest["world_size"]
-        usable = gross * seconds_per_hour - _amount(shutdown_margin_seconds) - _amount(kill_timeout_seconds)
+        usable = gross * seconds_per_hour - _effective_reserve(**reserves)
         _require((spent + projected) * seconds_per_hour <= usable,
                  "Combined canary projection exceeds usable watchdog allowance")
     except (IndexError, KeyError, TypeError, AttributeError) as exc:
@@ -1290,7 +1599,11 @@ def _worker(rank, parent_pid):
                          "Invalid C2c rendezvous endpoint")
                 os.environ["MASTER_PORT"] = str(endpoint["port"])
                 try:
-                    rc = runner.main(_stage_argv(manifest, path, cell, stage, synthetic))
+                    args = _stage_argv(manifest, path, cell, stage, synthetic)
+                    if synthetic and manifest.get("amendment_id") == _R5:
+                        rc = runner.main(args, synthetic_allocation=(ready["lease_id"], digest))
+                    else:
+                        rc = runner.main(args)
                 finally:
                     store = None
                     gc.collect()
@@ -1567,6 +1880,9 @@ class _Campaign:
                          cumulative_ceiling_gpu_h=str(budget.ceiling))
         if amendment_id == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
             self.body["idle_reservation_adjustment"] = _idle_adjustment()
+        if amendment_id == _R5:
+            self.body.update(_r5_accounting_adjustments(), timing_reserves=dict(_R5_RESERVES))
+            self.body.update(_r5_timing(self.body))
 
     def consume_early(self, manifest_path, pin_path, supplied, out_dir, header):
         amendment_id = self.body["amendment_id"]
@@ -1623,8 +1939,12 @@ class _Campaign:
         if amendment in _SINGLE_USE:
             _require(self.marker_path == Path(m["consumption_marker_path"]),
                      f"Missing or mismatched preflight {_SINGLE_USE[amendment]} consumption marker")
-            if amendment == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
-                _authenticate_r4_opt_archives(m, self.synthetic)
+            if amendment in (AMENDED_OPTION_R4_OPT_AMENDMENT_ID, _R5):
+                if amendment == _R5:
+                    _authenticate_r5_opt_b12_symm_archives(m, self.synthetic)
+                    self.body.update(timing_reserves=m["timing_reserves"], **_r5_timing(m))
+                else:
+                    _authenticate_r4_opt_archives(m, self.synthetic)
                 self.body.update({k: m[k] for k in ("decoder_helper_files_sha256", "inference_config",
                                                     "expected_gpu_model", "expected_gpu_uuid_sha256s") if k in m})
             else:
@@ -1642,11 +1962,16 @@ class _Campaign:
             _consume_amendment(m, digest, self.synthetic)
 
     def preflight(self, poll_interval, kill_timeout, margin, grace, skew, heartbeat, stall,
-                  probe_timeout, signal_kill_timeout, reap_timeout):
+                  probe_timeout, signal_kill_timeout, reap_timeout,
+                  external_release_allowance_seconds=90., clock_poll_uncertainty_seconds=10.):
         m, digest = self.manifest, self.body["manifest_sha256"]
+        reserves = dict(shutdown_margin_seconds=margin, kill_timeout_seconds=kill_timeout)
+        if m.get("amendment_id") == _R5:
+            reserves.update(external_release_allowance_seconds=external_release_allowance_seconds,
+                            clock_poll_uncertainty_seconds=clock_poll_uncertainty_seconds)
+            _require(poll_interval <= clock_poll_uncertainty_seconds, "Polling exceeds R5 clock allowance")
         if m.get("amendment_id") in _SINGLE_USE:
-            _require(m["timing_reserves"] == dict(shutdown_margin_seconds=margin, kill_timeout_seconds=kill_timeout),
-                     "C2c timing reserves differ from manifest")
+            _require(m["timing_reserves"] == reserves, "C2c timing reserves differ from manifest")
         _check_launch_paths(m, self.synthetic)
         if not self.synthetic:
             for name in _SCHEDULER_JOB_VARS:
@@ -1663,9 +1988,8 @@ class _Campaign:
         self.heartbeat_timeout = min(timeouts, default=None)
         self.seconds_per_hour = Decimal(3600) / m["world_size"]
         gross = _amount(m["gross_hard_cap_gpu_h"]) * self.seconds_per_hour
-        self.gross_deadline = gross - _amount(margin) - _amount(kill_timeout)
-        self.body.update(gross_cap_seconds=str(gross), shutdown_margin_seconds=margin, kill_timeout_seconds=kill_timeout,
-                         gross_deadline_seconds=str(self.gross_deadline))
+        self.gross_deadline = gross - _effective_reserve(**reserves)
+        self.body.update(gross_cap_seconds=str(gross), gross_deadline_seconds=str(self.gross_deadline), **reserves)
         self.check_time()
         if not self.synthetic:
             for cell in _CELLS:
@@ -1836,12 +2160,21 @@ class _Campaign:
                         raise _Stop("rank_failure", "stage_failed")
                     completed = completed or time.perf_counter()
 
+    def _check_h_to_g_admission(self):
+        m = self.manifest
+        spent = max(_hours(_amount(self.allocation_elapsed()), m["world_size"]), self.totals["H"])
+        g_train_floor = Decimal(0) if self.synthetic else proto.C2C_R3_CPU_TRAIN_ANCHOR_GPU_H["G"]
+        required = spent + self._h_canary_outstanding + g_train_floor
+        _require(required <= _amount(m["gross_hard_cap_gpu_h"])
+                 and required * Decimal(3600) / m["world_size"] <= _amount(m["external_stop_trigger_seconds"]),
+                 "H forecast and G training floor exceed usable watchdog allowance before G canary")
+
     def authenticate(self, cell, stage):
         m = self.manifest
         ledger = _ledger(self.out, cell, m, self.synthetic)
         state = ledger.verify_no_overruns()
         _binding(state, m, cell)
-        self.totals[cell] = _amount(state["total_spent_exact"])
+        self.totals[cell] = _settled_amount(state, m, cell)
         event = state["events"][-1]
         _capture_event(self.active, event)
         receipt = runner._read_receipt(self.out, cell, stage, ledger, state)
@@ -1850,13 +2183,22 @@ class _Campaign:
                  and _amount(event["gpu_hours_exact"]) <= _amount(m["caps"][cell][stage])
                  and proto._clean_counters(receipt) and proto._clean_counters(event),
                  "Invalid stage integrity or charge")
-        if not self.synthetic:
+        if not self.synthetic or m.get("amendment_id") == _R5:
             _require(receipt["lease_id"] == self.lease["lease_id"]
                      and receipt["launch_manifest_sha256"] == self.body["manifest_sha256"],
                      "Stage belongs to another allocation")
         if stage == "canary":
-            _check_zeros(receipt)
-            _check_zeros(event["metadata"])
+            if m.get("amendment_id") == _R5:
+                forecast = _canary_forecast(cell, receipt, event["metadata"], m, self.synthetic)
+                outstanding = sum(forecast.values())
+                _require(self.totals[cell] + outstanding <= _arm_limit(m["caps"][cell]),
+                         f"{cell} arm exceeds remaining allocation")
+                if cell == "H":
+                    self._h_canary_outstanding = outstanding
+                    self._check_h_to_g_admission()
+            else:
+                _check_zeros(receipt)
+                _check_zeros(event["metadata"])
         else:
             _require(type(receipt["completed_updates"]) is int and receipt["completed_updates"] == 528,
                      "Missing 528-update terminal")
@@ -1883,7 +2225,7 @@ class _Campaign:
         _require(effective_cap > 0, "C2c arm budget exhausted")
         limit = effective_cap * self.seconds_per_hour
         _require(limit > _amount(self.kill_timeout), "Insufficient stage cap for cancellation")
-        # check_time also requires gross time strictly beyond shutdown + cancellation.
+        # The allocation clock separately reserves end-to-end shutdown and release.
         start = self.check_time()
         self.stage_deadline = start + limit - _amount(self.kill_timeout)
         self.active = dict(cell=cell, stage=stage, start_mono=str(start), stage_cap_seconds=str(limit),
@@ -1926,6 +2268,8 @@ class _Campaign:
                     remaining_stages=AUTHORIZED_STAGE_SEQUENCE[index:], manifest_sha256=self.body.get("manifest_sha256"),
                     lease_id=self.body.get("lease_id"), shutdown_margin_seconds=self.body.get("shutdown_margin_seconds", 0),
                     kill_timeout_seconds=self.body.get("kill_timeout_seconds", 0))
+            elif cell == "G" and m.get("amendment_id") == _R5:
+                self._check_h_to_g_admission()
             self.stage(cell, stage)
         try:
             self.check_time()
@@ -2116,6 +2460,10 @@ def _post_release_balance(outer, seconds, exclusive=None):
     if outer.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
         _require(exclusive is not None and outer.get("idle_reservation_adjustment") == _idle_adjustment(),
                  "R4-OPT requires the full reservation interval and historical idle adjustment")
+    if outer.get("amendment_id") == _R5:
+        _require((exclusive is not None or outer["lease_id"] is None)
+                 and all(outer.get(k) == v for k, v in _r5_accounting_adjustments().items()),
+                 "R5 requires an exclusive interval and unchanged accounting adjustments")
     if exclusive is not None:
         reserved = _hours(exclusive, outer["world_size"])
         debit = max(debit, reserved)
@@ -2124,11 +2472,21 @@ def _post_release_balance(outer, seconds, exclusive=None):
         fields.update(exclusive_reservation_seconds=str(exclusive), exclusive_reservation_gpu_h=str(reserved))
     if outer.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
         fields["idle_reservation_adjustment"] = _idle_adjustment()
+    if outer.get("amendment_id") == _R5:
+        fields.update(_r5_accounting_adjustments())
     fields.update(scheduler_wall_gpu_h=str(wall), final_reconciled_gpu_h=str(debit),
                   final_cumulative_gpu_h=fields.pop("reconciled_cumulative_gpu_h"),
                   carry_in_gpu_h=outer["carry_in_gpu_h"], gross_hard_cap_gpu_h=outer["gross_hard_cap_gpu_h"],
                   cumulative_ceiling_gpu_h=outer["cumulative_ceiling_gpu_h"])
     return fields
+
+
+def _check_r5_release_interval(outer, start, released, exclusive):
+    controller_start, worker_start = _amount(start), _amount(outer["allocation_start_epoch"])
+    end = _amount(released)
+    _require(controller_start <= worker_start, "Controller reservation start postdates worker allocation start")
+    _require(end >= _amount(outer["alloc_end_epoch"]), "Authoritative release predates outer allocation end")
+    _require(exclusive >= end - min(controller_start, worker_start), "Incomplete R5 exclusive reservation interval")
 
 
 def _verified_post_release(out, outer):
@@ -2143,6 +2501,12 @@ def _verified_post_release(out, outer):
     exclusive = final.get("exclusive_reservation_seconds")
     if exclusive is not None:
         exclusive = _amount(exclusive, positive=True)
+    if outer.get("amendment_id") == _R5 and (not outer["synthetic"] or outer["lease_id"] is not None):
+        _require(final.get("wall_source") == "release_evidence" and final.get("start_clock_gap_seconds") == "0"
+                 and proto.valid_sha256(final.get("release_evidence_sha256")) and exclusive is not None,
+                 "Missing R5 authoritative release")
+        _check_r5_release_interval(outer, final.get("common_exclusive_start_epoch"),
+                                   final.get("authoritative_released_at_epoch"), exclusive)
     balance = _post_release_balance(outer, _amount(final["allocation_wall_seconds"], positive=True), exclusive)
     _require(all(final.get(k) == v for k, v in balance.items()), "Invalid or over-budget post-release reconciliation")
     if outer.get("amendment_id") in _SINGLE_USE and (outer["lease_id"] is not None or outer["status"] == "completed"):
@@ -2151,12 +2515,17 @@ def _verified_post_release(out, outer):
 
 
 def verify_completed_c2c_campaign(out_dir, *, synthetic=False, campaign_registry_dir=None, require_post_release=False):
-    """Check the completed TRAIN pair and final debit, including mandatory B2 and R4 release."""
+    """Check the completed TRAIN pair and final debit, including mandatory single-use release."""
     out = _path(out_dir)
     receipt = verify_outer_receipt(out)
     _require(receipt["status"] == "completed" and receipt["synthetic"] is synthetic and _within_limits(receipt),
              "C2c campaign did not complete within budget")
     _check_budget(receipt, synthetic)
+    if receipt.get("amendment_id") == _R5:
+        _require(receipt.get("inference_config") == proto.C2C_INFERENCE_CONFIG
+                 and all(receipt.get(k) == v for k, v in _r5_timing(receipt).items())
+                 and receipt.get("gross_deadline_seconds") == receipt["external_stop_trigger_seconds"],
+                 "Changed R5 inference or external stop policy")
     balance = _receipt_balance(receipt, _amount(receipt["reconciled_gpu_h"]))
     _require(_within_limits(balance) and all(receipt.get(k) == v for k, v in balance.items()),
              "C2c campaign did not complete within budget")
@@ -2212,8 +2581,8 @@ def _require_idle(owner_pid, worker_pids, is_pid_alive, gpu_process_probe):
         _require(gpu_process_probe() == [], "Active compute processes on leased GPUs")
 
 
-def _read_release_evidence(path, job_id, scheduler_kind):
-    record = _read_record(_file(path))
+def _read_release_evidence(path, job_id, scheduler_kind, file_sha256=None):
+    record = _read_record(_file(path), file_sha256)
     digest = record.pop("evidence_sha256", None)
     _require(digest == proto._digest(record) and record.get("job_id") == job_id
              and record.get("scheduler_kind") == scheduler_kind and record.get("released") is True,
@@ -2226,14 +2595,11 @@ def _reservation_start(task, start, marker, owned=None, reservation_start_epoch=
     gates = [gate for gate in (task.get("ready_gate_path"), ready_gate_path) if gate is not None]
     if gates:
         starts.extend(Decimal(_file(gate).stat().st_mtime_ns) * _NANO for gate in gates)
-    elif owned or marker is not None:
-        # Scheduleurm sets created_at to the owner's submitted_at. The latter
-        # survives pruning of the reservation from the queue.
-        created = (owned or {}).get("created_at")
-        if created is None:
-            created = task.get("submitted_at")
-        if created is not None:
-            starts.append(_amount(created))
+    if owned or marker is not None:
+        # The reservation can predate the ready gate. Submission survives queue pruning.
+        for value in ((owned or {}).get("created_at"), task.get("submitted_at")):
+            if value is not None:
+                starts.append(_amount(value))
     if reservation_start_epoch is not None:
         starts.append(_amount(reservation_start_epoch))
     return min(starts)
@@ -2289,6 +2655,14 @@ def finalize_post_release_reconciliation(out_dir, *, lease_path=None, lease_id=N
         scheduler_kind = "scheduleurm" if scheduleurm else "slurm"
     _require(scheduler_kind in ("slurm", "scheduleurm"), "Unknown scheduler")
     r4 = outer.get("amendment_id") == AMENDED_OPTION_R4_OPT_AMENDMENT_ID
+    r5 = outer.get("amendment_id") == _R5
+    if r5:
+        _require(release_evidence_path is not None or (outer["synthetic"] and outer["lease_id"] is None),
+                 "Production and leased R5 runs require scheduler release evidence")
+        balance = _receipt_balance(outer, _amount(outer["reconciled_gpu_h"]))
+        _require(all(outer.get(k) == v for k, v in balance.items())
+                 and all(outer.get(k) == v for k, v in _r5_accounting_adjustments().items()),
+                 "Inconsistent R5 outer balance or planning reserves")
     evidence = None
     seconds = exclusive = None
     source = scheduler_kind
@@ -2298,6 +2672,14 @@ def finalize_post_release_reconciliation(out_dir, *, lease_path=None, lease_id=N
         exclusive = _amount(evidence.get("exclusive_reservation_seconds"), positive=True)
         _require(exclusive >= seconds and evidence.get("authoritative_released_at_utc"),
                  "Incomplete scheduler release evidence")
+        if r5:
+            _check_r5_release_interval(outer, evidence.get("reservation_start_epoch"),
+                                       evidence.get("authoritative_released_at_epoch"), exclusive)
+            if not outer["synthetic"]:
+                expected_gpus = outer.get("gpu_indices") or list(range(outer["world_size"]))
+                _require(evidence.get("gpu_idle_verified") is True
+                         and _covers_gpus(evidence.get("idle_gpu_indices"), expected_gpus),
+                         "R5 requires controller idle evidence for both GPUs")
         if (out / POST_RELEASE_RECEIPT).exists():
             final = _verified_post_release(out, outer)
             _require(final.get("release_evidence_sha256") == evidence["evidence_sha256"],
@@ -2375,6 +2757,9 @@ def _seal_post_release(out, outer, job_id, released_at_utc, scheduler_kind, sour
     if evidence is not None:
         body.update(release_evidence_sha256=evidence["evidence_sha256"],
                     authoritative_released_at_utc=evidence["authoritative_released_at_utc"])
+        if outer.get("amendment_id") == _R5:
+            body.update(common_exclusive_start_epoch=evidence["reservation_start_epoch"], start_clock_gap_seconds="0",
+                        authoritative_released_at_epoch=evidence["authoritative_released_at_epoch"])
     signed = proto.sign_c2c_receipt(body, _file(out / OUTER_KEY))
     _publish_once(out / POST_RELEASE_RECEIPT, signed)
     return signed
@@ -2469,26 +2854,28 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
                                   state_path=None, reserve_until_file=None, marker_payload=None,
                                   reservation_start_epoch=None, ready_gate_path=None, owner_pid=None, worker_pids=(),
                                   is_pid_alive=None, gpu_process_probe=None, release_node_fn=None,
-                                  is_allocation_active=None, host=None, gpu_indices=None, _synthetic_interval=None):
+                                  is_allocation_active=None, host=None, gpu_indices=None, _synthetic_interval=None,
+                                  _task_override=None, _clock_fn=None):
     """Controller step. Persist the observed end of this reservation without any worker keys."""
     path = _path(evidence_path)
     _require(scheduler_kind == "scheduleurm" and isinstance(job_id, str) and job_id.strip(),
              "Expected a scheduleurm job ID")
     _require(path != runner._LAUNCH_PIN, "Release evidence cannot publish a launch pin")
+    if _synthetic_interval is None and (worker_pids or gpu_indices is not None):
+        _require(_covers_gpus(gpu_indices, (0, 1)), "Controller must verify both GPUs 0 and 1")
     if path.exists():
         return _read_release_evidence(path, job_id, scheduler_kind)
 
     script = Path(scheduler_path or _SCHEDULEURM).expanduser()
+    clock = _epoch if _clock_fn is None else _clock_fn
     if _synthetic_interval is None:
-        task = _scheduleurm(script, "show", job_id)
+        task = _scheduleurm(script, "show", job_id) if _task_override is None else _task_override
         start, end = _task_interval(task, job_id)
     else:
         # Existing CPU rehearsals supply a task clock and an in-memory reservation.
         _require(release_node_fn is not None and is_allocation_active is not None, "Missing simulated scheduler")
         task, owned = {}, None
         start, end = _synthetic_interval
-    if worker_pids and _synthetic_interval is None:
-        _require(_covers_gpus(gpu_indices, (0, 1)), "Controller must verify both GPUs 0 and 1")
     marker = _task_marker(task, reserve_until_file)
     # An out-of-band owner's row may disappear as soon as its marker is written.
     # Keep its path and start beside the evidence for same-command crash recovery.
@@ -2553,12 +2940,12 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
                      "Scheduler reservation still active")
         else:
             _require(is_allocation_active(job_id) is False, "Scheduler reservation still active or unknown")
-        released = _epoch()
+        released = _amount(clock())
     elif previous_marker:
         # Recovery of a reservation already pruned before evidence was published.
         released = max(end, Decimal(marker.stat().st_mtime_ns) * _NANO)
     else:
-        released = _epoch()
+        released = _amount(clock())
     record = dict(job_id=job_id, scheduler_kind=scheduler_kind, released=True,
                   gpu_idle_verified=prior_gpu_check or gpu_process_probe is not None,
                   idle_gpu_indices=list(idle_indices or ()) if prior_gpu_check or gpu_process_probe is not None else [],
@@ -2570,6 +2957,102 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
     record["evidence_sha256"] = proto._digest(record)
     _publish_once(path, record)
     return record
+
+
+def supervise_c2c_scheduler_allocation(*, job_id, evidence_path, common_exclusive_start_epoch,
+                                       gross_cap_seconds=Decimal("21924"), external_stop_trigger_seconds=Decimal("21824"),
+                                       gpu_indices=(0, 1), scheduler_kind="scheduleurm", scheduler_path=None,
+                                       state_path=None, reserve_until_file=None, ready_gate_path=None, marker_payload=None,
+                                       host=None, owner_pid=None, worker_pids=(), poll_interval_seconds=2.0,
+                                       cancel_poll_interval_seconds=0.5, cancel_timeout_seconds=60.0,
+                                       show_task_fn=None, cancel_task_fn=None, clock_fn=None, sleep_fn=None,
+                                       is_pid_alive=None, gpu_process_probe=None, release_node_fn=None,
+                                       is_allocation_active=None, _synthetic_interval=None):
+    """Enforce the exclusive deadline from an independent scheduleurm controller."""
+    _require(scheduler_kind == "scheduleurm" and isinstance(job_id, str) and job_id.strip(),
+             "Expected a scheduleurm job ID")
+    _require(_covers_gpus(gpu_indices, (0, 1)), "Controller must verify both GPUs 0 and 1")
+    poll = _amount(poll_interval_seconds, positive=True)
+    cancel_poll = _amount(cancel_poll_interval_seconds, positive=True)
+    cancel_timeout = _amount(cancel_timeout_seconds, positive=True)
+    cap = _amount(gross_cap_seconds, positive=True)
+    trigger = _amount(external_stop_trigger_seconds, positive=True)
+    _require(cap - trigger >= Decimal("100"), "Controller requires at least 100 seconds for termination and release")
+    effective_start = _amount(common_exclusive_start_epoch)
+    clock = _epoch if clock_fn is None else clock_fn
+    sleep = time.sleep if sleep_fn is None else sleep_fn
+    script = Path(scheduler_path or _SCHEDULEURM).expanduser()
+    default_show = show_task_fn is None
+    if cancel_task_fn is None:
+        cancel_task_fn = lambda j: _scheduler_output(
+            ["python3", str(script), "cancel", j, "--force", "--force-lock-wait"], timeout_seconds=float(cancel_timeout))
+
+    triggered_at = stop_elapsed = None
+    gate = None
+    while True:
+        if ready_gate_path is not None and Path(ready_gate_path).expanduser().exists():
+            gate = ready_gate_path
+            effective_start = min(effective_start, Decimal(_file(gate).stat().st_mtime_ns) * _NANO)
+        now = _amount(clock())
+        elapsed = now - effective_start
+        if triggered_at is None and elapsed >= trigger:
+            triggered_at, stop_elapsed = now, elapsed
+            cancel_task_fn(job_id)
+        try:
+            if default_show:
+                budget = (triggered_at + cancel_timeout - now) if triggered_at is not None else (trigger - elapsed)
+                task = _scheduleurm(script, "show", job_id, timeout_seconds=max(.1, min(10., float(budget))))
+            else:
+                task = show_task_fn(job_id)
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
+            now = _amount(clock())
+            elapsed = now - effective_start
+            if triggered_at is None and elapsed >= trigger:
+                triggered_at, stop_elapsed = now, elapsed
+                cancel_task_fn(job_id)
+                continue
+            if triggered_at is not None:
+                remaining = triggered_at + cancel_timeout - now
+                if remaining <= 0:
+                    raise TimeoutError("Controller cancel did not terminate task within timeout")
+                sleep(float(min(cancel_poll, remaining)))
+                continue
+            raise
+        # Keep the earliest observation even if a later scheduler snapshot omits it.
+        for key in ("submitted_at", "started_at"):
+            if task.get(key) is not None:
+                effective_start = min(effective_start, _amount(task[key]))
+        if _terminal_task(task, job_id):
+            break
+        now = _amount(clock())
+        elapsed = now - effective_start
+        if triggered_at is not None:
+            remaining = triggered_at + cancel_timeout - now
+            if remaining <= 0:
+                raise TimeoutError("Controller cancel did not terminate task within timeout")
+            sleep(float(min(cancel_poll, remaining)))
+        elif elapsed >= trigger:
+            triggered_at, stop_elapsed = now, elapsed
+            cancel_task_fn(job_id)
+        else:
+            sleep(float(min(poll, trigger - elapsed)))
+
+    evidence = release_scheduler_reservation(
+        job_id=job_id, evidence_path=evidence_path, scheduler_kind=scheduler_kind, scheduler_path=scheduler_path,
+        state_path=state_path, reserve_until_file=reserve_until_file, marker_payload=marker_payload,
+        reservation_start_epoch=effective_start, ready_gate_path=gate, owner_pid=owner_pid, worker_pids=worker_pids,
+        is_pid_alive=is_pid_alive, gpu_process_probe=gpu_process_probe, release_node_fn=release_node_fn,
+        is_allocation_active=is_allocation_active, host=host, gpu_indices=list(gpu_indices),
+        _synthetic_interval=_synthetic_interval, _task_override=task, _clock_fn=clock)
+    exclusive = _amount(evidence["exclusive_reservation_seconds"])
+    exit_to_release = _amount(evidence["authoritative_released_at_epoch"]) - _amount(evidence["task_end_epoch"])
+    return dict(job_id=job_id, common_exclusive_start_epoch=str(effective_start),
+                external_stop_trigger_seconds=str(trigger), gross_cap_seconds=str(cap),
+                external_stop_triggered=triggered_at is not None,
+                external_stop_triggered_at_epoch=None if triggered_at is None else str(triggered_at),
+                external_stop_elapsed_seconds=None if stop_elapsed is None else str(stop_elapsed),
+                exit_to_release_seconds=str(exit_to_release), exclusive_reservation_seconds=str(exclusive),
+                within_gross_cap_seconds=exclusive <= cap, evidence=evidence)
 
 
 def finalize_c2c_scheduler_allocation(out_dir, *, job_id, lease_path=None, lease_id=None, scheduler_kind="scheduleurm",
@@ -2584,6 +3067,19 @@ def finalize_c2c_scheduler_allocation(out_dir, *, job_id, lease_path=None, lease
     outer = verify_outer_receipt(out)
     job_id = _release_target(outer, job_id, lease_path, lease_id)
     path = release_evidence_path or out / f"c2c_release_evidence_{job_id}.json"
+    expected_gpus = outer.get("gpu_indices")
+    if outer.get("amendment_id") == _R5:
+        if not outer["synthetic"]:
+            # Preflight can fail before the manifest binds the two reserved cards.
+            if expected_gpus is None:
+                expected_gpus = list(range(outer["world_size"]))
+            _require(_covers_gpus(expected_gpus, (0, 1)), "Controller must verify both GPUs 0 and 1")
+        worker_start = _amount(outer["allocation_start_epoch"])
+        if reservation_start_epoch is not None:
+            _require(_amount(reservation_start_epoch) <= worker_start,
+                     "Controller reservation start postdates worker allocation start")
+        else:
+            reservation_start_epoch = worker_start
     simulated = None
     if (outer["synthetic"] and allocation_wall_seconds is not None and release_node_fn is not None
             and is_allocation_active is not None and scheduler_path is state_path is None):
@@ -2594,7 +3090,7 @@ def finalize_c2c_scheduler_allocation(out_dir, *, job_id, lease_path=None, lease
         state_path=state_path, reserve_until_file=reserve_until_file, marker_payload=marker_payload,
         reservation_start_epoch=reservation_start_epoch, ready_gate_path=ready_gate_path,
         owner_pid=outer.get("owner_pid"), worker_pids=outer["worker_pids"], host=outer.get("host"),
-        gpu_indices=outer.get("gpu_indices"), is_pid_alive=is_pid_alive, gpu_process_probe=gpu_process_probe,
+        gpu_indices=expected_gpus, is_pid_alive=is_pid_alive, gpu_process_probe=gpu_process_probe,
         release_node_fn=release_node_fn, is_allocation_active=is_allocation_active, _synthetic_interval=simulated)
     if release_end_epoch is not None:
         # A supplied endpoint can increase the charge, never move the observed release instant.
@@ -2613,6 +3109,7 @@ def run_c2c_campaign(manifest_path, pin_path=None, *, synthetic=False, out_dir=N
                      archived_prior_debit_gpu_h=None, gross_hard_cap_gpu_h=None,
                      foreign_process_probe=None, poll_interval_seconds=.25, kill_timeout_seconds=5.,
                      shutdown_margin_seconds=30., peer_exit_grace_seconds=.25,
+                     external_release_allowance_seconds=90., clock_poll_uncertainty_seconds=10.,
                      peer_completion_skew_seconds=60., heartbeat_timeout_seconds=None,
                      stage_stall_timeout_seconds=None, allocation_start_epoch=None, probe_timeout_seconds=5.,
                      signal_kill_timeout_seconds=.75, reap_timeout_seconds=5., _cli_error=None):
@@ -2634,7 +3131,7 @@ def run_c2c_campaign(manifest_path, pin_path=None, *, synthetic=False, out_dir=N
                 pass
             # An unverified header cannot redirect a declared single-use attempt.
             profile = _AMENDMENTS.get(amendment)
-            if consumption_marker_path is not None and profile != AMENDED_OPTION_R4_OPT_AMENDMENT_ID:
+            if consumption_marker_path is not None and profile not in (AMENDED_OPTION_R4_OPT_AMENDMENT_ID, _R5):
                 profile = _MARKER_PROFILES.get(Path(consumption_marker_path).name, profile)
             if profile not in _SINGLE_USE and header and isinstance(header.get("amendment_id"), str):
                 profile = header["amendment_id"]
@@ -2667,7 +3164,7 @@ def run_c2c_campaign(manifest_path, pin_path=None, *, synthetic=False, out_dir=N
             campaign.preflight(poll_interval_seconds, kill_timeout_seconds, shutdown_margin_seconds,
                                peer_exit_grace_seconds, peer_completion_skew_seconds, heartbeat_timeout_seconds,
                                stage_stall_timeout_seconds, probe_timeout_seconds, signal_kill_timeout_seconds,
-                               reap_timeout_seconds)
+                               reap_timeout_seconds, external_release_allowance_seconds, clock_poll_uncertainty_seconds)
             campaign.execute()
         except _Stop as exc:
             campaign.body.update(status=exc.status, trigger=exc.trigger)
@@ -2719,9 +3216,11 @@ def main(argv=None):
         sub.add_argument("--manifest", "--manifest-path", dest="manifest_path", type=Path, required=True)
         sub.add_argument("--synthetic", action="store_true")
         sub.add_argument("--out-dir", type=Path, required=True)
+        sub.add_argument("--external-release-allowance-seconds", type=float, default=90.)
+        sub.add_argument("--clock-poll-uncertainty-seconds", type=float, default=10.)
     # A mistyped launch declaration must still reach single-use metering.
     launch.add_argument("--amendment")
-    build.add_argument("--amendment", choices=("option_a", "option_b2", "option_r4_opt"))
+    build.add_argument("--amendment", choices=tuple(name for name in _AMENDMENTS if name))
     launch.add_argument("--pin-path", type=Path)
     launch.add_argument("--job-id", dest="expected_job_id")
     launch.add_argument("--consumption-marker", type=Path, dest="consumption_marker_path")
@@ -2734,6 +3233,8 @@ def main(argv=None):
     build.add_argument("--prior-run2-lease-path", type=Path)
     build.add_argument("--prior-run3-out-dir", type=Path)
     build.add_argument("--prior-run3-lease-path", type=Path)
+    build.add_argument("--prior-run4-out-dir", type=Path)
+    build.add_argument("--prior-run4-lease-path", type=Path)
     build.add_argument("--expected-gpu-uuid-sha256s", nargs="+")
     build.add_argument("--consumption-marker", type=Path)
     build.add_argument("--shutdown-margin-seconds", type=float, default=30.)
@@ -2748,8 +3249,9 @@ def main(argv=None):
     build.add_argument("--gpu-indices", type=int, nargs="+", required=True)
     release = commands.add_parser("release-lease", allow_abbrev=False)
     controller = commands.add_parser("release-scheduler-reservation", allow_abbrev=False)
+    supervise = commands.add_parser("supervise-allocation", allow_abbrev=False)
     finalize = commands.add_parser("finalize-allocation", allow_abbrev=False)
-    for sub in (release, controller, finalize):
+    for sub in (release, controller, supervise, finalize):
         sub.add_argument("--job-id", required=sub is not release)
         sub.add_argument("--scheduler-path", type=Path)
         sub.add_argument("--state-path", type=Path)
@@ -2761,15 +3263,24 @@ def main(argv=None):
         sub.add_argument("--release-evidence", dest="release_evidence_path", type=Path)
         sub.add_argument("--allocation-wall-seconds")
         sub.add_argument("--exclusive-reservation-seconds")
-    for sub in (controller, finalize):
+    for sub in (controller, supervise, finalize):
         sub.add_argument("--scheduler-kind", choices=("scheduleurm",), default="scheduleurm")
         sub.add_argument("--marker-payload")
-        sub.add_argument("--reservation-start-epoch")
         sub.add_argument("--ready-gate-path", type=Path)
-    controller.add_argument("--evidence-path", "--release-evidence", type=Path, required=True)
-    controller.add_argument("--owner-pid", type=int)
-    controller.add_argument("--worker-pids", type=int, nargs="+")
+    for sub in (controller, finalize):
+        sub.add_argument("--reservation-start-epoch")
+    for sub in (controller, supervise):
+        sub.add_argument("--evidence-path", "--release-evidence", type=Path, required=True)
+        sub.add_argument("--owner-pid", type=int)
+        sub.add_argument("--worker-pids", type=int, nargs="+")
     controller.add_argument("--gpu-indices", type=int, nargs="+")
+    supervise.add_argument("--common-exclusive-start-epoch", "--reservation-start-epoch", required=True)
+    supervise.add_argument("--gross-cap-seconds", default="21924")
+    supervise.add_argument("--external-stop-trigger-seconds", default="21824")
+    supervise.add_argument("--gpu-indices", type=int, nargs="+", default=[0, 1])
+    supervise.add_argument("--host")
+    for name in ("poll-interval", "cancel-poll-interval", "cancel-timeout"):
+        supervise.add_argument("--" + name + "-seconds", type=float, default=argparse.SUPPRESS)
     finalize.add_argument("--release-end-epoch")
     finalize.add_argument("--task-start-epoch")
     release.add_argument("--scheduler-kind", choices=("slurm", "scheduleurm"), default=argparse.SUPPRESS)
@@ -2800,6 +3311,11 @@ def main(argv=None):
     elif command == "release-scheduler-reservation":
         _require(_covers_gpus(args["gpu_indices"], (0, 1)), "Controller must verify both GPUs 0 and 1")
         print(json.dumps(release_scheduler_reservation(**args), sort_keys=True))
+    elif command == "supervise-allocation":
+        result = supervise_c2c_scheduler_allocation(**args)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if (result["within_gross_cap_seconds"] and result["evidence"]["released"] is True
+                     and result["evidence"]["gpu_idle_verified"] is True) else 1
     elif command == "finalize-allocation":
         print(json.dumps(finalize_c2c_scheduler_allocation(**args), sort_keys=True))
     elif command == "release-lease":
