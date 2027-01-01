@@ -18,6 +18,9 @@ from .swept_footprint import (
     obb_signed_distance, swept_obb_clearance, verify_rollouts,
 )
 from .visible_shield import VisibleShield
+from .crossing_clearance import (
+    CrossingClearance, JointContinuation, evaluate_crossing_clearance, verify_joint_continuation,
+)
 from .occlusion_loci import (
     VISIBLE, OCCLUDED_WITH_SUPPORT, UNKNOWN_GEOMETRY, OcclusionLocus,
     classify_support, conflict_time_intervals, extract_occlusion_loci, hidden_time_bounds,
@@ -29,7 +32,7 @@ from .contingency_bank import (
 )
 from .preparation_value import (
     PREPARATION_STAGES, WAIT_DELAYS, ContingencyReceipt, LossWeights, PreparationValue,
-    V6Controller, evaluate_preparation, resolution_weights, robust_cvar_loss,
+    V6Controller, evaluate_preparation, evaluate_preparation_v62, resolution_weights, robust_cvar_loss,
 )
 
 __all__ = (
@@ -42,6 +45,7 @@ __all__ = (
     "obb_signed_distance", "swept_obb_clearance", "verify_rollouts", "LaunchEvidence",
     "ProgressRelease", "launch_speed_cap", "legal_hold", "OPPORTUNITY_STAGES",
     "V6TickReceipt", "receipt_digest", "VisibleShield",
+    "CrossingClearance", "JointContinuation", "evaluate_crossing_clearance", "verify_joint_continuation",
     "VISIBLE", "OCCLUDED_WITH_SUPPORT", "UNKNOWN_GEOMETRY", "OcclusionLocus",
     "classify_support", "conflict_time_intervals", "extract_occlusion_loci", "hidden_time_bounds",
     "hidden_time_intervals", "signed_conflict_gaps", "signed_time_separation",
@@ -49,5 +53,5 @@ __all__ = (
     "WeightedContract", "build_contingency_candidates", "direct_action",
     "PREPARATION_STAGES", "WAIT_DELAYS", "ContingencyReceipt", "LossWeights",
     "PreparationValue", "V6Controller", "evaluate_preparation", "resolution_weights",
-    "robust_cvar_loss",
+    "evaluate_preparation_v62", "robust_cvar_loss",
 )

@@ -1,8 +1,8 @@
 """In-process Bench2Drive sensor agent for native VAD and the V6 shield.
 
 An injected replay backend implements the same infer(readings, ns, steer)
-interface as the Zoo backend. The ten-command steering history and the
-two PID windows belong to a single VadContingencyAdapter per episode.
+interface as the Zoo backend. Each policy owns its ten-command steering
+history and both PID windows, including during paired shadow replay.
 """
 from collections import Counter
 import math
@@ -42,7 +42,8 @@ def get_entry_point():
 _BASELINES = {"VAD": "base", "VAD_DISABLED": "disabled_wrapper"}
 _MODES = {"VAD_V6_" + m: m for m in (
     "emg", "viscap", "geom", "full", "full_fixed_delay", "full_shuffled",
-    "full_sep", "geom_sep", "full_sep_fixed_delay", "full_sep_shuffled")}
+    "full_sep", "geom_sep", "full_sep_fixed_delay", "full_sep_shuffled",
+    "full_v62", "full_v62_no_clear", "full_v62_wlf_gate")}
 _OPPORTUNITY_FLAGS = OPPORTUNITY_STAGES + PREPARATION_STAGES
 _CONTROL_FIELDS = ("throttle", "brake", "steer")
 
@@ -51,6 +52,18 @@ def _pedals(control):
     if isinstance(control, dict):
         return {k: float(control[k]) for k in _CONTROL_FIELDS}
     return {k: float(getattr(control, k)) for k in _CONTROL_FIELDS}
+
+
+def _new_policy(mode, adapter_mode="contingency"):
+    adapter = VadContingencyAdapter(mode=adapter_mode)
+    if carla is not None:
+        # Round-trip all policies through the same native float32 setters.
+        adapter.agent.prev_control = carla.VehicleControl(throttle=0., brake=0., steer=0.)
+    if adapter_mode != "contingency":
+        return adapter, None
+    if not isinstance(mode, str) or not mode.strip():
+        raise ValueError("expected a non-empty V6 controller mode")
+    return adapter, V6Controller(mode=mode, previewer=VadNativePreviewer(adapter))
 
 
 def execution_row(receipt, applied):
@@ -168,6 +181,7 @@ class HegelB2DV6VadAgent(AutonomousAgent):
 
     def setup(self, path_to_conf_file, *, vad_backend=None):
         self.track = Track.SENSORS
+        self._destroyed = False
         self.origin_time = self.origin_frame = None
         self.last_receipt = self.last_observation = None
         self.step = -1
@@ -184,16 +198,33 @@ class HegelB2DV6VadAgent(AutonomousAgent):
         self.arm = config["arm"]
         if self.arm not in _BASELINES and self.arm not in _MODES:
             raise ValueError("unknown B2D-N arm")
+        if self.arm in _BASELINES and "effective_controller_mode" in config:
+            raise ValueError("baseline VAD cannot set effective_controller_mode")
         self.threshold = _threshold(config.get("perception_score_threshold", _DEFAULT_SCORE))
-        self.adapter = VadContingencyAdapter(mode=_BASELINES.get(self.arm, "contingency"))
-        if carla is not None:
-            # Native setters quantize to float32. Round-trip before verification
-            # and return the exact instance written by the feedback hook.
-            self.adapter.agent.prev_control = carla.VehicleControl(throttle=0., brake=0., steer=0.)
-        self.previewer = self.controller = None
-        if self.arm in _MODES:
-            self.previewer = VadNativePreviewer(self.adapter)
-            self.controller = V6Controller(mode=_MODES[self.arm], previewer=self.previewer)
+        mode = config.get("effective_controller_mode", _MODES.get(self.arm))
+        adapter_mode = _BASELINES.get(self.arm, "contingency")
+        self.adapter, self.controller = _new_policy(mode, adapter_mode)
+        self.previewer = None if self.controller is None else self.controller.previewer
+        self.controller_binding = None if self.controller is None else self.controller.binding_metadata()
+
+        shadow_modes = config.get("shadow_modes", ())
+        if not isinstance(shadow_modes, (list, tuple)):
+            raise ValueError("shadow_modes must be a list of V6 controller modes")
+        self._shadows = {}
+        self._ref_shadow_adapter = self._ref_shadow_controller = None
+        self._ref_replay_exact = True
+        if shadow_modes:
+            self._ref_shadow_adapter, self._ref_shadow_controller = _new_policy(mode, adapter_mode)
+            for shadow_mode in shadow_modes:
+                adapter, controller = _new_policy(shadow_mode)
+                if shadow_mode in self._shadows:
+                    raise ValueError("duplicate mode in shadow_modes")
+                witness = dict(
+                    mode=shadow_mode, reference_arm=self.arm, ticks_checked=0, diverged=False,
+                    first_div_step=None, decision_frame=None, u_ref=None, u_shadow=None,
+                    shadow_action_id=None, shadow_shield_status=None, shadow_selected_contract_id=None,
+                    controller_binding=controller.binding_metadata())
+                self._shadows[shadow_mode] = adapter, controller, witness
         if config.get("telemetry_dir"):
             directory = Path(config["telemetry_dir"])
             self.telemetry_path = directory / (self.save_name + "_telemetry.json")
@@ -223,7 +254,8 @@ class HegelB2DV6VadAgent(AutonomousAgent):
             raise ValueError("invalid VAD sensor epoch")
         return tick * _TICK_NS, decision, capture, (decision - capture) * .05
 
-    def _plan(self, sensors, result, epochs):
+    def _plan(self, sensors, result, epochs, adapter, controller):
+        """Advance one policy from the shared inference and its own applied history."""
         ns, decision, capture, age = epochs
         command = result["command_near"]
         select_vad_command_index(command)
@@ -243,29 +275,52 @@ class HegelB2DV6VadAgent(AutonomousAgent):
         width, offset, valid, lines = _map_geometry(detections, self.threshold, age)
         imu = sensors["IMU"]
         ego = EgoStateV6(speed_mps=speed, accel_mps2=imu[0], yaw_rate_radps=imu[5],
-                         steer_actual=self.adapter.prev_control.steer, lane_width_m=width,
+                         steer_actual=adapter.prev_control.steer, lane_width_m=width,
                          left_boundary_m=-width / 2. - offset, right_boundary_m=width / 2. - offset,
                          geometry_source="perception", geometry_valid=valid)
-        history = tuple((c.throttle, c.brake, c.steer) for c in self.adapter.prev_control_cache)
-        memory = self.adapter.controller_memory_digest
-        if self.controller is None:
-            proposal = self.adapter.propose(inputs)
+        history = tuple((c.throttle, c.brake, c.steer) for c in adapter.prev_control_cache)
+        memory = adapter.controller_memory_digest
+        if controller is None:
+            proposal = adapter.propose(inputs)
             base = (proposal.throttle, proposal.brake, proposal.steer)
         else:
-            self.previewer.trajectory_dtype = trajectory.dtype
-            self.previewer.target_vad_xy = target
-            base = self.previewer.preview_base(points, speed)
+            previewer = controller.previewer
+            previewer.trajectory_dtype = trajectory.dtype
+            previewer.target_vad_xy = target
+            base = previewer.preview_base(points, speed)
         obs = ObservationV6(
             capture_frame=capture, decision_frame=decision, decision_ns=ns, measurement_age_s=age,
             ego=ego, applied_command_history=history, native_trajectory_xy=points, native_command=base,
             native_controller_state_digest=memory, tracks=tracks, map_polylines=lines,
             route_waypoints_local=route)
-        if self.controller is None:
-            self.adapter.apply_feedback(proposal)
+        if controller is None:
+            adapter.apply_feedback(proposal)
+            receipt = None
         else:
-            self.last_receipt = self.controller.step(obs)
-        self.last_observation = obs
-        return cones
+            receipt = controller.step(obs)
+        return obs, receipt, cones
+
+    def _advance_shadows(self, sensors, result, epochs, control):
+        ref = self._ref_shadow_adapter
+        self._plan(sensors, result, epochs, ref, self._ref_shadow_controller)
+        u_ref = _pedals(control)
+        if (_pedals(ref.prev_control) != u_ref
+                or ref.controller_memory_digest != self.adapter.controller_memory_digest):
+            self._ref_replay_exact = False
+
+        for adapter, controller, witness in self._shadows.values():
+            # Once commands differ the next sensor packet belongs only to the reference.
+            if witness["diverged"]:
+                continue
+            obs, receipt, _ = self._plan(sensors, result, epochs, adapter, controller)
+            witness["ticks_checked"] += 1
+            u_shadow = _pedals(adapter.prev_control)
+            if u_shadow != u_ref:
+                row = execution_row(receipt, adapter.prev_control)
+                witness.update(diverged=True, first_div_step=self.step, decision_frame=obs.decision_frame,
+                               u_ref=u_ref, u_shadow=u_shadow, shadow_action_id=row["selected_action_id"],
+                               shadow_shield_status=row["shield_status"],
+                               shadow_selected_contract_id=row["selected_contract_id"])
 
     def run_step(self, input_data, timestamp):
         start = time.perf_counter()
@@ -277,7 +332,8 @@ class HegelB2DV6VadAgent(AutonomousAgent):
         infer_start = time.perf_counter()
         result = self.vad_backend.infer(sensors, epochs[0], feature)
         plan_start = time.perf_counter()
-        cones = self._plan(sensors, result, epochs)
+        self.last_observation, self.last_receipt, cones = self._plan(
+            sensors, result, epochs, self.adapter, self.controller)
         plan_ms = (time.perf_counter() - plan_start) * 1000.
         self.step += 1
         control = self.adapter.prev_control
@@ -286,6 +342,8 @@ class HegelB2DV6VadAgent(AutonomousAgent):
         if (_pedals(feedback.u_base) != row["u_base"] or _pedals(feedback.u_applied) != row["u_applied"]
                 or feedback.u_selected != feedback.u_applied):
             raise AssertionError("VAD PID feedback disagrees with issued command")
+        if self._shadows:
+            self._advance_shadows(sensors, result, epochs, control)
         row.update(plan_ms=plan_ms, vad_infer_ms=(plan_start - infer_start) * 1000.,
                    ego_lcf_feat_8=feature, n_traffic_cone_raw=cones, trace_digest=feedback.trace_digest)
         self._log(row)
@@ -319,15 +377,23 @@ class HegelB2DV6VadAgent(AutonomousAgent):
             summary["map_geometry_valid_steps"] = sum(r["map_geometry_valid"] for r in rows)
             summary["mean_vad_infer_ms"] = math.fsum(
                 r["vad_infer_ms"] for r in rows) / len(rows) if rows else None
-            _write_json(self.telemetry_path, dict(
+            data = dict(
                 track="B2D-N", schema=SCHEMA_VERSION, arm_name=self.arm, save_name=self.save_name,
                 config_digest=self.config_digest, worker_ack=None,
+                controller_binding=self.controller_binding,
                 perception_adapter_version=PERCEPTION_ADAPTER_VERSION,
                 perception_adapter_digest=perception_adapter_digest(self.threshold),
-                perception_score_threshold=self.threshold, summary=summary, steps=rows))
+                perception_score_threshold=self.threshold, summary=summary, steps=rows)
+            if self._shadows:
+                data["g3_shadow_witnesses"] = {
+                    mode: dict(witness, ref_replay_exact=self._ref_replay_exact,
+                               total_reference_steps=len(rows), episode_finalized=self._destroyed)
+                    for mode, (_, _, witness) in self._shadows.items()}
+            _write_json(self.telemetry_path, data)
 
     def destroy(self):
         try:
+            self._destroyed = True
             self._flush()
         finally:
             backend, self.vad_backend = getattr(self, "vad_backend", None), None

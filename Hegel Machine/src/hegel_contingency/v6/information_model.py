@@ -36,6 +36,32 @@ def _first_crossing(t, clearance):
     return np.where(clear.any(axis=-1), t[before] + part*(t[k]-t[before]), np.inf)
 
 
+def _opening_from_emergence(t, clearance, emergence):
+    """First piecewise-linear opening on each suffix, including its left endpoint."""
+    # A falling edge can still be open at e, even if every later sample
+    # is occluded. Evaluate the interpolation at e before searching ahead.
+    e = np.clip(emergence, t[0], t[-1])
+    right = np.searchsorted(t, e)
+    left = np.maximum(right-1, 0)
+    span = t[right]-t[left]
+    fraction = np.divide(e-t[left], span, out=np.zeros_like(e), where=span > 0.)
+    open_now = (1.-fraction)*clearance[..., left] + fraction*clearance[..., right] >= 0.
+
+    # Compute the next clear sample for all suffixes in a single reverse
+    # scan. Only the first crossing on each requested suffix needs interpolation.
+    indices = np.where(clearance >= 0., np.arange(len(t)), len(t))
+    following = np.minimum.accumulate(indices[..., ::-1], axis=-1)[..., ::-1]
+    k = following[..., right]
+    hi = np.minimum(k, len(t)-1)
+    lo = np.maximum(hi-1, 0)
+    a = np.take_along_axis(clearance, lo, axis=-1)
+    b = np.take_along_axis(clearance, hi, axis=-1)
+    part = np.divide(-a, b-a, out=np.zeros_like(a), where=b > a)
+    opening = np.maximum(e, t[lo]+part*(t[hi]-t[lo]))
+    return np.where(emergence > t[-1], np.inf,
+                    np.where(open_now, e, np.where(k < len(t), opening, np.inf)))
+
+
 class InformationTimingModel:
     """Geometric, residual survival, fixed and seeded within-scene shuffle clocks.
 
@@ -125,6 +151,10 @@ class InformationTimingModel:
             return np.zeros(x.shape[:-1])
         if track is None and locus.edge_xy is None:
             return np.full(x.shape[:-1], np.inf)
+        return _first_crossing(t, self._clearance(locus, t, x, y, track))
+
+    def _clearance(self, locus, t, x, y, track):
+        """Signed LOS opening relative to the reveal threshold."""
         ex, ey = track.center_xy if track is not None else locus.edge_xy
         vx, vy = locus.edge_velocity_xy
         dx, dy = locus.emergence_xy[0]-x, locus.emergence_xy[1]-y
@@ -140,7 +170,48 @@ class InformationTimingModel:
             extent = .5*(track.length_m*u + track.width_m*v)
             aperture = np.abs(across) - .5*(track.length_m*v + track.width_m*u)
         clearance = np.maximum(aperture, np.maximum(-along, along-length)-extent)
-        return _first_crossing(t, clearance-self.reveal_clearance_m)
+        return clearance-self.reveal_clearance_m
+
+    def estimate_bank_from_emergence(self, obs, locus, t, x, y, emergence_s,
+                                     actuator_envelope=None):
+        """Confirmation times indexed by ego path and physical emergence.
+
+        An opening before emergence cannot supply confirmation credit.
+        Censored suffixes stay infinite, including after shuffling.
+        """
+        emergence = np.asarray(emergence_s, dtype=float)
+        if emergence.ndim != 1 or not np.all(emergence >= 0.):
+            raise ValueError("expected a vector of nonnegative emergence times")
+        shape = x.shape[:-1] + emergence.shape
+        lag = obs.measurement_age_s + self.confirmation_latency_s
+        if self.mode == "fixed_delay":
+            return np.broadcast_to(emergence + self.fixed_delay_s + lag, shape).copy()
+        i = locus.track_index
+        track = obs.tracks[i] if 0 <= i < len(obs.tracks) else None
+        if locus.hazard_class == "cut_in_vehicle":
+            los = np.broadcast_to(emergence, shape)
+        elif track is None and locus.edge_xy is None:
+            return np.full(shape, np.inf)
+        else:
+            t = np.asarray(t, dtype=float)
+            clearance = self._clearance(locus, t, x, y, track)
+            los = _opening_from_emergence(t, clearance, emergence)
+        if self.mode == "geometric":
+            return los + lag
+        residual = log(2.)/self._rate(information_features(obs, locus, actuator_envelope))
+        times = los + lag + residual
+        if self.mode == "shuffled":
+            # Shuffle distinct clocks within intervals separated by the
+            # earliest possible confirmations. This preserves ties across
+            # worlds and never moves a clock before emergence plus latency.
+            seen = np.isfinite(times)
+            clocks, inverse = np.unique(times[seen], return_inverse=True)
+            bounds = np.unique(emergence + lag + residual)
+            rng = np.random.default_rng([self.seed, obs.decision_frame])
+            for group in np.split(clocks, np.searchsorted(clocks, bounds[1:])):
+                rng.shuffle(group)
+            times[seen] = clocks[inverse]
+        return times
 
     def estimate_bank(self, obs, locus, t, x, y, actuator_envelope=None):
         """Times in seconds, one per row of ego x,y arrays sharing time grid t."""

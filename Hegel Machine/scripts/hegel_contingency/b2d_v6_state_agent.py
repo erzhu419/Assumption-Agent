@@ -39,6 +39,7 @@ ARMS = (
     "B0", "B0_V6_emg", "B0_V6_viscap", "B0_V6_geom", "B0_V6_full",
     "B0_V6_full_fixed_delay", "B0_V6_full_shuffled",
     "B0_V6_full_sep", "B0_V6_geom_sep", "B0_V6_full_sep_fixed_delay", "B0_V6_full_sep_shuffled",
+    "B0_V6_full_v62", "B0_V6_full_v62_no_clear", "B0_V6_full_v62_wlf_gate",
 )
 
 
@@ -307,8 +308,16 @@ class HegelB2DV6StateAgent(AutonomousAgent):
         else:
             self.planner = _TrackS38(**limits)
         self.previewer = _TrackSPreviewer(self.planner)
-        self.controller = None if self.arm_name == "B0" else V6Controller(
-            mode=self.arm_name[len("B0_V6_"):], previewer=self.previewer)
+        if self.arm_name == "B0":
+            if config.get("effective_controller_mode") is not None:
+                raise ValueError("B0 cannot set effective_controller_mode")
+            self.controller = None
+        else:
+            mode = config.get("effective_controller_mode", self.arm_name[len("B0_V6_"):])
+            if not isinstance(mode, str) or not mode.strip():
+                raise ValueError("expected a non-empty effective_controller_mode")
+            self.controller = V6Controller(mode=mode, previewer=self.previewer)
+        self.controller_binding = None if self.controller is None else self.controller.binding_metadata()
         self.metric_info, self.telemetry_steps = {}, []
         self.metric_path = self.telemetry_path = None
         if os.environ.get("SAVE_PATH"):
@@ -453,6 +462,7 @@ class HegelB2DV6StateAgent(AutonomousAgent):
             _write_json(self.telemetry_path, dict(
                 track="B2D-S", arm_name=self.arm_name, save_name=self.save_name,
                 schema=SCHEMA_VERSION, config_digest=self.config_digest, worker_ack=None,
+                controller_binding=self.controller_binding,
                 junction_completion=self.junction_completion, summary=telemetry_summary(self.telemetry_steps),
                 steps=self.telemetry_steps))
 
