@@ -2193,6 +2193,12 @@ def _release_target(outer, job_id, lease_path, lease_id):
     return job_id
 
 
+def _covers_gpus(indices, expected):
+    return (isinstance(indices, (tuple, list)) and bool(indices)
+            and all(type(i) is int and i >= 0 for i in indices)
+            and list(indices) == list(expected))
+
+
 def _default_gpu_process_probe(gpu_indices):
     _require(gpu_indices, "Missing GPU indices for release verification")
     return _foreign_processes(gpu_indices, set())
@@ -2307,15 +2313,24 @@ def finalize_post_release_reconciliation(out_dir, *, lease_path=None, lease_id=N
         _require(not r4 or lease_id is None, "Leased R4-OPT runs require scheduler release evidence")
         active = is_allocation_active or make_allocation_active_checker(
             scheduler_kind, scheduler_path=scheduler_path, state_path=state_path, reserve_until_file=reserve_until_file)
+    # A controller Boolean alone says nothing about coverage. Use the full
+    # authenticated allocation even if only the first worker started.
+    if not outer["synthetic"] and (lease_id is not None or outer["worker_pids"]):
+        indices = outer["gpu_indices"]
+        _require(len(indices) == outer["world_size"] and _covers_gpus(indices, sorted(set(indices))),
+                 "Invalid GPU indices in outer receipt")
+        covered = (evidence is not None and evidence.get("gpu_idle_verified") is True
+                   and _covers_gpus(evidence.get("idle_gpu_indices"), indices))
+        if not covered and gpu_process_probe is None:
+            gpu_process_probe = lambda: _default_gpu_process_probe(indices)
     if lease_id is not None:
+        if gpu_process_probe is not None:
+            _require(gpu_process_probe() == [], "Active compute processes on leased GPUs")
         lease = release_c2c_lease(lease_path, lease_id, scheduler_kind=scheduler_kind, is_pid_alive=is_pid_alive,
                                   is_allocation_active=active, resume_reconciliation=True)
         released_at_utc = lease["released_at_utc"]
     else:
         _require(active(job_id) is False, "Cannot reconcile while scheduler allocation is active or unknown")
-        if (not outer["synthetic"] and outer["worker_pids"] and gpu_process_probe is None
-                and (evidence is None or evidence.get("gpu_idle_verified") is not True)):
-            gpu_process_probe = lambda: _default_gpu_process_probe(outer["gpu_indices"])
         _require_idle(outer.get("owner_pid"), outer["worker_pids"], is_pid_alive, gpu_process_probe)
         released_at_utc = None
 
@@ -2472,19 +2487,41 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
         _require(release_node_fn is not None and is_allocation_active is not None, "Missing simulated scheduler")
         task, owned = {}, None
         start, end = _synthetic_interval
+    if worker_pids and _synthetic_interval is None:
+        _require(_covers_gpus(gpu_indices, (0, 1)), "Controller must verify both GPUs 0 and 1")
     marker = _task_marker(task, reserve_until_file)
-    _require(marker != path, "Release evidence must be independent of the reservation marker")
+    # An out-of-band owner's row may disappear as soon as its marker is written.
+    # Keep its path and start beside the evidence for same-command crash recovery.
+    locator = _path(path.with_name(path.name + ".owner.json"))
+    saved_start = None
+    if locator.exists():
+        saved = _read_record(_file(locator))
+        _require(saved["job_id"] == job_id, "Mismatched reservation owner")
+        marker = _task_marker(saved, marker)
+        saved_start = _amount(saved["reservation_start_epoch"])
+    _require(marker not in (path, locator), "Release evidence must be independent of the reservation marker")
     previous_marker = marker is not None and marker.exists()
-    idle_indices = gpu_indices if worker_pids else None
+    idle_indices = gpu_indices
     job_marker = prior_gpu_check = False
     if previous_marker:
         job_marker, prior_gpu_check = _reservation_marker(marker, marker_payload, job_id, idle_indices)
     if _synthetic_interval is None:
         owned = _owned_reservation(script, state_path, task, marker, allow_successor=job_marker)
         needs_release = owned is not None
+        if needs_release and marker is None:
+            value = owned.get("until_file") or owned.get("reserve_until_file")
+            _require(value and marker_payload is None, "Owned reservation requires a job-bound marker")
+            marker = _path(value)
+            _require(marker not in (path, locator, runner._LAUNCH_PIN) and str(marker) == value,
+                     "Invalid owned reservation marker")
+            previous_marker = marker.exists()
+            if previous_marker:
+                job_marker, prior_gpu_check = _reservation_marker(marker, marker_payload, job_id, idle_indices)
     else:
         needs_release = is_allocation_active(job_id) is not False
     reserve = _reservation_start(task, start, marker, owned, reservation_start_epoch, ready_gate_path)
+    if saved_start is not None:
+        reserve = min(reserve, saved_start)
     recovering = job_marker and not needs_release
     if recovering:
         # The marker was published after the idle check. Only the original
@@ -2501,6 +2538,8 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
     # A nonempty marker can itself free the node. Check ownership, termination
     # and idleness first, then request release only for the verified owner.
     path.parent.mkdir(parents=True, exist_ok=True)
+    if owned and saved_start is None and not task.get("reserve_until_file") and reserve_until_file is None:
+        _publish_once(locator, dict(job_id=job_id, reserve_until_file=str(marker), reservation_start_epoch=str(reserve)))
     if marker is not None and not previous_marker:
         _reservation_marker(marker, marker_payload, job_id, idle_indices)
     if needs_release:
@@ -2522,6 +2561,7 @@ def release_scheduler_reservation(*, job_id, evidence_path, scheduler_kind="sche
         released = _epoch()
     record = dict(job_id=job_id, scheduler_kind=scheduler_kind, released=True,
                   gpu_idle_verified=prior_gpu_check or gpu_process_probe is not None,
+                  idle_gpu_indices=list(idle_indices or ()) if prior_gpu_check or gpu_process_probe is not None else [],
                   authoritative_released_at_epoch=str(released),
                   authoritative_released_at_utc=datetime.fromtimestamp(float(released), timezone.utc).isoformat(),
                   task_start_epoch=str(start), task_end_epoch=str(end), reservation_start_epoch=str(reserve),
@@ -2758,6 +2798,7 @@ def main(argv=None):
         _publish_once(path, manifest)
         print(sha256(path.read_bytes()).hexdigest())
     elif command == "release-scheduler-reservation":
+        _require(_covers_gpus(args["gpu_indices"], (0, 1)), "Controller must verify both GPUs 0 and 1")
         print(json.dumps(release_scheduler_reservation(**args), sort_keys=True))
     elif command == "finalize-allocation":
         print(json.dumps(finalize_c2c_scheduler_allocation(**args), sort_keys=True))

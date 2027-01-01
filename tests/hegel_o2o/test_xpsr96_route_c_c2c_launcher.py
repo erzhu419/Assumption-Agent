@@ -3076,7 +3076,7 @@ def test_release_lease_cli_production_partial_worker_checks_gpu_idle(tmp_path, m
     if controller_verified:
         evidence = tmp_path / "release.json"
         record = dict(job_id=m["job_id"], scheduler_kind="scheduleurm", released=True, gpu_idle_verified=True,
-                      authoritative_released_at_utc=proto._utc_now(), task_wall_seconds=1800,
+                      idle_gpu_indices=m["gpu_indices"], authoritative_released_at_utc=proto._utc_now(), task_wall_seconds=1800,
                       exclusive_reservation_seconds=2160)
         _write(evidence, dict(record, evidence_sha256=proto._digest(record)))
         args.extend(["--release-evidence", str(evidence)])
@@ -3395,7 +3395,7 @@ def test_controller_release_and_worker_evidence_floors(tmp_path, monkeypatch, ca
         if args[2:] == ["show", job]:
             return json.dumps(task)
         if args[2:] == ["release-node", "--owner-task", job]:
-            assert marker.read_text() == job + "\n"
+            assert _load(marker) == dict(job_id=job, idle_gpu_indices=[0, 1])
             released.append(job)
             _write(state, dict(tasks=[task], node_reservations=[]))
             return "released"
@@ -3409,7 +3409,9 @@ def test_controller_release_and_worker_evidence_floors(tmp_path, monkeypatch, ca
         patch.setattr(launch, "_scheduler_output", output)
         patch.setattr(launch, "_epoch", lambda: clock[0])
         patch.setattr(launch, "verify_outer_receipt", lambda *_: pytest.fail("controller read the worker receipt"))
-        args = ["release-scheduler-reservation", "--job-id", job, "--evidence-path", str(evidence),
+        patch.setattr(launch, "_node_probes", lambda *a: (lambda _: False, lambda: []))
+        args = ["release-scheduler-reservation", "--gpu-indices", "0", "1",
+                "--job-id", job, "--evidence-path", str(evidence),
                 "--scheduler-path", str(script), "--state-path", str(state),
                 "--reserve-until-file", str(marker), "--ready-gate-path", str(gate)]
         if supplied_start:
@@ -3511,6 +3513,7 @@ def test_controller_recovers_before_evidence_publication_with_successor(
     record = launch.release_scheduler_reservation(**options)
     assert record == _load(path) == launch.release_scheduler_reservation(**options)
     assert record["gpu_idle_verified"] is (not plain)
+    assert record["idle_gpu_indices"] == ([] if plain else [0, 1])
     assert Decimal(record["authoritative_released_at_epoch"]) == expected
     assert Decimal(record["exclusive_reservation_seconds"]) == expected - 820
     assert checked == [41, 42, 43] and released == [job] and probes == [node]
@@ -3571,3 +3574,95 @@ def test_release_evidence_invalid_before_retiring_lease(tmp_path, monkeypatch):
             launch.finalize_post_release_reconciliation(out, release_evidence_path=path, is_pid_alive=lambda _: False)
         assert _load(options["lease_path"])["status"] == "active"
         assert not (out / launch.POST_RELEASE_RECEIPT).exists()
+
+
+@pytest.mark.parametrize("leased", [False, True])
+def test_release_coverage_before_local_mutation(tmp_path, monkeypatch, leased):
+    m, path, pin = _production_inputs(tmp_path, monkeypatch)
+    out, lease = Path(m["out_dir"]), Path(m["lease_path"])
+
+    def stop(campaign):
+        if leased:
+            owner = proto.JobLifetimeReservationSupervisor(lease).acquire(m["job_id"], os.getpid(), [47, 48])
+            campaign.body.update(status="stage_failed", lease_id=owner["lease_id"], worker_pids=[47, 48])
+        else:
+            campaign.body.update(status="preflight_failed", worker_pids=[47])
+
+    monkeypatch.setattr(launch._Campaign, "execute", stop)
+    assert launch.run_c2c_campaign(path, pin, out_dir=out) == 1
+    outer = _outer(m)
+    assert not outer["synthetic"] and bool(outer["lease_id"]) == leased and outer["worker_pids"]
+    evidence = tmp_path / "controller.json"
+    args = dict(release_evidence_path=evidence, is_pid_alive=lambda _: False)
+    probes = []
+
+    def busy(indices):
+        probes.append(list(indices))
+        return [88] if 1 in indices else []
+
+    monkeypatch.setattr(launch, "_default_gpu_process_probe", busy)
+    for verified, coverage in [(False, [0, 1]), (1, [0, 1]), (True, None), (True, [0]), (True, [0, 0]),
+                               (True, [0, 2]), (True, [False, True]), (True, [0, 1, 2]), (True, [0, 1])]:
+        record = dict(job_id=m["job_id"], scheduler_kind="scheduleurm", released=True, gpu_idle_verified=verified,
+                      authoritative_released_at_utc=proto._utc_now(), task_wall_seconds=1800,
+                      exclusive_reservation_seconds=2160)
+        if coverage is not None:
+            record["idle_gpu_indices"] = coverage
+        _write(evidence, dict(record, evidence_sha256=proto._digest(record)))
+        if verified is True and coverage == [0, 1] and type(coverage[0]) is int:
+            with pytest.raises(ValueError, match="Active compute"):
+                launch.finalize_post_release_reconciliation(out, gpu_process_probe=lambda: [88], **args)
+            break
+        with pytest.raises(ValueError, match="Active compute"):
+            launch.finalize_post_release_reconciliation(out, **args)
+        assert probes == [[0, 1]]
+        probes.clear()
+        assert not (out / launch.POST_RELEASE_RECEIPT).exists()
+        assert not leased or _load(lease)["status"] == "active"
+    assert launch.finalize_post_release_reconciliation(out, **args)["sealed"] and not probes
+    assert not leased or _load(lease)["status"] == "released"
+
+
+def test_release_controller_requires_both_devices(tmp_path, monkeypatch):
+    path = tmp_path / "release.json"
+    monkeypatch.setattr(launch, "_scheduleurm", lambda *a: pytest.fail("scheduler called on incomplete coverage"))
+    for indices in ([], ["0"], ["0", "0"], ["0", "2"], ["0", "1", "2"]):
+        with pytest.raises(ValueError, match="both GPUs"):
+            launch.main(["release-scheduler-reservation", "--job-id", "t300004", "--evidence-path", str(path),
+                         "--owner-pid", "41", "--worker-pids", "42", *(["--gpu-indices", *indices] if indices else [])])
+    assert not path.exists()
+
+
+def test_release_owner_only_marker_crash_retry(tmp_path, monkeypatch):
+    job, node = "t300004", "worker"
+    path, marker, state = tmp_path / "release.json", tmp_path / "done", tmp_path / "queue.json"
+    task = dict(id=job, status="failed", node=node, started_at=1000, finished_at=2800)
+    owner = dict(owner_task_id=job, nodes=[node], until_file=str(marker), created_at=820)
+    successor = dict(owner_task_id="t300005", nodes=[node], until_file=str(tmp_path / "other"))
+    _write(state, dict(tasks=[task], node_reservations=[owner]))
+    monkeypatch.setattr(launch, "_scheduleurm", lambda *a: task)
+    releases = []
+
+    def release(j):
+        releases.append(j)
+        _write(state, dict(tasks=[task], node_reservations=[successor]))
+        if marker.exists():
+            os.utime(marker, (2980, 2980))
+        raise RuntimeError("controller lost")
+
+    opts = dict(job_id=job, evidence_path=path, state_path=state, is_pid_alive=lambda _: False, owner_pid=41,
+                worker_pids=[42, 43], gpu_indices=[0, 1], gpu_process_probe=lambda: [88] if releases else [],
+                release_node_fn=release)
+    with pytest.raises(ValueError, match="Active compute"):
+        launch.release_scheduler_reservation(**dict(opts, gpu_process_probe=lambda: [88]))
+    assert not marker.exists() and not releases
+    with pytest.raises(RuntimeError, match="controller lost"):
+        launch.release_scheduler_reservation(**opts)
+    assert not path.exists() and marker.exists()
+    with pytest.raises(ValueError, match="Mismatched reservation"):
+        launch.release_scheduler_reservation(**opts, reserve_until_file=tmp_path / "wrong")
+    record = launch.release_scheduler_reservation(**opts)
+    assert record == launch.release_scheduler_reservation(**opts) and releases == [job]
+    assert record["gpu_idle_verified"] is True and record["idle_gpu_indices"] == [0, 1]
+    assert Decimal(record["exclusive_reservation_seconds"]) == 2160
+    assert _load(state)["node_reservations"] == [successor]
