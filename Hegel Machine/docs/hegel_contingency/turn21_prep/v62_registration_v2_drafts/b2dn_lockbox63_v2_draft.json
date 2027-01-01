@@ -1,0 +1,311 @@
+{
+  "adapter_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "analysis": {
+    "B": 4000,
+    "seed": 419,
+    "three_way_iut": [
+      "Delta_1",
+      "Delta_2",
+      "Delta_3"
+    ],
+    "two_way_iut": [
+      "Delta_1",
+      "Delta_2"
+    ]
+  },
+  "arm_configs": {
+    "VAD": {
+      "arm": "VAD",
+      "perception_score_threshold": 0.35
+    },
+    "VAD_V6_emg": {
+      "arm": "VAD_V6_emg",
+      "effective_controller_mode": "emg",
+      "perception_score_threshold": 0.35
+    },
+    "VAD_V6_full": {
+      "arm": "VAD_V6_full",
+      "effective_controller_mode": "full_v62",
+      "perception_score_threshold": 0.35
+    }
+  },
+  "carla_binary_and_renderer_flags": {
+    "carla_version": "0.9.15",
+    "fixed_delta_seconds": 0.05,
+    "flags": "-RenderOffScreen -nosound -quality-level=Epic",
+    "pool": "Single-node matched Vulkan Epic GPU per shard (node007 RTX 2080 Ti / jtl110gpu+jtl110gpu2 RTX 3080 Ti)",
+    "synchronous_mode": true
+  },
+  "controller_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "dependency_pins": {
+    "bench2drive_version": "0.0.4",
+    "carla_version": "0.9.15",
+    "evaluator_sha256": "3e818d967544f68b89e0789b88fee8afe8357714a900b45fd1d55870692bd718",
+    "python_b2d_n": "3.8 (b2d_vad)",
+    "python_b2d_s": "3.11",
+    "release_gate_sha256": "02cdc97ae18a09bd613da2d95431acfe78e2ef13352c91fc00fe50c089f77523",
+    "torch_b2d_n": "1.12.1+cu113"
+  },
+  "descriptive_bridge_arms": [],
+  "endpoints_and_thresholds": {
+    "B2D-N": {
+      "Delta_1_min": {
+        "DS": 10.0,
+        "SR": 0.1
+      },
+      "Delta_2_min": {
+        "DS": 3.0,
+        "SR": 0.03
+      },
+      "Delta_3_min": {
+        "DS": 3.0,
+        "SR": 0.03
+      },
+      "non_regression": [
+        "progress_failure",
+        "infractions.ped"
+      ]
+    },
+    "B2D-S": {
+      "Delta_1_min": {
+        "DS": 3.0,
+        "SR": 0.03
+      },
+      "Delta_2_min": {
+        "DS": 1.0,
+        "SR": 0.01
+      },
+      "Delta_3_min": {
+        "DS": 1.0,
+        "SR": 0.01
+      },
+      "non_regression": [
+        "progress_failure",
+        "infractions.ped"
+      ]
+    }
+  },
+  "family_map_sha256": "2e4161473a1a426ce0c4df13808216251d8b1cff8faa3cff171f7858be51c742",
+  "manifest_sha256": "7fa60cf84628b6911d95209fa7f648581b6a523eaeebbac5a6a0514737567e5b",
+  "max_infra_retries": 1,
+  "outcome_embargo_policy": {
+    "job_24732": "STRICT OUTCOME QUARANTINE preserved until prospective lock",
+    "lockbox_63": "SEALED until explicit Turn-23 authorization; zero post-unsealing tuning; single-shot evaluation",
+    "official_220": "HELD until separate authorize_official_220 release receipt with recomputed G4 PASS",
+    "track1_and_v5": "All 9 frozen V5 artifacts and sealed Track 1 cohorts permanently untouched"
+  },
+  "parent_digest": "88e8ec8d6bf4132f632581fc8f0056fd143bbb0ba8eb656d09367e61065498ab",
+  "predecessor_receipt_digest": null,
+  "primary_arms": [
+    "VAD",
+    "VAD_V6_emg",
+    "VAD_V6_full"
+  ],
+  "protocol": "bench2drive-v6-prospective/2",
+  "route_order_manifest": [
+    "2299",
+    "2520",
+    "2797",
+    "3483",
+    "3740",
+    "4721",
+    "6673",
+    "7157",
+    "7456",
+    "8859",
+    "9395",
+    "10364",
+    "10791",
+    "11215",
+    "14382",
+    "15071",
+    "15612",
+    "16390",
+    "16508",
+    "16529",
+    "17280",
+    "17853",
+    "17965",
+    "18490",
+    "18512",
+    "18551",
+    "18777",
+    "18868",
+    "19207",
+    "19753",
+    "19832",
+    "21009",
+    "21102",
+    "21992",
+    "22331",
+    "22584",
+    "22651",
+    "23199",
+    "23604",
+    "25215",
+    "25613",
+    "25774",
+    "25783",
+    "25986",
+    "26537",
+    "27297",
+    "27823",
+    "27994",
+    "28387",
+    "29183",
+    "29629",
+    "29893",
+    "30008",
+    "30283",
+    "30691",
+    "31045",
+    "31124",
+    "31938",
+    "33202",
+    "34436",
+    "35243",
+    "36792",
+    "37969"
+  ],
+  "route_xml_sha256": "be0bfe332c0065329a0cb6506283732810a7c51a4b1f2152688b5d09c275c2a8",
+  "runtime_pins": {
+    "controller_bindings_by_arm": {
+      "VAD": null,
+      "VAD_V6_emg": {
+        "candidate_bank_digest": "225f13d24e1c8a3727194e9b24c94d8df053a13a6d9329d586a156b2e1ca1e70",
+        "controller_config_digest": "d3e32c6ad92cd3496bbb478dabc49b00e432844c68eb0790566599f65ee33da1",
+        "effective_controller_mode": "emg",
+        "separate_physical_clock": false,
+        "timing_model_digest": "3ece0f3d3957f66785a2065cf733afaeb956cddca8afdff79cbedc34df297cc1"
+      },
+      "VAD_V6_full": {
+        "candidate_bank_digest": "a53438d42ce98a14d7701560c319be7c445ff566230c1d7ec2f0dc576fdad286",
+        "controller_config_digest": "104600436703792d284681d068ce209b0f28b71dceff32942a68cad015d9d5b8",
+        "effective_controller_mode": "full_v62",
+        "separate_physical_clock": true,
+        "timing_model_digest": "23de449a7ebd279adc40a4c37d9f17ee11e212c97de510d19d702ff0ebafa151"
+      }
+    },
+    "effective_controller_binding": {
+      "candidate_bank_digest": "a53438d42ce98a14d7701560c319be7c445ff566230c1d7ec2f0dc576fdad286",
+      "controller_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+      "controller_config_digest": "104600436703792d284681d068ce209b0f28b71dceff32942a68cad015d9d5b8",
+      "effective_controller_mode": "full_v62",
+      "primary_arm_id": "VAD_V6_full",
+      "separate_physical_clock": true,
+      "timing_model_digest": "23de449a7ebd279adc40a4c37d9f17ee11e212c97de510d19d702ff0ebafa151"
+    },
+    "perception_adapter_version": "vad-pts-bbox-sensor-only/4",
+    "renderer_digest": "43da11306be32cd8fb004da814e2a7cf4a7c00143152c027ced3ee28cb0535b9",
+    "resolved_inference_only_pipeline": {
+      "img_norm_cfg": {
+        "mean": [
+          123.675,
+          116.28,
+          103.53
+        ],
+        "std": [
+          58.395,
+          57.12,
+          57.375
+        ],
+        "to_rgb": true
+      },
+      "inference_only_pipeline": [
+        {
+          "to_float32": true,
+          "type": "LoadMultiViewImageFromFiles"
+        },
+        {
+          "mean": [
+            123.675,
+            116.28,
+            103.53
+          ],
+          "std": [
+            58.395,
+            57.12,
+            57.375
+          ],
+          "to_rgb": true,
+          "type": "NormalizeMultiviewImage"
+        },
+        {
+          "size_divisor": 32,
+          "type": "PadMultiViewImage"
+        },
+        {
+          "flip": false,
+          "img_scale": [
+            1600,
+            900
+          ],
+          "pts_scale_ratio": 1,
+          "transforms": [
+            {
+              "scales": [
+                0.8
+              ],
+              "type": "RandomScaleImageMultiViewImage"
+            },
+            {
+              "size_divisor": 32,
+              "type": "PadMultiViewImage"
+            },
+            {
+              "class_names": [
+                "car",
+                "van",
+                "truck",
+                "bicycle",
+                "traffic_sign",
+                "traffic_cone",
+                "traffic_light",
+                "pedestrian",
+                "others"
+              ],
+              "type": "VADFormatBundle3D",
+              "with_ego": true,
+              "with_label": false
+            },
+            {
+              "keys": [
+                "img",
+                "ego_fut_cmd"
+              ],
+              "type": "CustomCollect3D"
+            }
+          ],
+          "type": "MultiScaleFlipAug3D"
+        }
+      ],
+      "lidar_to_ego_x_m": -0.39,
+      "perception_adapter_version": "vad-pts-bbox-sensor-only/4",
+      "perception_score_threshold": 0.35,
+      "point_cloud_range": [
+        -15.0,
+        -30.0,
+        -2.0,
+        15.0,
+        30.0,
+        2.0
+      ],
+      "vad_config_path": "Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py"
+    },
+    "vad_ckpt_sha256": "0f2d48b5c6cdb06d0dffb21612791fe740f3f5c7273b3b5e78e1f19e4a527eab"
+  },
+  "schedule": {
+    "policy": "single_node_matched_town_grouped_shards",
+    "shard": "lockbox63_b2dn_matched"
+  },
+  "scorer_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "secondary_arms": [],
+  "seeds": {
+    "analysis_seed": 419,
+    "model_seed": 0,
+    "traffic_manager_seed": 419,
+    "weather_seed": 0
+  },
+  "stage": "lockbox_63",
+  "track": "B2D-N"
+}
