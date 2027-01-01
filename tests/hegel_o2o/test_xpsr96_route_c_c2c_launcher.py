@@ -133,6 +133,511 @@ def _archived_run1(root, monkeypatch):
     return dict(amendment="option_a", prior_out_dir=out, prior_lease_path=lease)
 
 
+def _archived_run1_and_run2(root, monkeypatch):
+    options = _archived_run1(root / "run1", monkeypatch)
+    out1, lease1 = options["prior_out_dir"], options["prior_lease_path"]
+    m, path, pin = _inputs(root / "run2", job_id="t246081", **options)
+    out2, lease2 = Path(m["out_dir"]), Path(m["lease_path"])
+    receipt, report = launch._stage_outputs(out2, "H", "canary")
+    key = out2 / proto.c2c_filename("H", "receipt_key.hex")
+
+    def veto(campaign):
+        lease = proto.JobLifetimeReservationSupervisor(lease2).acquire(m["job_id"], os.getpid(), [43, 44])
+        campaign.body.update(status="canary_preflight_failed", lease_id=lease["lease_id"], worker_pids=[43, 44])
+        campaign.active = dict(cell="H", stage="canary", status="failed", published_success=False,
+                               start_mono="0", end_mono="222.063400858")
+        campaign.body["stages"].append(campaign.active)
+        proto._create_receipt_key(key)
+        body = dict(protocol=m["protocol"], synthetic=True, cell="H", stage="canary", repricing_passed=False,
+                    lease_id=lease["lease_id"], launch_manifest_sha256=campaign.body["manifest_sha256"],
+                    overflow_skips=0, canary_audit_integrity_errors=0, **proto.C2C_PROVENANCE)
+        digest = _write(receipt, proto.sign_c2c_receipt(body, key))
+        _write(report, dict(body, receipt_file_sha256=digest, wall_seconds=222.063400858))
+        campaign.quarantine()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launch._Campaign, "execute", veto)
+        assert launch.run_c2c_campaign(path, pin, synthetic=True) == 1
+    outer = _outer(m)
+    assert not receipt.exists() and not report.exists() and len(outer["quarantined_artifacts"]) == 2
+    assert (out1 / launch.AMENDMENT_MARKER).is_file()
+    final = launch.finalize_post_release_reconciliation(
+        out2, lease_path=lease2, lease_id=outer["lease_id"], is_pid_alive=lambda _: False,
+        is_allocation_active=lambda _: False, allocation_wall_seconds=Decimal("0.127348746") * 1800)
+    assert final["final_reconciled_gpu_h"] == "0.127348746" and final["final_cumulative_gpu_h"] == "54.476448844"
+    return out1, lease1, out2, lease2
+
+
+def _b2_inputs(root, monkeypatch, **kwargs):
+    # The synthetic jobs have their own IDs, independent of the scheduler running pytest.
+    for name in ("SLURM_JOB_ID", "SCHEDULER_TASK_ID", "SCHEDULEURM_TASK_ID"):
+        monkeypatch.delenv(name, raising=False)
+    out1, lease1, out2, lease2 = _archived_run1_and_run2(root, monkeypatch)
+    options = dict(amendment="option_b2", prior_out_dir=out1, prior_lease_path=lease1,
+                   prior_run2_out_dir=out2, prior_run2_lease_path=lease2,
+                   shutdown_margin_seconds=TIMING["shutdown_margin_seconds"],
+                   kill_timeout_seconds=TIMING["kill_timeout_seconds"])
+    return _inputs(root, **(options | kwargs))
+
+
+def _b2_launch(path, pin, m, **kwargs):
+    options = dict(TIMING, synthetic=True, out_dir=m["out_dir"], expected_job_id=m["job_id"],
+                   amendment="option_b2", consumption_marker_path=m["consumption_marker_path"])
+    return launch.run_c2c_campaign(path, pin, **(options | kwargs))
+
+
+@pytest.mark.parametrize("fault", ["malformed", "pin", "epoch", "expired", "missing_archive", "after_preflight"])
+def test_option_b2_consumes_before_header_and_blocks_fresh_retry(tmp_path, monkeypatch, fault):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    marker = tmp_path / "run2" / launch.OPTION_B2_CONSUMPTION_MARKER_NAME
+    out = Path(m["out_dir"])
+    kwargs = {}
+    if fault == "malformed":
+        path.write_bytes(b"{")
+    elif fault == "pin":
+        pin.write_text("0" * 64)
+    elif fault == "epoch":
+        kwargs["allocation_start_epoch"] = "-1"
+    elif fault == "expired":
+        kwargs["allocation_start_epoch"] = str(launch._epoch() - Decimal("23664"))
+    elif fault == "missing_archive":
+        (Path(m["archived_prior_attempts"][1]["prior_out_dir"]) / launch.POST_RELEASE_RECEIPT).unlink()
+
+    headers, calls = [], []
+    read_header = launch._Campaign.read_header
+
+    def observe(campaign, *args):
+        headers.append(_load(campaign.out / launch._RUNNING))
+        return read_header(campaign, *args)
+
+    def stop(campaign):
+        calls.append(campaign.out)
+        raise RuntimeError("after preflight")
+
+    monkeypatch.setattr(launch._Campaign, "read_header", observe)
+    monkeypatch.setattr(launch._Campaign, "execute", stop)
+    assert _b2_launch(path, pin, m, **kwargs) == 1
+    outer = _outer(m)
+    assert outer["status"] == ("gross_cap_exceeded" if fault == "expired" else "preflight_failed")
+    assert outer["lease_id"] is None and not outer["worker_pids"] and not outer["stages"]
+    assert calls == ([out] if fault == "after_preflight" else [])
+    consumed = marker.read_bytes()
+    running, = headers
+    assert proto.verify_c2c_receipt(running, out / launch.OUTER_KEY)
+    for record in (running, outer):
+        assert record["consumption_marker_path"] == str(marker)
+        assert record["consumption_marker_sha256"] == sha256(consumed).hexdigest()
+        assert all(record[k] == m[k] for k in (
+            "amendment_id", "job_id", "archived_prior_debit_gpu_h", "effective_carry_in_gpu_h",
+            "gross_hard_cap_gpu_h", "combined_gross_hard_cap_gpu_h", "cumulative_ceiling_gpu_h"))
+    assert json.loads(consumed) == dict(
+        protocol=m["protocol"], amendment_id=m["amendment_id"], out_dir=str(out), manifest_path=str(path),
+        pin_path=str(pin), job_id=m["job_id"], owner_pid=os.getpid(), alloc_start_utc=outer["alloc_start_utc"],
+        alloc_start_epoch=outer["alloc_start_epoch"], archived_prior_debit_gpu_h="0.253869650",
+        gross_hard_cap_gpu_h="13.146130350", combined_gross_hard_cap_gpu_h="13.400000000",
+        cumulative_ceiling_gpu_h="67.650000000")
+
+    retry = dict(m, out_dir=str(tmp_path / "other"), registry_dir=str(tmp_path / "other_registry"),
+                 lease_path=str(tmp_path / "other.json"), job_id="other", campaign_id="fresh")
+    assert _b2_launch(path, _pin(path, retry), retry) == 1
+    rejected = _outer(retry)
+    assert rejected["status"] == "preflight_failed" and marker.name in rejected["error"]
+    assert marker.read_bytes() == consumed and len(headers) == 1 and not Path(retry["registry_dir"]).exists()
+    assert not rejected["worker_pids"] and rejected["lease_id"] is None
+
+
+@pytest.mark.parametrize("fault", ["malformed_without_out", "unusable_out", "unusable_out_no_flags"])
+def test_option_b2_consumes_before_fallible_entry(tmp_path, monkeypatch, fault):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    marker = Path(m["consumption_marker_path"])
+    if fault == "malformed_without_out":
+        path.write_bytes(b"{")
+        out = None
+    else:
+        out = tmp_path / "unusable"
+        out.touch()
+    options = dict(amendment=None, consumption_marker_path=None) if fault == "unusable_out_no_flags" else {}
+    assert _b2_launch(path, pin, m, out_dir=out, **options) == 1
+    consumed = marker.read_bytes()
+    assert json.loads(consumed)["job_id"] == m["job_id"]
+    assert not Path(m["out_dir"]).exists()
+    assert _b2_launch(path, _pin(path, m), m) == 1
+    assert marker.name in _outer(m)["error"] and marker.read_bytes() == consumed
+
+
+@pytest.mark.parametrize("fault", ["no_flags", "no_flags_bad_pin", "marker_only", "amendment_only", "other_marker",
+                                    "inside", "old_archive", "job", "gross", "prior", "timing", "original"])
+def test_option_b2_requires_matching_launch_declarations(tmp_path, monkeypatch, fault):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    marker = Path(m["consumption_marker_path"])
+    out1 = Path(m["archived_prior_attempts"][0]["prior_out_dir"])
+    options = {
+        "no_flags": dict(amendment=None, consumption_marker_path=None),
+        "no_flags_bad_pin": dict(amendment=None, consumption_marker_path=None),
+        "marker_only": dict(amendment=None),
+        "amendment_only": dict(consumption_marker_path=None),
+        "other_marker": dict(consumption_marker_path=tmp_path / "other"),
+        "inside": dict(consumption_marker_path=Path(m["out_dir"]) / marker.name),
+        "old_archive": dict(consumption_marker_path=out1 / marker.name),
+        "job": dict(expected_job_id="trusted-job"),
+        "gross": dict(gross_hard_cap_gpu_h="13.146130351"),
+        "prior": dict(archived_prior_debit_gpu_h="0.253869649"),
+        "timing": dict(kill_timeout_seconds=5.),
+        "original": {},
+    }[fault]
+    if fault == "original":
+        m, path, pin = _inputs(tmp_path / "original")
+        m["consumption_marker_path"] = str(marker)  # Only the caller declares B2.
+    elif fault == "no_flags_bad_pin":
+        pin.write_text("0" * 64)
+    omitted = fault in ("no_flags", "no_flags_bad_pin", "marker_only")
+    if omitted:
+        options["allocation_start_epoch"] = launch._epoch() - 10
+    calls = []
+    monkeypatch.setattr(launch._Campaign, "execute", lambda campaign: calls.append(campaign))
+    assert _b2_launch(path, pin, m, **options) == 1
+    receipt = launch.verify_outer_receipt(m["out_dir"])
+    assert receipt["status"] == "preflight_failed" and not calls and not receipt["worker_pids"]
+    assert marker.exists() == (fault not in ("inside", "old_archive"))
+    if omitted:
+        consumed = marker.read_bytes()
+        assert "Option B2 requires" in receipt["error"]
+        assert Decimal(receipt["continuous_allocation_seconds"]) >= 10
+        assert receipt["consumption_marker_sha256"] == sha256(consumed).hexdigest()
+        assert all(receipt[k] == m[k] for k in ("amendment_id", "archived_prior_debit_gpu_h", "effective_carry_in_gpu_h",
+                                               "gross_hard_cap_gpu_h", "combined_gross_hard_cap_gpu_h",
+                                               "cumulative_ceiling_gpu_h"))
+        retry = dict(m, out_dir=str(tmp_path / "retry"), registry_dir=str(tmp_path / "retry_registry"))
+        assert _b2_launch(path, _pin(path, retry), retry) == 1
+        assert marker.name in _outer(retry)["error"] and marker.read_bytes() == consumed and not calls
+    if fault == "job":
+        assert receipt["job_id"] == "trusted-job"
+    if fault in ("inside", "old_archive"):
+        assert not options["consumption_marker_path"].exists()
+
+
+@pytest.mark.parametrize("fault", ["mistyped", "omitted"])
+def test_option_b2_bad_marker_blocks_corrected_same_pin_retry(tmp_path, monkeypatch, fault):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    marker = Path(m["consumption_marker_path"])
+    supplied = tmp_path / "other" if fault == "mistyped" else None
+    mistaken = tmp_path / "mistaken"
+    start = launch._epoch() - 10
+    calls = []
+    monkeypatch.setattr(launch._Campaign, "execute", lambda campaign: calls.append(campaign))
+    assert _b2_launch(path, pin, m, out_dir=mistaken, consumption_marker_path=supplied,
+                      allocation_start_epoch=start) == 1
+    outer = _outer(dict(m, out_dir=str(mistaken)))
+    assert outer["status"] == "preflight_failed" and not outer["worker_pids"] and outer["lease_id"] is None
+    expected = ("Missing or mismatched preflight Option B2 consumption marker" if fault == "mistyped"
+                else "Option B2 requires an independent consumption marker and amendment")
+    assert expected in outer["error"] and Decimal(outer["continuous_allocation_seconds"]) >= 10
+    consumed = marker.read_bytes()
+    assert json.loads(consumed)["out_dir"] == str(mistaken)
+    assert outer["consumption_marker_sha256"] == sha256(consumed).hexdigest()
+    assert all(outer[k] == m[k] for k in ("consumption_marker_path", "amendment_id", "job_id",
+                                         "gross_hard_cap_gpu_h", "combined_gross_hard_cap_gpu_h",
+                                         "cumulative_ceiling_gpu_h"))
+
+    assert not Path(m["out_dir"]).exists()
+    assert _b2_launch(path, pin, m, allocation_start_epoch=start) == 1
+    rejected = _outer(m)
+    assert rejected["status"] == "preflight_failed" and marker.name in rejected["error"]
+    assert marker.read_bytes() == consumed and not calls
+
+
+def test_option_b2_marker_bound_to_run2_across_independent_builds(tmp_path, monkeypatch):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    r1, r2 = m["archived_prior_attempts"]
+    marker = Path(r2["prior_out_dir"]).parent / launch.OPTION_B2_CONSUMPTION_MARKER_NAME
+    assert Path(m["consumption_marker_path"]) == marker
+    pin.write_text("0" * 64)
+    assert _b2_launch(path, pin, m) == 1
+    consumed = marker.read_bytes()
+    fresh = dict(synthetic=True, amendment="option_b2", job_id="fresh", datasets_dir=m["datasets_dir"],
+                 out_dir=tmp_path / "fresh", registry_dir=tmp_path / "registry", lease_path=tmp_path / "fresh.json",
+                 prior_out_dir=r1["prior_out_dir"], prior_lease_path=r1["prior_lease_path"],
+                 prior_run2_out_dir=r2["prior_out_dir"], prior_run2_lease_path=r2["prior_lease_path"],
+                 **m["timing_reserves"])
+    other = tmp_path / marker.name
+    with pytest.raises(ValueError, match="Non-canonical"):
+        launch.build_c2c_launch_manifest(**fresh, consumption_marker=other)
+    retry = launch.build_c2c_launch_manifest(**fresh)
+    with pytest.raises(ValueError, match="Non-canonical"):
+        launch.validate_c2c_launch_manifest(path, _pin(path, dict(retry, consumption_marker_path=str(other))),
+                                            synthetic=True)
+    assert _b2_launch(path, pin, retry, amendment=None, consumption_marker_path=None) == 1
+    assert "Non-canonical" in _outer(retry)["error"] and not other.exists()
+    retry["out_dir"] = str(tmp_path / "another")
+    assert _b2_launch(path, _pin(path, retry), retry) == 1
+    assert marker.name in _outer(retry)["error"] and marker.read_bytes() == consumed
+    assert not other.exists() and not fresh["registry_dir"].exists()
+
+
+def test_option_b2_unpinned_job_cannot_supply_synthetic_identity(tmp_path, monkeypatch):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch)
+    _write(path, dict(m, job_id="t246081"))
+    assert _b2_launch(path, pin, m, expected_job_id=None) == 1
+    assert _outer(m)["job_id"] is None and _load(Path(m["consumption_marker_path"]))["job_id"] is None
+    final = launch.finalize_post_release_reconciliation(
+        m["out_dir"], job_id=m["job_id"], is_allocation_active=lambda _: False, allocation_wall_seconds=1800)
+    assert final["job_id"] == m["job_id"]
+
+
+@pytest.mark.parametrize("fault", ["malformed", "bad_pin", "missing_epoch", "missing_job", "conflict", "no_flags_no_job"])
+def test_option_b2_production_requires_scheduler_identity_and_start(tmp_path, monkeypatch, fault):
+    m, path, pin = _inputs(tmp_path, synthetic=False, amendment="option_b2", job_id="t300003",
+                           prior_out_dir=tmp_path / "r1", prior_lease_path=tmp_path / "r1.json",
+                           prior_run2_out_dir=tmp_path / "r2", prior_run2_lease_path=tmp_path / "r2.json")
+    marker = Path(m["consumption_marker_path"])
+    for name in ("SLURM_JOB_ID", "SCHEDULER_TASK_ID", "SCHEDULEURM_TASK_ID"):
+        monkeypatch.delenv(name, raising=False)
+    args = ["launch", "--manifest", str(path), "--pin-path", str(pin), "--out-dir", m["out_dir"]]
+    if fault != "no_flags_no_job":
+        args += ["--amendment", "option_b2", "--consumption-marker", str(marker)]
+    if fault != "missing_epoch":
+        args += ["--allocation-start-epoch", str(launch._epoch() - 10)]
+    if fault == "missing_epoch":
+        args += ["--job-id", m["job_id"]]
+    elif fault not in ("missing_job", "no_flags_no_job"):
+        monkeypatch.setenv("SCHEDULEURM_TASK_ID", m["job_id"])
+    if fault == "malformed":
+        path.write_bytes(b"{")
+    elif fault == "bad_pin":
+        _write(path, dict(m, job_id="t246081"))
+    elif fault == "conflict":
+        args += ["--job-id", "t246081"]
+    assert launch.main(args) == 1
+    if fault in ("missing_job", "conflict", "no_flags_no_job"):
+        assert not marker.exists() and not Path(m["out_dir"]).exists()
+        return
+    outer = _outer(m)
+    assert outer["status"] == "preflight_failed" and not outer["worker_pids"]
+    assert outer["job_id"] == _load(marker)["job_id"] == m["job_id"]
+    if fault == "missing_epoch":
+        assert "--allocation-start-epoch" in outer["error"]
+    else:
+        assert Decimal(outer["continuous_allocation_seconds"]) >= 10
+        final = launch.finalize_post_release_reconciliation(
+            m["out_dir"], job_id=m["job_id"], is_allocation_active=lambda _: False, allocation_wall_seconds=1800)
+        assert final["job_id"] == m["job_id"]
+
+
+def test_option_b2_cli_build_and_charged_launch(tmp_path, monkeypatch):
+    m, _, _ = _b2_inputs(tmp_path, monkeypatch)
+    r1, r2 = m["archived_prior_attempts"]
+    path = tmp_path / "cli.json"
+    common = ["--manifest", str(path), "--out-dir", m["out_dir"], "--job-id", m["job_id"], "--synthetic",
+              "--amendment", "option_b2", "--consumption-marker", m["consumption_marker_path"],
+              "--shutdown-margin-seconds", ".2", "--kill-timeout-seconds", ".4"]
+    build = ["build-manifest", *common, "--datasets-dir", m["datasets_dir"], "--lease-path", m["lease_path"],
+             "--campaign-id", m["campaign_id"], "--gpu-indices", "0", "1", "--prior-out-dir", r1["prior_out_dir"],
+             "--prior-lease-path", r1["prior_lease_path"], "--prior-run2-out-dir", r2["prior_out_dir"],
+             "--prior-run2-lease-path", r2["prior_lease_path"]]
+    with pytest.raises(ValueError):
+        launch.main(build[:-2])
+    assert launch.main(build) == 0 and _load(path) == m and not Path(m["consumption_marker_path"]).exists()
+
+    def stop(campaign):
+        raise RuntimeError("after CLI preflight")
+
+    monkeypatch.setattr(launch._Campaign, "execute", stop)
+    assert launch.main(["launch", *common, "--pin-path", str(_pin(path, m)),
+                        "--archived-prior-debit-gpu-h", "0.253869650", "--gross-hard-cap-gpu-h", "13.146130350"]) == 1
+    outer = _outer(m)
+    assert "after CLI preflight" in outer["error"] and Path(m["consumption_marker_path"]).is_file()
+    assert outer["archived_prior_attempts"] == [r1, r2]
+
+
+def test_option_b2_accounting_requires_explicit_amendment():
+    args = dict(continuous_allocation_seconds=0, stages=[], world_size=2, inner_ledger_sum_gpu_h=0)
+    a = launch.AMENDED_OPTION_A_AMENDMENT_ID
+    for amendment, prior in ((None, "0"), (None, "0.126520904"), (a, "0.126520904"),
+                             (None, "0.253869650"), (a, "0.253869650")):
+        for gross, ceiling in (("13.146130350", "66.6500"), ("12", "67.650000000"),
+                               ("13.146130350", "67.650000000")):
+            with pytest.raises(ValueError):
+                launch.reconcile_c2c_allocation(**args, amendment_id=amendment, archived_prior_debit_gpu_h=prior,
+                                                gross_hard_cap_gpu_h=gross, cumulative_ceiling_gpu_h=ceiling)
+    # A tighter active limit can be exceeded independently of the combined limit.
+    balance = launch._balance(Decimal("13.1"), "0.253869650", "13", "67.650000000",
+                              amendment_id=launch.AMENDED_OPTION_B2_AMENDMENT_ID)
+    assert not balance["within_gross_cap"]
+    assert balance["within_combined_gross_cap"] and balance["within_cumulative_ceiling"]
+
+
+@pytest.mark.parametrize("active,cumulative,gross_ok,ceiling_ok", [
+    ("13.146130350", "67.622579194", True, True),
+    ("13.146130351", "67.622579195", False, True),
+    ("13.173551156", "67.650000000", False, True),
+    ("13.173551157", "67.650000001", False, False),
+])
+def test_option_b2_exact_boundaries_and_unleased_scheduler_overruns(tmp_path, monkeypatch, active, cumulative,
+                                                                   gross_ok, ceiling_ok):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch, job_id="t300001")
+    limits = {k: m[k] for k in ("amendment_id", "archived_prior_debit_gpu_h", "gross_hard_cap_gpu_h",
+                                "cumulative_ceiling_gpu_h")}
+    charge = launch.reconcile_c2c_allocation(continuous_allocation_seconds=0, stages=[], world_size=2,
+                                              inner_ledger_sum_gpu_h=active, **limits)
+    assert charge["reconciled_cumulative_gpu_h"] == Decimal(cumulative)
+    path.write_bytes(b"{")
+    assert _b2_launch(path, pin, m) == 1
+    final = launch.finalize_post_release_reconciliation(
+        m["out_dir"], is_allocation_active=lambda _: False, allocation_wall_seconds=Decimal(active) * 1800)
+    assert final["sealed"] and final["scheduler_kind"] == "scheduleurm" and final["lease_id"] is None
+    assert final["final_reconciled_gpu_h"] == active and final["final_cumulative_gpu_h"] == cumulative
+    assert all(final[k] == value for k, value in limits.items())
+    for record in (charge, final):
+        assert Decimal(record["combined_gross_hard_cap_gpu_h"]) == Decimal("13.400000000")
+        assert Decimal(record["combined_c2c_gross_gpu_h"]) == Decimal(active) + Decimal("0.253869650")
+        assert record["within_gross_cap"] is record["within_combined_gross_cap"] is gross_ok
+        assert record["within_cumulative_ceiling"] is ceiling_ok
+
+
+def test_option_b2_matched_two_rank_gloo_campaign(tmp_path, monkeypatch):
+    m, path, pin = _b2_inputs(tmp_path, monkeypatch, job_id="t300002",
+                              shutdown_margin_seconds=30., kill_timeout_seconds=5.)
+    _inject_worker_fixture(monkeypatch, "paired")
+    result = launch.run_c2c_campaign(
+        path, pin, synthetic=True, out_dir=m["out_dir"], amendment="option_b2", poll_interval_seconds=.02,
+        consumption_marker_path=m["consumption_marker_path"])
+    outer = _outer(m)
+    assert result == outer["returncode"] == 0 and outer["status"] == "completed"
+    assert Decimal(outer["gross_deadline_seconds"]) == Decimal("23628.034630")
+    assert outer["archived_prior_attempts"] == m["archived_prior_attempts"]
+    assert outer["worker_returncodes"] == [0, 0] and len(set(outer["worker_pids"])) == 2
+    assert [(s["cell"], s["stage"]) for s in outer["stages"]] == list(launch.AUTHORIZED_STAGE_SEQUENCE)
+    assert all(s["status"] == "completed" and set(s["rank_results"]) == {"0", "1"} for s in outer["stages"])
+    marker, out = Path(m["consumption_marker_path"]), Path(m["out_dir"])
+    assert outer["consumption_marker_sha256"] == sha256(marker.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="Missing post-release"):
+        launch.verify_completed_c2c_campaign(out, synthetic=True)
+    final = launch.finalize_post_release_reconciliation(
+        out, lease_path=m["lease_path"], lease_id=outer["lease_id"], scheduler_kind="scheduleurm",
+        is_pid_alive=lambda _: False, is_allocation_active=lambda _: False, allocation_wall_seconds=1800)
+    assert final["sealed"] and final["scheduler_kind"] == "scheduleurm"
+    assert proto.verify_c2c_receipt(final, out / launch.OUTER_KEY)
+    assert final["final_cumulative_gpu_h"] == "55.476448844" and final["combined_c2c_gross_gpu_h"] == "1.253869650"
+    assert launch.verify_completed_c2c_campaign(out, synthetic=True) == outer["pair_evaluation"]
+    del final["receipt_sha256"], final["hmac_sha256"]
+    _write(out / launch.POST_RELEASE_RECEIPT,
+           proto.sign_c2c_receipt(dict(final, released_at_utc="wrong"), out / launch.OUTER_KEY))
+    with pytest.raises(ValueError, match="released C2c lease"):
+        launch.verify_completed_c2c_campaign(out, synthetic=True)
+    for change in (dict(amendment_id=launch.AMENDED_OPTION_A_AMENDMENT_ID), dict(combined_gross_hard_cap_gpu_h="13.4"),
+                   dict(final_cumulative_gpu_h="55.602969748"), dict(within_combined_gross_cap=False)):
+        _write(out / launch.POST_RELEASE_RECEIPT, proto.sign_c2c_receipt(dict(final, **change), out / launch.OUTER_KEY))
+        with pytest.raises(ValueError, match="Invalid or over-budget"):
+            launch.verify_completed_c2c_campaign(out, synthetic=True, require_post_release=True)
+
+
+@pytest.mark.parametrize("fault", [
+    "twice1", "twice2", "missing", "reordered", "key2", "outer1", "outer2", "final1", "final2",
+    "active1", "active2", "stale_lease", "missing_marker", "changed_marker", "marker_job", "missing_receipt",
+    "missing_report", "changed_receipt", "changed_report", "live_receipt", "live_report", "hmac_h",
+])
+def test_option_b2_rejects_broken_archive_evidence(tmp_path, monkeypatch, fault):
+    m, path, _ = _b2_inputs(tmp_path, monkeypatch)
+    r1, r2 = m["archived_prior_attempts"]
+    out1, out2 = Path(r1["prior_out_dir"]), Path(r2["prior_out_dir"])
+    marker = out1 / launch.AMENDMENT_MARKER
+    receipt, report = launch._stage_outputs(out2, "H", "canary")
+    quarantine = out2 / launch._QUARANTINE / "H_canary"
+    paths = dict(outer1=out1 / launch.OUTER_RECEIPT, outer2=out2 / launch.OUTER_RECEIPT,
+                 final1=out1 / launch.POST_RELEASE_RECEIPT, final2=out2 / launch.POST_RELEASE_RECEIPT,
+                 marker=marker, receipt=quarantine / receipt.name, report=quarantine / report.name)
+    attempts = dict(twice1=[r1, r1], twice2=[r2, r2], missing=[r1], reordered=[r2, r1])
+    if fault in attempts:
+        m["archived_prior_attempts"] = attempts[fault]
+    elif fault in ("key2", "hmac_h"):
+        key = launch.OUTER_KEY if fault == "key2" else proto.c2c_filename("H", "receipt_key.hex")
+        (out2 / key).write_text("0" * 64)
+    elif fault in ("active1", "active2"):
+        lease = Path((r1 if fault == "active1" else r2)["prior_lease_path"])
+        _write(lease, dict(_load(lease), status="active"))
+    elif fault == "stale_lease":
+        lease = Path(r2["prior_lease_path"])
+        _write(lease, dict(_load(lease), worker_pids=[45, 46]))
+    elif fault == "marker_job":
+        r2["option_a_consumed_file_sha256"] = _write(marker, dict(_load(marker), job_id=m["job_id"]))
+    elif fault.startswith("live_"):
+        live = receipt if fault == "live_receipt" else report
+        live.write_bytes((quarantine / live.name).read_bytes())
+    elif fault.startswith("missing_"):
+        paths[fault.removeprefix("missing_")].unlink()
+    else:
+        target = paths[fault.removeprefix("changed_")]
+        target.write_bytes(target.read_bytes() + b" ")
+    calls = []
+    monkeypatch.setattr(launch._Campaign, "execute", lambda campaign: calls.append(campaign))
+    assert _b2_launch(path, _pin(path, m), m) == 1
+    outer = _outer(m)
+    assert outer["status"] == "preflight_failed" and not calls
+    if fault == "stale_lease":
+        assert "Malformed persisted reservation" in outer["error"]
+
+
+@pytest.mark.parametrize("fault", ["link", "debit", "sum", "cumulative", "amendment", "quarantine",
+                                    "repricing", "h_lease", "h_manifest"])
+def test_option_b2_rejects_resigned_run2_inconsistencies(tmp_path, monkeypatch, fault):
+    """Refresh the file pins and signatures to isolate the cross-record checks."""
+    m, path, _ = _b2_inputs(tmp_path, monkeypatch)
+    r2 = m["archived_prior_attempts"][1]
+    out = Path(r2["prior_out_dir"])
+    outer, final = _load(out / launch.OUTER_RECEIPT), _load(out / launch.POST_RELEASE_RECEIPT)
+    key = out / launch.OUTER_KEY
+
+    def resign(record, signing_key):
+        del record["receipt_sha256"], record["hmac_sha256"]
+        return proto.sign_c2c_receipt(record, signing_key)
+
+    if fault == "link":
+        outer["archived_prior_attempt"]["lease_id"] = r2["lease_id"]
+        marker = Path(r2["option_a_consumed_marker_path"])
+        r2["option_a_consumed_file_sha256"] = _write(
+            marker, dict(_load(marker), archived_prior_attempt=outer["archived_prior_attempt"]))
+    elif fault == "quarantine":
+        outer["quarantined_artifacts"].pop()
+    elif fault in ("repricing", "h_lease", "h_manifest"):
+        receipt = Path(r2["quarantined_h_canary_receipt_path"])
+        body = _load(receipt)
+        body.update(dict(repricing=dict(repricing_passed=True), h_lease=dict(lease_id="another"),
+                         h_manifest=dict(launch_manifest_sha256="0" * 64))[fault])
+        digest = _write(receipt, resign(body, out / proto.c2c_filename("H", "receipt_key.hex")))
+        r2["quarantined_h_canary_receipt_file_sha256"] = digest
+        outer["quarantined_artifacts"][0]["sha256"] = digest
+    else:
+        final.update(dict(debit=dict(final_reconciled_gpu_h="0.127348747"),
+                          sum=dict(combined_c2c_gross_gpu_h="0.253869651"),
+                          cumulative=dict(final_cumulative_gpu_h="54.602969748"),
+                          amendment=dict(amendment_id=launch.AMENDED_OPTION_B2_AMENDMENT_ID))[fault])
+    outer = resign(outer, key)
+    r2["outer_receipt_file_sha256"] = _write(out / launch.OUTER_RECEIPT, outer)
+    r2["outer_receipt_sha256"] = final["outer_receipt_sha256"] = outer["receipt_sha256"]
+    final = resign(final, key)
+    r2["post_release_file_sha256"] = _write(out / launch.POST_RELEASE_RECEIPT, final)
+    r2["post_release_receipt_sha256"] = final["receipt_sha256"]
+    calls = []
+    monkeypatch.setattr(launch._Campaign, "execute", lambda campaign: calls.append(campaign))
+    assert _b2_launch(path, _pin(path, m), m) == 1
+    assert _outer(m)["status"] == "preflight_failed" and not calls
+
+
+def test_declared_option_a_malformed_json_preserves_limits_without_budget_flags(tmp_path):
+    path, out = tmp_path / "launch.json", tmp_path / "out"
+    path.write_bytes(b"{")
+    assert launch.main(["launch", "--synthetic", "--manifest", str(path), "--out-dir", str(out),
+                        "--amendment", "option_a"]) == 1
+    outer = launch.verify_outer_receipt(out)
+    assert outer["status"] == "preflight_failed" and not outer["worker_pids"]
+    assert outer["amendment_id"] == launch.AMENDED_OPTION_A_AMENDMENT_ID
+    assert outer["archived_prior_debit_gpu_h"] == "0.126520904"
+    assert outer["effective_carry_in_gpu_h"] == "54.349100098"
+    assert outer["gross_hard_cap_gpu_h"] == "12.273479096"
+    assert outer["combined_gross_hard_cap_gpu_h"] == "12.4000"
+    assert outer["cumulative_ceiling_gpu_h"] == "66.6500"
+
+
 def test_option_a_production_pins_limits_and_runner_compatibility(tmp_path, monkeypatch):
     m, path, pin = _inputs(tmp_path, synthetic=False, amendment="option_a",
                            prior_out_dir=tmp_path / "r1", prior_lease_path=tmp_path / "r1.json")
@@ -168,6 +673,122 @@ def test_option_a_production_pins_limits_and_runner_compatibility(tmp_path, monk
     for total in ("2.834224183", "5.768623732", "5.673479097"):
         with pytest.raises(ValueError):
             launch._check_budget(dict(m, caps=dict(m["caps"], H=dict(m["caps"]["H"], total=total))), True)
+
+
+def test_option_b2_production_pins_limits_and_runner_compatibility(tmp_path, monkeypatch):
+    out1, out2 = tmp_path / "r1", tmp_path / "r2"
+    marker = tmp_path / "c2c_option_b2_amendment_consumed.json"
+    m, path, pin = _inputs(tmp_path, synthetic=False, amendment="option_b2", consumption_marker=marker,
+                           prior_out_dir=out1, prior_lease_path=tmp_path / "r1.json",
+                           prior_run2_out_dir=out2, prior_run2_lease_path=tmp_path / "r2.json")
+    for folder in m["source_adapters"].values():
+        Path(folder).mkdir()
+        (Path(folder) / "adapter.pt").touch()
+        (Path(folder) / "xpsr96_adapter.json").touch()
+    monkeypatch.setattr(runner, "_LAUNCH_PIN", pin)
+    assert launch.validate_c2c_launch_manifest(path, pin) == runner._manifest(path, "H", "canary")[0] == m
+    assert not any(p.exists() for p in (out1, out2, marker))
+    assert m["amendment_id"] == "c2c_v1_r3_option_b2_rebalanced" and m["world_size"] == 2
+    assert m["expected_gpu_model"] == "RTX 3080 Ti"
+    assert m["launcher_sha256"] == sha256(Path(launch.__file__).read_bytes()).hexdigest()
+    assert m["authorized_stage_sequence"] == [[cell, stage] for stage in STAGES for cell in CELLS]
+    assert m["consumption_marker_path"] == str(marker) and marker.name == launch.OPTION_B2_CONSUMPTION_MARKER_NAME
+    assert m["timing_reserves"] == dict(shutdown_margin_seconds=30., kill_timeout_seconds=5.)
+    r1, r2 = m["archived_prior_attempts"]
+    assert r1 == launch._prior_attempt(out1, tmp_path / "r1.json", False)
+    quarantine = out2 / "quarantined_aborted_artifacts" / "H_canary"
+    assert r2 == dict(
+        prior_out_dir=str(out2), prior_lease_path=str(tmp_path / "r2.json"),
+        task_id="t246081", lease_id="33add74334ab4259af3f40c46cb94f0d", final_reconciled_gpu_h="0.127348746",
+        manifest_sha256="63b655a70dd337077d6c941ea7ef1e0e485c7d3368059149a7f4d89bfad1bba5",
+        outer_receipt_file_sha256="8bdef093c3cc6e2c019a3853787e649646f16b2fd797704ae13fca72a4107623",
+        outer_receipt_sha256="4ed460c50c38c6ee6cf628c568316151ef4d815026edb40abce1c212de7fdfb8",
+        post_release_file_sha256="be7038ed263f7ccd5cb5d958a474b67c8ced19d1e9f70cbb9a3b5178085ff4f7",
+        post_release_receipt_sha256="84141cb3f8234ff0c483b4957bb72535628896d5575b817296221b27a54e196c",
+        option_a_consumed_marker_path=str(out1 / launch.AMENDMENT_MARKER),
+        option_a_consumed_file_sha256="9daa188080cbd3837e3eb8499fd94181e34a4b6b41e906901b22f03d41d5d191",
+        quarantined_h_canary_receipt_path=str(runner._artifact(quarantine, "H", "canary_receipt")),
+        quarantined_h_canary_receipt_file_sha256="3fff2c75c2889e7a0235152de50f3cde8c3221b11bf35493c733ae5a61b161e6",
+        quarantined_h_canary_report_path=str(runner._artifact(quarantine, "H", "canary_report")),
+        quarantined_h_canary_report_file_sha256="af586546da7446e362dea433a503c72d398eef505074c745eef4dc70544e4abb")
+    balances = dict(carry_in_gpu_h="54.222579194", archived_prior_debit_gpu_h="0.253869650",
+                    effective_carry_in_gpu_h="54.476448844", gross_hard_cap_gpu_h="13.146130350",
+                    combined_gross_hard_cap_gpu_h="13.400000000", cumulative_ceiling_gpu_h="67.650000000")
+    assert {k: m[k] for k in balances} == balances
+    assert m["caps"] == {
+        "H": dict(canary="0.220000000", train="1.800000000", train_audit="4.300000000", total="5.950000000"),
+        "G": dict(canary="0.280000000", train="1.900000000", train_audit="5.350000000", total="7.150000000"),
+    }
+    arms = sum(Decimal(row["total"]) for row in m["caps"].values())
+    gross = Decimal(m["gross_hard_cap_gpu_h"]) * 1800
+    cutoff = gross - sum(Decimal(v) for v in m["timing_reserves"].values())
+    assert arms == Decimal("13.100000000") and gross == Decimal("23663.034630")
+    assert cutoff == Decimal("23628.034630") and cutoff - arms * 1800 == Decimal("48.034630")
+
+    def reject(**changes):
+        with pytest.raises(ValueError):
+            launch.validate_c2c_launch_manifest(path, _pin(path, dict(m, **changes)))
+
+    nano = Decimal("0.000000001")
+    for field, amount in balances.items():
+        for delta in (-nano, nano):
+            reject(**{field: str(Decimal(amount) + delta)})
+    for cell, row in m["caps"].items():
+        for stage, amount in row.items():
+            changed = dict(row, **{stage: str(Decimal(amount) + nano)})
+            reject(caps=dict(m["caps"], **{cell: changed}))
+    reject(launcher_sha256="0" * 64)
+    reject(expected_gpu_model="RTX 2080 Ti")
+    reject(world_size=4, gpu_indices=list(range(4)))
+    reject(authorized_stage_sequence=m["authorized_stage_sequence"][::-1])
+    for field in m["timing_reserves"]:
+        reject(timing_reserves=dict(m["timing_reserves"], **{field: 1.}))
+    for folder in (out1, out2, Path(m["out_dir"])):
+        reject(consumption_marker_path=str(folder / marker.name))
+    for prior in (r1, r2):
+        reject(job_id=prior["task_id"])
+        reject(campaign_id=prior["lease_id"])
+        reject(lease_path=prior["prior_lease_path"])
+        reject(out_dir=prior["prior_out_dir"])
+        for field in ("out_dir", "registry_dir", "lease_path"):
+            reject(**{field: str(Path(prior["prior_out_dir"]) / "new")})
+            reject(**{field: str(Path(prior["prior_out_dir"]).parent)})
+    reject(archived_prior_attempts=[dict(r1, prior_out_dir=str(out2 / "nested")), r2])
+    for field in r2:
+        if field.endswith("_sha256"):
+            reject(archived_prior_attempts=[r1, dict(r2, **{field: "0" * 64})])
+    for total in ("4.299999999", "6.320000001", "6.000000000"):
+        with pytest.raises(ValueError):
+            launch._check_budget(dict(m, caps=dict(m["caps"], H=dict(m["caps"]["H"], total=total))), True)
+
+
+def test_option_b2_production_requires_two_matching_nvml_models(monkeypatch):
+    m = dict(gpu_indices=[0, 1], amendment_id=launch.AMENDED_OPTION_B2_AMENDMENT_ID,
+             expected_gpu_model=launch.AMENDED_OPTION_B2_EXPECTED_GPU_MODEL)
+    cards = [dict(index=i, uuid=f"GPU-{i}", name="NVIDIA GeForce RTX 3080 Ti") for i in m["gpu_indices"]]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+    monkeypatch.setattr(launch.canary, "_NVML", lambda: nullcontext(SimpleNamespace(inventory=lambda: cards)))
+    assert launch._worker_environment(m, False)["CUDA_VISIBLE_DEVICES"] == "GPU-0,GPU-1"
+    del cards[1]["name"]
+    with pytest.raises(ValueError, match="RTX 3080 Ti"):
+        launch._worker_environment(m, False)
+    for card in cards:
+        card["name"] = "NVIDIA GeForce RTX 2080 Ti"
+    with pytest.raises(ValueError, match="RTX 3080 Ti"):
+        launch._worker_environment(m, False)
+
+
+def test_option_b2_limits_unavailable_to_historical_manifests(tmp_path):
+    original, _, _ = _inputs(tmp_path / "original", synthetic=False)
+    amended, _, _ = _inputs(tmp_path / "amended", synthetic=False, amendment="option_a",
+                             prior_out_dir=tmp_path / "r1", prior_lease_path=tmp_path / "r1.json")
+    for m in (original, amended):
+        for synthetic in (False, True):
+            for change in (dict(gross_hard_cap_gpu_h=str(Decimal(m["gross_hard_cap_gpu_h"]) + Decimal("1e-9"))),
+                           dict(cumulative_ceiling_gpu_h="66.650000001"),
+                           dict(gross_hard_cap_gpu_h="13.146130350", cumulative_ceiling_gpu_h="67.650000000")):
+                with pytest.raises(ValueError):
+                    launch._check_budget(dict(m, **change), synthetic)
 
 
 def test_option_a_cli_consumes_prior_archive_once_across_fresh_registries(tmp_path, monkeypatch):
@@ -1564,3 +2185,199 @@ def test_full_synthetic_two_rank_gloo_campaign_and_scientific_failure_continuati
             _write(out / launch.POST_RELEASE_RECEIPT, dict(final, hmac_sha256="0" * 64))
     with pytest.raises(ValueError, match="Invalid or over-budget"):
         launch.verify_completed_c2c_campaign(out, synthetic=True, require_post_release=True)
+
+
+_RUN2_H_TIMINGS = dict(world_size=2, canary_audit_integrity_errors=0,
+                       pre_reservation_validation_seconds=2.7785242650134023,
+                       setup_seconds=11.341541233006865, fit_seconds=48.78600167200784,
+                       gradient_step_seconds=15.19958389000385, plain_steps_seconds=33.42345789200044,
+                       gradient_step_tokens=13652, audit_seconds=161.7648043819936)
+_RUN2_H_ELAPSED = 222.0634008580000
+
+
+def test_option_b2_replays_run2_h_against_certified_work():
+    stats = _load(DOCS / CERT)["per_cell_stats"]["H"]
+    for row, passed in ((launch.AMENDED_OPTION_A_STAGE_CAPS_EXACT["H"], False),
+                        (launch.AMENDED_OPTION_B2_STAGE_CAPS_EXACT["H"], True)):
+        replay = runner._reprice(_RUN2_H_TIMINGS, stats, proto._stage_caps(row, True), _RUN2_H_ELAPSED)
+        assert replay["repricing_passed"] is passed
+        assert replay["live_projected_gpu_h"]["total"] == pytest.approx(5.4154, abs=.0002)
+        assert 2.714399547 < replay["train_audit_proj_gpu_h"] < 4.30
+
+
+@pytest.mark.parametrize("speed,audit,total,passes_b2,passes_a2", [
+    pytest.param(1.0000, 3.8854, 5.5336, True, True, id="parity"),
+    pytest.param(.7825, 4.9585, 6.6321, True, False, id="pooled"),
+    pytest.param(.6662, 5.8196, 7.5135, False, False, id="execution_only"),
+])
+def test_option_b2_g_decode_sensitivity_and_dual_gate(tmp_path, monkeypatch, speed, audit, total,
+                                                      passes_b2, passes_a2):
+    m, _, _ = _b2_inputs(tmp_path, monkeypatch)
+    stats = _load(DOCS / CERT)["per_cell_stats"]
+    h = _RUN2_H_TIMINGS
+    # Preserve H's fit throughput and vary only G's decode throughput per certified work unit.
+    def tokens(cell):
+        return stats[cell]["canary_train_prompt_tokens"] + stats[cell]["canary_train_actor_tokens"]
+
+    def work(cell):
+        row = stats[cell]
+        return row["canary_audit_actor_tokens"] + row["canary_audit_turns"] + row["canary_audit_prompt_tokens"] / 32
+
+    scale = tokens("G") / tokens("H")
+    g = dict(h, gradient_step_tokens=round(h["gradient_step_tokens"] * scale),
+             gradient_step_seconds=h["gradient_step_seconds"] * scale,
+             plain_steps_seconds=h["plain_steps_seconds"] * scale, fit_seconds=h["fit_seconds"] * scale,
+             audit_seconds=h["audit_seconds"] * work("G") / work("H") / speed)
+    elapsed = _RUN2_H_ELAPSED + g["fit_seconds"] - h["fit_seconds"] + g["audit_seconds"] - h["audit_seconds"]
+    a2 = {"H": dict(train_audit="4.15", total="5.75"),
+          "G": dict(canary="0.240000000", train="1.850000000", train_audit="4.550000000", total="6.350000000")}
+    costs = {}
+    for cell, report, duration in (("H", h, _RUN2_H_ELAPSED), ("G", g, elapsed)):
+        for row, passed in ((dict(m["caps"][cell], **a2[cell]), passes_a2), (m["caps"][cell], passes_b2)):
+            caps = proto._stage_caps(row, True)
+            replay = runner._reprice(report, stats[cell], caps, duration)
+            expected = cell == "H" or passed
+            assert replay["repricing_passed"] is expected
+            costs[cell] = replay["live_projected_gpu_h"]
+            assert {k for k, v in costs[cell].items() if Decimal(str(v)) > caps[k]} == (
+                set() if expected else {"train_audit", "total"})
+    # The published speed ratios are rounded to four decimals.
+    assert costs["G"]["train_audit"] == pytest.approx(audit, abs=.001)
+    assert costs["G"]["total"] == pytest.approx(total, abs=.001)
+    combined = sum(row["total"] for row in costs.values())
+    assert combined < float(m["gross_hard_cap_gpu_h"])
+    _canaries(m, projections={c: (row["train"], row["train_audit"]) for c, row in costs.items()})
+    if not passes_b2:
+        assert combined == pytest.approx(12.9289, abs=.001)
+    # Even a signed affirmative G verdict cannot override the nominal audit cap.
+    with nullcontext() if passes_b2 else pytest.raises(ValueError, match="stage cap"):
+        launch.verify_dual_canary_receipts_for_training(
+            m["out_dir"], manifest=m, synthetic=True, gross_elapsed_seconds=600,
+            shutdown_margin_seconds=30, kill_timeout_seconds=5)
+
+
+def _b2_dispatch(tmp_path, monkeypatch, *, veto=None, missing=None, g_audit=4.97):
+    """Settle signed ledgers with explicit B2 caps and a two-card clock through both fits."""
+    m, _, _ = _b2_inputs(tmp_path, monkeypatch)
+    campaign = launch._Campaign(time.perf_counter(), proto._utc_now(), True, None)
+    campaign.manifest, campaign.out = m, Path(m["out_dir"])
+    cert = m["cpu_certificate_sha256"]
+    campaign.registry = proto.RouteCC2cCampaignRegistry(m["registry_dir"], cpu_certificate_sha256=cert)
+    campaign.body.update(shutdown_margin_seconds=30, kill_timeout_seconds=5)
+    campaign.acquire = campaign.check_time = lambda: None
+    now, campaign.dispatched = 0, []
+    campaign.allocation_elapsed = lambda: now
+    monkeypatch.setattr(proto.training, "rank", lambda: 0)
+    monkeypatch.setattr(proto, "time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr(runner, "_terminals", lambda *a, **kw: (
+        {c: dict(adapter_sha256=("b" if c == "H" else "d") * 64) for c in CELLS}, []))
+
+    def ledger_for(out, cell, manifest, synthetic):
+        return proto.RouteCC2cLedger(runner._artifact(out, cell, "gpu_hours"), cell=cell,
+                                     synthetic=synthetic, stage_caps=manifest["caps"][cell])
+
+    # The direct fixture uses explicit caps, unlike the frozen synthetic worker CLI.
+    monkeypatch.setattr(launch, "_ledger", ledger_for)
+
+    def stage(cell, name):
+        nonlocal now
+        campaign.dispatched.append((cell, name))
+        if name == "train_audit":
+            raise launch._Stop("audit dispatched")
+        campaign.active = dict(cell=cell, stage=name)
+        ledger = ledger_for(campaign.out, cell, m, True)
+        with ledger.stage(name, registry=campaign.registry, cpu_certificate_sha256=cert, world_size=2,
+                          source_parent_ledger_sha256=proto.SOURCE_PARENT_LEDGER_SHA256,
+                          source_adapter_sha256=proto.C2C_CELL_CONFIG[cell]["source_adapter_sha256"]) as ticket:
+            now += {"H": dict(canary=360, train=2700), "G": dict(canary=504, train=3420)}[cell][name]
+            meta = dict(nvml_peak_bytes=0, overflow_skips=0, adapter_sha256=("b" if cell == "H" else "d") * 64,
+                        **proto.C2C_PROVENANCE)
+            if name == "canary":
+                meta.update(canary_audit_integrity_errors=0, repricing_passed=cell != veto or bool(missing),
+                            train_proj_gpu_h=1.5 if cell == "H" else 1.8,
+                            train_audit_proj_gpu_h=3.8 if cell == "H" else g_audit)
+                if cell == veto and missing:
+                    del meta[missing]
+            else:
+                meta["completed_updates"] = 528
+            receipt = dict(protocol=m["protocol"], job_id=m["job_id"], cell=cell, stage=name, synthetic=True,
+                           stage_caps=ledger.caps, schedule=proto.ROUTE_C_C2C_SCHEDULE, world_size=2,
+                           hardware_profile=ticket["hardware_profile"], ledger_id=ticket["ledger_id"],
+                           implementation_files_sha256=m["implementation_files_sha256"],
+                           cpu_certificate_sha256=cert, **meta)
+            digest = _write(runner._artifact(campaign.out, cell, name + "_receipt"),
+                            proto.sign_c2c_receipt(receipt, ledger.key_path))
+            if name == "canary":
+                _write(runner._artifact(campaign.out, cell, "canary_report"), receipt)
+            ticket["metadata"] = dict(meta, receipt_sha256=digest)
+        campaign.authenticate(cell, name)
+        campaign.active = None
+
+    campaign.stage = stage
+    return campaign
+
+
+@pytest.mark.parametrize("cell,missing", [("H", None), ("G", None), ("H", "overflow_skips"),
+                                          ("G", "canary_audit_integrity_errors")])
+def test_option_b2_canary_veto_stops_and_quarantines(tmp_path, monkeypatch, cell, missing):
+    campaign = _b2_dispatch(tmp_path, monkeypatch, veto=cell, missing=missing)
+    with pytest.raises(ValueError, match=missing or "repricing failed"):
+        campaign.execute()
+    assert campaign.dispatched == list(launch.AUTHORIZED_STAGE_SEQUENCE[:1 if cell == "H" else 2])
+    assert not campaign.quarantine()
+    paths = launch._stage_outputs(campaign.out, cell, "canary")
+    assert {Path(a["path"]) for a in campaign.body["quarantined_artifacts"]} == {
+        campaign.out / launch._QUARANTINE / f"{cell}_canary" / p.name for p in paths}
+    assert all(not p.exists() for p in paths)
+    if cell == "G":
+        assert all(p.exists() for p in launch._stage_outputs(campaign.out, "H", "canary"))
+
+
+@pytest.mark.parametrize("audit", [4.97, 4.970000001, 4.98])
+def test_option_b2_g_residual_after_training_before_audit_dispatch(tmp_path, monkeypatch, audit):
+    campaign = _b2_dispatch(tmp_path, monkeypatch, g_audit=audit)
+    fits = audit == 4.97
+    with pytest.raises(launch._Stop) if fits else pytest.raises(ValueError, match="G arm"):
+        campaign.execute()
+    assert campaign.totals["G"] == Decimal("2.18")
+    assert campaign.dispatched == list(launch.AUTHORIZED_STAGE_SEQUENCE[:5 if fits else 4])
+
+
+@pytest.mark.parametrize("spent,limit", [("1.5", "5.35"), ("2.18", "4.97")])
+def test_option_b2_g_watchdog_reserves_cancellation(tmp_path, monkeypatch, spent, limit):
+    campaign = launch._Campaign(time.perf_counter(), proto._utc_now(), True, None)
+    campaign.out, campaign.lease = tmp_path, dict(lease_id="test")
+    campaign.manifest = dict(caps=launch.AMENDED_OPTION_B2_STAGE_CAPS_EXACT)
+    campaign.seconds_per_hour = Decimal(1800)
+    campaign.totals["G"] = Decimal(spent)
+    monkeypatch.setattr(campaign, "check_time", lambda: Decimal("9000"))
+    monkeypatch.setattr(campaign, "persist", lambda: None)
+
+    def dispatched(**command):
+        assert command["command"] == "RUN_STAGE"
+        raise launch._Stop("dispatched")
+
+    monkeypatch.setattr(campaign, "broadcast", dispatched)
+    with pytest.raises(launch._Stop):
+        campaign.stage("G", "train_audit")
+    assert Decimal(campaign.active["effective_stage_cap_gpu_h"]) == Decimal(limit)
+    assert campaign.stage_deadline == 9000 + Decimal(limit) * 1800 - 5
+
+
+def test_option_b2_combined_gate_reserves_shutdown_once(tmp_path, monkeypatch):
+    campaign = _b2_dispatch(tmp_path, monkeypatch)
+    for cell in CELLS:
+        campaign.stage(cell, "canary")
+    projected = Decimal("1.5") + Decimal("3.8") + Decimal("1.8") + Decimal("4.97")
+    remaining = Decimal("23628.034630") - projected * 1800
+
+    def gate(seconds):
+        return launch.verify_dual_canary_receipts_for_training(
+            campaign.out, manifest=campaign.manifest, synthetic=True, gross_elapsed_seconds=seconds,
+            shutdown_margin_seconds=30, kill_timeout_seconds=5)
+
+    assert Decimal(gate(remaining - Decimal(".00001"))["projected_gpu_h"]) == projected
+    with pytest.raises(ValueError, match="watchdog"):
+        gate(remaining + Decimal(".00001"))
+    with pytest.raises(ValueError, match="gross"):
+        gate(remaining + 36)
