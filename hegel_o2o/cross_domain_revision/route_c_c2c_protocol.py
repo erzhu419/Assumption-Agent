@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, InvalidOperation, ROUND_UP
 import fcntl
 from fractions import Fraction
 from hashlib import sha256
@@ -53,6 +53,21 @@ ROUTE_C_C2C_SCHEDULE = dict(
     check_weight=.35, verb_weight=.40, wire_weight=.25,
 )
 ROUTE_C_C2C_GRAD_DIAG_STEPS = (1, 88, 176, 264, 352, 440, 528)
+C2C_AUDIT_BATCH_SIZE = 12
+C2C_WIDTH_BATCH_SIZE = 8
+C2C_REFERENCE_AUDIT_BATCH_SIZE = 4
+C2C_TRAIN_PROGRESS_INTERVAL = 16
+C2C_R3_CPU_TRAIN_ANCHOR_GPU_H = {"H": Decimal("2.464542768"), "G": Decimal("2.635043936")}
+C2C_TRAIN_STRESS_MULTIPLIER = Decimal("1.73")
+C2C_AUDIT_STRESS_MULTIPLIER = Decimal("1.25")
+C2C_INFERENCE_CONFIG = dict(
+    train_micro_batch_size=ROUTE_C_C2C_SCHEDULE["micro_batch_size"],
+    audit_batch_size=C2C_AUDIT_BATCH_SIZE, width_batch_size=C2C_WIDTH_BATCH_SIZE,
+    reference_audit_batch_size=C2C_REFERENCE_AUDIT_BATCH_SIZE, train_progress_interval=C2C_TRAIN_PROGRESS_INTERVAL,
+    train_stress_multiplier=str(C2C_TRAIN_STRESS_MULTIPLIER), audit_stress_multiplier=str(C2C_AUDIT_STRESS_MULTIPLIER),
+    r3_cpu_train_anchor_gpu_h={k: str(v) for k, v in C2C_R3_CPU_TRAIN_ANCHOR_GPU_H.items()})
+C2C_DECODER_HELPER_PATHS = ("hegel_o2o/cross_domain_revision/neural_train.py",
+                            "hegel_o2o/_g1_model.py", "hegel_o2o/canary.py")
 
 PRIOR_ROUTE_B_C_CLOSED_GPU_H = k352.PRIOR_ROUTE_B_C_CLOSED_GPU_H
 ARCHIVED_K352_RUN1_LEDGER_ID = "65bd043dfde26a8ddb9a0c2b14026cee6d062b0f60b27c2a269d04c843820545"
@@ -73,6 +88,8 @@ C2B_BENCHMARK_ANCHOR = dict(
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "hegel_o2o"
 _STAGES = ("canary", "train", "train_audit")
 _CANARY_REQUIRED = "Both H and G canaries must pass repricing before either full training run"
+_CANARY_COUNTERS = ("canary_audit_integrity_errors", "reference_audit_integrity_errors",
+                    "overflow_skips", "canary_equivalence_mismatch_count")
 _VALIDATION = "pre_reservation_validation_seconds"
 _CARRY = str(PRIOR_CUMULATIVE_CARRY_IN_GPU_H)
 _eq_int = c2._eq_int
@@ -82,6 +99,34 @@ _ERROR_FIELDS = frozenset((*_ERRORS, "overflows", "window_overflows", "overflow_
                            "action_overflows", "model_window_overflows", "conflicts", "privileged_fields",
                            "replay_errors", "custody_errors", "host_operand_interventions",
                            "truncations", "unsafe_writes", "unsafe_expired_writes", "stale_actions"))
+
+
+def current_c2c_decoder_helper_files_sha256():
+    root = Path(__file__).resolve().parents[2]
+    return {name: sha256((root / name).read_bytes()).hexdigest() for name in sorted(C2C_DECODER_HELPER_PATHS)}
+
+
+def _ceil9(value):
+    return value.quantize(_NANO, rounding=ROUND_UP)
+
+
+def compute_stressed_c2c_repricing(cell, *, raw_canary_gpu_h, raw_train_gpu_h, raw_train_audit_gpu_h,
+                                   synthetic=False):
+    """Round each admission charge up before adding the three stage charges."""
+    if cell not in C2C_CELLS or type(synthetic) is not bool:
+        raise ValueError("Invalid C2c cell or launch mode")
+    try:
+        canary, train, audit = (Decimal(str(v)) for v in
+                                (raw_canary_gpu_h, raw_train_gpu_h, raw_train_audit_gpu_h))
+        if not all(v.is_finite() and v >= 0 for v in (canary, train, audit)):
+            raise ValueError("Invalid C2c raw projection")
+        floor = Decimal(0) if synthetic else C2C_R3_CPU_TRAIN_ANCHOR_GPU_H[cell]
+        costs = dict(canary=_ceil9(canary), train=_ceil9(max(floor, C2C_TRAIN_STRESS_MULTIPLIER * train)),
+                     train_audit=_ceil9(C2C_AUDIT_STRESS_MULTIPLIER * audit))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid C2c raw projection") from exc
+    costs["total"] = sum(costs.values())
+    return {**costs, **{k + "_admit_gpu_h_exact": format(v, ".9f") for k, v in costs.items()}}
 
 
 def current_c2c_implementation_files_sha256():
@@ -144,6 +189,11 @@ def verify_c2c_receipt(receipt, key_path):
     return (isinstance(receipt, dict) and _provenance(receipt)
             and receipt.get("protocol", ROUTE_C_C2C_PROTOCOL) == ROUTE_C_C2C_PROTOCOL
             and c2b.verify_c2b_diag_receipt(receipt, key_path))
+
+
+def _passed_canary_checks(meta):
+    return (meta.get("canary_equivalence_passed") is True
+            and all(_eq_int(meta.get(k), 0) for k in _CANARY_COUNTERS))
 
 
 def _clean_counters(record):
@@ -512,7 +562,7 @@ class RouteCC2cLedger(c2b._CampaignLog):
             canary = state["events"][0] if state["events"] else {}
             meta = c2b._mapping(canary.get("metadata"))
             if (canary.get("status") != "completed" or meta.get("repricing_passed") is not True
-                    or not _eq_int(meta.get("canary_audit_integrity_errors", 0), 0)):
+                    or not _passed_canary_checks(meta)):
                 raise ValueError(_CANARY_REQUIRED)
         if any(e["status"] != "completed" for e in state["events"]):
             raise ValueError("C2c stage reserved, failed or over budget")
@@ -524,17 +574,28 @@ class RouteCC2cLedger(c2b._CampaignLog):
         peak = meta.get("nvml_peak_bytes")
         if (not _bounded(peak, C2C_NVML_LIMIT_BYTES) or (not peak and not self.synthetic)
                 or meta.get("nvml_peak_gb", peak / 1e9) != peak / 1e9
-                or not _eq_int(meta.get("overflow_skips", 0), 0)
+                or (stage != "canary" and not _eq_int(meta.get("overflow_skips", 0), 0))
                 or c2._cost(meta.get(_VALIDATION, validation)) != validation):
             raise ValueError("Invalid C2c NVML, overflow or validation evidence")
-        json.dumps(meta, sort_keys=True, allow_nan=False)
         if stage == "canary":
-            if not _eq_int(meta.get("canary_audit_integrity_errors", 0), 0):
-                raise ValueError("Invalid C2c canary audit integrity")
-            estimates = {k: c2._cost(meta.get(k + "_proj_gpu_h")) for k in _STAGES[1:]}
-            valid = (all(v <= self.stage_caps[k] and (self.synthetic or v > 0) for k, v in estimates.items())
-                     and charge + sum(estimates.values()) <= self.stage_caps["total"])
-            if type(meta.get("repricing_passed")) is not bool or (meta["repricing_passed"] and not valid):
+            try:
+                estimates = {k: c2._cost(meta.get(k + "_proj_gpu_h")) for k in _STAGES[1:]}
+                stressed = compute_stressed_c2c_repricing(
+                    self.cell, raw_canary_gpu_h=charge, raw_train_gpu_h=estimates["train"],
+                    raw_train_audit_gpu_h=estimates["train_audit"], synthetic=self.synthetic)
+            except ValueError as exc:
+                raise ValueError("Invalid C2c canary repricing") from exc
+            valid = (_passed_canary_checks(meta)
+                     and all(stressed[k] <= self.stage_caps[k] and (self.synthetic or min(v, stressed[k]) > 0)
+                             for k, v in estimates.items())
+                     and charge + stressed["train"] + stressed["train_audit"] <= self.stage_caps["total"])
+            if (type(meta.get("repricing_passed")) is not bool or type(meta.get("canary_equivalence_passed")) is not bool
+                    or not _eq_int(meta.get("canary_audit_integrity_errors"), 0)
+                    or not _eq_int(meta.get("overflow_skips"), 0)
+                    or any(type(meta.get(k)) is not int or meta[k] < 0
+                           for k in ("reference_audit_integrity_errors", "canary_equivalence_mismatch_count"))
+                    or any(meta.get(k + "_admit_gpu_h_exact") != stressed[k + "_admit_gpu_h_exact"] for k in estimates)
+                    or (meta["repricing_passed"] and not valid)):
                 raise ValueError("Invalid C2c canary repricing")
         else:
             adapter = meta.get("adapter_sha256")
@@ -543,6 +604,7 @@ class RouteCC2cLedger(c2b._CampaignLog):
                     or not valid_sha256(meta.get("receipt_sha256"))
                     or (stage == "train_audit" and adapter != prior[1]["metadata"]["adapter_sha256"])):
                 raise ValueError("Missing or inconsistent C2c terminal checkpoint or receipt")
+        json.dumps(meta, sort_keys=True, allow_nan=False)
 
     @contextmanager
     def stage(self, stage, *, registry, source_adapter_sha256, source_parent_ledger_sha256,
