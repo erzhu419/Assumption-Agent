@@ -1,0 +1,509 @@
+{
+  "adapter_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "analysis": {
+    "B": 4000,
+    "seed": 419,
+    "three_way_iut": [
+      "Delta_1",
+      "Delta_2",
+      "Delta_3"
+    ],
+    "two_way_iut": [
+      "Delta_1",
+      "Delta_2"
+    ]
+  },
+  "arm_configs": {
+    "VAD": {
+      "arm": "VAD",
+      "bench2drive_zoo_root": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo",
+      "device": "cuda:0",
+      "perception_score_threshold": 0.35,
+      "telemetry_dir": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/v62_b2dn_official220_7b1153ded/telemetry/VAD",
+      "vad_ckpt_path": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/ckpts/vad_b2d_base.pth",
+      "vad_config_path": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py"
+    },
+    "VAD_V6_emg": {
+      "arm": "VAD_V6_emg",
+      "bench2drive_zoo_root": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo",
+      "device": "cuda:0",
+      "effective_controller_mode": "emg",
+      "perception_score_threshold": 0.35,
+      "telemetry_dir": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/v62_b2dn_official220_7b1153ded/telemetry/VAD_V6_emg",
+      "vad_ckpt_path": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/ckpts/vad_b2d_base.pth",
+      "vad_config_path": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py"
+    },
+    "VAD_V6_full": {
+      "arm": "VAD_V6_full",
+      "bench2drive_zoo_root": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo",
+      "device": "cuda:0",
+      "effective_controller_mode": "full_v62",
+      "perception_score_threshold": 0.35,
+      "telemetry_dir": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/v62_b2dn_official220_7b1153ded/telemetry/VAD_V6_full",
+      "vad_ckpt_path": "/home/erzhu419/b2d_v62_logical_root/bench2drive220_external/ckpts/vad_b2d_base.pth",
+      "vad_config_path": "/home/erzhu419/b2d_v62_logical_root/b2d_n_vad/Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py"
+    }
+  },
+  "carla_binary_and_renderer_flags": {
+    "carla_binary_sha256": "1da989e4ff136e0658fdea421bc1da2b0e5cb018c6e767efc4f6129c21ab1a81",
+    "carla_version": "0.9.15",
+    "cuda_version": "11.3",
+    "cudnn_version": 8302,
+    "dual_host_bitwise_vad_probe_sha256": {
+      "default_tf32_fut": "a50860d19398a57b",
+      "default_tf32_score": "7a6e4d6057ab9f57"
+    },
+    "fixed_delta_seconds": 0.05,
+    "gpu_concurrency_policy": "1 CARLA + 1 VAD per dedicated physical RTX 3080 Ti; same route pinned to same physical GPU across all 3 primary arms",
+    "gpu_model": "NVIDIA GeForce RTX 3080 Ti",
+    "gpu_vram_mb": 12288,
+    "mmcv_version": "0.0.1",
+    "perception_adapter_version": "vad-pts-bbox-sensor-only/4",
+    "perception_score_threshold": 0.35,
+    "render_flags": "-RenderOffScreen -nosound -quality-level=Epic",
+    "synchronous_mode": true,
+    "tf32_cudnn": true,
+    "tf32_mm": false,
+    "torch_version": "1.12.1+cu113",
+    "vad_ckpt_sha256": "0f2d48b5c6cdb06d0dffb21612791fe740f3f5c7273b3b5e78e1f19e4a527eab"
+  },
+  "controller_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "dependency_pins": {
+    "bench2drive_version": "0.0.4",
+    "carla_version": "0.9.15",
+    "evaluator_sha256": "3e818d967544f68b89e0789b88fee8afe8357714a900b45fd1d55870692bd718",
+    "g4_b2dn_policy": "g4-b2dn-two-way-superiority/1",
+    "python_b2d_n": "3.8 (b2d_vad)",
+    "python_b2d_s": "3.11",
+    "release_gate_protocol": "b2d-v6-release-gate/2",
+    "release_gate_v2_sha256": "76996e60aa4dbc86a9a979176ed43620dd578b1d7c416ba3cc2f770bd5ea3aed",
+    "torch_b2d_n": "1.12.1+cu113"
+  },
+  "descriptive_bridge_arms": [],
+  "endpoints_and_thresholds": {
+    "B2D-N": {
+      "Delta_1_primary_min": {
+        "DS": 10.0,
+        "SR": 0.1
+      },
+      "Delta_1_secondary_milestone": {
+        "DS": 5.0,
+        "SR": 0.05
+      },
+      "Delta_2_primary_min": {
+        "DS": 3.0,
+        "SR": 0.03
+      },
+      "Delta_3_reporting": "descriptive_only_not_mandatory_for_full_gate",
+      "non_regression_vs_VAD": [
+        "ped",
+        "lay",
+        "out",
+        "veh",
+        "veh_per_km",
+        "progress_failure"
+      ],
+      "one_sided_95_lower_bound": "> 0.0 on Delta_1 & Delta_2 for DS and SR",
+      "policy": "g4-b2dn-two-way-superiority/1"
+    },
+    "B2D-S": {
+      "Delta_1_min": {
+        "DS": 3.0,
+        "SR": 0.03
+      },
+      "Delta_2_min": {
+        "DS": 1.0,
+        "SR": 0.01
+      },
+      "Delta_3_min": {
+        "DS": 1.0,
+        "SR": 0.01
+      },
+      "status": "CLOSED_NEGATIVE_DEV_HOLD_LOCKBOX"
+    }
+  },
+  "family_map_sha256": "ceef54753f949f3982031f3d708ab1f3822644f19cb68269a4b13239475a9289",
+  "manifest_sha256": "48777762482ee0307411c58205942a2557c9542f4ac50157f754b86fefd0529e",
+  "max_infra_retries": 1,
+  "outcome_embargo_policy": {
+    "job_24732": "STRICT OUTCOME QUARANTINE preserved until prospective lock",
+    "lockbox_62_clean": "SEALED until Turn-24 authorization after Path B 144-episode repeatability screen; 23199 prospectively excluded (zero replacement)",
+    "official_220": "HELD until authorize_official_220_v2 release receipt with recomputed G4_N two-way superiority PASS",
+    "track1_and_v5": "All 9 frozen V5 artifacts and sealed Track 1 cohorts permanently untouched"
+  },
+  "parent_digest": "eaada21ec58a8c968a4fdc74ef563886d5c5916f53f9fb8785c31cb098aa9eb3",
+  "predecessor_receipt_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "primary_arms": [
+    "VAD",
+    "VAD_V6_emg",
+    "VAD_V6_full"
+  ],
+  "protocol": "bench2drive-v6-prospective/2",
+  "route_order_manifest": [
+    "1711",
+    "1773",
+    "1790",
+    "1792",
+    "1825",
+    "1833",
+    "1852",
+    "1956",
+    "2050",
+    "2082",
+    "2084",
+    "2086",
+    "2091",
+    "2115",
+    "2127",
+    "2129",
+    "2143",
+    "2144",
+    "2164",
+    "2201",
+    "2204",
+    "2215",
+    "2273",
+    "2283",
+    "2286",
+    "2373",
+    "2390",
+    "2397",
+    "2403",
+    "2416",
+    "2509",
+    "2513",
+    "2534",
+    "2539",
+    "2554",
+    "2606",
+    "2643",
+    "2664",
+    "2668",
+    "2709",
+    "2715",
+    "2790",
+    "2802",
+    "2844",
+    "2847",
+    "2881",
+    "2903",
+    "2913",
+    "2943",
+    "2989",
+    "3048",
+    "3072",
+    "3074",
+    "3080",
+    "3086",
+    "3090",
+    "3093",
+    "3099",
+    "3100",
+    "3144",
+    "3178",
+    "3184",
+    "3189",
+    "3248",
+    "3255",
+    "3307",
+    "3364",
+    "3373",
+    "3378",
+    "3380",
+    "3410",
+    "3436",
+    "3457",
+    "3464",
+    "3472",
+    "3476",
+    "3482",
+    "3514",
+    "3520",
+    "3540",
+    "3561",
+    "3564",
+    "3572",
+    "3575",
+    "3666",
+    "3670",
+    "3676",
+    "3697",
+    "3708",
+    "3712",
+    "3717",
+    "3731",
+    "3737",
+    "3749",
+    "3785",
+    "3800",
+    "3813",
+    "3865",
+    "3869",
+    "3876",
+    "3890",
+    "3904",
+    "3905",
+    "3936",
+    "4183",
+    "4468",
+    "4669",
+    "4683",
+    "4937",
+    "10857",
+    "11381",
+    "11715",
+    "11755",
+    "14194",
+    "14842",
+    "14862",
+    "14909",
+    "17563",
+    "17569",
+    "17598",
+    "17635",
+    "17655",
+    "17752",
+    "18252",
+    "18305",
+    "18311",
+    "18356",
+    "20920",
+    "23658",
+    "23659",
+    "23670",
+    "23687",
+    "23695",
+    "23700",
+    "23708",
+    "23771",
+    "23901",
+    "23910",
+    "23918",
+    "23930",
+    "24041",
+    "24071",
+    "24078",
+    "24092",
+    "24098",
+    "24206",
+    "24211",
+    "24224",
+    "24240",
+    "24252",
+    "24258",
+    "24294",
+    "24330",
+    "24333",
+    "24340",
+    "24367",
+    "24757",
+    "24759",
+    "24781",
+    "24784",
+    "24785",
+    "24795",
+    "24816",
+    "24841",
+    "25300",
+    "25318",
+    "25358",
+    "25378",
+    "25381",
+    "25383",
+    "25424",
+    "25439",
+    "25845",
+    "25854",
+    "25857",
+    "25863",
+    "25865",
+    "25896",
+    "25928",
+    "25951",
+    "25955",
+    "25968",
+    "25975",
+    "26393",
+    "26394",
+    "26396",
+    "26401",
+    "26405",
+    "26406",
+    "26408",
+    "26418",
+    "26435",
+    "26456",
+    "26458",
+    "26944",
+    "26950",
+    "26956",
+    "26966",
+    "26990",
+    "27018",
+    "27494",
+    "27506",
+    "27515",
+    "27529",
+    "27532",
+    "27582",
+    "28035",
+    "28048",
+    "28087",
+    "28093",
+    "28099",
+    "28111",
+    "28154",
+    "28198",
+    "28210",
+    "28219",
+    "28229",
+    "28241",
+    "28243",
+    "28330"
+  ],
+  "route_xml_sha256": "ffff24b3a2b8584632730fb42de7cb6036af780c3952cfef08ee8cf96a712f88",
+  "runtime_pins": {
+    "controller_bindings_by_arm": {
+      "VAD": null,
+      "VAD_V6_emg": {
+        "candidate_bank_digest": "225f13d24e1c8a3727194e9b24c94d8df053a13a6d9329d586a156b2e1ca1e70",
+        "controller_config_digest": "d3e32c6ad92cd3496bbb478dabc49b00e432844c68eb0790566599f65ee33da1",
+        "effective_controller_mode": "emg",
+        "separate_physical_clock": false,
+        "timing_model_digest": "3ece0f3d3957f66785a2065cf733afaeb956cddca8afdff79cbedc34df297cc1"
+      },
+      "VAD_V6_full": {
+        "candidate_bank_digest": "a53438d42ce98a14d7701560c319be7c445ff566230c1d7ec2f0dc576fdad286",
+        "controller_config_digest": "104600436703792d284681d068ce209b0f28b71dceff32942a68cad015d9d5b8",
+        "effective_controller_mode": "full_v62",
+        "separate_physical_clock": true,
+        "timing_model_digest": "23de449a7ebd279adc40a4c37d9f17ee11e212c97de510d19d702ff0ebafa151"
+      }
+    },
+    "effective_controller_binding": {
+      "candidate_bank_digest": "a53438d42ce98a14d7701560c319be7c445ff566230c1d7ec2f0dc576fdad286",
+      "controller_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+      "controller_config_digest": "104600436703792d284681d068ce209b0f28b71dceff32942a68cad015d9d5b8",
+      "effective_controller_mode": "full_v62",
+      "primary_arm_id": "VAD_V6_full",
+      "separate_physical_clock": true,
+      "timing_model_digest": "23de449a7ebd279adc40a4c37d9f17ee11e212c97de510d19d702ff0ebafa151"
+    },
+    "perception_adapter_version": "vad-pts-bbox-sensor-only/4",
+    "renderer_digest": "9189a5efc6cd38df0ee034357c3ef0aa89b8f9ae7a6af82dac4d134efbf4c64e",
+    "resolved_inference_only_pipeline": {
+      "img_norm_cfg": {
+        "mean": [
+          123.675,
+          116.28,
+          103.53
+        ],
+        "std": [
+          58.395,
+          57.12,
+          57.375
+        ],
+        "to_rgb": true
+      },
+      "inference_only_pipeline": [
+        {
+          "to_float32": true,
+          "type": "LoadMultiViewImageFromFiles"
+        },
+        {
+          "mean": [
+            123.675,
+            116.28,
+            103.53
+          ],
+          "std": [
+            58.395,
+            57.12,
+            57.375
+          ],
+          "to_rgb": true,
+          "type": "NormalizeMultiviewImage"
+        },
+        {
+          "size_divisor": 32,
+          "type": "PadMultiViewImage"
+        },
+        {
+          "flip": false,
+          "img_scale": [
+            1600,
+            900
+          ],
+          "pts_scale_ratio": 1,
+          "transforms": [
+            {
+              "scales": [
+                0.8
+              ],
+              "type": "RandomScaleImageMultiViewImage"
+            },
+            {
+              "size_divisor": 32,
+              "type": "PadMultiViewImage"
+            },
+            {
+              "class_names": [
+                "car",
+                "van",
+                "truck",
+                "bicycle",
+                "traffic_sign",
+                "traffic_cone",
+                "traffic_light",
+                "pedestrian",
+                "others"
+              ],
+              "type": "VADFormatBundle3D",
+              "with_ego": true,
+              "with_label": false
+            },
+            {
+              "keys": [
+                "img",
+                "ego_fut_cmd"
+              ],
+              "type": "CustomCollect3D"
+            }
+          ],
+          "type": "MultiScaleFlipAug3D"
+        }
+      ],
+      "lidar_to_ego_x_m": -0.39,
+      "perception_adapter_version": "vad-pts-bbox-sensor-only/4",
+      "perception_score_threshold": 0.35,
+      "point_cloud_range": [
+        -15.0,
+        -30.0,
+        -2.0,
+        15.0,
+        30.0,
+        2.0
+      ],
+      "vad_config_path": "Bench2DriveZoo/adzoo/vad/configs/VAD/VAD_base_e2e_b2d.py"
+    },
+    "vad_ckpt_sha256": "0f2d48b5c6cdb06d0dffb21612791fe740f3f5c7273b3b5e78e1f19e4a527eab"
+  },
+  "schedule": {
+    "hosts": [
+      "jtl110gpu",
+      "jtl110gpu2"
+    ],
+    "policy": "dual_host_4x3080ti_same_route_same_physical_gpu_whole_families",
+    "shards": 22
+  },
+  "scorer_commit": "7b1153dedef0e6eac95977ea9c436bc7a3456823",
+  "secondary_arms": [],
+  "seeds": {
+    "analysis_seed": 419,
+    "model_seed": 0,
+    "traffic_manager_seed": 419,
+    "weather_seed": 0
+  },
+  "stage": "official_220",
+  "track": "B2D-N"
+}
