@@ -87,6 +87,55 @@ def _nearest_center(markings, s):
     return center, weight, found
 
 
+def _measured_route(centers, points):
+    """Follow the ego lane through the measured field, then rejoin the GPS route."""
+    best = None
+    for line in centers:
+        if line.confidence < .7:
+            continue
+        pts = np.asarray(line.points_xy, dtype=float)
+        if len(pts) < 2 or not np.isfinite(pts).all():
+            continue
+        if pts[-1, 0] < pts[0, 0]:
+            pts = pts[::-1]
+        if np.any(np.diff(pts[:, 0]) < 0.):
+            pts = pts[np.argsort(pts[:, 0])]
+        if pts[0, 0] > 4. or pts[-1, 0] < 18.:
+            continue
+        # Evaluate the forward tangent at the axle, not at the rear of the BEV.
+        start = max(0., pts[0, 0])
+        i = min(max(0, int(np.searchsorted(pts[:, 0], start, side="right")) - 1), len(pts) - 2)
+        tangent = pts[i + 1] - pts[i]
+        lateral = abs(np.interp(start, *pts.T))
+        if (lateral > 2.2 or abs(math.atan2(tangent[1], tangent[0])) > math.pi / 4
+                or tangent @ points[-1] <= 0.):
+            continue
+        key = (lateral, -line.confidence, -pts[-1, 0])
+        if best is None or key < best_key:
+            best, best_key = pts, key
+    if best is None:
+        return None
+    best = best[np.r_[True, np.any(np.diff(best, axis=0) != 0., axis=1)]]
+    if len(best) < 2:
+        return None
+    forward = best[-1] - best[-2]
+    forward /= np.linalg.norm(forward)
+    ahead = (points - best[-1]) @ forward > 2.
+    return np.vstack((best, points[ahead]))
+
+
+def _sample_reference(points, station):
+    if station[0] > 0.:
+        start = points[0] - station[0] * (points[1] - points[0]) / (station[1] - station[0])
+        points = np.vstack((start, points))
+        station = np.r_[0., station]
+    length = min(60., station[-1])
+    s = np.linspace(0., length, math.ceil(length * 2) + 1)
+    x, y = (_smooth(np.interp(s, station, a)) for a in points.T)
+    heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
+    return s, x, y, heading
+
+
 def _reference(nav, lines):
     points = np.asarray(nav.navigation_waypoints_local, dtype=float)
     if points.ndim == 2 and points.shape[1] == 2 and len(points):
@@ -107,21 +156,25 @@ def _reference(nav, lines):
         valid = station[0] <= 10. and station[-1] >= 1. and points[-1, 0] > 0.
     if not valid:
         return _unsupported_reference()
-    if station[0] > 0.:
-        start = points[0] - station[0] * (points[1] - points[0]) / (station[1] - station[0])
-        points = np.vstack((start, points))
-        station = np.r_[0., station]
-    length = min(60., station[-1])
-    s = np.linspace(0., length, math.ceil(length * 2) + 1)
-    x, y = (_smooth(np.interp(s, station, a)) for a in points.T)
-    heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
+    s, x, y, heading = _sample_reference(points, station)
     centers = [line for line in lines if line.kind == "centerline"]
     if centers:
-        center, weight, _ = _nearest_center(_markings(centers, s, x, y, heading), s)
-        correction = _smooth(center * weight / (1. + weight))
-        x -= correction * np.sin(heading)
-        y += correction * np.cos(heading)
-        heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
+        center, weight, found = _nearest_center(_markings(centers, s, x, y, heading), s)
+        measured = None
+        if nav.command_near in (3, 4, 5, 6):
+            # A long GPS chord can cut across the bend and reject the road itself.
+            i = np.searchsorted(station[1:], 0., side="right")
+            dx, dy = points[i + 1] - points[i]
+            oblique = math.hypot(dx, dy) > 18. and abs(math.atan2(dy, dx)) > .15
+            if oblique or found[s <= 25.].mean() < .5:
+                measured = _measured_route(centers, points)
+        if measured is not None:
+            s, x, y, heading = _sample_reference(measured, _stations(measured))
+        else:
+            correction = _smooth(center * weight / (1. + weight))
+            x -= correction * np.sin(heading)
+            y += correction * np.cos(heading)
+            heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
     # Fix the initial normal and remeasure arc length after smoothing.
     along = x[0] * math.cos(heading[0]) + y[0] * math.sin(heading[0])
     x[0] -= along * math.cos(heading[0])
@@ -218,7 +271,9 @@ def _bounds(lines, s, x, y, heading):
         at_edge = np.abs(offsets_div - signed_edge) < 1.e-9
         solid = inferred | (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
         opposing = (at_edge & (kinds_div == "double_solid")).any(axis=0) & ~solid
-        outer = np.where(d > nearest + .2, d, np.inf)
+        # Duplicate detections of the same divider cannot bound another lane.
+        min_gap = np.where(centers[:, None], 1.1, 2.2)
+        outer = np.where(d >= nearest + min_gap, d, np.inf)
         # A neighbouring center confirms a single adjoining lane. Its far
         # edge cannot extend beyond a measured solid marking.
         adjacent = np.where(centers[:, None], 2. * outer - nearest, outer).min(axis=0)

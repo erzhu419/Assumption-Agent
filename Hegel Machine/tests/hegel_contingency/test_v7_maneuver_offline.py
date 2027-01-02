@@ -170,6 +170,42 @@ def test_camera_bounds_select_valid_lane_despite_stray_divider(left, right, stra
     assert road.opposing_left.all() and not road.opposing_right.any()
 
 
+def test_duplicate_double_solid_keeps_adjacent_lane_for_bypass():
+    obs = _scene(distance=5.6, length=29.5)
+    parked = replace(obs.obstacles[0], center_xy=(8.4, .75))
+    # The two detections overlap from 5 m onward, alongside the parked car.
+    lines = tuple(MapPolylineV7(((start, y), (29.5, y)), kind) for start, y, kind in (
+        (0., .75, "centerline"), (0., 2.5, "solid_boundary"),
+        (5., -.78, "double_solid"), (0., -1.07, "double_solid"),
+        (0., -2.55, "centerline"), (0., -4.45, "solid_boundary")))
+    obs = replace(obs, obstacles=(parked,), map_polylines=lines)
+    road = build_corridor(obs)
+    assert (road.y_left_road <= -4.3).all()
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "bypass-left" and plan.maneuver_owner == "BYPASS_COMMITTED"
+
+
+def test_sparse_gps_chord_follows_measured_bend_then_rejoins_route():
+    gps = np.array([[1.37, -.05], [40.48, 26.85], [41.77, 42.96]])
+    nav = NavigationIntentV7(4, tuple(gps[0]), gps)
+    x = np.linspace(-22.3, 29.5, 41)
+    y = .0068 * x**2
+    lines = tuple(MapPolylineV7(np.column_stack((x, y + offset)), kind, .98)
+                  for offset, kind in ((0., "centerline"), (-1.75, "broken_divider"),
+                                       (1.75, "solid_boundary"), (-3.5, "centerline")))
+    obs = replace(_scene(), navigation=nav, map_polylines=lines)
+    road = build_corridor(obs)
+    assert maneuvers._road_support(road) >= 28.
+    assert np.interp(14., road.x, road.y) == pytest.approx(1.34, abs=.1)
+    assert road.s[-1] > 59. and road.y[-1] > gps[1, 1]
+
+    straight = MapPolylineV7(((0., 0.), (29.5, 0.)), "centerline", .98)
+    for command in (1, 2):
+        turn = build_corridor(replace(obs, navigation=replace(nav, command_near=command),
+                                      map_polylines=(straight,)))
+        assert np.interp(14., turn.x, turn.y) == pytest.approx(np.interp(14., *gps.T))
+
+
 def test_missing_right_curb_only_allows_bypass_on_measured_left():
     obs = _scene(distance=5.6, length=29.5)
     parked = replace(obs.obstacles[0], center_xy=(8.4, .75))
