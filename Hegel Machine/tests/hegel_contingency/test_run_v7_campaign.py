@@ -191,6 +191,12 @@ def test_gpu_mode_matches_physical_assignment(mode, carla, vad):
         runner.gpu_settings("huiwei", mode, carla, vad)
 
 
+@pytest.fixture(autouse=True)
+def clear_slurm_lease(monkeypatch):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    monkeypatch.delenv("SLURM_JOB_GPUS", raising=False)
+
+
 @pytest.fixture
 def progress(tmp_path, monkeypatch):
     path = tmp_path / "progress.json"
@@ -235,6 +241,7 @@ def test_dry_run_split_gpu_launch_plan(tmp_path, capsys, progress, host, adapter
     for plan in plans:
         directory = tmp_path / "output" / "attempts" / plan["attempt_uid"]
         env, cmd = plan["env"], plan["command"]
+        assert cmd[0] == sys.executable
         assert env["CUDA_VISIBLE_DEVICES"] == "1"
         assert env["VK_ICD_FILENAMES"] == icd
         assert env["SAVE_PATH"] == str(directory / "metrics")
@@ -248,6 +255,29 @@ def test_dry_run_split_gpu_launch_plan(tmp_path, capsys, progress, host, adapter
         assert "-quality-level=Epic" in plan["carla_flags"]
     assert not (tmp_path / "output").exists()
     assert not progress.exists()
+
+
+def test_missing_python_bin_is_allowed_only_in_dry_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: "node007")
+    wrapper = str(tmp_path / "b2d_vad_py38")
+    args = _campaign_args(tmp_path, carla_idx=2, vad_idx=1) + [
+        "--python-bin", wrapper, "--pool-size-mb", "0"]
+    assert runner.main(args + ["--dry-run"]) == 0
+    plan, = json.loads(capsys.readouterr().out)
+    assert plan["command"][0] == wrapper
+    assert _arg(plan["command"], "--port") == "20020"
+    assert _arg(plan["command"], "--traffic-manager-port") == "8020"
+    with pytest.raises(SystemExit):
+        runner.main(args)
+    assert "missing --python-bin" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode,size", [("single", "-1"), ("split", "600")])
+def test_invalid_streaming_pool(tmp_path, capsys, mode, size):
+    args = _campaign_args(tmp_path, gpu_mode=mode)
+    with pytest.raises(SystemExit):
+        runner.main(args + ["--dry-run", "--hostname", "huiwei", "--pool-size-mb", size])
+    assert "--pool-size-mb" in capsys.readouterr().err
 
 
 LEDGER_FIELDS = set("""
@@ -313,6 +343,39 @@ def test_node007_leaves_gpu_zero_reserved(tmp_path, monkeypatch, capsys, carla, 
     assert not (tmp_path / "output").exists()
 
 
+@pytest.mark.parametrize("job,gpus,carla,vad,error", [
+    ("", "2", 0, 1, "GPU 0 is reserved"),
+    ("42", "", 1, 0, "GPU 0 is reserved"),
+    ("42", "1, 0, 3", 1, 2, "GPU 0 is reserved"),
+    ("42", " , ", 0, 1, "GPU 0 is reserved"),
+    ("42", "2", 0, 1, "logical CUDA indices"),
+    ("42", "2", 1, 0, "logical CUDA indices"),
+])
+def test_node007_rejects_invalid_lease_or_indices(tmp_path, monkeypatch, capsys, job, gpus, carla, vad, error):
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: "node007")
+    monkeypatch.setenv("SLURM_JOB_ID", job)
+    monkeypatch.setenv("SLURM_JOB_GPUS", gpus)
+    with pytest.raises(SystemExit):
+        runner.main(_campaign_args(tmp_path, carla_idx=carla, vad_idx=vad))
+    assert error in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("leased,reserved", [(True, 0), (True, 1), (False, 2)])
+def test_node007_refuses_reserved_uuid_before_launch(tmp_path, monkeypatch, progress, leased, reserved):
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: "node007.cluster")
+    carla, vad = (0, 1) if leased else (1, 2)
+    if leased:
+        monkeypatch.setenv("SLURM_JOB_ID", "42")
+        monkeypatch.setenv("SLURM_JOB_GPUS", "1, 3")
+    sample = {carla: ("GPU-C", 42), vad: ("GPU-V", 55)}
+    sample[reserved] = ("GPU-31a0d7b1-7064-4a67-c0d3-11a920dd2e20", 0)
+    monkeypatch.setattr(runner, "_gpu_snapshot", lambda: sample)
+    with pytest.raises(RuntimeError, match="Refusing to run on reserved node007 physical GPU 0"):
+        runner.main(_campaign_args(tmp_path, carla_idx=carla, vad_idx=vad))
+    assert not (tmp_path / "output" / "attempts").exists()
+
+
 def _simulate_worker(monkeypatch, *, started, completed):
     """Run the real polling loop on virtual time with private evaluator and CARLA groups."""
     state = SimpleNamespace(seconds=0, samples=[], stopped=set())
@@ -334,6 +397,7 @@ def _simulate_worker(monkeypatch, *, started, completed):
 
     def launch(command, **kwargs):
         assert kwargs["start_new_session"]
+        state.command, state.popen_kwargs = command, kwargs
         directory = Path(_arg(command, "--checkpoint")).parent
         (directory / "carla" / "carla.pgid").write_text("49102", encoding="utf-8")
         if started:
@@ -358,10 +422,12 @@ def _simulate_worker(monkeypatch, *, started, completed):
     return state
 
 
-def test_single_gpu_engine_and_provenance(tmp_path, monkeypatch, progress):
+@pytest.mark.parametrize("pool_args", [[], ["--pool-size-mb", "600"]])
+def test_single_gpu_engine_and_provenance(tmp_path, monkeypatch, progress, pool_args):
     state = _simulate_worker(monkeypatch, started=True, completed=True)
-    args = _campaign_args(tmp_path, gpu_mode="single") + ["--pool-size-mb", "600"]
+    args = _campaign_args(tmp_path, gpu_mode="single") + pool_args
     assert runner.main(args) == 0
+    assert "cwd" not in state.popen_kwargs
     row = _ledger(tmp_path)
     assert row["failure_origin"] == "completed"
     assert row["physical_gpu_uuid"] == row["carla_gpu_uuid"] == row["vad_gpu_uuid"] == "GPU-C"
@@ -373,6 +439,58 @@ def test_single_gpu_engine_and_provenance(tmp_path, monkeypatch, progress):
     shim = (directory / "carla" / "CarlaUE4.sh").read_text(encoding="utf-8")
     assert "Engine.ini" in shim and "-quality-level=Epic" in shim
     assert _read(progress) == dict(current=1, total=1, unit="episode")
+
+
+def test_node007_single_gpu_lease_native_epic(tmp_path, monkeypatch, progress):
+    state = _simulate_worker(monkeypatch, started=True, completed=True)
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: "node007")
+    monkeypatch.setenv("SLURM_JOB_ID", "42")
+    monkeypatch.setenv("SLURM_JOB_GPUS", " 2 ")
+    monkeypatch.chdir(tmp_path)
+    wrapper = tmp_path / "b2d_vad_py38"
+    wrapper.touch()
+    evaluator = tmp_path / "Bench2Drive/leaderboard/leaderboard/leaderboard_evaluator.py"
+    evaluator.parent.mkdir(parents=True)
+    evaluator.touch()
+    args = _campaign_args(tmp_path, gpu_mode="single")
+    index = args.index("--evaluator")
+    del args[index:index + 2]  # Use the default path relative to Bench2Drive.
+
+    def bind(sock, address):
+        if address[1] in (21401, 8500):  # Busy stream and traffic manager ports.
+            raise OSError("Address already in use")
+
+    monkeypatch.setattr(runner.socket.socket, "bind", bind)
+    assert runner.main(args + ["--python-bin", str(wrapper), "--b2d-root", "Bench2Drive",
+                               "--pool-size-mb", "0"]) == 0
+    assert state.command[0] == str(wrapper)
+    assert state.popen_kwargs["cwd"] == str(tmp_path / "Bench2Drive")
+    assert state.popen_kwargs["env"]["CUDA_VISIBLE_DEVICES"] == "0"
+    assert _arg(state.command, "--gpu-rank") == "0"
+    assert _arg(state.command, "--port") == "21402"
+    assert _arg(state.command, "--traffic-manager-port") == "8501"
+    directory = tmp_path / "output" / "attempts" / "probe"
+    assert not (directory / "Engine.ini").exists()
+    assert "-EngineIni=" not in (directory / "carla" / "CarlaUE4.sh").read_text(encoding="utf-8")
+    renderer = dict(render_flags="-RenderOffScreen -nosound -quality-level=Epic",
+                    gpu_mode="single", pool_size_mb=0)
+    assert _ledger(tmp_path)["renderer_digest"] == sha256(runner._canonical(renderer)).hexdigest()
+
+
+@pytest.mark.parametrize("overrides,rpc,tm", [
+    (["--port", "8300"], "8300", "8303"),
+    (["--tm-port", "21201"], "21202", "21201"),
+    (["--port", "25000", "--tm-port", "9000"], "25000", "9000"),
+])
+def test_dynamic_ports_respect_explicit_overrides(tmp_path, monkeypatch, progress, overrides, rpc, tm):
+    state = _simulate_worker(monkeypatch, started=True, completed=True)
+    probed = []
+    monkeypatch.setattr(runner.socket.socket, "bind", lambda sock, addr: probed.append(addr[1]))
+    args = _campaign_args(tmp_path, gpu_mode="single", carla_idx=1)
+    assert runner.main(args + overrides) == 0
+    assert _arg(state.command, "--port") == rpc
+    assert _arg(state.command, "--traffic-manager-port") == tm
+    assert all(int(value) not in probed for value in overrides[1::2])
 
 
 @pytest.mark.parametrize("started,deadline", [(False, 5), (True, 25)])

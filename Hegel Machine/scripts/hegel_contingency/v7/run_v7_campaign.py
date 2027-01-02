@@ -12,6 +12,7 @@ telemetry_dir. Renderer pins cover the common render flags, pool and GPU mode.
 Artifact digests cover the exact bytes stored on disk.
 """
 import argparse
+from contextlib import ExitStack
 from hashlib import sha256
 import json
 import math
@@ -28,6 +29,8 @@ import uuid
 
 
 V7_ARMS = ("VAD_NATIVE", "VAD_TRACKER_ONLY", "VAD_V7_MANEUVER")
+NODE007_RESERVED_GPU0_UUID = "GPU-31a0d7b1-7064-4a67-c0d3-11a920dd2e20"
+_PORTS_PER_SLOT = 200
 _HUIWEI = ((1, 0), "/etc/vulkan/icd.d/nvidia_icd.json")
 _ERZHU = ((0, 1), "/usr/share/vulkan/icd.d/nvidia_icd.json")
 _HOSTS = {"huiwei": _HUIWEI, "jtl110gpu": _HUIWEI,
@@ -93,7 +96,7 @@ def prepare_attempt(root, attempt_uid, agent_config, *, pool_size_mb=None):
         (directory / name).touch()
     config = dict(agent_config, telemetry_dir=str(directory / "telemetry"))
     (directory / "agent_config.json").write_bytes(_canonical(config))
-    if pool_size_mb is not None:
+    if pool_size_mb:
         (directory / "Engine.ini").write_text(
             f"[SystemSettings]\nr.Streaming.PoolSize={pool_size_mb}\n", encoding="utf-8")
     return directory
@@ -216,9 +219,28 @@ def classify_v7_attempt(attempt_dir, *, exit_code=0, watchdog=None, cancelled=Fa
                 selected=origin in ("completed", "driving_failure"))
 
 
+def _free_port_block(start, size, exclude=()):
+    """Probe the entire TCP block together, staying within this GPU's slot."""
+    end = start + _PORTS_PER_SLOT
+    for base in range(start, end - size + 1):
+        ports = range(base, base + size)
+        if any(port in ports for port in exclude):
+            continue
+        try:
+            with ExitStack() as sockets:
+                for port in ports:
+                    sock = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                    sock.bind(("", port))
+                return base
+        except OSError:
+            continue
+    raise RuntimeError(f"No free block of {size} TCP ports in {start}-{end - 1}")
+
+
 def _plans(args):
     settings = gpu_settings(args.hostname, args.gpu_mode, args.carla_cuda_idx, args.vad_cuda_idx)
     adapter = settings.pop("vulkan_adapter")
+    python_bin = str(args.python_bin) if args.python_bin is not None else sys.executable
     renderer = dict(render_flags="-RenderOffScreen -nosound -quality-level=Epic",
                     gpu_mode=args.gpu_mode, pool_size_mb=args.pool_size_mb)
     renderer_digest = sha256(_canonical(renderer)).hexdigest()
@@ -254,7 +276,7 @@ def _plans(args):
                 flags.append("-EngineIni=" + str(directory / "Engine.ini"))
             env = dict(settings, SAVE_PATH=str(directory / "metrics"),
                        CARLA_ROOT=str(directory / "carla"))
-            command = [sys.executable, "-u", str(args.evaluator), "--routes", str(args.routes),
+            command = [python_bin, "-u", str(args.evaluator), "--routes", str(args.routes),
                        "--routes-subset", rid, "--track", "SENSORS", "--agent", str(args.agent),
                        "--agent-config", str(directory / "agent_config.json"),
                        "--checkpoint", str(directory / "result.json"),
@@ -348,6 +370,8 @@ def _execute(plan, args, cancelled):
     sample = _gpu_snapshot()
     carla_uid = sample[args.carla_cuda_idx][0]
     vad_uid = sample[args.vad_cuda_idx][0]
+    if _host_key(args.hostname) == "node007" and NODE007_RESERVED_GPU0_UUID in (carla_uid, vad_uid):
+        raise RuntimeError("Refusing to run on reserved node007 physical GPU 0")
     peaks = {i: sample[i][1] for i in (args.carla_cuda_idx, args.vad_cuda_idx)}
     directory = prepare_attempt(args.output_dir, plan["attempt_uid"], plan["agent_config"],
                                 pool_size_mb=args.pool_size_mb)
@@ -357,10 +381,12 @@ def _execute(plan, args, cancelled):
                   carla_gpu_uuid=carla_uid, vad_gpu_uuid=vad_uid)
     start = time.monotonic()
     watchdog, code = None, 1
+    popen_kwargs = {"cwd": str(args.b2d_root.resolve())} if args.b2d_root else {}
     with (directory / "runner.log").open("a", encoding="utf-8") as log:
         try:
             process = subprocess.Popen(plan["command"], env=dict(os.environ, **plan["env"]),
-                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                       **popen_kwargs)
             try:
                 watchdog = _watch(process, directory, args, start, cancelled, peaks)
             finally:
@@ -389,12 +415,15 @@ def main(argv=None):
     parser.add_argument("--agent-config", type=Path)
     parser.add_argument("--routes", type=Path, required=True)
     parser.add_argument("--evaluator", type=Path, default=Path("leaderboard/leaderboard/leaderboard_evaluator.py"))
+    parser.add_argument("--python-bin", type=Path, help="Python executable or wrapper for the evaluator")
+    parser.add_argument("--b2d-root", type=Path, help="Bench2Drive working directory for the evaluator")
     parser.add_argument("--carla-root", type=Path, default=os.environ.get("CARLA_ROOT"),
                         help="CARLA directory or path to the server launcher")
     parser.add_argument("--gpu-mode", choices=("single", "split"), default="split")
     parser.add_argument("--carla-cuda-idx", type=int, default=0)
     parser.add_argument("--vad-cuda-idx", type=int, default=1)
-    parser.add_argument("--pool-size-mb", type=int)
+    parser.add_argument("--pool-size-mb", type=int,
+                        help="Single GPU streaming pool in MB (default 600, 0 for native Epic)")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--startup-timeout-s", type=float, default=240.0)
     parser.add_argument("--episode-timeout-s", type=float, default=3600.0)
@@ -408,22 +437,43 @@ def main(argv=None):
         parser.error("--hostname applies only to --dry-run")
     args.hostname = args.hostname or socket.gethostname()
     args.output_dir = args.output_dir.resolve()
-    args.port = args.port or 20000 + 10 * args.carla_cuda_idx
-    args.tm_port = args.tm_port or 8000 + 10 * args.carla_cuda_idx
     if any(t <= 0 or not math.isfinite(t)
            for t in (args.timeout, args.startup_timeout_s, args.episode_timeout_s)):
         parser.error("timeouts must be positive and finite")
-    if args.pool_size_mb is not None and (args.gpu_mode != "single" or args.pool_size_mb <= 0):
-        parser.error("--pool-size-mb requires a positive size and single GPU mode")
+    if args.pool_size_mb and (args.pool_size_mb < 0 or args.gpu_mode != "single"):
+        parser.error("--pool-size-mb must be nonnegative and can only be nonzero in single GPU mode")
     if args.gpu_mode == "single" and args.pool_size_mb is None:
         args.pool_size_mb = 600
+    node007 = _host_key(args.hostname) == "node007"
+    if args.dry_run:
+        if args.port is None:
+            args.port = 20000 + 10 * args.carla_cuda_idx
+        if args.tm_port is None:
+            args.tm_port = 8000 + 10 * args.carla_cuda_idx
+    else:
+        if args.python_bin is not None and not args.python_bin.is_file():
+            parser.error(f"missing --python-bin {args.python_bin}")
+        job_gpus = os.environ.get("SLURM_JOB_GPUS", "")
+        slurm_gpus = [g.strip() for g in job_gpus.split(",") if g.strip()]
+        # Slurm lists physical GPUs, while the cgroup exposes logical indices from zero.
+        if node007 and os.environ.get("SLURM_JOB_ID") and job_gpus:
+            if "0" in slurm_gpus or not slurm_gpus:
+                parser.error("GPU 0 is reserved on node007. Use GPUs 1-3 for CARLA and VAD.")
+            logical = range(len(slurm_gpus))
+            if args.carla_cuda_idx not in logical or args.vad_cuda_idx not in logical:
+                parser.error(f"Slurm lease requires logical CUDA indices 0..{len(slurm_gpus) - 1}")
+        elif node007 and 0 in (args.carla_cuda_idx, args.vad_cuda_idx):
+            parser.error("GPU 0 is reserved on node007. Use GPUs 1–3 for CARLA and VAD.")
+        slot = next((int(g) for g in slurm_gpus if g.isdecimal()), args.carla_cuda_idx)
+        if args.port is None:
+            args.port = _free_port_block(21000 + _PORTS_PER_SLOT * slot, 3, (args.tm_port,))
+        if args.tm_port is None:
+            args.tm_port = _free_port_block(8100 + _PORTS_PER_SLOT * slot, 1,
+                                            range(args.port, args.port + 3))
     plans = list(_plans(args))
     if args.dry_run:
         print(json.dumps(plans, indent=2))
         return 0
-    node007 = _host_key(args.hostname) == "node007"
-    if node007 and 0 in (args.carla_cuda_idx, args.vad_cuda_idx):
-        parser.error("GPU 0 is reserved on node007. Use GPUs 1–3 for CARLA and VAD.")
     if not args.carla_root:
         parser.error("set --carla-root or CARLA_ROOT")
     root = args.carla_root.absolute()
@@ -433,6 +483,8 @@ def main(argv=None):
     else:
         args.carla_launcher = root
     for path in (args.routes, args.agent, args.evaluator, args.carla_launcher):
+        if args.b2d_root:
+            path = args.b2d_root / path
         if not path.is_file():
             parser.error(f"missing acquisition input {path}")
     ledger = args.output_dir / "ledgers" / f"{args.shard}_attempts.jsonl"
