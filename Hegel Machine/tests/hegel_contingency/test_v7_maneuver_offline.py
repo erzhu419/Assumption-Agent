@@ -283,9 +283,10 @@ def test_centerline_without_dividers_has_no_road_support():
         assert np.isnan(bound).all()
 
 
-def test_camera_bounds_backfill_only_missing_near_bumper_bracket():
-    # Individual markings already extend to the axle. Their first usable pair is at 2.5 m.
-    lines = tuple(MapPolylineV7(((0., 1.2*d), (2., 1.2*d), (2.5, 1.75*d), (29., 1.75*d)),
+@pytest.mark.parametrize("first", [2.5, 6.])
+def test_camera_bounds_backfill_only_missing_near_bumper_bracket(first):
+    # Individual markings extend to the axle before forming a usable pair.
+    lines = tuple(MapPolylineV7(((0., 1.2*d), (first-.5, 1.2*d), (first, 1.75*d), (29., 1.75*d)),
                                 "double_solid") for d in (-1., 1.))
     road = build_corridor(replace(_scene(), map_polylines=lines))
     assert maneuvers._road_support(road) == pytest.approx(29.)
@@ -294,6 +295,19 @@ def test_camera_bounds_backfill_only_missing_near_bumper_bracket():
         np.testing.assert_allclose(np.abs(bound[seen]), 1.75)
         assert np.isnan(bound[~seen]).all()
     assert road.opposing_left[seen].all() and road.opposing_right[seen].all()
+
+
+def test_camera_half_lane_backfills_only_within_near_blind_spot():
+    s = np.arange(0., 30.5, .5)
+    zero = np.zeros_like(s)
+    for start in (6.5, 7.):
+        lines = tuple(MapPolylineV7(((start, y), (29.5, y)), kind) for y, kind in (
+            (0., "centerline"), (-1.18, "broken_divider")))
+        left, right, _, _, _, _ = _bounds(lines, s, s, zero, zero)
+        supported = (s <= 29.5) & ((s >= start) | (start <= 6.5))
+        np.testing.assert_allclose(left[supported], -1.18)
+        np.testing.assert_allclose(right[supported], 1.18)
+        assert np.isnan(left[~supported]).all() and np.isnan(right[~supported]).all()
 
 
 @pytest.mark.parametrize("kind", ["stop_sign_line", "traffic_light_line"])
@@ -529,13 +543,17 @@ def test_aborting_in_adjacent_lane_recovers_to_home_lane():
     assert not planner.plan(home).verified_progress_recovery
 
 
-def test_stopped_opposing_return_escapes_only_a_projected_oncoming_car():
+def _stopped_opposing_return_scene(parked):
     scene = _scene(lateral=-1.3, length=29.)
     # The divider is 1.1 m left of the route, 0.2 m right of ego.
     lines = tuple(MapPolylineV7(((0., .2), (29., .2)), line.kind)
                   if line.kind == "double_solid" else line for line in scene.map_polylines)
+    return replace(scene, obstacles=(parked,), map_polylines=lines)
+
+
+def test_stopped_opposing_return_escapes_only_a_projected_oncoming_car():
     parked = ObstacleV7("parked", (-1.12, 2.8), "stationary_vehicle", length_m=4.)
-    obs = replace(scene, obstacles=(parked,), map_polylines=lines)
+    obs = _stopped_opposing_return_scene(parked)
     road = build_corridor(obs)
     assert (road.l0, road.obstruction_end_s, maneuvers._road_support(road)) == pytest.approx(
         (-1.3, .88, 29.))
@@ -559,9 +577,30 @@ def test_stopped_opposing_return_escapes_only_a_projected_oncoming_car():
     assert "opposing:escape" not in blocked.contingencies
 
     # A pedestrian emerging from a longer vehicle is an independent conflict.
-    van = replace(parked, center_xy=(-1.61, 2.8), length_m=4.98, occluder_capable=True)
+    van = replace(parked, center_xy=(.2, 2.8), length_m=4.98, occluder_capable=True)
+    assert maneuvers._occlusion(road, (van,))[0] == pytest.approx(3.09)
     obscured = planner.plan(replace(obs, obstacles=(van,)))
     assert "opposing:escape" not in obscured.contingencies
+
+
+def test_passed_parked_car_does_not_spawn_pedestrian_inside_ego_during_return():
+    # 25753 at 53.3 m. The emergence point is alongside ego, behind its front bumper.
+    parked = ObstacleV7("parked", (-1.61, 2.8), "stationary_vehicle", length_m=4.98,
+                        occluder_capable=True)
+    obs = _stopped_opposing_return_scene(parked)
+    road = build_corridor(obs)
+    assert road.obstruction_end_s + .4 == pytest.approx(1.28)
+    assert maneuvers._occlusion(road, obs.obstacles) is None
+
+    planner = ManeuverPlannerV7()
+    planner.maneuver_owner = "RETURNING"
+    plan = planner.plan(obs, road=road)
+    assert plan.maneuver == "return" and plan.verified_return_or_abort
+    assert plan.contingencies == ("nominal:return", "opposing:escape")
+    assert plan.target_speed_mps > 0. and plan.min_obb_gap_m >= .25
+    assert road.project(plan.trajectory_xy)[1][-1] == pytest.approx(0.)
+    home = replace(_scene(distance=12., length=29.), obstacles=())
+    assert planner.plan(home).maneuver_owner == "NATIVE"
 
 
 def test_return_holds_measured_offset_until_rear_clears_bumper():

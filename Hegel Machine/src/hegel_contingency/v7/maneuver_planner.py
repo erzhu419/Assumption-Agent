@@ -180,7 +180,7 @@ def _occlusion(road, obstacles):
     for i in np.argsort(s):
         o = occluders[i]
         edge = s[i] + .5 * o.length_m + .4
-        if not 0. < edge < road.s[-1] or abs(l[i]) > 4.5:
+        if not 2.4 < edge < road.s[-1] or abs(l[i]) > 4.5:
             continue
         return edge, l[i], o.width_m
     return None

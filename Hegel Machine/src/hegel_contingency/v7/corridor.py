@@ -253,7 +253,7 @@ def _bounds(lines, s, x, y, heading):
 
     # Reflect a measured half-lane only where the camera also saw its center.
     def half_width(d):
-        return np.where((d >= 1.25) & (d <= 2.75), d, np.inf).min(axis=0, initial=np.inf)
+        return np.where((d >= 1.15) & (d <= 2.75), d, np.inf).min(axis=0, initial=np.inf)
 
     missing = np.isnan(ll) & has_center
     dl, dr = half_width(left_div), half_width(right_div)
@@ -290,7 +290,7 @@ def _bounds(lines, s, x, y, heading):
     opp_r &= valid
     measured = np.flatnonzero(valid)
     # Match the camera blind spot allowed in _markings at the near end only.
-    if measured.size and measured[0] > 0 and s[measured[0]] <= 4.:
+    if measured.size and measured[0] > 0 and s[measured[0]] <= 6.5:
         first = measured[0]
         for values in (*bounds, opp_l, opp_r):
             values[:first] = values[first]
