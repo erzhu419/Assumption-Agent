@@ -98,7 +98,7 @@ class _Path:
 
 
 def _screen(road, speed, static, departure, clear, returning, committed_offset,
-            return_length=_RETURN_LENGTH):
+            return_length=_RETURN_LENGTH, *, hold_only=False):
     """Screen lateral paths across speeds, sharing all spatial tests."""
     s = road.s
     end = clear + return_length
@@ -106,7 +106,9 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset,
         return []
     offsets = np.array([0.]) if returning else _OFFSETS
     length = return_length if returning else departure
-    if not returning and abs(road.l0) >= _HOLD_OFFSET_M:
+    if hold_only:
+        offsets = np.array([road.l0])
+    elif not returning and abs(road.l0) >= _HOLD_OFFSET_M:
         # Only the hold can settle early. A lane change still needs room to
         # finish its lateral shift within the curvature and acceleration limits.
         if road.l0 not in offsets:
@@ -162,7 +164,7 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset,
     keep.extend(pair for pair in indices if pair not in keep)
     result = []
     for i, j in keep[:5]:
-        name = "return" if returning else ("bypass-left" if offsets[i] < 0. else "bypass-right")
+        name = "return" if returning or hold_only else ("bypass-left" if offsets[i] < 0. else "bypass-right")
         result.append(_Path(name, np.column_stack((x[i], y[i])), arc[i], yaw[i], lateral[i],
                             float(speeds[j]), float(offsets[i]), bool(opposing[i]), float(cost[i, j])))
     return result
@@ -227,7 +229,7 @@ def _inside_lane(road, station, lateral, yaw):
 
 
 def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed,
-                 return_length=_RETURN_LENGTH):
+                 return_length=_RETURN_LENGTH, *, allow_escape=False):
     """Verify the nominal return and, for each emergence, return or brake in refuge.
 
     Drive through the return even if it takes longer than six seconds. After
@@ -274,24 +276,29 @@ def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed,
         gap = sat_separation(*pose, *other)
         minimum = float(gap.min())
         branch = "return"
-        if minimum < _MARGIN:
-            if gap[:observe+1].min() < _MARGIN:
-                return None
+        if minimum < _MARGIN and gap[:observe+1].min() >= _MARGIN:
             if brake_pose is None:
                 since = np.maximum(time - time[observe], 0.)
                 d = distance[observe] + brake_distances(velocity[observe], since)
                 d[:, :observe] = distance[:observe]
-                if not _refuge(road, path, d[:, -1]):
-                    return None
-                brake_pose = path.pose(d)
-                if _minimum(sat_gaps(*brake_pose, time, actors)) < _MARGIN:
-                    return None
-            minimum = float(sat_separation(*brake_pose, *other).min())
-            if minimum < _MARGIN:
-                return None
-            branch = "abort"
+                if _refuge(road, path, d[:, -1]):
+                    brake_pose = path.pose(d)
+                    if _minimum(sat_gaps(*brake_pose, time, actors)) < _MARGIN:
+                        return None
+            if brake_pose is not None:
+                minimum = float(sat_separation(*brake_pose, *other).min())
+                branch = "abort"
+        if minimum < _MARGIN:
+            if allow_escape and name == "opposing":
+                # Defer this return and still verify any pedestrian emergence.
+                branches.append("opposing:escape")
+                continue
+            return None
         losses.append(1. / (.25 + minimum))
         branches.append(name + ":" + branch)
+    if "opposing:escape" in branches:
+        # Compare escapes only with each other, by time to complete the merge.
+        return arrival, nominal, tuple(branches)
     # Empirical upper-tail CVaR at alpha=.5, with fractional boundary mass.
     tail = len(losses) * .5
     ordered = sorted(losses, reverse=True)
@@ -474,36 +481,65 @@ class ManeuverPlannerV7:
             returning = active and (clear <= 1. or resume_return)
             if returning:
                 clear = 0.
-                departures = (_RETURN_LENGTH,)
             elif active:
                 # A shrinking departure can exceed the curvature limit mid-turn.
                 d_rem = max(5., self._departure - self._travel)
                 departures = (d_rem,) + tuple(d for d in (7.5, 9.) if d > d_rem)
             forecast = self._forecast(road, actors, active)
             static = tuple(o for o in actors if o.classification in STATIC_OBSTRUCTIONS)
+            hold_only = False
+            escapes = []
 
             def verified_choices(return_length):
                 choices = []
-                for shift in departures:
+                for shift in ((return_length,) if returning else departures):
                     paths = _screen(road, speed, static, shift, clear, returning, offset,
-                                    return_length=return_length)
+                                    return_length=return_length, hold_only=hold_only)
                     for path in paths:
                         side = math.copysign(1., offset or path.offset or road.l0)
                         checked = _verify_pass(path, road, speed, actors, clear, side, *forecast,
-                                               return_length=return_length)
+                                               return_length=return_length,
+                                               allow_escape=returning and off_home_lane)
                         if checked is not None:
                             cost, gap, branches = checked
-                            choices.append((cost, path, gap, branches, shift))
+                            pool = escapes if "opposing:escape" in branches else choices
+                            pool.append((cost, path, gap, branches, shift))
                     if choices:
                         break
                 return choices
 
-            choices = verified_choices(_RETURN_LENGTH)
-            if not returning and (clear + _RETURN_LENGTH + 4.4 > support or
-                                  (not choices and clear + _COMPACT_RETURN_LENGTH + 2.4 <= support)):
-                choices.extend(verified_choices(_COMPACT_RETURN_LENGTH))
+            if returning:
+                lengths = (_RETURN_LENGTH,)
+                if abs(road.l0) < 2.2:
+                    compact = max(6.5, 5.8 * math.sqrt(abs(road.l0)))
+                    lengths = (compact, _COMPACT_RETURN_LENGTH, _RETURN_LENGTH)
+                for length in lengths:
+                    choices = verified_choices(length)
+                    if choices:
+                        break
+                bumper = road.obstruction_end_s
+                if not choices and abs(road.l0) >= .8 and math.isfinite(bumper) and -2.4 < bumper < 4.:
+                    # Hold the measured offset until the rear clears the bumper.
+                    returning = False
+                    hold_only = True
+                    clear, offset = bumper + 2.6, road.l0
+                    departures = (3.,)
+            if not returning:
+                first, second = _RETURN_LENGTH, _COMPACT_RETURN_LENGTH
+                if clear + _RETURN_LENGTH + 3.8 > support:
+                    first, second = second, first
+                choices = verified_choices(first) or verified_choices(second)
+            if not choices and escapes:
+                returning = True
+                choices = escapes
             if choices:
                 cost, path, gap, branches, departure = min(choices, key=lambda item: item[0])
+                # Escaping after losing sight of the obstacle before the recorded
+                # clearance station is still a retreat from an interrupted pass.
+                if (aborting and "opposing:escape" in branches and self._clear - self._travel > 1.
+                        and not math.isfinite(road.obstruction_end_s)):
+                    return ManeuverPlanV7("abort", path.xy, path.target, "ABORTING", True,
+                                          False, False, gap, branches)
                 # A stop incurs six seconds of dwell. Preserve native when its
                 # route progress lies within a 1.5 m regularization margin.
                 native_cost = -float(road.project(native_xy[-1])[0]) + (6. if desired < .4 else 0.)
@@ -517,7 +553,8 @@ class ManeuverPlannerV7:
                 if not returning:
                     self._offset = path.offset
                     self._clear = self._travel + clear
-                self.maneuver_owner = "RETURNING" if returning else "BYPASS_COMMITTED"
+                # A short hold stays in the return phase so the next tick can merge immediately.
+                self.maneuver_owner = "RETURNING" if returning or hold_only else "BYPASS_COMMITTED"
                 return ManeuverPlanV7(path.name, path.xy, path.target, self.maneuver_owner,
                                       True, False, False, gap, branches)
 

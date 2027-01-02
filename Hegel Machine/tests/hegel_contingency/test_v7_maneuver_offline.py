@@ -53,6 +53,16 @@ def test_target_substitution_erases_lateral_steering():
     assert steering[0] < -.05 and steering[1] == 0. and steering[2] > .05
 
 
+def test_standstill_launch_after_braking_and_immediate_stop():
+    tracker = PathConsistentTrackerV7()
+    path = np.column_stack((np.arange(7.), np.zeros(7)))
+    tracker.track(path, 0., 0.)
+    launch = tracker.track(path, 0., 3.)
+    assert launch.throttle >= .35 and launch.brake == 0.
+    stop = tracker.track(path, 0., 0.)
+    assert stop.brake == 1. and stop.throttle == 0.
+
+
 def test_all_sensor_classes_and_bounded_motion_compensated_memory():
     boxes = np.tile([2., 9., 0., 1.8, 4.2, 1.6, -1., .3, .4], (9, 1))
     boxes[1, 8] = 1.
@@ -323,6 +333,15 @@ def test_compact_return_and_braking_refuge_fit_measured_bev():
     assert clear + 9.5 + tail + 2.4 <= support < clear + 11.5 + tail + 2.4
 
 
+@pytest.mark.parametrize("support,expected", [(29., 9.5), (29.5, 11.5)])
+def test_bypass_stops_after_first_verified_length(support, expected):
+    obs = _scene(distance=5.6, length=support)
+    with patch.object(maneuvers, "_screen", wraps=maneuvers._screen) as screen:
+        plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "bypass-left" and plan.verified_return_or_abort
+    assert {call.kwargs["return_length"] for call in screen.call_args_list} == {expected}
+
+
 @pytest.mark.parametrize("speed", [0., .9, 1.8])
 def test_active_bypass_keeps_three_mps_when_remaining_departure_is_too_sharp(speed):
     heading = .18
@@ -508,6 +527,57 @@ def test_aborting_in_adjacent_lane_recovers_to_home_lane():
     done = planner.plan(home)
     assert done.maneuver_owner == "NATIVE" and done.verified_progress_recovery
     assert not planner.plan(home).verified_progress_recovery
+
+
+def test_stopped_opposing_return_escapes_only_a_projected_oncoming_car():
+    scene = _scene(lateral=-1.3, length=29.)
+    # The divider is 1.1 m left of the route, 0.2 m right of ego.
+    lines = tuple(MapPolylineV7(((0., .2), (29., .2)), line.kind)
+                  if line.kind == "double_solid" else line for line in scene.map_polylines)
+    parked = ObstacleV7("parked", (-1.12, 2.8), "stationary_vehicle", length_m=4.)
+    obs = replace(scene, obstacles=(parked,), map_polylines=lines)
+    road = build_corridor(obs)
+    assert (road.l0, road.obstruction_end_s, maneuvers._road_support(road)) == pytest.approx(
+        (-1.3, .88, 29.))
+    assert not road.native_corridor_blocked and road.opposing_left[0]
+    assert road.y_left_lane[0] == pytest.approx(-1.1)
+
+    planner = ManeuverPlannerV7()
+    planner.maneuver_owner = "RETURNING"
+    plan = planner.plan(obs)
+    assert plan.maneuver == "return" and plan.maneuver_owner == "RETURNING"
+    assert plan.target_speed_mps > 0. and plan.verified_return_or_abort
+    assert plan.min_obb_gap_m >= .25
+    assert plan.contingencies == ("nominal:return", "opposing:escape")
+    station, lateral = road.project(plan.trajectory_xy)
+    np.testing.assert_allclose(lateral[station >= 7.], 0., atol=1.e-8)
+
+    # A detection on the same approach participates in the full nominal SAT check.
+    car = ObstacleV7("oncoming", (29., -1.55), "moving_vehicle", math.pi, velocity_xy=(-10., 0.))
+    blocked = planner.plan(replace(obs, obstacles=(parked, car)))
+    assert blocked.maneuver == "abort" and blocked.target_speed_mps == 0.
+    assert "opposing:escape" not in blocked.contingencies
+
+    # A pedestrian emerging from a longer vehicle is an independent conflict.
+    van = replace(parked, center_xy=(-1.61, 2.8), length_m=4.98, occluder_capable=True)
+    obscured = planner.plan(replace(obs, obstacles=(van,)))
+    assert "opposing:escape" not in obscured.contingencies
+
+
+def test_return_holds_measured_offset_until_rear_clears_bumper():
+    scene = _scene(lateral=-.9, divider="broken_divider", length=29.)
+    parked = ObstacleV7("parked", (-.1, 2.26), "stationary_vehicle", length_m=4.)
+    obs = replace(scene, obstacles=(parked,))
+    road = build_corridor(obs)
+    planner = ManeuverPlannerV7()
+    planner.maneuver_owner = "RETURNING"
+    for frame in (1, 2):
+        plan = planner.plan(replace(obs, capture_frame=frame))
+        assert plan.maneuver == "return" and plan.maneuver_owner == "RETURNING"
+        assert plan.verified_return_or_abort and plan.target_speed_mps > 0. and plan.min_obb_gap_m >= .25
+        station, lateral = road.project(plan.trajectory_xy)
+        np.testing.assert_allclose(lateral[station <= road.obstruction_end_s + 2.6], road.l0, atol=1.e-8)
+        assert lateral[-1] == pytest.approx(0.)
 
 
 def test_already_offset_abort_holds_lane_and_passes_obstacle():
@@ -782,7 +852,7 @@ def test_dense_planning_latency_and_determinism():
         np.testing.assert_array_equal(plan.trajectory_xy, expected.trajectory_xy)
     p50, p95 = np.percentile(elapsed, [50, 95])
     print("V7 50 ticks p50_plan_ms=%.3f p95_plan_ms=%.3f" % (p50, p95))
-    assert p95 < 25.  # 20 ms target plus headroom for sharing a CI CPU.
+    assert p95 < 20.
 
 
 def test_bicycle_replay_of_issued_controls():

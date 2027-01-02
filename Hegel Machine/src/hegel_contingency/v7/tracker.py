@@ -69,7 +69,11 @@ class PathConsistentTrackerV7:
         elif demand < 0.:
             effort = max(demand, min(0., self.state["effort"]) - delta_a / 8.)
         else:
-            effort = min(demand, max(0., self.state["effort"]) + delta_a / 3.)
+            base_effort = max(0., self.state["effort"])
+            if speed < .5 and demand > .30 and self.state["effort"] <= 0.:
+                # Take up CARLA's static friction once at launch.
+                base_effort = .30
+            effort = min(demand, base_effort + delta_a / 3.)
         self.state = dict(steer=steer, effort=effort, integral=integral,
                           target_speed_mps=target, lookahead_m=lookahead,
                           cross_track_m=float(cte), curvature_inv_m=float(curvature))
