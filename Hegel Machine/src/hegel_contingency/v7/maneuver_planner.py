@@ -5,7 +5,7 @@ from typing import Tuple
 
 import numpy as np
 
-from .corridor import build_corridor
+from .corridor import _smooth, build_corridor
 from .observations import STATIC_OBSTRUCTIONS
 from .poststop_verifier import (
     brake_distances, sat_gaps, sat_separation, verify_trajectory_poststop_safety,
@@ -70,6 +70,15 @@ def _road_support(road):
     return float(road.s[-1 if ok.all() else np.argmax(~ok)-1])
 
 
+def _home_center(road):
+    """Smooth the measured lane midpoint in route-relative coordinates."""
+    center = .5 * (road.y_left_lane + road.y_right_lane)
+    finite = np.isfinite(center)
+    if not finite.any():
+        return np.zeros_like(road.s)
+    return _smooth(np.interp(road.s, road.s[finite], center[finite]))
+
+
 def _path_geometry(x, y):
     dx, dy = np.diff(x, axis=-1), np.diff(y, axis=-1)
     arc = np.cumsum(np.hypot(dx, dy), axis=-1)
@@ -120,10 +129,13 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset,
     # vanish at the join. On entry in a centered straight lane it is identically zero.
     z = np.minimum(s / length, 1.)
     slope = -math.tan(road.heading[0]) * (1. - road.l0 * road.kappa[0])
-    lateral = (road.l0 + (offsets[:, None] - road.l0) * _quintic(z)
+    home = _home_center(road)
+    target = home[None, :] if returning else offsets[:, None]
+    lateral = (road.l0 + (target - road.l0) * _quintic(z)
                + slope * length * z * (1.-z)**3 * (1.+3.*z))
     if not returning:
-        lateral *= 1. - _quintic((s - clear) / return_length)
+        w_ret = _quintic((s - clear) / return_length)
+        lateral = lateral * (1. - w_ret) + home[None, :] * w_ret
     x = road.x - lateral * np.sin(road.heading)
     y = road.y + lateral * np.cos(road.heading)
     x[:, 0] = y[:, 0] = 0.
@@ -344,7 +356,9 @@ def _lane_path(road, length):
     """Recover from the observed lateral error without a discontinuity at ego."""
     z = np.minimum(road.s / length, 1.)
     slope = -math.tan(road.heading[0]) * (1. - road.l0 * road.kappa[0])
-    l = road.l0 * (1. - _quintic(z)) + slope * length * z * (1.-z)**3 * (1.+3.*z)
+    home = _home_center(road)
+    l = (road.l0 + (home - road.l0) * _quintic(z)
+         + slope * length * z * (1.-z)**3 * (1.+3.*z))
     xy = np.column_stack((road.x - l*np.sin(road.heading), road.y + l*np.cos(road.heading)))
     arc, yaw = _path_geometry(*xy.T)
     return _Path("wait", xy, arc, yaw, l, 0., 0., False, 0.)
@@ -434,7 +448,8 @@ class ManeuverPlannerV7:
                 .5, 1. - road.l0 * road.kappa[0])
             self._departed |= road.l0 * math.copysign(1., self._offset) > 1.
         self._last_distance = obs.distance_m
-        centered = abs(road.l0) < .25 and abs(road.heading[0]) < .12
+        home = _home_center(road)
+        centered = abs(road.l0 - float(home[0])) < .25 and abs(road.heading[0]) < .12
         support = _road_support(road)
         supported = road.navigation_valid and support > 5.
         if (self.maneuver_owner == "RETURNING" and centered and supported and

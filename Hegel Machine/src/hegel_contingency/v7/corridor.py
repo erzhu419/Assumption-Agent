@@ -239,11 +239,13 @@ def _bounds(lines, s, x, y, heading):
     right_div = candidates(offsets_div - anchor)
     ll, lr = np.full((2, len(s)), np.nan)
     if len(left_div) and len(right_div):
-        # Prefer the narrowest valid pair clearing the anchor by 0.6 m on both sides.
+        # Prefer normal-width pairs at each station before accepting a narrower lane.
         widths = left_div[:, None] + right_div
         pairs = (widths >= 2.5) & (widths <= 5.5)
         clean = pairs & (left_div[:, None] >= .6) & (right_div >= .6)
+        wide = clean & (widths >= 2.8)
         pairs &= clean | ~clean.any(axis=(0, 1))
+        pairs &= wide | ~wide.any(axis=(0, 1))
         widths[~pairs] = np.inf
         best = widths.reshape(-1, len(s)).argmin(axis=0)
         i, j = np.divmod(best, len(right_div))
@@ -289,8 +291,8 @@ def _bounds(lines, s, x, y, heading):
     opp_l &= valid
     opp_r &= valid
     measured = np.flatnonzero(valid)
-    # Match the camera blind spot allowed in _markings at the near end only.
-    if measured.size and measured[0] > 0 and s[measured[0]] <= 6.5:
+    # A near-bumper occlusion can hide the first usable lane bracket.
+    if measured.size and measured[0] > 0 and s[measured[0]] <= 8.5:
         first = measured[0]
         for values in (*bounds, opp_l, opp_r):
             values[:first] = values[first]

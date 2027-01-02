@@ -249,6 +249,19 @@ def test_camera_bounds_select_valid_lane_despite_stray_divider(left, right, stra
     assert road.opposing_left.all() and not road.opposing_right.any()
 
 
+def test_bounds_prefers_normal_width_pair_over_noisy_inner_duplicate():
+    s = np.arange(0., 30.5, .5)
+    zero = np.zeros_like(s)
+    # The 2.53 m duplicate overlaps a 3.25 m lane. Beyond it only a 2.55 m lane remains.
+    lines = (MapPolylineV7(((0., -1.09), (15., -1.09)), "double_solid"),
+             MapPolylineV7(((0., -1.81), (15., -1.81)), "double_solid"),
+             MapPolylineV7(((15.5, -1.11), (30., -1.11)), "double_solid"),
+             MapPolylineV7(((0., 1.44), (30., 1.44)), "solid_boundary"))
+    _, _, ll, lr, _, _ = _bounds(lines, s, s, zero, zero)
+    np.testing.assert_allclose(ll, np.where(s <= 15., -1.81, -1.11))
+    np.testing.assert_allclose(lr, 1.44)
+
+
 def test_duplicate_double_solid_keeps_adjacent_lane_for_bypass():
     obs = _scene(distance=5.6, length=29.5)
     parked = replace(obs.obstacles[0], center_xy=(8.4, .75))
@@ -352,7 +365,7 @@ def test_centerline_without_dividers_has_no_road_support():
         assert np.isnan(bound).all()
 
 
-@pytest.mark.parametrize("first", [2.5, 6.])
+@pytest.mark.parametrize("first", [2.5, 6., 7.5])
 def test_camera_bounds_backfill_only_missing_near_bumper_bracket(first):
     # Individual markings extend to the axle before forming a usable pair.
     lines = tuple(MapPolylineV7(((0., 1.2*d), (first-.5, 1.2*d), (first, 1.75*d), (29., 1.75*d)),
@@ -369,11 +382,11 @@ def test_camera_bounds_backfill_only_missing_near_bumper_bracket(first):
 def test_camera_half_lane_backfills_only_within_near_blind_spot():
     s = np.arange(0., 30.5, .5)
     zero = np.zeros_like(s)
-    for start in (6.5, 7.):
+    for start in (8.5, 9.):
         lines = tuple(MapPolylineV7(((start, y), (29.5, y)), kind) for y, kind in (
             (0., "centerline"), (-1.28, "broken_divider")))
         left, right, _, _, _, _ = _bounds(lines, s, s, zero, zero)
-        supported = (s <= 29.5) & ((s >= start) | (start <= 6.5))
+        supported = (s <= 29.5) & ((s >= start) | (start <= 8.5))
         np.testing.assert_allclose(left[supported], -1.28)
         np.testing.assert_allclose(right[supported], 1.28)
         assert np.isnan(left[~supported]).all() and np.isnan(right[~supported]).all()
@@ -399,6 +412,36 @@ def test_short_bev_stages_inside_six_metres_on_continuing_route():
     approach = ManeuverPlannerV7().plan(obs)
     assert approach.maneuver == "follow" and approach.verified_return_or_abort
     assert 5.2 <= approach.min_obb_gap_m + 2.4 < 6.
+
+
+def test_return_and_follow_target_measured_home_lane_center_under_gps_drift():
+    # The home lane drifts left of the GPS chord before the return.
+    lines = (MapPolylineV7(((0., -5.25), (40., -5.25)), "solid_boundary"),
+             MapPolylineV7(((0., -1.75), (20., -2.45), (40., -2.45)), "broken_divider"),
+             MapPolylineV7(((0., 1.75), (20., .85), (40., .85)), "solid_boundary"))
+    obs = replace(_scene(), map_polylines=lines)
+    road = build_corridor(obs)
+    i = np.searchsorted(road.s, 20.)
+    assert (road.y_left_lane[i], road.y_right_lane[i]) == pytest.approx((-2.45, .85))
+    bypass = ManeuverPlannerV7().plan(obs, road=road)
+    assert bypass.maneuver == "bypass-left" and bypass.verified_return_or_abort
+    station, lateral = road.project(bypass.trajectory_xy)
+    end = road.obstruction_end_s + 3. + maneuvers._RETURN_LENGTH
+    np.testing.assert_allclose(lateral[station >= end], -.8)
+
+    # Ego starts inside the lane, but the native path along the GPS chord clips the left edge.
+    lines = (MapPolylineV7(((0., -1.25), (30., -1.25)), "solid_boundary"),
+             MapPolylineV7(((0., 1.85), (30., 1.85)), "solid_boundary"))
+    native = _road_xy(np.arange(3., 19., 3.), -.35, 0.)
+    obs = replace(_scene(lateral=.35, speed=4.), obstacles=(), map_polylines=lines,
+                  native_trajectory_xy=native)
+    road = build_corridor(obs)
+    assert (road.y_left_lane[0], road.y_right_lane[0]) == pytest.approx((-.9, 2.2))
+    follow = ManeuverPlannerV7().plan(obs, road=road)
+    assert follow.maneuver == "follow" and follow.verified_return_or_abort
+    assert 0. < follow.target_speed_mps < 6.
+    station, lateral = road.project(follow.trajectory_xy)
+    np.testing.assert_allclose(lateral[station >= maneuvers._RETURN_LENGTH], .65)
 
 
 def test_compact_return_and_braking_refuge_fit_measured_bev():
@@ -641,7 +684,7 @@ def test_stopped_opposing_return_escapes_only_a_projected_oncoming_car():
     assert plan.min_obb_gap_m >= .25
     assert plan.contingencies == ("nominal:return", "opposing:escape")
     station, lateral = road.project(plan.trajectory_xy)
-    np.testing.assert_allclose(lateral[station >= 7.], 0., atol=1.e-8)
+    np.testing.assert_allclose(lateral[station >= maneuvers._RETURN_LENGTH], .325)
 
     # A detection on the same approach participates in the full nominal SAT check.
     car = ObstacleV7("oncoming", (29., -1.55), "moving_vehicle", math.pi, velocity_xy=(-10., 0.))
@@ -671,8 +714,13 @@ def test_passed_parked_car_does_not_spawn_pedestrian_inside_ego_during_return():
     assert plan.maneuver == "return" and plan.verified_return_or_abort
     assert plan.contingencies == ("nominal:return", "opposing:escape")
     assert plan.target_speed_mps > 0. and plan.min_obb_gap_m >= .25
-    assert road.project(plan.trajectory_xy)[1][-1] == pytest.approx(0.)
-    home = replace(_scene(distance=12., length=29.), obstacles=())
+    station, lateral = road.project(plan.trajectory_xy)
+    settled = station >= maneuvers._RETURN_LENGTH
+    np.testing.assert_allclose(lateral[settled], .325)
+    assert maneuvers._inside_lane(road, station[settled], lateral[settled], 0.)
+    # At handoff the ego is centered between the markings while GPS is still offset.
+    home = replace(_scene(distance=12., lateral=.325, length=29.), obstacles=(),
+                   map_polylines=_scene(length=29.).map_polylines[:3])
     assert planner.plan(home).maneuver_owner == "NATIVE"
 
 
