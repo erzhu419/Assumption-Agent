@@ -98,7 +98,7 @@ def test_all_sensor_classes_and_bounded_motion_compensated_memory():
 
 def test_temporal_memory_suppresses_brief_stationary_velocity_spike_and_promotes_real_departure():
     parked = ObstacleV7("car", (8.3, 1.1), "stationary_vehicle")
-    spike = replace(parked, classification="moving_vehicle", velocity_xy=(1.4, 0.))
+    spike = replace(parked, classification="moving_vehicle", velocity_xy=(3., 0.))
 
     def observe(memory, vehicle, speed=0.):
         (actual,), _ = memory.update((vehicle,), (), speed)
@@ -120,7 +120,7 @@ def test_temporal_memory_suppresses_brief_stationary_velocity_spike_and_promotes
     assert observe(memory, spike) == spike
 
     observe(memory, parked)
-    fast = replace(spike, velocity_xy=(2.5, 0.))
+    fast = replace(spike, velocity_xy=(3.6, 0.))
     assert observe(memory, fast) == fast
     assert observe(memory, spike) == spike
 
@@ -138,6 +138,35 @@ def test_temporal_memory_suppresses_brief_stationary_velocity_spike_and_promotes
         assert observe(memory, measured, 4.) == replace(parked, track_id="new-row", center_xy=(x, 1.1))
     assert observe(memory, parked) == parked
     assert observe(memory, spike) == parked
+
+
+@pytest.mark.parametrize("ego_speed", [0., 3.])
+def test_temporal_memory_kinematic_velocity_floor_catches_underestimated_rear_approach(ego_speed):
+    def replay(world_x):
+        memory = TemporalMemoryV7()
+        for tick, x in enumerate(world_x):
+            center = (x - ego_speed * .05 * tick, -2.6)
+            raw = ObstacleV7("rear", center, "moving_vehicle", velocity_xy=(2., 0.))
+            (tracked,), _ = memory.update((raw,), (), ego_speed)
+            if tick < 3:
+                assert tracked == raw
+            else:
+                assert tracked.velocity_xy == pytest.approx((13.2, 0.))
+        return raw, tracked, memory.temporal_memory_digest
+
+    world_x = np.linspace(-21.8, -18.5, 6)
+    raw, tracked, digest = replay(world_x)
+    assert replay(world_x) == (raw, tracked, digest)
+    world_x[1] += .1  # Change only an interior sample, keeping both endpoints and speed.
+    assert replay(world_x)[2] != digest
+
+    scene = _scene(distance=5.6, speed=ego_speed, divider="broken_divider")
+
+    def plan(rear):
+        return ManeuverPlannerV7().plan(replace(scene, obstacles=scene.obstacles + (rear,)))
+
+    assert plan(raw).maneuver == "bypass-left"
+    assert plan(tracked).maneuver == "wait"
 
 
 def test_temporal_memory_retains_near_end_map_truncation():
@@ -355,6 +384,22 @@ def test_nearest_center_closes_inferred_left_even_with_adjacent_center():
     np.testing.assert_array_equal(road.y_left_road, road.y_left_lane)
     np.testing.assert_allclose(road.y + road.y_right_road, 5.2)
     assert not road.opposing_left.any() and road.opposing_right.all()
+
+
+def test_inferred_edge_keeps_adjacent_lane_when_double_solid_is_visible():
+    lines = tuple(MapPolylineV7(((0., y), (29.5, y)), kind, confidence)
+                  for y, kind, confidence in (
+                      (0., "centerline", .99), (-1.15, "double_solid", .91),
+                      (1.28, "solid_boundary", .53), (-3.5, "centerline", .97)))
+    obs = replace(_scene(length=29.5), map_polylines=lines)
+    road = build_corridor(obs)
+    np.testing.assert_allclose(road.y_left_lane, -1.28)
+    assert (road.y_left_road <= -4.5).all() and road.opposing_left.all()
+
+    no_divider = tuple(line for line in lines if line.kind != "double_solid")
+    closed = build_corridor(replace(obs, map_polylines=no_divider))
+    np.testing.assert_array_equal(closed.y_left_road, closed.y_left_lane)
+    assert not closed.opposing_left.any()
 
 
 def test_centerline_without_dividers_has_no_road_support():

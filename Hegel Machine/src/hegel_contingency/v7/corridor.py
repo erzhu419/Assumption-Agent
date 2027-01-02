@@ -271,8 +271,17 @@ def _bounds(lines, s, x, y, heading):
         d = sign * offsets
         # Subtracting and adding a nonzero anchor can round the measured edge.
         at_edge = np.abs(offsets_div - signed_edge) < 1.e-9
-        solid = inferred | (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
+        solid = (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
         opposing = (at_edge & (kinds_div == "double_solid")).any(axis=0) & ~solid
+        if inferred.any():
+            # A reflected edge can miss a visible divider on the narrow side.
+            d_anchor = sign * (offsets_div - anchor)
+            near_div = (d_anchor > 0.) & (d_anchor <= 2.75)
+            near_broken = (near_div & (kinds_div == "broken_divider")).any(axis=0)
+            near_double = (near_div & (kinds_div == "double_solid")).any(axis=0)
+            near_solid = (near_div & (kinds_div == "solid_boundary")).any(axis=0)
+            solid = np.where(inferred, ~(near_broken | near_double) | near_solid, solid)
+            opposing = np.where(inferred, near_double & ~near_solid, opposing)
         # Duplicate detections of the same divider cannot bound another lane.
         min_gap = np.where(centers[:, None], 1.1, 2.2)
         outer = np.where(d >= nearest + min_gap, d, np.inf)

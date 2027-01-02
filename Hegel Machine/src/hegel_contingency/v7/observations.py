@@ -113,6 +113,7 @@ class TemporalMemoryV7:
         self.distance_m = self.progress_m = self._time = 0.
         self._history = deque([(0., 0.)])
         self._static = []
+        self._moving = []
         self._lines = []
 
     def update(self, obstacles, map_polylines, speed_mps, yaw_rate_radps=0., dt=.05):
@@ -162,11 +163,12 @@ class TemporalMemoryV7:
                     continue
                 _, origin, streak = parked.pop(j)
                 streak += 1
-                if (streak < 3 and math.hypot(*o.velocity_xy) < 2.5
+                if (streak < 3 and math.hypot(*o.velocity_xy) < 3.5
                         and math.dist(origin, o.center_xy) <= .35):
                     obstacles[i] = replace(o, classification="stationary_vehicle", velocity_xy=(0., 0.))
                     current.append((obstacles[i], 0., origin, streak))
         self._static = current + retained
+        self._update_moving(obstacles, delta, rotation)
 
         lines = [(line, 0.) for line in map_polylines]
         centers = []
@@ -187,6 +189,47 @@ class TemporalMemoryV7:
         self._lines = lines
         return tuple(obstacles) + tuple(o for o, *_ in retained), tuple(line for line, age in lines)
 
+    def _update_moving(self, obstacles, delta, rotation):
+        unmatched = []
+        for history, velocity in self._moving:
+            last_time = history[-1][0]
+            if last_time < self._time - .15 - 1e-9:
+                continue
+            history = deque(((t, (xy - delta) @ rotation) for t, xy in history), maxlen=history.maxlen)
+            velocity = velocity @ rotation
+            predicted = history[-1][1] + velocity * (self._time - last_time)
+            unmatched.append((history, velocity, predicted))
+
+        self._moving = []
+        for i, o in enumerate(obstacles):
+            if o.classification != "moving_vehicle":
+                continue
+            xy = np.asarray(o.center_xy, dtype=float)
+            history = None
+            if unmatched:
+                distance, j = min((math.dist(xy, predicted), j)
+                                  for j, (_, _, predicted) in enumerate(unmatched))
+                if distance <= 1.5:
+                    history = unmatched.pop(j)[0]
+                else:
+                    distance, j = min((math.dist(xy, hist[-1][1]), j)
+                                      for j, (hist, _, _) in enumerate(unmatched))
+                    if distance <= 1.8:
+                        history = unmatched.pop(j)[0]
+            if history is None:
+                history = deque(maxlen=6)
+            history.append((self._time, xy))
+            span = self._time - history[0][0]
+            if len(history) >= 3 and span >= .15 - 1e-9:
+                # Both endpoints are in the current ego frame, so their difference is world motion.
+                v_kin = (xy - history[0][1]) / span
+                s_kin, s_vad = math.hypot(*v_kin), math.hypot(*o.velocity_xy)
+                if (s_vad + 1.5 < s_kin <= 30.
+                        and (s_vad < 1. or v_kin @ o.velocity_xy >= 0.)):
+                    obstacles[i] = replace(o, velocity_xy=(float(v_kin[0]), float(v_kin[1])))
+            self._moving.append((history, np.asarray(obstacles[i].velocity_xy, dtype=float)))
+        self._moving.extend((history, velocity) for history, velocity, _ in unmatched)
+
     @property
     def temporal_memory_digest(self):
         digest = sha256(np.asarray(self._history, dtype="<f8").tobytes())
@@ -196,6 +239,9 @@ class TemporalMemoryV7:
                                       o.width_m, o.confidence, age), dtype="<f8").tobytes())
             if origin is not None:
                 digest.update(np.asarray((*origin, streak), dtype="<f8").tobytes())
+        for history, velocity in self._moving:
+            digest.update(np.asarray((len(history), *velocity), dtype="<f8").tobytes())
+            digest.update(np.asarray([(t, *xy) for t, xy in history], dtype="<f8").tobytes())
         for line, age in self._lines:
             digest.update(line.kind.encode())
             digest.update(np.asarray((line.confidence, age, len(line.points_xy)), dtype="<f8").tobytes())
