@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from hegel_contingency.canonical import canonical_digest
-from hegel_contingency.v7 import ObstacleV7, PathConsistentTrackerV7
+from hegel_contingency.v7 import ObstacleV7, PathConsistentTrackerV7, build_corridor
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,7 +149,19 @@ def test_native_samples_start_at_ego_between_dense_waypoints(scene):
     agent.run_step({}, 0.)
     obs = agent.last_observation
     np.testing.assert_allclose(obs.native_trajectory_xy[:, 0], np.arange(5., 31., 5.))
-    assert obs.navigation.navigation_waypoints_local[-1][0] == pytest.approx(39.4)
+    assert obs.navigation.navigation_waypoints_local[-1][0] == pytest.approx(59.4)
+
+
+def test_dense_route_supports_full_v7_corridor(scene):
+    agent = scene.make("B0_V7_MANEUVER")
+    agent._global_plan_world_coord = [(_transform(Point(x)), 4) for x in (0., 70.)]
+    agent.run_step({}, 0.)
+    obs = agent.last_observation
+    end = obs.navigation.navigation_waypoints_local[-1][0]
+    assert 65. <= end < 65. + agent.route_sample_step_m
+    road = build_corridor(obs)
+    assert road.s[-1] == pytest.approx(60.)
+    assert np.isfinite(road.y_left_road).all() and np.isfinite(road.y_right_road).all()
 
 
 @pytest.mark.parametrize("kind,classification,side", [

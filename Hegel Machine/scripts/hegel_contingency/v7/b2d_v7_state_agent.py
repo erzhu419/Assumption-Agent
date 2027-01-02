@@ -177,7 +177,7 @@ class HegelB2DV7StateAgent(v6.HegelB2DV6StateAgent):
         # along the same dense route, including short links and bends.
         start = end = self.route_cursor
         distance = 0.
-        while distance < 40. and end + 1 < len(self.dense_route):
+        while distance < 65. and end + 1 < len(self.dense_route):
             a, b = self.dense_route[end][0], self.dense_route[end + 1][0]
             distance += a.transform.location.distance(b.transform.location)
             end += 1

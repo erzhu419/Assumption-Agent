@@ -17,6 +17,7 @@ from hegel_contingency.v7 import (
     PathConsistentTrackerV7, TemporalMemoryV7, build_corridor, vad_map_v7,
     vad_obstacles_v7, verify_trajectory_poststop_safety,
 )
+from hegel_contingency.v7 import maneuver_planner as maneuvers
 from hegel_contingency.v7.poststop_verifier import sat_gaps
 
 with patch.object(sys, "path", sys.path.copy()):
@@ -119,6 +120,44 @@ def test_clean_road_native_anchor_and_no_timer_release():
     np.testing.assert_array_equal(native.trajectory_xy, path)
 
 
+@pytest.mark.parametrize("lead_speed", [7., 3.])
+def test_native_moving_traffic_no_spurious_wait(lead_speed):
+    # With the slower lead, the old weak-brake tail conflicts only after 3 s.
+    path = _road_xy(np.arange(1, 7) * 3.25, 0., 0.)
+    lead = ObstacleV7("lead", (16., 0.), "moving_vehicle", velocity_xy=(lead_speed, 0.))
+    obs = replace(_scene(speed=6.5), native_trajectory_xy=path, obstacles=(lead,))
+    assert not build_corridor(obs).native_corridor_blocked
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "native" and plan.target_speed_mps == 6.5
+    np.testing.assert_array_equal(plan.trajectory_xy, path)
+    assert PathConsistentTrackerV7().track(plan.trajectory_xy, 6.5).brake == 0.
+
+
+def test_short_horizon_35m_return_not_rejected():
+    obs = _scene(kind="traffic_cone", distance=6.775, lateral=-2., speed=4.5,
+                 divider="broken_divider", length=34.)
+    road = build_corridor(obs)
+    clear = road.obstruction_end_s + 3.
+    assert clear + maneuvers._RETURN_LENGTH == pytest.approx(22.)
+    assert maneuvers._road_support(road) == pytest.approx(34.)
+    # Pin the fast candidate so a slower fallback cannot mask a rejected return.
+    paths = maneuvers._screen(road, obs.speed_mps, obs.obstacles, 5., clear, False, -2.8)
+    assert paths and all(-3.8 <= path.offset <= -1.8 for path in paths)
+    path = next(p for p in paths if p.offset == -2. and p.target == 6.5)
+    assert maneuvers._motion(obs.speed_mps, path.target, 6.)[0] > path.arc[-1]
+
+    def verify(corridor, actors):
+        return maneuvers._verify_pass(path, corridor, obs.speed_mps, actors, clear,
+                                      -1., 34., None, 0.)
+
+    assert verify(road, obs.obstacles) is not None
+    short = replace(road, y_left_road=np.where(road.s <= 26., road.y_left_road, np.nan))
+    assert verify(short, obs.obstacles) is None
+    # A car crossing the stopped pose at 6 s must still invalidate the pass.
+    cross = ObstacleV7("cross", (27., -30.), "moving_vehicle", math.pi/2, velocity_xy=(0., 5.))
+    assert verify(road, obs.obstacles + (cross,)) is None
+
+
 @pytest.mark.parametrize("curvature,kind", [(0., "stationary_vehicle"), (.012, "traffic_cone")])
 def test_pass_and_verified_return(curvature, kind):
     planner = ManeuverPlannerV7()
@@ -151,6 +190,59 @@ def test_pass_and_verified_return(curvature, kind):
     done = planner.plan(resumed)
     assert done.maneuver_owner == "NATIVE" and done.verified_progress_recovery
     assert not planner.plan(resumed).verified_progress_recovery
+
+
+def test_aborting_in_adjacent_lane_recovers_to_home_lane():
+    def parked(distance, lateral):
+        obs = _scene(distance=distance, lateral=lateral, divider="broken_divider", length=39.)
+        # The parked car is 1.7 m to the right of the route center, near the curb.
+        car = replace(obs.obstacles[0], center_xy=(14. - distance, 1.7 - lateral))
+        return replace(obs, obstacles=(car,))
+
+    planner = ManeuverPlannerV7()
+    assert planner.plan(parked(0., 0.)).maneuver == "bypass-left"
+    stopped = parked(14.65, -1.8)
+    assert stopped.obstacles[0].center_xy[0] == pytest.approx(-.65)
+    road = build_corridor(stopped)
+    assert road.l0 == pytest.approx(-1.8) and not road.native_corridor_blocked
+    abort = planner.plan(replace(stopped, map_polylines=()))
+    assert abort.maneuver_owner == "ABORTING" and not abort.verified_progress_recovery
+    for tick in (1, 2):
+        plan = planner.plan(replace(stopped, capture_frame=stopped.capture_frame + tick))
+        assert plan.maneuver == "return" and plan.maneuver_owner == "RETURNING"
+        assert plan.verified_return_or_abort and not plan.verified_progress_recovery
+        assert plan.min_obb_gap_m >= .25 and plan.target_speed_mps > 0.
+        u = PathConsistentTrackerV7().track(plan.trajectory_xy, 0., plan.target_speed_mps)
+        assert u.throttle > 0. and u.brake == 0. and u.steer > 0.
+    home = parked(27., 0.)
+    done = planner.plan(home)
+    assert done.maneuver_owner == "NATIVE" and done.verified_progress_recovery
+    assert not planner.plan(home).verified_progress_recovery
+
+
+def test_stopped_abort_can_retry_a_blocked_pass_or_escape_to_refuge():
+    planner = ManeuverPlannerV7()
+    assert planner.plan(_scene()).maneuver == "bypass-left"
+    partial = _scene(distance=9., lateral=-2.8)
+    assert planner.plan(replace(partial, map_polylines=())).maneuver == "abort"
+    retry = planner.plan(partial)
+    assert retry.maneuver == "bypass-left" and retry.verified_return_or_abort
+    assert not retry.verified_progress_recovery
+
+    # This short stretch supports a low-speed escape but not a full return.
+    short = replace(_scene(distance=10., lateral=-1.8, length=12.), obstacles=())
+    line = MapPolylineV7(((8., -2.), (8., 2.)), "stop_sign_line")
+    hold = planner.plan(replace(short, map_polylines=short.map_polylines + (line,)))
+    assert hold.legal_hold and hold.target_speed_mps == 0. and not hold.verified_progress_recovery
+    escape = planner.plan(short)
+    assert escape.maneuver == "abort" and escape.target_speed_mps in (2., 3.)
+    assert escape.verified_return_or_abort and not escape.verified_progress_recovery
+    # Losing sight of the blocker and steering home before its original far
+    # edge is a retreat, even if the return trajectory itself was verified.
+    retreat = replace(_scene(distance=11., lateral=-1.2, divider="broken_divider"), obstacles=())
+    assert planner.plan(retreat).maneuver == "return"
+    home = planner.plan(replace(_scene(distance=15.), obstacles=()))
+    assert home.maneuver_owner == "NATIVE" and not home.verified_progress_recovery
 
 
 @pytest.mark.parametrize("actor", [

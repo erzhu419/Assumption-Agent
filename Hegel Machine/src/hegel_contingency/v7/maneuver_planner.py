@@ -15,6 +15,7 @@ from .poststop_verifier import (
 _MARGIN = .25
 _OFFSETS = np.array([-2., -2.8, -3.5, -4.2, 2., 2.8, 3.5])
 _SPEEDS = np.array([3., 5., 7.])
+_RETURN_SPEEDS = np.array([2., 4.5, 6.5])
 _TIME = np.arange(61) * .1
 _OBSERVE_S = .4
 _RETURN_LENGTH = 11.5
@@ -122,10 +123,10 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset):
                 ((lateral + width > road.y_right_lane) & road.opposing_right)).any(axis=1)
     valid = inside[:, use].all(axis=1)
     if committed_offset and not returning:
-        valid &= offsets == committed_offset
+        valid &= (offsets * committed_offset > 0.) & (abs(offsets - committed_offset) <= 1.)
     if not valid.any():
         return []
-    # Traffic beyond the return is handled by the next native decision.
+    # The speed-dependent braking tail is checked in _verify_pass.
     if static:
         gaps = sat_gaps(x[valid][:, use], y[valid][:, use], yaw[valid][:, use], 0., static)
         valid[valid] = gaps.min(axis=(1, 2)) >= _MARGIN
@@ -133,10 +134,13 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset):
     peak = curvature[:, use[1:]].max(axis=1)
     valid &= peak <= .225
     # Conservative peak lateral acceleration over the velocity ramp and cruise.
-    feasible = valid[:, None] & (peak[:, None] * np.maximum(speed, _SPEEDS)**2 <= 4.)
-    distances, _, jerk = _motion(speed, _SPEEDS, 6.)
+    speeds = _RETURN_SPEEDS if returning or committed_offset else _SPEEDS
+    feasible = valid[:, None] & (peak[:, None] * np.maximum(speed, speeds)**2 <= 4.)
+    distances, _, jerk = _motion(speed, speeds, 6.)
     advance = np.minimum(distances, end)
     cost = -advance + .05 * jerk + .35 * np.abs(offsets[:, None])
+    if committed_offset and not returning:
+        cost += .5 * np.abs(offsets[:, None] - committed_offset)
     # Retain lateral diversity before filling the remaining slots by cost.
     indices = sorted(zip(*np.nonzero(feasible)), key=lambda ij: cost[ij])
     best = {}
@@ -148,7 +152,7 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset):
     for i, j in keep[:5]:
         name = "return" if returning else ("bypass-left" if offsets[i] < 0. else "bypass-right")
         result.append(_Path(name, np.column_stack((x[i], y[i])), arc[i], yaw[i], lateral[i],
-                            float(_SPEEDS[j]), float(offsets[i]), bool(opposing[i]), float(cost[i, j])))
+                            float(speeds[j]), float(offsets[i]), bool(opposing[i]), float(cost[i, j])))
     return result
 
 
@@ -213,8 +217,8 @@ def _inside_lane(road, station, lateral, yaw):
 def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed):
     """Verify the nominal return and, for each emergence, return or brake in refuge.
 
-    The return can be farther away than the 6 s forecast when starting from rest.
-    Continue checking the nominal path until the entire return has been driven.
+    Drive through the return even if it takes longer than six seconds. After
+    merging, verify a full stop and hold for the remainder of the forecast.
     """
     end = np.interp(clear + _RETURN_LENGTH, road.s, path.arc)
     distance, velocity, _ = _motion(speed, path.target, _TIME)
@@ -222,8 +226,21 @@ def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed):
     if end > distance[-1]:
         time = np.arange(61 + math.ceil((end - distance[-1]) / (.1 * path.target))) * .1
         distance, velocity, _ = _motion(speed, path.target, time)
-    if distance[-1] > path.arc[-1] or np.interp(distance[-1], path.arc, road.s) > _road_support(road):
+    # Switch to braking exactly at completion, reserving the front overhang
+    # at the end of measured road. Both distances are in traveled arc metres.
+    k = np.searchsorted(distance, end)
+    arrival = np.interp(end, distance, time)
+    v_end = np.interp(end, distance, velocity)
+    duration = max(6. - arrival, .05 + v_end / 4.5)
+    brake_time = np.linspace(0., duration, 1 + math.ceil(10. * duration))
+    stop = end + brake_distances(v_end, brake_time)
+    support_arc = np.interp(_road_support(road) - 2.4, road.s, path.arc)
+    if stop.max() > support_arc or not _refuge(road, path, stop[:, -1]):
         return None
+    # Share the cruise prefix across plants, keeping all samples in time order
+    # for the common observation and emergency-brake branches below.
+    time = np.concatenate((time[:k], np.repeat(arrival + brake_time, len(stop))))
+    distance = np.concatenate((distance[:k], stop.T.ravel()))
     pose = path.pose(distance)
     nominal = _minimum(sat_gaps(*pose, time, actors))
     if nominal < _MARGIN:
@@ -270,8 +287,8 @@ def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed):
     return path.cost + .5*risk, nominal, tuple(branches)
 
 
-def _native(road, obs, actors):
-    """Unmodified 0.5 s VAD waypoints, with a brake tail after the last sample."""
+def _native(road, obs, actors, native_owner):
+    """Check imminent conflicts in open traffic and full stop safety elsewhere."""
     xy = np.asarray(obs.native_trajectory_xy)
     steps = np.vstack(((0., 0.), xy))
     arc, yaw = _path_geometry(*steps.T)
@@ -280,7 +297,9 @@ def _native(road, obs, actors):
         report = verify_trajectory_poststop_safety(xy, obs.speed_mps, actors, horizon_s=6., dt=.1)
         return report.safe, 0., report.min_obb_gap_m
     times = np.arange(7) * .5
-    t = _TIME[:31]
+    imminent_only = (native_owner and target >= .75 and not road.native_corridor_blocked
+                     and not road.legal_hold)
+    t = _TIME[:21] if imminent_only else _TIME[:31]
     x, y, h = (np.interp(t, times, values) for values in (steps[:, 0], steps[:, 1], yaw))
     if road.navigation_valid:
         s, l = road.project(np.column_stack((x, y)))
@@ -290,7 +309,7 @@ def _native(road, obs, actors):
         if np.any((l - w < np.interp(s, road.s, left)) | (l + w > np.interp(s, road.s, right))):
             return False, target, -math.inf
     minimum = _minimum(sat_gaps(x, y, h, t, actors))
-    if minimum >= _MARGIN and actors:
+    if not imminent_only and minimum >= _MARGIN and actors:
         # Account for the stopping distance; the predictor ending is not a stop.
         d = brake_distances(2.*(arc[-1] - arc[-2]), _TIME[30:] - 3.)
         minimum = min(minimum, _minimum(sat_gaps(x[-1] + d*np.cos(h[-1]), y[-1] + d*np.sin(h[-1]),
@@ -373,10 +392,15 @@ class ManeuverPlannerV7:
         actors = tuple(o for o in obs.obstacles if o.classification not in
                        ("traffic_light", "traffic_sign"))
         speed = obs.speed_mps
+        off_home_lane = not _inside_lane(road, 0., road.l0, 0.)
+        if self.maneuver_owner == "ABORTING" and speed < .4 and not off_home_lane:
+            self.maneuver_owner = "NATIVE"
+            self._recovery_pending = False
+        # Keep odometry and the original clearance station across a transient abort.
+        active = self.maneuver_owner != "NATIVE"
         # Anchor every decision, also during committed ownership.
-        native_ok, desired, native_gap = _native(road, obs, actors)
+        native_ok, desired, native_gap = _native(road, obs, actors, not active)
         native_xy = np.asarray(obs.native_trajectory_xy)
-        active = self.maneuver_owner in ("BYPASS_COMMITTED", "RETURNING")
         self._frame = obs.capture_frame if obs.capture_frame is not None else self._frame + 1
         if active:
             ds = max(0., obs.distance_m - self._last_distance)
@@ -387,15 +411,12 @@ class ManeuverPlannerV7:
         centered = abs(road.l0) < .25 and abs(road.heading[0]) < .12
         supported = road.navigation_valid and _road_support(road) > 5.
         if (self.maneuver_owner == "RETURNING" and centered and supported and
-                self._travel > self._clear and native_ok and not road.legal_hold):
+                native_ok and not road.legal_hold):
             self.maneuver_owner = "NATIVE"
-            recovered = self._recovery_pending and self._departed
+            recovered = self._recovery_pending and self._departed and bool(self._travel > self._clear)
             self._recovery_pending = False
             return ManeuverPlanV7("native", native_xy, desired, "NATIVE", True, recovered,
                                   False, native_gap)
-        if (self.maneuver_owner == "ABORTING" and speed < .4
-                and _inside_lane(road, 0., road.l0, 0.)):
-            self.maneuver_owner = "NATIVE"
         # A feasible advancing native has priority over a small gain in route
         # distance. A stopped VAD alone never licenses motion on an open road.
         if (self.maneuver_owner == "NATIVE" and native_ok and not road.legal_hold
@@ -403,14 +424,16 @@ class ManeuverPlannerV7:
             return ManeuverPlanV7("native", native_xy, desired, "NATIVE", False, False,
                                   False, native_gap)
 
-        lane = _lane_path(road, _RETURN_LENGTH)
-        stop = verify_trajectory_poststop_safety(lane.xy, speed, actors, horizon_s=6., dt=.1)
-        if not road.legal_hold and supported and (active or road.native_corridor_blocked):
+        aborting = self.maneuver_owner == "ABORTING"
+        replan = active or road.native_corridor_blocked
+        if aborting:
+            replan = speed < .5 if road.native_corridor_blocked else off_home_lane
+        if not road.legal_hold and supported and replan:
             # A cluster keeps its far edge through a perception dropout. Extend it
             # when a new object is seen abutting the original obstruction.
             if active:
                 clear = max(0., self._clear - self._travel)
-                if road.obstruction_start_s <= clear + 2.5:
+                if road.obstruction_start_s <= clear + 2.5 or (aborting and road.native_corridor_blocked):
                     clear = max(clear, road.obstruction_end_s + 3.)
                 departure = max(5., self._departure - self._travel)
                 offset = self._offset
@@ -419,13 +442,19 @@ class ManeuverPlannerV7:
                 clear = road.obstruction_end_s + 3.
                 departure = min(12., max(8., road.obstruction_start_s - .25))
                 offset = 0.
-            returning = active and clear <= .05
+            # A rear interval can still straddle station zero during a merge.
+            # Check it against the actual return path, without restarting departure.
+            resume_return = (self.maneuver_owner in ("ABORTING", "RETURNING")
+                             and not road.native_corridor_blocked)
+            returning = active and (clear <= 1. or resume_return)
+            if returning:
+                clear = 0.
             forecast = self._forecast(road, actors, active)
             static = tuple(o for o in actors if o.classification in STATIC_OBSTRUCTIONS)
             paths = _screen(road, speed, static, departure, clear, returning, offset)
             choices = []
             for path in paths:
-                side = math.copysign(1., offset or path.offset)
+                side = math.copysign(1., offset or path.offset or road.l0)
                 checked = _verify_pass(path, road, speed, actors, clear, side, *forecast)
                 if checked is not None:
                     cost, gap, branches = checked
@@ -439,14 +468,17 @@ class ManeuverPlannerV7:
                     return ManeuverPlanV7("native", native_xy, desired, "NATIVE", False,
                                           False, False, native_gap)
                 if not active:
-                    self._departure, self._travel, self._offset = departure, 0., path.offset
+                    self._departure = departure
                     self._recovery_pending = road.native_corridor_blocked or road.progress_stalled
                     self._departed = False
-                self._clear = self._travel + clear
+                if not returning:
+                    self._offset = path.offset
+                    self._clear = self._travel + clear
                 self.maneuver_owner = "RETURNING" if returning else "BYPASS_COMMITTED"
                 return ManeuverPlanV7(path.name, path.xy, path.target, self.maneuver_owner,
                                       True, False, False, gap, branches)
 
+        lane = _lane_path(road, _RETURN_LENGTH)
         if (not road.legal_hold and supported and self.maneuver_owner == "NATIVE"
                 and desired >= .75 and not native_ok):
             follow = _approach_stop(road, speed, actors, lane,
@@ -454,25 +486,27 @@ class ManeuverPlannerV7:
             if follow:
                 cruise, gap = follow
                 return ManeuverPlanV7("follow", lane.xy, cruise, "NATIVE", True, False, False, gap)
-        abort = self.maneuver_owner != "NATIVE"
         refuge = True
-        if abort:
+        if active:
             self.maneuver_owner = "ABORTING"
-            self._recovery_pending = False
             # A collision-free stop astride opposing traffic is not a refuge.
             distance = brake_distances(speed, _TIME[-1:])[:, 0]
             refuge = supported and distance.max() <= lane.arc[-1] and _refuge(road, lane, distance)
-            if not refuge and supported and not road.legal_hold and speed > .5:
-                # Use the shortest feasible decelerating return behind the blocker.
+            if (not refuge or off_home_lane) and supported and not road.legal_hold:
+                # A stopped ego may need to move forward to reach the home lane.
                 retreat = _lane_path(road, max(6., 5.8*math.sqrt(abs(road.l0))))
                 # A half-second of coasting can span the entire refuge between
                 # clearing the divider and reaching the parked car's rear.
-                profiles = ((.75*speed, k) for k in range(1, 36))
+                cruises = (.75*speed,) if speed > .5 else ()
+                if speed < 3.:
+                    cruises += (2., 3.)
+                profiles = ((cruise, k) for cruise in cruises for k in range(1, 36))
                 escape = _approach_stop(road, speed, actors, retreat, profiles)
                 if escape:
                     cruise, gap = escape
                     return ManeuverPlanV7("abort", retreat.xy, cruise, "ABORTING", True,
                                           False, False, gap, ("nominal:abort",))
-        return ManeuverPlanV7("abort" if abort else "wait", lane.xy, 0., self.maneuver_owner,
+        stop = verify_trajectory_poststop_safety(lane.xy, speed, actors, horizon_s=6., dt=.1)
+        return ManeuverPlanV7("abort" if active else "wait", lane.xy, 0., self.maneuver_owner,
                               stop.safe and refuge, False, road.legal_hold, stop.min_obb_gap_m)
 
