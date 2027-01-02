@@ -17,7 +17,7 @@ _OFFSETS = np.array([-2., -2.8, -3.5, -4.2, 2., 2.8, 3.5])
 _HOLD_OFFSET_M = 1.2
 _NATIVE_HAZARDS = STATIC_OBSTRUCTIONS + ("pedestrian", "cyclist")
 _SPEEDS = np.array([3., 5., 7.])
-_RETURN_SPEEDS = np.array([2., 4.5, 6.5])
+_RETURN_SPEEDS = np.array([2., 3., 4.5, 6.5])
 _TIME = np.arange(61) * .1
 _OBSERVE_S = .4
 _RETURN_LENGTH = 11.5
@@ -99,7 +99,7 @@ class _Path:
 
 def _screen(road, speed, static, departure, clear, returning, committed_offset,
             return_length=_RETURN_LENGTH):
-    """Screen lateral paths at three speeds together, sharing all spatial tests."""
+    """Screen lateral paths across speeds, sharing all spatial tests."""
     s = road.s
     end = clear + return_length
     if end + 2.4 > _road_support(road):
@@ -456,7 +456,6 @@ class ManeuverPlannerV7:
                 clear = max(0., self._clear - self._travel)
                 if road.obstruction_start_s <= clear + 2.5 or (aborting and road.native_corridor_blocked):
                     clear = max(clear, road.obstruction_end_s + 3.)
-                departures = (max(5., self._departure - self._travel),)
                 # After an interrupted shift, anchor the retry at the measured
                 # position while retaining the original clearance station.
                 offset = road.l0 if retry_hold else self._offset
@@ -475,6 +474,11 @@ class ManeuverPlannerV7:
             returning = active and (clear <= 1. or resume_return)
             if returning:
                 clear = 0.
+                departures = (_RETURN_LENGTH,)
+            elif active:
+                # A shrinking departure can exceed the curvature limit mid-turn.
+                d_rem = max(5., self._departure - self._travel)
+                departures = (d_rem,) + tuple(d for d in (7.5, 9.) if d > d_rem)
             forecast = self._forecast(road, actors, active)
             static = tuple(o for o in actors if o.classification in STATIC_OBSTRUCTIONS)
 

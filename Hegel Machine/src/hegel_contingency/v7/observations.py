@@ -149,13 +149,18 @@ class TemporalMemoryV7:
         self._static = current
 
         lines = [(line, 0.) for line in map_polylines]
-        centers = [(line.kind, np.mean(line.points_xy, axis=0)) for line in map_polylines]
+        centers = []
+        for line in map_polylines:
+            pts = np.asarray(line.points_xy)
+            centers.append((line.kind, pts.mean(axis=0), float(pts[:, 0].max())))
         for line, age in self._lines:
             if age + dt > .25 + 1e-9:
                 continue
             xy = (line.points_xy - delta) @ rotation
             center = xy.mean(axis=0)
-            if not any(k == line.kind and math.dist(center, p) < 1.5 for k, p in centers):
+            mem_max_x = float(xy[:, 0].max())
+            if not any(k == line.kind and math.dist(center, p) < 1.5 and cur_max_x >= mem_max_x - 1.
+                       for k, p, cur_max_x in centers):
                 lines.append((replace(line, points_xy=xy, confidence=line.confidence * .8), age + dt))
         self._lines = lines
         return tuple(obstacles) + tuple(retained), tuple(line for line, age in lines)

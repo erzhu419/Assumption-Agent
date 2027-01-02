@@ -86,6 +86,21 @@ def test_all_sensor_classes_and_bounded_motion_compensated_memory():
     assert digests[0] == digests[1]
 
 
+def test_map_memory_deduplicates_full_replacement_but_keeps_truncated_tip():
+    memory = TemporalMemoryV7()
+    full = MapPolylineV7(((0., -1.75), (29., -1.75)), "double_solid")
+    short = replace(full, points_xy=((0., -1.75), (26.5, -1.75)))
+    memory.update((), (full,), 2.)
+    assert memory.update((), (full,), 2.)[1] == (full,)
+
+    for tick in range(1, 6):
+        _, (current, remembered) = memory.update((), (short,), 2.)
+        assert current is short
+        assert remembered.points_xy[-1, 0] == pytest.approx(29. - .1*tick)
+        assert remembered.confidence == pytest.approx(.8**tick)
+    assert memory.update((), (short,), 2.)[1] == (short,)
+
+
 def _road_xy(s, l, curvature):
     h = s * curvature
     if not curvature:
@@ -203,6 +218,35 @@ def test_compact_return_and_braking_refuge_fit_measured_bev():
     np.testing.assert_allclose(lateral[station >= clear + 9.5], 0., atol=1.e-8)
     tail = maneuvers.brake_distances(plan.target_speed_mps, np.array([6.])).max()
     assert clear + 9.5 + tail + 2.4 <= support < clear + 11.5 + tail + 2.4
+
+
+@pytest.mark.parametrize("speed", [0., .9, 1.8])
+def test_active_bypass_keeps_three_mps_when_remaining_departure_is_too_sharp(speed):
+    heading = .18
+    forward = np.array([math.cos(heading), math.sin(heading)])
+    right = np.array([-forward[1], forward[0]])
+    route = np.array([[0., 0.], 28. * forward])
+    nav = NavigationIntentV7(4, tuple(route[-1]), route)
+    lines = tuple(MapPolylineV7(route + d*right, kind) for d, kind in (
+        (-5.25, "solid_boundary"), (-2.3, "double_solid"), (1.75, "solid_boundary")))
+    car = ObstacleV7("block", tuple(7.7*forward + .2*right), "stationary_vehicle",
+                     heading, length_m=5., occluder_capable=True)
+    obs = ObservationV7(speed, np.zeros((6, 2)), nav, (car,), lines, capture_frame=1)
+    road = build_corridor(obs)
+    assert road.heading[0] > .15
+    assert maneuvers._road_support(road) == pytest.approx(28.)
+    assert (road.obstruction_start_s, road.obstruction_end_s) == pytest.approx((5.2, 10.2))
+
+    planner = ManeuverPlannerV7()
+    first = planner.plan(obs, road=road)
+    assert first.maneuver == "bypass-left" and first.maneuver_owner == "BYPASS_COMMITTED"
+    assert first.target_speed_mps == 3.
+
+    # Freeze perception and advance odometry so the 7.5 m departure shrinks to 6.3 m.
+    next_obs = replace(obs, distance_m=1.2 / forward[0], capture_frame=2)
+    second = planner.plan(next_obs, road=road)
+    assert second.maneuver == "bypass-left" and second.maneuver_owner == "BYPASS_COMMITTED"
+    assert second.target_speed_mps == 3. and second.verified_return_or_abort
 
 
 def test_bounded_bev_stages_then_commits_with_verified_return():
