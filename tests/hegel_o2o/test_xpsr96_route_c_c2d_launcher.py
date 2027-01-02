@@ -191,7 +191,13 @@ def _launch_files(root, datasets):
     return m, path, _pin(path, m)
 
 
-def test_frozen_closure_and_production_hold(tmp_path):
+_RATIFIED_CAPS = {
+    "H": {"canary": "0.250000000", "train": "3.950000000", "train_audit": "3.200000000", "total": "7.400000000"},
+    "G": {"canary": "0.250000000", "train": "4.130000000", "train_audit": "3.100000000", "total": "7.480000000"},
+}
+
+
+def test_frozen_closure_and_production_hold(tmp_path, monkeypatch):
     frozen = c2c_proto.current_c2c_implementation_files_sha256()
     assert len(frozen) == 29 and frozen == proto.frozen_c2c_certificate()["implementation_files_sha256"]
     assert sha256(Path(c2c.__file__).read_bytes()).hexdigest() == proto.FROZEN_C2C_LAUNCHER_SHA256
@@ -202,15 +208,27 @@ def test_frozen_closure_and_production_hold(tmp_path):
     assert published_cert.is_file()
     assert sha256(published_cert.read_bytes()).hexdigest() == launcher.PUBLISHED_C2D_CPU_CERTIFICATE_SHA256 == (
         "d6c67ad66a17a8a06a4ace961054e3a74256b761f6fba884d4a71cf9a64d9afb")
-    assert not launcher.C2D_BUDGET_AMENDMENT_RATIFIED
-    assert all(getattr(launcher, "AUTHORIZED_C2D_" + k) is None for k in
-               ("GROSS_CAP_GPU_H", "COMBINED_CEILING_GPU_H", "CUMULATIVE_CEILING_GPU_H", "STAGE_CAPS_EXACT"))
+    assert launcher.C2D_BUDGET_AMENDMENT_RATIFIED is True
+    assert launcher.AUTHORIZED_C2D_GROSS_CAP_GPU_H == "15.000000000"
+    assert launcher.AUTHORIZED_C2D_COMBINED_CEILING_GPU_H == "24.232004837"
+    assert launcher.AUTHORIZED_C2D_CUMULATIVE_CEILING_GPU_H == "78.454584031"
+    assert launcher.AUTHORIZED_C2D_STAGE_CAPS_EXACT == _RATIFIED_CAPS
+    assert launcher._timing(launcher.AUTHORIZED_C2D_GROSS_CAP_GPU_H)["stop_after_seconds"] == 26870
     with pytest.raises(ValueError, match="held"):
-        launcher.build_c2d_launch_manifest(out_dir=tmp_path, datasets_dir=tmp_path, lease_path=tmp_path, job_id="t1")
-    with pytest.raises(ValueError, match="held"):
-        launcher.run_c2d_campaign(tmp_path / "absent")
+        launcher._execution_authorization(False)
     with pytest.raises(ValueError, match="held"):
         launcher._check_c2d_manifest({})
+    assert launcher.run_c2d_campaign(tmp_path / "absent") == 1
+    assert not list(tmp_path.iterdir())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(launcher, "C2D_BUDGET_AMENDMENT_RATIFIED", False)
+        with pytest.raises(ValueError, match="held"):
+            launcher.build_c2d_launch_manifest(out_dir=tmp_path, datasets_dir=tmp_path, lease_path=tmp_path, job_id="t1")
+        with pytest.raises(ValueError, match="held"):
+            launcher.run_c2d_campaign(tmp_path / "absent")
+        with pytest.raises(ValueError, match="held"):
+            launcher._check_c2d_manifest({})
     assert not list(tmp_path.iterdir())
 
 
@@ -273,13 +291,7 @@ def test_manifest_preview_and_authorization(tmp_path, datasets, archives, monkey
 
 def _production_build_args(root, patch):
     cert = _load(runner._DOCS / proto.ROUTE_C_C2D_CPU_CERTIFICATE_NAME)
-    preview = cert["prospective_repricing_preview"]
     patch.setattr(runner, "_certificate", Mock(return_value=(cert, launcher.PUBLISHED_C2D_CPU_CERTIFICATE_SHA256)))
-    patch.setattr(launcher, "C2D_BUDGET_AMENDMENT_RATIFIED", True)
-    patch.setattr(launcher, "AUTHORIZED_C2D_STAGE_CAPS_EXACT", preview["caps"])
-    patch.setattr(launcher, "AUTHORIZED_C2D_GROSS_CAP_GPU_H", preview["gross_exclusive_cap_gpu_h_exact"])
-    patch.setattr(launcher, "AUTHORIZED_C2D_COMBINED_CEILING_GPU_H", preview["combined_at_cap_gpu_h_exact"])
-    patch.setattr(launcher, "AUTHORIZED_C2D_CUMULATIVE_CEILING_GPU_H", preview["cumulative_at_cap_gpu_h_exact"])
     patch.setattr(launcher.socket, "gethostname", lambda: "test-host")
     for name in c2c._SCHEDULER_JOB_VARS:
         patch.delenv(name, raising=False)
@@ -382,6 +394,11 @@ def test_two_phase_production_build_then_independent_pin(tmp_path, monkeypatch, 
         digest = sha256(raw).hexdigest()
         assert json.loads(capsys.readouterr().out) == dict(manifest_path=str(path), manifest_sha256=digest)
         manifest = json.loads(raw)
+        assert manifest["gross_exclusive_cap_gpu_h_exact"] == "15.000000000"
+        assert manifest["amended_combined_ceiling_gpu_h"] == "24.232004837"
+        assert manifest["amended_cumulative_ceiling_gpu_h"] == "78.454584031"
+        assert manifest["stop_after_seconds"] == 26870
+        assert manifest["caps"] == _RATIFIED_CAPS
         out, lease, marker = (Path(manifest[k]) for k in ("out_dir", "lease_path", "consumption_marker_path"))
         assert not any(p.exists() for p in (out, lease, marker, pin))
         popen.assert_not_called()
@@ -429,9 +446,11 @@ def test_two_phase_production_build_then_independent_pin(tmp_path, monkeypatch, 
         acquire.assert_not_called()
         assert not lease.exists()
 
-    assert launcher.C2D_BUDGET_AMENDMENT_RATIFIED is False
-    assert all(getattr(launcher, "AUTHORIZED_C2D_" + k) is None for k in
-               ("GROSS_CAP_GPU_H", "COMBINED_CEILING_GPU_H", "CUMULATIVE_CEILING_GPU_H", "STAGE_CAPS_EXACT"))
+    assert launcher.C2D_BUDGET_AMENDMENT_RATIFIED is True
+    assert launcher.AUTHORIZED_C2D_GROSS_CAP_GPU_H == "15.000000000"
+    assert launcher.AUTHORIZED_C2D_COMBINED_CEILING_GPU_H == "24.232004837"
+    assert launcher.AUTHORIZED_C2D_CUMULATIVE_CEILING_GPU_H == "78.454584031"
+    assert launcher.AUTHORIZED_C2D_STAGE_CAPS_EXACT == _RATIFIED_CAPS
     assert launcher._C2D_LAUNCH_PIN == runner._C2D_LAUNCH_PIN
     assert not runner._C2D_LAUNCH_PIN.exists() and not c2c.runner._LAUNCH_PIN.exists()
 
