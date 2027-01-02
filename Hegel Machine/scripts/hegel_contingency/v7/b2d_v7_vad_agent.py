@@ -20,7 +20,7 @@ from hegel_contingency.track_n_vad import (
     select_vad_command_index, vad_xy_to_carla_local, validate_vad_observation,
 )
 from hegel_contingency.v7.corridor import build_corridor
-from hegel_contingency.v7.maneuver_planner import ManeuverPlannerV7
+from hegel_contingency.v7.maneuver_planner import ManeuverPlannerV7, _road_support
 from hegel_contingency.v7.observations import (
     SCHEMA_VERSION, NavigationIntentV7, ObservationV7, TemporalMemoryV7,
     vad_map_v7, vad_obstacles_v7,
@@ -32,21 +32,31 @@ def get_entry_point():
     return "HegelB2DV7VadAgent"
 
 
-def _route_local(planner, sensors, target):
+def _route_local(planner, sensors, target, smoothed_pos=None):
     """Project the RoutePlanner deque with the Zoo GPS sign and compass convention."""
     if not getattr(planner, "route", None):
         return (target,)
-    pos = planner.gps_to_location(sensors["GPS"][:2])
+    pos = smoothed_pos if smoothed_pos is not None else planner.gps_to_location(sensors["GPS"][:2])
     compass = sensors["IMU"][-1]
     c, s = np.cos(compass), np.sin(compass)
     rotation = np.array([[c, -s], [s, c]])
     points = []
-    previous = np.zeros(2)
-    remaining = 60.
+    previous = None
+    remaining = 65.
     for node, _ in planner.route:
         delta = np.array([node[0] - pos[0], pos[1] - node[1]])
         point = (rotation @ delta)[::-1]
-        # Keep the near waypoint behind the ego for projection during a pass.
+        if not points:
+            if point[0] <= 0.:
+                previous = point
+                continue
+            if previous is None:
+                previous = np.zeros(2)
+            else:
+                # Retain the last passed anchor, but count only from the axle crossing.
+                points.append(tuple(previous))
+                fraction = -previous[0] / (point[0] - previous[0])
+                previous = previous + fraction * (point - previous)
         segment = point - previous
         distance = math.hypot(*segment)
         if distance >= remaining:
@@ -55,7 +65,7 @@ def _route_local(planner, sensors, target):
         points.append(tuple(point))
         previous = point
         remaining -= distance
-    return tuple(points)
+    return tuple(points) or (target,)
 
 
 def _camera_digest(frame):
@@ -97,6 +107,7 @@ class HegelB2DV7VadAgent(AutonomousAgent):
         self.memory = TemporalMemoryV7()
         self.threshold = _threshold(config.get("perception_score_threshold", _DEFAULT_SCORE))
         self.origin_time = self.origin_frame = self.previous_ns = None
+        self._gps_pos = None
         self.last_observation = self.last_plan = None
         self.telemetry_steps = []
         self.telemetry_path = None
@@ -128,19 +139,33 @@ class HegelB2DV7VadAgent(AutonomousAgent):
             raise ValueError("invalid VAD sensor epoch")
         return tick * _TICK_NS, decision, capture
 
+    def _update_gps(self, measurement, compass, ds):
+        """Fuse odometry and GPS only for projecting the V7 route."""
+        measured = np.asarray(measurement[:2], dtype=float)
+        if self._gps_pos is not None:
+            # Forward = sin(compass) * dx - cos(compass) * dy in planner coordinates.
+            predicted = self._gps_pos + [ds * math.sin(compass), -ds * math.cos(compass)]
+            if math.hypot(*(measured - predicted)) <= 6.:
+                self._gps_pos = .85 * predicted + .15 * measured
+                return
+        self._gps_pos = measured.copy()
+
     def _observe(self, sensors, ns, capture, result):
         inputs = dict(sensors, timestamp_ns=ns, command_near=result["command_near"],
                       local_command_xy=result["local_command_xy"], ego_fut_preds=result["ego_fut_preds"])
         trajectory, speed, target = validate_vad_observation(inputs)
         local = tuple(vad_xy_to_carla_local(target))
-        waypoints = _route_local(getattr(self.vad_backend, "planner", None), sensors, local)
+        dt = .05 if self.previous_ns is None else (ns - self.previous_ns) * 1.e-9
+        planner = getattr(self.vad_backend, "planner", None)
+        if getattr(planner, "route", None):
+            self._update_gps(planner.gps_to_location(sensors["GPS"][:2]), sensors["IMU"][-1], speed * dt)
+        waypoints = _route_local(planner, sensors, local, self._gps_pos)
         nav = NavigationIntentV7(select_vad_command_index(inputs["command_near"]) + 1, local, waypoints)
         detections = result["pts_bbox"]
         obstacles = vad_obstacles_v7(*(detections[k] for k in _BOX_FIELDS),
                                      score_threshold=self.threshold)
         lines = vad_map_v7(*(detections.get(k) for k in _MAP_FIELDS),
                            score_threshold=self.threshold)
-        dt = .05 if self.previous_ns is None else (ns - self.previous_ns) * 1.e-9
         self.previous_ns = ns
         obstacles, lines = self.memory.update(obstacles, lines, float(speed), sensors["IMU"][5], dt)
         return inputs, ObservationV7(float(speed), vad_xy_to_carla_local(trajectory), nav,
@@ -160,7 +185,8 @@ class HegelB2DV7VadAgent(AutonomousAgent):
         plan_start = time.perf_counter()
         inputs, obs = self._observe(sensors, ns, capture, result)
         self.last_observation = obs
-        plan = self.last_plan = self.planner.plan(obs) if self.planner is not None else None
+        corridor = build_corridor(obs)
+        plan = self.last_plan = self.planner.plan(obs, road=corridor) if self.planner is not None else None
         control = self.tracker.issue(inputs, obs.native_trajectory_xy, plan)
         plan_ms = (time.perf_counter() - plan_start) * 1000.
 
@@ -168,6 +194,8 @@ class HegelB2DV7VadAgent(AutonomousAgent):
         if isinstance(self.vad_backend, _ZooBackend) and self.binding["device"].startswith("cuda"):
             import torch
             peak = torch.cuda.max_memory_allocated(self.vad_backend.device) / (1024. ** 2)
+        start_s, end_s = corridor.obstruction_start_s, corridor.obstruction_end_s
+        max_map_x = max((float(np.max(line.points_xy[:, 0])) for line in obs.map_polylines), default=0.)
         row = dict(
             step=len(self.telemetry_steps), decision_ns=ns, decision_frame=decision,
             capture_frame=capture, measurement_age_s=(decision - capture) * .05,
@@ -180,12 +208,18 @@ class HegelB2DV7VadAgent(AutonomousAgent):
             command_near=obs.navigation.command_near,
             local_command_xy=np.asarray(obs.navigation.local_command_xy).tolist(),
             navigation_waypoints_local=np.asarray(obs.navigation.navigation_waypoints_local).tolist(),
+            corridor_summary=dict(
+                navigation_valid=corridor.navigation_valid, road_support_m=_road_support(corridor),
+                l0=round(corridor.l0, 3), native_corridor_blocked=corridor.native_corridor_blocked,
+                obstruction_start_s=round(start_s, 2) if math.isfinite(start_s) else None,
+                obstruction_end_s=round(end_s, 2) if math.isfinite(end_s) else None,
+                n_map_lines=len(obs.map_polylines), map_s_max=round(max_map_x, 2)),
             tracker_state=self.tracker.state, u_native=_pedals(self.adapter.last_receipt.u_base),
             u_issued=_pedals(control), maneuver_id=plan.maneuver if plan else "native",
             maneuver_owner=self.tracker.maneuver_owner,
             verified_return_or_abort=bool(plan and plan.verified_return_or_abort),
             verified_progress_recovery=bool(plan and plan.verified_progress_recovery),
-            legal_hold=bool(plan.legal_hold if plan else build_corridor(obs).legal_hold),
+            legal_hold=corridor.legal_hold,
             crossing_actors_kinematics=[_kinematics(o) for o in obs.obstacles],
             plan_ms=plan_ms, vad_infer_ms=(plan_start - infer_start) * 1000.,
             vram_peak_mb=peak, worker_binding_digest=self.worker_binding_digest)

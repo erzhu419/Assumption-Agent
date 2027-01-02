@@ -18,6 +18,7 @@ from hegel_contingency.v7 import (
     vad_obstacles_v7, verify_trajectory_poststop_safety,
 )
 from hegel_contingency.v7 import maneuver_planner as maneuvers
+from hegel_contingency.v7.corridor import _bounds
 from hegel_contingency.v7.poststop_verifier import sat_gaps
 
 with patch.object(sys, "path", sys.path.copy()):
@@ -118,6 +119,53 @@ def test_clean_road_native_anchor_and_no_timer_release():
     native = planner.plan(replace(obs, native_trajectory_xy=path))
     assert native.maneuver == "native"
     np.testing.assert_array_equal(native.trajectory_xy, path)
+
+
+def test_camera_bounds_bridge_only_short_interior_occlusions():
+    s = np.arange(0., 36.5, .5)
+    zero = np.zeros_like(s)
+    lines = (MapPolylineV7(((4., -1.5), (8., -1.5)), "double_solid"),
+             MapPolylineV7(((4., 1.5), (8., 1.5)), "broken_divider"),
+             MapPolylineV7(((18., -2.), (20., -2.)), "broken_divider"),
+             MapPolylineV7(((18., 2.), (34., 2.)), "double_solid"),
+             MapPolylineV7(((30.5, -2.), (33.9, -2.)), "broken_divider"))
+    left, right, ll, lr, opp_l, opp_r = _bounds(lines, s, s, zero, zero)
+    measured_or_bridged = (s <= 20.) | ((s >= 30.5) & (s <= 33.9))
+    for bound in (left, right, ll, lr):
+        assert np.isfinite(bound[measured_or_bridged]).all()
+        assert np.isnan(bound[~measured_or_bridged]).all()
+    assert [a[s == 13.].item() for a in (left, right, ll, lr)] == [-1.75, 1.75, -1.75, 1.75]
+    gap = (s > 8.) & (s < 18.)
+    assert opp_l[gap].all() and opp_r[gap].all()
+
+
+def test_bounded_bev_stages_then_commits_with_verified_return():
+    planner = ManeuverPlannerV7()
+    lines = _scene(length=29.5).map_polylines
+    far = replace(_scene(distance=1.), map_polylines=lines)
+    road = build_corridor(far)
+    assert road.obstruction_start_s == pytest.approx(10.6)
+    assert maneuvers._road_support(road) == pytest.approx(29.5)
+    approach = planner.plan(far)
+    assert approach.maneuver == "follow" and approach.maneuver_owner == "NATIVE"
+    assert approach.target_speed_mps > 0. and approach.verified_return_or_abort
+    # On this straight path the minimum box gap plus the front overhang is axle standoff.
+    assert approach.min_obb_gap_m + 2.4 >= 6.
+    assert ManeuverPlannerV7().plan(replace(far, speed_mps=5.)).maneuver == "wait"
+    # A crossing at six seconds clears the initial pose but conflicts with every approach.
+    cross = ObstacleV7("cross", (3.7, -30.), "moving_vehicle", math.pi/2, velocity_xy=(0., 5.))
+    conflict = replace(far, obstacles=far.obstacles + (cross,))
+    assert ManeuverPlannerV7().plan(conflict).maneuver == "wait"
+
+    staged = replace(_scene(distance=5.6), map_polylines=lines)
+    road = build_corridor(staged)
+    assert road.obstruction_start_s == pytest.approx(6.)
+    bypass = planner.plan(staged)
+    assert bypass.maneuver == "bypass-left" and bypass.maneuver_owner == "BYPASS_COMMITTED"
+    assert bypass.verified_return_or_abort and "nominal:return" in bypass.contingencies
+    end = road.obstruction_end_s + 3. + maneuvers._RETURN_LENGTH
+    tail = maneuvers.brake_distances(bypass.target_speed_mps, np.array([6.])).max()
+    assert end + 2.4 + tail <= maneuvers._road_support(road)
 
 
 @pytest.mark.parametrize("lead_speed", [7., 3.])
@@ -327,7 +375,7 @@ def test_unsupported_route_solid_edge_and_blocked_return():
     second = replace(obs.obstacles[0], center_xy=(26., 0.), track_id="second")
     for scene in (replace(obs, navigation=NavigationIntentV7(4, None)),
                   replace(obs, map_polylines=()), _scene(divider="solid_boundary"),
-                  _scene(length=24.), replace(obs, obstacles=obs.obstacles + (second,))):
+                  _scene(distance=5.6, length=24.), replace(obs, obstacles=obs.obstacles + (second,))):
         decision = ManeuverPlannerV7().plan(scene)
         assert decision.maneuver in ("native", "wait") and decision.target_speed_mps == 0.
         assert not decision.verified_progress_recovery
@@ -406,6 +454,49 @@ class _Replay:
                     local_command_xy=[0., 20.])
 
 
+def test_route_horizon_starts_at_ego_after_passed_waypoints():
+    planner = _Replay(True)
+    sensors = dict(GPS=np.zeros(2), IMU=np.zeros(7))
+    target = (10., 0.)
+    planner.route = [((0., -x), 4) for x in (-42., 10., 50., 90.)]
+    points = live._route_local(planner, sensors, target)
+    nav = NavigationIntentV7(4, target, points)
+    assert nav.navigation_waypoints_local[-1][0] == pytest.approx(65.)
+    assert build_corridor(replace(_scene(), navigation=nav)).navigation_valid is True
+    planner.route.insert(0, ((0., 60.), 4))
+    assert live._route_local(planner, sensors, target) == points
+    planner.route = planner.route[:2]
+    assert live._route_local(planner, sensors, target) == (target,)
+
+
+def test_route_gps_fuses_stationary_noise_and_moving_odometry(tmp_path):
+    config = tmp_path / "native.json"
+    config.write_text(json.dumps(dict(arm="VAD_NATIVE")))
+    backend = _Replay(True)
+    agent = live.HegelB2DV7VadAgent()
+    agent.setup(str(config), vad_backend=backend)
+    compass = math.atan2(3., 4.)
+    forward, right = np.array([.6, -.8]), np.array([.8, .6])
+    backend.route = [(x * forward, 4) for x in (-4., 20., 90.)]
+
+    def observe(tick, gps, speed):
+        sensors = dict(GPS=gps, IMU=[0.]*6 + [compass], SPEED=speed)
+        ns = tick * live._TICK_NS
+        inputs, obs = agent._observe(sensors, ns, tick, backend.infer(sensors, ns, 0.))
+        np.testing.assert_array_equal(inputs["GPS"], gps)
+        return obs.navigation.navigation_waypoints_local[1]
+
+    np.testing.assert_allclose(observe(0, np.zeros(2), 0.), (20., 0.), atol=1.e-12)
+    np.testing.assert_allclose(observe(1, right, 0.), (20., -.15))
+    np.testing.assert_allclose(observe(2, -right, 0.), (20., .0225))
+    # Two ticks at 10 m/s advance one metre along (+sin, -cos), with new lateral noise.
+    lateral = .15 - .85 * .0225
+    np.testing.assert_allclose(observe(4, forward + right, 10.), (19., -lateral))
+    np.testing.assert_allclose(agent._gps_pos, forward + lateral * right)
+    observe(5, 12. * forward, 0.)
+    np.testing.assert_allclose(agent._gps_pos, 12. * forward)
+
+
 @pytest.mark.parametrize("arm", ["VAD_NATIVE", "VAD_TRACKER_ONLY", "VAD_V7_MANEUVER"])
 def test_live_three_arm_attempt_isolation(tmp_path, arm):
     assert live.get_entry_point() == "HegelB2DV7VadAgent"
@@ -446,7 +537,11 @@ def test_live_three_arm_attempt_isolation(tmp_path, arm):
     np.testing.assert_allclose([actor[k] for k in ("x", "y", "yaw", "vx", "vy", "length", "width")],
                                [44., -31., math.pi/2, 0., 12., 4., 2.])
     np.testing.assert_allclose(row["navigation_waypoints_local"][-1],
-                               [60. if has_route else 20., 0.], atol=1.e-10)
+                               [65. if has_route else 20., 0.], atol=1.e-10)
+    assert row["corridor_summary"] == dict(
+        navigation_valid=True, road_support_m=pytest.approx(60. if has_route else 20.),
+        l0=0., native_corridor_blocked=True, obstruction_start_s=11.6, obstruction_end_s=16.4,
+        n_map_lines=3, map_s_max=60.)
     if arm == "VAD_V7_MANEUVER":
         assert row["maneuver_id"] == "bypass-left" and row["verified_return_or_abort"]
         assert control.steer < 0. and control.throttle > 0.

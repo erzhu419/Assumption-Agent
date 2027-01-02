@@ -145,10 +145,10 @@ def _markings(lines, s, x, y, heading):
             order = np.argsort(a)
             a, b = a[order], b[order]
         offset = np.interp(s, a, b)
-        # Half a grid cell accommodates endpoint projection on a bend.
-        offset[s > a[-1] + .25] = np.nan
+        # Allow projection roundoff only at the measured far endpoint.
+        offset[s > a[-1] + 1.e-9] = np.nan
         # The near edge of a camera marking may start just ahead of the axle.
-        if a[0] > 3.:
+        if a[0] > 4.:
             offset[s < a[0]] = np.nan
         yield line, offset
 
@@ -184,9 +184,24 @@ def _bounds(lines, s, x, y, heading):
     left, ll, opp_l = side(-1)
     right, lr, opp_r = side(1)
     valid = (lr - ll >= 2.5) & (lr - ll <= 5.5)
-    for bound in (left, right, ll, lr):
+    bounds = (left, right, ll, lr)
+    for bound in bounds:
         bound[~valid] = np.nan
-    return left, right, ll, lr, opp_l & valid, opp_r & valid
+    opp_l &= valid
+    opp_r &= valid
+    # Bridge short occlusions only between two measured cross-sections.
+    measured = np.flatnonzero(valid)
+    for k in np.flatnonzero(np.diff(measured) > 1):
+        i, j = measured[k:k + 2]
+        if s[j] - s[i] > 10.:
+            continue
+        gap = slice(i + 1, j)
+        t = (s[gap] - s[i]) / (s[j] - s[i])
+        for bound in bounds:
+            bound[gap] = bound[i] + t * (bound[j] - bound[i])
+        opp_l[gap] = opp_l[i] | opp_l[j]
+        opp_r[gap] = opp_r[i] | opp_r[j]
+    return left, right, ll, lr, opp_l, opp_r
 
 
 def build_corridor(obs: ObservationV7) -> CorridorSituationV7:

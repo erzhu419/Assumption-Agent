@@ -340,9 +340,11 @@ def _lane_path(road, length):
     return _Path("wait", xy, arc, yaw, l, 0., 0., False, 0.)
 
 
-def _approach_stop(road, speed, actors, path, profiles):
+def _approach_stop(road, speed, actors, path, profiles, *, max_stop_s=math.inf):
     """Follow or steer home at reduced speed, then brake and hold through H."""
     support = _road_support(road)
+    # Convert the latest allowed route station to the distance traveled along this path.
+    stop_limit = np.interp(max_stop_s, road.s, path.arc)
     curvature = abs(np.diff(path.yaw)) / np.maximum(.01, np.diff(path.arc))
     width = _footprint(path.yaw - road.heading)
     inside = ((path.lateral - width >= road.y_left_road) &
@@ -350,7 +352,7 @@ def _approach_stop(road, speed, actors, path, profiles):
     for cruise, k in profiles:
         distance, v, _ = _motion(speed, cruise, _TIME[:k+1])
         stop = distance[-1] + brake_distances(v[-1], _TIME[k:] - _TIME[k])
-        if (v[-1]/4.5 + .05 > 6. - _TIME[k] or stop.max() > path.arc[-1]
+        if (v[-1]/4.5 + .05 > 6. - _TIME[k] or stop.max() > stop_limit
                 or not _refuge(road, path, stop[:, -1])):
             continue
         end = int(np.searchsorted(path.arc, stop.max()))
@@ -400,8 +402,9 @@ class ManeuverPlannerV7:
         elapsed = max(0., (self._frame - self._root_frame) * .05)
         return min(sight, self._sight - self._travel), edge, elapsed
 
-    def plan(self, obs):
-        road = build_corridor(obs)
+    def plan(self, obs, *, road=None):
+        if road is None:
+            road = build_corridor(obs)
         actors = tuple(o for o in obs.obstacles if o.classification not in
                        ("traffic_light", "traffic_sign"))
         speed = obs.speed_mps
@@ -495,10 +498,16 @@ class ManeuverPlannerV7:
                                       True, False, False, gap, branches)
 
         lane = _lane_path(road, _RETURN_LENGTH)
-        if (not road.legal_hold and supported and self.maneuver_owner == "NATIVE"
-                and desired >= .75 and not native_ok):
-            follow = _approach_stop(road, speed, actors, lane,
-                                    ((.7*desired, 15), (.4*desired, 15)))
+        if not road.legal_hold and supported and self.maneuver_owner == "NATIVE":
+            follow = None
+            if (road.native_corridor_blocked and desired < .75 and road.obstruction_start_s > 6.5
+                    and road.obstruction_end_s + 3. + _RETURN_LENGTH + 4.4 > _road_support(road)):
+                # Gain visibility while preserving space for a later departure.
+                follow = _approach_stop(road, speed, actors, lane, ((2.5, 10), (1.5, 10), (1.5, 6)),
+                                        max_stop_s=road.obstruction_start_s - 6.)
+            elif desired >= .75 and not native_ok:
+                follow = _approach_stop(road, speed, actors, lane,
+                                        ((.7*desired, 15), (.4*desired, 15)))
             if follow:
                 cruise, gap = follow
                 return ManeuverPlanV7("follow", lane.xy, cruise, "NATIVE", True, False, False, gap)
