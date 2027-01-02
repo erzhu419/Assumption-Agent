@@ -71,6 +71,22 @@ def _unsupported_reference():
     return axis, axis, zero, zero, zero, False
 
 
+def _nearest_center(markings, s):
+    """Select one measured lane center within half a lane of each route sample."""
+    center = np.zeros_like(s)
+    weight = np.zeros_like(s)
+    found = np.zeros_like(s, dtype=bool)
+    for line, offset in markings:
+        if line.kind != "centerline":
+            continue
+        distance = np.abs(offset)
+        use = (distance <= 1.8) & (~found | (distance < np.abs(center)))
+        center[use] = offset[use]
+        weight[use] = line.confidence
+        found[use] = True
+    return center, weight, found
+
+
 def _reference(nav, lines):
     points = np.asarray(nav.navigation_waypoints_local, dtype=float)
     if points.ndim == 2 and points.shape[1] == 2 and len(points):
@@ -101,14 +117,8 @@ def _reference(nav, lines):
     heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
     centers = [line for line in lines if line.kind == "centerline"]
     if centers:
-        # Only fuse a map center that agrees with the requested route.
-        weight = np.zeros_like(s)
-        delta = np.zeros_like(s)
-        for line, offset in _markings(centers, s, x, y, heading):
-            use = np.abs(offset) <= 1.2
-            weight[use] += line.confidence
-            delta[use] += line.confidence * offset[use]
-        correction = _smooth(delta / (2. + weight))
+        center, weight, _ = _nearest_center(_markings(centers, s, x, y, heading), s)
+        correction = _smooth(center * weight / (1. + weight))
         x -= correction * np.sin(heading)
         y += correction * np.cos(heading)
         heading = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
@@ -162,46 +172,62 @@ def _bounds(lines, s, x, y, heading):
     centers = kinds == "centerline"
     offsets_div = offsets[~centers]
     kinds_div = kinds[~centers, None]
+    if not len(offsets_div):
+        absent = np.full_like(s, np.nan)
+        no = np.zeros_like(s, dtype=bool)
+        return absent, absent, absent, absent, no, no
+    anchor, _, has_center = _nearest_center(markings, s)
 
     def candidates(d):
         use = (d > 0.) & (d < 5.5)
         return np.where(use, d, np.inf)[use.any(axis=1)]
 
-    left_div = candidates(-offsets_div)
-    right_div = candidates(offsets_div)
-    if not len(left_div) or not len(right_div):
-        absent = np.full_like(s, np.nan)
-        no = np.zeros_like(s, dtype=bool)
-        return absent, absent, absent, absent, no, no
+    left_div = candidates(anchor - offsets_div)
+    right_div = candidates(offsets_div - anchor)
+    ll, lr = np.full((2, len(s)), np.nan)
+    if len(left_div) and len(right_div):
+        # Prefer the narrowest valid pair clearing the anchor by 0.6 m on both sides.
+        widths = left_div[:, None] + right_div
+        pairs = (widths >= 2.5) & (widths <= 5.5)
+        clean = pairs & (left_div[:, None] >= .6) & (right_div >= .6)
+        pairs &= clean | ~clean.any(axis=(0, 1))
+        widths[~pairs] = np.inf
+        best = widths.reshape(-1, len(s)).argmin(axis=0)
+        i, j = np.divmod(best, len(right_div))
+        k = np.flatnonzero(np.isfinite(widths[i, j, np.arange(len(s))]))
+        ll[k] = anchor[k] - left_div[i[k], k]
+        lr[k] = anchor[k] + right_div[j[k], k]
 
-    # Minimize width over pairs at each station. Admit near-center fragments
-    # only where no valid pair clears the route by 0.6 m on both sides.
-    widths = left_div[:, None] + right_div
-    pairs = (widths >= 2.5) & (widths <= 5.5)
-    clean = pairs & (left_div[:, None] >= .6) & (right_div >= .6)
-    pairs &= clean | ~clean.any(axis=(0, 1))
-    widths[~pairs] = np.inf
-    best = widths.reshape(-1, len(s)).argmin(axis=0)
-    i, j = np.divmod(best, len(right_div))
-    station = np.arange(len(s))
-    valid = np.isfinite(widths[i, j, station])
+    # Reflect a measured half-lane only where the camera also saw its center.
+    def half_width(d):
+        return np.where((d >= 1.25) & (d <= 2.75), d, np.inf).min(axis=0, initial=np.inf)
 
-    def side(sign, nearest):
+    missing = np.isnan(ll) & has_center
+    dl, dr = half_width(left_div), half_width(right_div)
+    infer_right = missing & np.isfinite(dl)
+    infer_left = missing & ~infer_right & np.isfinite(dr)
+    for mask, distance in ((infer_right, dl), (infer_left, dr)):
+        ll[mask] = anchor[mask] - distance[mask]
+        lr[mask] = anchor[mask] + distance[mask]
+    valid = np.isfinite(ll)
+
+    def side(sign, signed_edge, inferred):
+        nearest = sign * signed_edge
         d = sign * offsets
-        at_edge = sign * offsets_div == nearest
-        solid = (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
+        # Subtracting and adding a nonzero anchor can round the measured edge.
+        at_edge = np.abs(offsets_div - signed_edge) < 1.e-9
+        solid = inferred | (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
         opposing = (at_edge & (kinds_div == "double_solid")).any(axis=0) & ~solid
         outer = np.where(d > nearest + .2, d, np.inf)
         # A neighbouring center confirms a single adjoining lane. Its far
         # edge cannot extend beyond a measured solid marking.
-        width = np.where(np.isfinite(nearest), nearest, 0.)
-        adjacent = np.where(centers[:, None], 2. * outer - width, outer).min(axis=0)
+        adjacent = np.where(centers[:, None], 2. * outer - nearest, outer).min(axis=0)
         road = np.where(solid | ~np.isfinite(adjacent), nearest,
                         np.minimum(adjacent, nearest + 4.5))
-        return sign * road, sign * nearest, opposing
+        return sign * road, opposing
 
-    left, ll, opp_l = side(-1, left_div[i, station])
-    right, lr, opp_r = side(1, right_div[j, station])
+    left, opp_l = side(-1, ll, infer_left)
+    right, opp_r = side(1, lr, infer_right)
     bounds = (left, right, ll, lr)
     for bound in bounds:
         bound[~valid] = np.nan

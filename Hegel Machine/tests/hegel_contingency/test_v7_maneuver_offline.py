@@ -170,6 +170,73 @@ def test_camera_bounds_select_valid_lane_despite_stray_divider(left, right, stra
     assert road.opposing_left.all() and not road.opposing_right.any()
 
 
+def test_missing_right_curb_only_allows_bypass_on_measured_left():
+    obs = _scene(distance=5.6, length=29.5)
+    parked = replace(obs.obstacles[0], center_xy=(8.4, .75))
+    lines = tuple(MapPolylineV7(((0., y), (29.5, y)), kind, confidence)
+                  for y, kind, confidence in (
+                      (.75, "centerline", .99), (-1., "broken_divider", .92),
+                      (-2.70, "centerline", .99), (-4.45, "broken_divider", .97)))
+    obs = replace(obs, obstacles=(parked,), map_polylines=lines)
+    road = build_corridor(obs)
+    assert maneuvers._road_support(road) == pytest.approx(29.5)
+    assert (road.y_left_road <= -4.4).all()
+    np.testing.assert_allclose(road.y + road.y_right_lane, 2.5)
+    np.testing.assert_array_equal(road.y_right_road, road.y_right_lane)
+    assert not road.opposing_right.any()
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "bypass-left" and plan.maneuver_owner == "BYPASS_COMMITTED"
+
+    left = replace(parked, track_id="left", center_xy=(8.4, -2.70))
+    blocked = replace(obs, obstacles=(parked, left))
+    assert ManeuverPlannerV7().plan(blocked).maneuver == "wait"
+
+
+def test_offset_gps_route_keeps_lane_when_left_divider_reaches_route():
+    # GPS runs at y=0.05, 1.3 m left of the detected lane center.
+    obs = _scene(distance=5.6, lateral=-.05, length=29.5)
+    parked = replace(obs.obstacles[0], center_xy=(8.4, 1.35))
+    lines = (MapPolylineV7(((0., 1.35), (29.5, 1.35)), "centerline", .98),
+             MapPolylineV7(((0., -.35), (4.5, .05), (8., .05), (20., -.35), (29.5, -.35)),
+                           "broken_divider", .98),
+             MapPolylineV7(((0., 3.05), (29.5, 3.05)), "solid_boundary", .98),
+             MapPolylineV7(((0., -2.2), (29.5, -2.2)), "centerline", .98))
+    obs = replace(obs, obstacles=(parked,), map_polylines=lines)
+    road = build_corridor(obs)
+    assert maneuvers._road_support(road) == pytest.approx(29.5)
+    np.testing.assert_allclose(road.y + road.y_right_lane, 3.05)
+    divider = np.interp(road.s, *np.asarray(lines[1].points_xy).T)
+    np.testing.assert_allclose(road.y + road.y_left_lane, divider, atol=1.e-9)
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "bypass-left" and plan.maneuver_owner == "BYPASS_COMMITTED"
+
+    # Isolate bracketing before fusion, with the divider on the route at 4.5 m.
+    s = np.array([0., 4.5, 29.5])
+    left, _, ll, lr, _, _ = _bounds(lines, s, s, np.full_like(s, .05), np.zeros_like(s))
+    np.testing.assert_allclose(ll, [-.4, 0., -.4], atol=1.e-9)
+    np.testing.assert_allclose(lr, 3.)
+    np.testing.assert_allclose(left, [-4.1, -4.5, -4.1])
+
+
+def test_nearest_center_closes_inferred_left_even_with_adjacent_center():
+    lines = tuple(MapPolylineV7(((0., y), (29.5, y)), kind) for y, kind in (
+        (-1.75, "centerline"), (.2, "centerline"), (1.7, "double_solid"), (3.45, "centerline")))
+    road = build_corridor(replace(_scene(length=29.5), map_polylines=lines))
+    np.testing.assert_allclose(road.y, .1)
+    np.testing.assert_allclose(road.y + road.y_left_lane, -1.3)
+    np.testing.assert_array_equal(road.y_left_road, road.y_left_lane)
+    np.testing.assert_allclose(road.y + road.y_right_road, 5.2)
+    assert not road.opposing_left.any() and road.opposing_right.all()
+
+
+def test_centerline_without_dividers_has_no_road_support():
+    center = MapPolylineV7(((0., .75), (29.5, .75)), "centerline")
+    road = build_corridor(replace(_scene(length=29.5), map_polylines=(center,)))
+    assert maneuvers._road_support(road) == 0.
+    for bound in (road.y_left_lane, road.y_right_lane, road.y_left_road, road.y_right_road):
+        assert np.isnan(bound).all()
+
+
 def test_camera_bounds_backfill_only_missing_near_bumper_bracket():
     # Individual markings already extend to the axle. Their first usable pair is at 2.5 m.
     lines = tuple(MapPolylineV7(((0., 1.2*d), (2., 1.2*d), (2.5, 1.75*d), (29., 1.75*d)),
