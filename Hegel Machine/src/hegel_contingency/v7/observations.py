@@ -224,7 +224,10 @@ class TemporalMemoryV7:
                 # Both endpoints are in the current ego frame, so their difference is world motion.
                 v_kin = (xy - history[0][1]) / span
                 s_kin, s_vad = math.hypot(*v_kin), math.hypot(*o.velocity_xy)
-                if (s_vad + 1.5 < s_kin <= 30.
+                if (len(history) >= 6 and span >= .25 - 1e-9
+                        and s_kin < .35 and s_vad < 3.5):
+                    obstacles[i] = replace(o, classification="stationary_vehicle", velocity_xy=(0., 0.))
+                elif (s_vad + 1.5 < s_kin <= 30.
                         and (s_vad < 1. or v_kin @ o.velocity_xy >= 0.)):
                     obstacles[i] = replace(o, velocity_xy=(float(v_kin[0]), float(v_kin[1])))
             self._moving.append((history, np.asarray(obstacles[i].velocity_xy, dtype=float)))

@@ -169,6 +169,21 @@ def test_temporal_memory_kinematic_velocity_floor_catches_underestimated_rear_ap
     assert plan(tracked).maneuver == "wait"
 
 
+@pytest.mark.parametrize("ego_speed", [0., 3.])
+@pytest.mark.parametrize("world_speed", [0., 1.])
+def test_temporal_memory_demotes_zero_displacement_noisy_moving_vehicle_to_stationary(
+        ego_speed, world_speed):
+    memory = TemporalMemoryV7()
+    for tick in range(12):
+        center = (-8.8 + (world_speed - ego_speed) * .05 * tick, -4.)
+        raw = ObstacleV7("rear", center, "moving_vehicle", velocity_xy=(1.6, 0.))
+        (tracked,), _ = memory.update((raw,), (), ego_speed)
+        if tick < 5 or world_speed == 1.:
+            assert tracked == raw
+        else:
+            assert tracked == replace(raw, classification="stationary_vehicle", velocity_xy=(0., 0.))
+
+
 def test_temporal_memory_retains_near_end_map_truncation():
     memory = TemporalMemoryV7()
     # Equal centroids and far ends isolate the near-end coverage check.
