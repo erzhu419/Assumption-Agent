@@ -157,40 +157,63 @@ def _bounds(lines, s, x, y, heading):
     geometry = [line for line in lines if line.kind in
                 ("broken_divider", "double_solid", "solid_boundary", "centerline")]
     markings = list(_markings(geometry, s, x, y, heading))
-    if not markings:
+    offsets = np.array([offset for _, offset in markings]).reshape(len(markings), len(s))
+    kinds = np.array([line.kind for line, _ in markings], dtype=str)
+    centers = kinds == "centerline"
+    offsets_div = offsets[~centers]
+    kinds_div = kinds[~centers, None]
+
+    def candidates(d):
+        use = (d > 0.) & (d < 5.5)
+        return np.where(use, d, np.inf)[use.any(axis=1)]
+
+    left_div = candidates(-offsets_div)
+    right_div = candidates(offsets_div)
+    if not len(left_div) or not len(right_div):
         absent = np.full_like(s, np.nan)
         no = np.zeros_like(s, dtype=bool)
         return absent, absent, absent, absent, no, no
-    offsets = np.array([offset for _, offset in markings])
-    kinds = np.array([line.kind for line, _ in markings])[:, None]
-    centers = kinds == "centerline"
 
-    def side(sign):
+    # Minimize width over pairs at each station. Admit near-center fragments
+    # only where no valid pair clears the route by 0.6 m on both sides.
+    widths = left_div[:, None] + right_div
+    pairs = (widths >= 2.5) & (widths <= 5.5)
+    clean = pairs & (left_div[:, None] >= .6) & (right_div >= .6)
+    pairs &= clean | ~clean.any(axis=(0, 1))
+    widths[~pairs] = np.inf
+    best = widths.reshape(-1, len(s)).argmin(axis=0)
+    i, j = np.divmod(best, len(right_div))
+    station = np.arange(len(s))
+    valid = np.isfinite(widths[i, j, station])
+
+    def side(sign, nearest):
         d = sign * offsets
-        dividers = np.where((d > 0.) & ~centers, d, np.inf)
-        nearest = dividers.min(axis=0)
-        at_edge = dividers == nearest
-        solid = (at_edge & (kinds == "solid_boundary")).any(axis=0)
-        opposing = (at_edge & (kinds == "double_solid")).any(axis=0) & ~solid
+        at_edge = sign * offsets_div == nearest
+        solid = (at_edge & (kinds_div == "solid_boundary")).any(axis=0)
+        opposing = (at_edge & (kinds_div == "double_solid")).any(axis=0) & ~solid
         outer = np.where(d > nearest + .2, d, np.inf)
         # A neighbouring center confirms a single adjoining lane. Its far
         # edge cannot extend beyond a measured solid marking.
         width = np.where(np.isfinite(nearest), nearest, 0.)
-        adjacent = np.where(centers, 2. * outer - width, outer).min(axis=0)
+        adjacent = np.where(centers[:, None], 2. * outer - width, outer).min(axis=0)
         road = np.where(solid | ~np.isfinite(adjacent), nearest,
                         np.minimum(adjacent, nearest + 4.5))
         return sign * road, sign * nearest, opposing
 
-    left, ll, opp_l = side(-1)
-    right, lr, opp_r = side(1)
-    valid = (lr - ll >= 2.5) & (lr - ll <= 5.5)
+    left, ll, opp_l = side(-1, left_div[i, station])
+    right, lr, opp_r = side(1, right_div[j, station])
     bounds = (left, right, ll, lr)
     for bound in bounds:
         bound[~valid] = np.nan
     opp_l &= valid
     opp_r &= valid
-    # Bridge short occlusions only between two measured cross-sections.
     measured = np.flatnonzero(valid)
+    # Match the camera blind spot allowed in _markings at the near end only.
+    if measured.size and measured[0] > 0 and s[measured[0]] <= 4.:
+        first = measured[0]
+        for values in (*bounds, opp_l, opp_r):
+            values[:first] = values[first]
+    # Bridge short occlusions only between two measured cross-sections.
     for k in np.flatnonzero(np.diff(measured) > 1):
         i, j = measured[k:k + 2]
         if s[j] - s[i] > 10.:
@@ -210,9 +233,10 @@ def build_corridor(obs: ObservationV7) -> CorridorSituationV7:
     bounds = _bounds(obs.map_polylines, s, x, y, heading)
     stop_lines = set()
     for line in obs.map_polylines:
-        if line.kind in ("traffic_light_line", "stop_sign_line"):
-            forward = np.asarray(line.points_xy)[:, 0]
-            if forward.min() < 18. and forward.max() > 0.:
+        if line.kind in ("traffic_light_line", "stop_sign_line") and line.confidence >= .45:
+            along, lateral = _project(line.points_xy, s, x, y, heading)
+            if (along.min() < 18. and along.max() > 0.
+                    and lateral.min() <= 2. and lateral.max() >= -2.):
                 stop_lines.add(line.kind)
 
     light = moving = queued = False

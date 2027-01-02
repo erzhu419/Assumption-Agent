@@ -21,6 +21,7 @@ _RETURN_SPEEDS = np.array([2., 4.5, 6.5])
 _TIME = np.arange(61) * .1
 _OBSERVE_S = .4
 _RETURN_LENGTH = 11.5
+_COMPACT_RETURN_LENGTH = 9.5
 
 
 @dataclass(frozen=True)
@@ -96,14 +97,15 @@ class _Path:
                      for a in (self.xy[:, 0], self.xy[:, 1], self.yaw))
 
 
-def _screen(road, speed, static, departure, clear, returning, committed_offset):
+def _screen(road, speed, static, departure, clear, returning, committed_offset,
+            return_length=_RETURN_LENGTH):
     """Screen lateral paths at three speeds together, sharing all spatial tests."""
     s = road.s
-    end = clear + _RETURN_LENGTH
+    end = clear + return_length
     if end + 2.4 > _road_support(road):
         return []
     offsets = np.array([0.]) if returning else _OFFSETS
-    length = _RETURN_LENGTH if returning else departure
+    length = return_length if returning else departure
     if not returning and abs(road.l0) >= _HOLD_OFFSET_M:
         # Only the hold can settle early. A lane change still needs room to
         # finish its lateral shift within the curvature and acceleration limits.
@@ -119,7 +121,7 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset):
     lateral = (road.l0 + (offsets[:, None] - road.l0) * _quintic(z)
                + slope * length * z * (1.-z)**3 * (1.+3.*z))
     if not returning:
-        lateral *= 1. - _quintic((s - clear) / _RETURN_LENGTH)
+        lateral *= 1. - _quintic((s - clear) / return_length)
     x = road.x - lateral * np.sin(road.heading)
     y = road.y + lateral * np.cos(road.heading)
     x[:, 0] = y[:, 0] = 0.
@@ -224,13 +226,14 @@ def _inside_lane(road, station, lateral, yaw):
                  (lateral + width <= np.interp(station, road.s, road.y_right_lane))).all())
 
 
-def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed):
+def _verify_pass(path, road, speed, actors, clear, side, sight, edge, elapsed,
+                 return_length=_RETURN_LENGTH):
     """Verify the nominal return and, for each emergence, return or brake in refuge.
 
     Drive through the return even if it takes longer than six seconds. After
     merging, verify a full stop and hold for the remainder of the forecast.
     """
-    end = np.interp(clear + _RETURN_LENGTH, road.s, path.arc)
+    end = np.interp(clear + return_length, road.s, path.arc)
     distance, velocity, _ = _motion(speed, path.target, _TIME)
     time = _TIME
     if end > distance[-1]:
@@ -425,7 +428,8 @@ class ManeuverPlannerV7:
             self._departed |= road.l0 * math.copysign(1., self._offset) > 1.
         self._last_distance = obs.distance_m
         centered = abs(road.l0) < .25 and abs(road.heading[0]) < .12
-        supported = road.navigation_valid and _road_support(road) > 5.
+        support = _road_support(road)
+        supported = road.navigation_valid and support > 5.
         if (self.maneuver_owner == "RETURNING" and centered and supported and
                 native_ok and not road.legal_hold):
             self.maneuver_owner = "NATIVE"
@@ -452,14 +456,17 @@ class ManeuverPlannerV7:
                 clear = max(0., self._clear - self._travel)
                 if road.obstruction_start_s <= clear + 2.5 or (aborting and road.native_corridor_blocked):
                     clear = max(clear, road.obstruction_end_s + 3.)
-                departure = max(5., self._departure - self._travel)
+                departures = (max(5., self._departure - self._travel),)
                 # After an interrupted shift, anchor the retry at the measured
                 # position while retaining the original clearance station.
                 offset = road.l0 if retry_hold else self._offset
             else:
                 self._travel = 0.
                 clear = road.obstruction_end_s + 3.
-                departure = min(12., max(8., road.obstruction_start_s - .25))
+                floor = 7.5 if road.obstruction_start_s < 8. else 8.
+                departure = min(12., max(floor, road.obstruction_start_s - .25))
+                # A wider shift can still need 8 m to meet the curvature limit.
+                departures = (departure, 8.) if departure < 8. else (departure,)
                 offset = 0.
             # A rear interval can still straddle station zero during a merge.
             # Check it against the actual return path, without restarting departure.
@@ -470,16 +477,29 @@ class ManeuverPlannerV7:
                 clear = 0.
             forecast = self._forecast(road, actors, active)
             static = tuple(o for o in actors if o.classification in STATIC_OBSTRUCTIONS)
-            paths = _screen(road, speed, static, departure, clear, returning, offset)
-            choices = []
-            for path in paths:
-                side = math.copysign(1., offset or path.offset or road.l0)
-                checked = _verify_pass(path, road, speed, actors, clear, side, *forecast)
-                if checked is not None:
-                    cost, gap, branches = checked
-                    choices.append((cost, path, gap, branches))
+
+            def verified_choices(return_length):
+                choices = []
+                for shift in departures:
+                    paths = _screen(road, speed, static, shift, clear, returning, offset,
+                                    return_length=return_length)
+                    for path in paths:
+                        side = math.copysign(1., offset or path.offset or road.l0)
+                        checked = _verify_pass(path, road, speed, actors, clear, side, *forecast,
+                                               return_length=return_length)
+                        if checked is not None:
+                            cost, gap, branches = checked
+                            choices.append((cost, path, gap, branches, shift))
+                    if choices:
+                        break
+                return choices
+
+            choices = verified_choices(_RETURN_LENGTH)
+            if not returning and (clear + _RETURN_LENGTH + 4.4 > support or
+                                  (not choices and clear + _COMPACT_RETURN_LENGTH + 2.4 <= support)):
+                choices.extend(verified_choices(_COMPACT_RETURN_LENGTH))
             if choices:
-                cost, path, gap, branches = min(choices, key=lambda item: item[0])
+                cost, path, gap, branches, departure = min(choices, key=lambda item: item[0])
                 # A stop incurs six seconds of dwell. Preserve native when its
                 # route progress lies within a 1.5 m regularization margin.
                 native_cost = -float(road.project(native_xy[-1])[0]) + (6. if desired < .4 else 0.)
@@ -500,11 +520,13 @@ class ManeuverPlannerV7:
         lane = _lane_path(road, _RETURN_LENGTH)
         if not road.legal_hold and supported and self.maneuver_owner == "NATIVE":
             follow = None
-            if (road.native_corridor_blocked and desired < .75 and road.obstruction_start_s > 6.5
-                    and road.obstruction_end_s + 3. + _RETURN_LENGTH + 4.4 > _road_support(road)):
-                # Gain visibility while preserving space for a later departure.
+            # Both returns have failed here. Stage even if the compact estimate
+            # fit, provided the route continues far enough to gain visibility.
+            if (road.native_corridor_blocked and desired < .75 and road.obstruction_start_s > 5.7
+                    and road.obstruction_end_s + 3. + _RETURN_LENGTH + 4.4 > support
+                    and road.obstruction_end_s + 3. + _COMPACT_RETURN_LENGTH + 2.4 <= road.s[-1]):
                 follow = _approach_stop(road, speed, actors, lane, ((2.5, 10), (1.5, 10), (1.5, 6)),
-                                        max_stop_s=road.obstruction_start_s - 6.)
+                                        max_stop_s=road.obstruction_start_s - 5.2)
             elif desired >= .75 and not native_ok:
                 follow = _approach_stop(road, speed, actors, lane,
                                         ((.7*desired, 15), (.4*desired, 15)))

@@ -231,6 +231,13 @@ class HegelB2DV7VadAgent(AutonomousAgent):
         row["step_ms"] = (time.perf_counter() - start) * 1000.
         self.telemetry_steps.append(row)
         if row["step"] % 100 == 0:
+            row["map_lines_debug"] = []
+            for line in obs.map_polylines[:40]:
+                pts = line.points_xy
+                row["map_lines_debug"].append([
+                    line.kind, round(line.confidence, 2),
+                    round(float(pts[:, 0].min()), 1), round(float(pts[:, 0].max()), 1),
+                    round(float(pts[:, 1].mean()), 2)])
             self._flush()
         return control
 

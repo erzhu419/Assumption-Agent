@@ -139,6 +139,72 @@ def test_camera_bounds_bridge_only_short_interior_occlusions():
     assert opp_l[gap].all() and opp_r[gap].all()
 
 
+@pytest.mark.parametrize("left,right,stray", [
+    (-1.75, 1.75, .25),
+    (-2.75, 1.75, .25),  # A narrower pair with the stray would also be valid.
+    (-1.75, 1.75, .7),   # The nearest pair is too narrow even after filtering.
+    (-.35, 3.15, .7),    # Only the near-edge fallback can form a valid pair.
+])
+def test_camera_bounds_select_valid_lane_despite_stray_divider(left, right, stray):
+    lines = tuple(MapPolylineV7(((4., d), (29., d)), kind) for d, kind in (
+        (left, "double_solid"), (right, "solid_boundary"), (stray, "broken_divider")))
+    road = build_corridor(replace(_scene(length=29.), map_polylines=lines))
+    assert maneuvers._road_support(road) == pytest.approx(29.)
+    np.testing.assert_allclose(road.y_left_lane, left)
+    np.testing.assert_allclose(road.y_right_lane, right)
+    assert road.opposing_left.all() and not road.opposing_right.any()
+
+
+def test_camera_bounds_backfill_only_missing_near_bumper_bracket():
+    # Individual markings already extend to the axle. Their first usable pair is at 2.5 m.
+    lines = tuple(MapPolylineV7(((0., 1.2*d), (2., 1.2*d), (2.5, 1.75*d), (29., 1.75*d)),
+                                "double_solid") for d in (-1., 1.))
+    road = build_corridor(replace(_scene(), map_polylines=lines))
+    assert maneuvers._road_support(road) == pytest.approx(29.)
+    seen = road.s <= 29. + 1.e-9
+    for bound in (road.y_left_lane, road.y_right_lane, road.y_left_road, road.y_right_road):
+        np.testing.assert_allclose(np.abs(bound[seen]), 1.75)
+        assert np.isnan(bound[~seen]).all()
+    assert road.opposing_left[seen].all() and road.opposing_right[seen].all()
+
+
+@pytest.mark.parametrize("kind", ["stop_sign_line", "traffic_light_line"])
+@pytest.mark.parametrize("near,far,confidence,hold", [
+    (5., 12., .8, False), (-2., 2., .38, False), (-2., 2., .8, True),
+])
+def test_stop_line_requires_confidence_and_route_overlap(kind, near, far, confidence, hold):
+    obs = _scene()  # A stopped ego behind a queued vehicle also responds to a light line.
+    line = MapPolylineV7(((8., near), (8., far)), kind, confidence)
+    road = build_corridor(replace(obs, map_polylines=obs.map_polylines + (line,)))
+    assert road.legal_hold is hold
+
+
+def test_short_bev_stages_inside_six_metres_on_continuing_route():
+    obs = replace(_scene(distance=5.6), map_polylines=_scene(length=24.).map_polylines)
+    approach = ManeuverPlannerV7().plan(obs)
+    assert approach.maneuver == "follow" and approach.verified_return_or_abort
+    assert 5.2 <= approach.min_obb_gap_m + 2.4 < 6.
+
+
+def test_compact_return_and_braking_refuge_fit_measured_bev():
+    scene = _scene(distance=5.3)
+    obs = replace(scene, obstacles=(replace(scene.obstacles[0], length_m=5.4),),
+                  map_polylines=_scene(length=28.5).map_polylines)
+    road = build_corridor(obs)
+    assert (road.obstruction_start_s, road.obstruction_end_s) == pytest.approx((6., 11.4))
+    support = maneuvers._road_support(road)
+    assert support == pytest.approx(28.5)
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "bypass-left" and plan.maneuver_owner == "BYPASS_COMMITTED"
+    assert plan.verified_return_or_abort and "nominal:return" in plan.contingencies
+    assert plan.min_obb_gap_m >= .25
+    clear = road.obstruction_end_s + 3.
+    station, lateral = road.project(plan.trajectory_xy)
+    np.testing.assert_allclose(lateral[station >= clear + 9.5], 0., atol=1.e-8)
+    tail = maneuvers.brake_distances(plan.target_speed_mps, np.array([6.])).max()
+    assert clear + 9.5 + tail + 2.4 <= support < clear + 11.5 + tail + 2.4
+
+
 def test_bounded_bev_stages_then_commits_with_verified_return():
     planner = ManeuverPlannerV7()
     lines = _scene(length=29.5).map_polylines
@@ -150,8 +216,8 @@ def test_bounded_bev_stages_then_commits_with_verified_return():
     assert approach.maneuver == "follow" and approach.maneuver_owner == "NATIVE"
     assert approach.target_speed_mps > 0. and approach.verified_return_or_abort
     # On this straight path the minimum box gap plus the front overhang is axle standoff.
-    assert approach.min_obb_gap_m + 2.4 >= 6.
-    assert ManeuverPlannerV7().plan(replace(far, speed_mps=5.)).maneuver == "wait"
+    assert approach.min_obb_gap_m + 2.4 >= 5.2
+    assert ManeuverPlannerV7().plan(replace(far, speed_mps=6.)).maneuver == "wait"
     # A crossing at six seconds clears the initial pose but conflicts with every approach.
     cross = ObstacleV7("cross", (3.7, -30.), "moving_vehicle", math.pi/2, velocity_xy=(0., 5.))
     conflict = replace(far, obstacles=far.obstacles + (cross,))
