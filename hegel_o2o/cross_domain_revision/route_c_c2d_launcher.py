@@ -265,15 +265,27 @@ def authenticate_c2c_r1_to_r5_archives(prior_dirs, prior_leases, *, synthetic=Fa
                 archived_campaign_ids=[_read_record(d / c2c.OUTER_RECEIPT)["campaign_id"] for d in dirs], **_CARRY)
 
 
-def _authorization(synthetic):
+def _build_authorization(synthetic):
     _require(type(synthetic) is bool, "Invalid C2d mode")
     if not synthetic:
         _require(valid_sha256(PUBLISHED_C2D_CPU_CERTIFICATE_SHA256) and C2D_BUDGET_AMENDMENT_RATIFIED is True
                  and all(x is not None for x in (AUTHORIZED_C2D_GROSS_CAP_GPU_H,
                          AUTHORIZED_C2D_COMBINED_CEILING_GPU_H, AUTHORIZED_C2D_CUMULATIVE_CEILING_GPU_H,
-                         AUTHORIZED_C2D_STAGE_CAPS_EXACT))
-                 and _C2D_LAUNCH_PIN.is_file() and valid_sha256(_file(_C2D_LAUNCH_PIN).read_text("ascii").strip()),
-                 "C2d GPU execution held pending CPU certification, budget ratification and independent pin")
+                         AUTHORIZED_C2D_STAGE_CAPS_EXACT)),
+                 "C2d launch held pending CPU certification and budget ratification")
+
+
+def _execution_authorization(synthetic, pin_path=None):
+    """Return the independent digest for production or a supplied rehearsal pin."""
+    _build_authorization(synthetic)
+    if not synthetic:
+        _require(_C2D_LAUNCH_PIN.is_file() and (pin_path is None or _path(pin_path) == _C2D_LAUNCH_PIN),
+                 "C2d GPU execution held pending independent launch pin")
+        pin_path = _C2D_LAUNCH_PIN
+    if pin_path is not None:
+        digest = _file(pin_path).read_text("ascii").strip()
+        _require(valid_sha256(digest), "Invalid independent C2d launch pin")
+        return digest
 
 
 def _timing(gross):
@@ -330,9 +342,24 @@ def _check_paths(m):
                                                           C2D_POST_RELEASE_RECEIPT)), "Overlapping C2d outputs")
 
 
-def _check_c2d_manifest(m, synthetic=False, expected_host=None):
+def _check_manifest_publish_path(path, m):
+    target = _resolved(str(_destination(path)))
+    dirs, leases = _archive_paths(m["archived_prior_attempts"])
+    protected = (*dirs, *leases, m["out_dir"], m["consumption_marker_path"], m["lease_path"],
+                 m["registry_dir"], m["release_evidence_path"], m["datasets_dir"],
+                 _C2D_LAUNCH_PIN, c2c.runner._LAUNCH_PIN, runner._DOCS / proto.ROUTE_C_C2D_CPU_CERTIFICATE_NAME,
+                 m.get("model"), m.get("parent_ledger"), *m.get("source_adapters", {}).values())
+    _require(not any(c2c._paths_overlap(target, _resolved(str(other))) for other in protected if other is not None),
+             "Overlapping C2d manifest publication path")
+    return target
+
+
+def _check_c2d_manifest(m, synthetic=False, expected_host=None, *, require_pin=True):
     """Check the signed launch contract. The owner opens the private archives once at preflight."""
-    _authorization(synthetic)
+    if require_pin:
+        _execution_authorization(synthetic)
+    else:
+        _build_authorization(synthetic)
     _require(m["protocol"] == proto.ROUTE_C_C2D_PROTOCOL and m["amendment_id"] == C2D_AMENDMENT_ID
              and m["campaign_id"].startswith(C2D_CAMPAIGN_ID_PREFIX) and m["job_id"].strip()
              and m["host"].strip() and (expected_host is None or m["host"] == expected_host)
@@ -381,7 +408,7 @@ def build_c2d_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, prio
                               model=None, parent_ledger=None, source_adapters=None, caps=None,
                               gross_exclusive_cap_gpu_h_exact=None, amended_combined_ceiling_gpu_h=None,
                               amended_cumulative_ceiling_gpu_h=None):
-    _authorization(synthetic)
+    _build_authorization(synthetic)
     out, datasets = _destination(out_dir), _path(datasets_dir)
     cert, digest = runner._certificate(datasets, synthetic)
     preview = cert["prospective_repricing_preview"]
@@ -428,7 +455,7 @@ def build_c2d_launch_manifest(*, out_dir, datasets_dir, lease_path, job_id, prio
         _require(model and parent_ledger and source_adapters, "Missing C2d production sources")
         manifest.update(model=str(_path(model)), parent_ledger=str(_path(parent_ledger)),
                         source_adapters={cell: str(_path(path)) for cell, path in source_adapters.items()})
-    _check_c2d_manifest(manifest, synthetic)
+    _check_c2d_manifest(manifest, synthetic, require_pin=False)
     return manifest
 
 
@@ -444,7 +471,8 @@ def _worker(rank, parent_pid):
         ready = json.loads(sys.stdin.readline())
         _require(ready["command"] == "LEASE_READY", "Missing C2d lease")
         path, digest, synthetic = _file(ready["manifest_path"]), ready["manifest_sha256"], ready["synthetic"]
-        _authorization(synthetic)
+        pin = _execution_authorization(synthetic)
+        _require(synthetic or pin == digest, "Changed C2d launch pin")
         m = _read_record(path, digest)
         supervisor = proto.JobLifetimeReservationSupervisor(m["lease_path"])
         os.environ.update(RANK=str(rank), LOCAL_RANK=str(rank), WORLD_SIZE=str(m["world_size"]), MASTER_ADDR="127.0.0.1")
@@ -564,11 +592,12 @@ class _Campaign(c2c._Campaign):
         self.set_allocation_start(self.body["common_exclusive_start_epoch"])
         if cli_error:
             raise cli_error
-        digest = _file(pin_path).read_text("ascii").strip()
-        _require(valid_sha256(digest) and (self.synthetic or _path(pin_path) == _C2D_LAUNCH_PIN),
-                 "Invalid independent C2d launch pin")
+        if pin_path is None:
+            pin_path = _C2D_LAUNCH_PIN
+        digest = _execution_authorization(self.synthetic, pin_path)
         m = self.manifest = _read_record(_file(self.path), digest)
-        cert = _check_c2d_manifest(m, self.synthetic, socket.gethostname())
+        # The pin already authenticated these exact bytes.
+        cert = _check_c2d_manifest(m, self.synthetic, socket.gethostname(), require_pin=False)
         self.g_stats = cert["per_cell_stats"]["G"]
         _require((supplied is None or _path(supplied) == self.marker_path)
                  and all(m[k] == self.body[k] for k in ("out_dir", "consumption_marker_path", "job_id",
@@ -745,7 +774,7 @@ class _Campaign(c2c._Campaign):
 def run_c2d_campaign(manifest_path, pin_path=None, *, synthetic=False, out_dir=None, consumption_marker_path=None,
                      expected_job_id=None, common_exclusive_start_epoch=None, foreign_process_probe=None,
                      poll_interval_seconds=.25, heartbeat_timeout_seconds=None, probe_timeout_seconds=5., _cli_error=None):
-    _authorization(synthetic)
+    _build_authorization(synthetic)
     campaign = _Campaign(time.perf_counter(), c2c_proto._utc_now(), synthetic, foreign_process_probe)
     handlers = {}
     try:
@@ -764,7 +793,7 @@ def run_c2d_campaign(manifest_path, pin_path=None, *, synthetic=False, out_dir=N
             print(f"Cannot declare C2d allocation: {exc}", file=sys.stderr)
             return 1
         try:
-            campaign.preflight(pin_path or _C2D_LAUNCH_PIN, consumption_marker_path, poll_interval_seconds,
+            campaign.preflight(pin_path, consumption_marker_path, poll_interval_seconds,
                                heartbeat_timeout_seconds, probe_timeout_seconds, _cli_error)
             campaign.execute()
         except c2c._Stop as exc:
@@ -1017,9 +1046,10 @@ def main(argv=None):
     if name == "launch":
         return run_c2d_campaign(**args)
     if name == "build-manifest":
-        path = _destination(args.pop("manifest_path"))
+        path = args.pop("manifest_path")
         sources = {c: args.pop("source_" + c.lower()) for c in _CELLS}
         manifest = build_c2d_launch_manifest(**args, source_adapters=sources)
+        path = _check_manifest_publish_path(path, manifest)
         path.parent.mkdir(parents=True, exist_ok=True)
         _publish_once(path, manifest)
         result = dict(manifest_path=str(path), manifest_sha256=_file_digest(path))

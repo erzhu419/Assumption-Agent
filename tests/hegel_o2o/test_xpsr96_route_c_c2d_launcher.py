@@ -1,7 +1,9 @@
 """CPU contracts for C2d archive custody, the allocation owner and its controller."""
 
+from contextlib import nullcontext
 from decimal import Decimal
 from hashlib import sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import runpy
 import signal
 import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -266,6 +269,171 @@ def test_manifest_preview_and_authorization(tmp_path, datasets, archives, monkey
                    dict(expected_gpu_uuid_sha256s=["0" * 64, "1" * 64])):
         with pytest.raises(ValueError):
             launcher._check_c2d_manifest(production | change)
+
+
+def _production_build_args(root, patch):
+    cert = _load(runner._DOCS / proto.ROUTE_C_C2D_CPU_CERTIFICATE_NAME)
+    preview = cert["prospective_repricing_preview"]
+    patch.setattr(runner, "_certificate", Mock(return_value=(cert, launcher.PUBLISHED_C2D_CPU_CERTIFICATE_SHA256)))
+    patch.setattr(launcher, "C2D_BUDGET_AMENDMENT_RATIFIED", True)
+    patch.setattr(launcher, "AUTHORIZED_C2D_STAGE_CAPS_EXACT", preview["caps"])
+    patch.setattr(launcher, "AUTHORIZED_C2D_GROSS_CAP_GPU_H", preview["gross_exclusive_cap_gpu_h_exact"])
+    patch.setattr(launcher, "AUTHORIZED_C2D_COMBINED_CEILING_GPU_H", preview["combined_at_cap_gpu_h_exact"])
+    patch.setattr(launcher, "AUTHORIZED_C2D_CUMULATIVE_CEILING_GPU_H", preview["cumulative_at_cap_gpu_h_exact"])
+    patch.setattr(launcher.socket, "gethostname", lambda: "test-host")
+    for name in c2c._SCHEDULER_JOB_VARS:
+        patch.delenv(name, raising=False)
+
+    attempt = root / "attempt"
+    dirs = [attempt / f"r{i}" for i in range(1, 6)]
+    leases = [attempt / f"lease{i}" for i in range(1, 6)]
+    history = dict(archived_campaign_ids=[p.name for p in dirs],
+                   archived_prior_attempts=[dict(prior_out_dir=str(d), prior_lease_path=str(lease),
+                                                 task_id=f"t{i}", lease_id=lease.name)
+                                            for i, (d, lease) in enumerate(zip(dirs, leases), 1)])
+    patch.setattr(launcher, "authenticate_c2c_r1_to_r5_archives", Mock(return_value=history))
+    parent = root / "parent.json"
+    parent.touch()
+    sources = {}
+    for cell in proto.C2D_CELLS:
+        adapter = root / cell
+        adapter.mkdir()
+        (adapter / "adapter.pt").touch()
+        digest = cert["cells"][cell]["source_adapter_sha256"]
+        _write(adapter / "xpsr96_adapter.json", dict(adapter_sha256=digest))
+        sources[cell] = dict(source_adapter_sha256=digest,
+                             source_parent_ledger_sha256=cert["source_parent_ledger_sha256"])
+    patch.setattr(runner.c2, "_source_event", lambda cell, ledger, synthetic: (None, sources[cell]))
+    return ["build-manifest", "--manifest", str(root / "manifest.json"), "--job-id", "t900001",
+            "--out-dir", str(attempt / "out"), "--datasets-dir", str(root / "datasets"),
+            "--lease-path", str(root / "lease.json"), "--common-exclusive-start-epoch", str(c2c._epoch()),
+            "--prior-dirs", *map(str, dirs), "--prior-leases", *map(str, leases),
+            "--model", str(root / "model"), "--parent-ledger", str(parent),
+            "--source-h", str(root / "H"), "--source-g", str(root / "G")]
+
+
+def test_manifest_publication_isolation(tmp_path, monkeypatch):
+    pin = tmp_path / "independent.sha256"
+    monkeypatch.setattr(launcher, "_C2D_LAUNCH_PIN", pin)
+    monkeypatch.setattr(runner, "_C2D_LAUNCH_PIN", pin)
+    args = _production_build_args(tmp_path, monkeypatch)
+    registry, evidence = tmp_path / "registry", tmp_path / "release.json"
+    args.extend(["--registry-dir", str(registry), "--release-evidence-path", str(evidence)])
+    attempt = tmp_path / "attempt"
+    out, marker = attempt / "out", attempt / launcher.C2D_CONSUMPTION_MARKER_NAME
+    before = set(tmp_path.rglob("*"))
+    for target in (tmp_path / "lease.json", marker, out, out / "nested" / "manifest.json",
+                   tmp_path / "datasets" / "manifest.json", attempt / "r1" / "manifest.json", attempt / "lease1",
+                   attempt, registry / "manifest.json", evidence, tmp_path / "model" / "manifest.json",
+                   tmp_path / "parent.json", tmp_path / "H" / "manifest.json", tmp_path / "G" / "manifest.json", pin):
+        args[args.index("--manifest") + 1] = str(target)
+        reason = "Reserved publication path" if target == pin else "Overlapping C2d manifest publication path"
+        with pytest.raises(ValueError, match=reason):
+            launcher.main(args)
+        assert set(tmp_path.rglob("*")) == before
+
+
+def _check_production_worker_pin(patch, path, manifest, digest, pin):
+    # Drive rank 1 through the real pin checks without redirecting pytest's stdout or starting a GPU group.
+    lease = dict(status="active", lease_id="test-lease", worker_failed=False, owner_pid=os.getppid(),
+                 worker_pids=[0, os.getpid()], **{k: manifest[k] for k in ("job_id", "host", "gpu_indices")})
+    commands = [dict(command="LEASE_READY", manifest_path=str(path), manifest_sha256=digest, synthetic=False,
+                     lease_id=lease["lease_id"]),
+                dict(command="RUN_STAGE", cell="H", stage="canary", heartbeat_dir=str(path.parent)),
+                dict(command="STORE_READY", port=12345), dict(command="STOP")]
+    replies = StringIO()
+    stdin = StringIO("\n".join(map(json.dumps, commands)))
+    patch.setattr(launcher, "sys", SimpleNamespace(platform="test", stdin=stdin))
+    patch.setattr(launcher, "os", SimpleNamespace(getpid=os.getpid, getppid=os.getppid, environ={}, devnull=os.devnull,
+                                                 dup=lambda fd: fd, dup2=lambda *a: None,
+                                                 fdopen=lambda *a, **kw: nullcontext(replies)))
+    patch.setattr(proto.JobLifetimeReservationSupervisor, "recover_after_restart", lambda self: lease)
+    patch.setattr(runner, "_heartbeat", lambda: None)
+    patch.setattr(runner.c2c, "_heartbeat", runner._heartbeat)
+    patch.setattr(runner.nt, "xpsr_distributed", nullcontext)
+    patch.setattr(runner, "_run", Mock())
+    patch.setattr(runner, "_release_cuda_cache", lambda: None)
+    patch.setattr(runner, "_manifest", Mock(wraps=runner._manifest))
+    pin.write_text("0" * 64)
+    with pytest.raises(ValueError, match="Changed C2d launch pin"):
+        launcher._worker(1, os.getppid())
+    runner._run.assert_not_called()
+    pin.write_text(digest + "\n")
+    stdin.seek(0)
+    assert launcher._worker(1, os.getppid()) == 0
+    assert json.loads(replies.getvalue())["returncode"] == 0
+    runner._manifest.assert_called_once_with(path, "H", "canary")
+    runner._run.assert_called_once()
+
+
+def test_two_phase_production_build_then_independent_pin(tmp_path, monkeypatch, capsys):
+    path, pin = tmp_path / "manifest.json", tmp_path / "independent.sha256"
+    with monkeypatch.context() as patch:
+        patch.setattr(launcher, "_C2D_LAUNCH_PIN", pin)
+        patch.setattr(runner, "_C2D_LAUNCH_PIN", pin)
+        popen = Mock(side_effect=AssertionError("Unexpected worker dispatch"))
+        acquire = Mock(side_effect=AssertionError("Unexpected acquisition"))
+        patch.setattr(subprocess, "Popen", popen)
+        patch.setattr(launcher._Campaign, "acquire", acquire)
+        args = _production_build_args(tmp_path, patch)
+        assert not pin.exists()
+        assert launcher.main(args) == 0
+        raw = path.read_bytes()
+        digest = sha256(raw).hexdigest()
+        assert json.loads(capsys.readouterr().out) == dict(manifest_path=str(path), manifest_sha256=digest)
+        manifest = json.loads(raw)
+        out, lease, marker = (Path(manifest[k]) for k in ("out_dir", "lease_path", "consumption_marker_path"))
+        assert not any(p.exists() for p in (out, lease, marker, pin))
+        popen.assert_not_called()
+        acquire.assert_not_called()
+        launcher._check_c2d_manifest(manifest, synthetic=False, require_pin=False)
+        with pytest.raises(ValueError, match="held"):
+            launcher._check_c2d_manifest(manifest, synthetic=False, require_pin=True)
+
+        def rejected(case, reason):
+            assert launcher.run_c2d_campaign(path, synthetic=False) == 1
+            outer = launcher.verify_c2d_outer_receipt(out)
+            assert outer["status"] == "preflight_failed" and reason in outer["error"]
+            assert not outer["worker_pids"] and outer["lease_id"] is None and not lease.exists()
+            popen.assert_not_called()
+            acquire.assert_not_called()
+            with pytest.raises(ValueError, match=reason):
+                runner._manifest(path, "H", "canary")
+            # Each declaration consumes its marker. Keep its receipt and marker together for this case.
+            (tmp_path / "attempt").rename(tmp_path / case)
+
+        rejected("missing", "held")
+        pin.write_text("not-a-sha256")
+        rejected("malformed", "launch pin")
+        pin.write_text("0" * 64)
+        rejected("stale", "digest mismatch")
+        pin.write_text(digest + "\n")
+        path.write_bytes(raw[:-1] + b" ")
+        assert _load(path) == manifest
+        rejected("changed-byte", "digest mismatch")
+
+        path.write_bytes(raw)
+        assert launcher._execution_authorization(False) == digest
+        other = tmp_path / "other.sha256"
+        other.write_text(digest)
+        with pytest.raises(ValueError, match="held"):
+            launcher._execution_authorization(False, other)
+        launcher._check_c2d_manifest(manifest, False, require_pin=True)
+        owner = launcher._Campaign(launcher.time.perf_counter(), c2c_proto._utc_now(), False, None)
+        owner.declare(path, manifest, None, None, None, None)
+        owner.preflight(pin, None, .25, None, 5., None)
+        assert owner.manifest == manifest and owner.body["manifest_sha256"] == digest
+        assert runner._manifest(path, "H", "canary") == (manifest, digest)
+        _check_production_worker_pin(patch, path, manifest, digest, pin)
+        popen.assert_not_called()
+        acquire.assert_not_called()
+        assert not lease.exists()
+
+    assert launcher.C2D_BUDGET_AMENDMENT_RATIFIED is False
+    assert all(getattr(launcher, "AUTHORIZED_C2D_" + k) is None for k in
+               ("GROSS_CAP_GPU_H", "COMBINED_CEILING_GPU_H", "CUMULATIVE_CEILING_GPU_H", "STAGE_CAPS_EXACT"))
+    assert launcher._C2D_LAUNCH_PIN == runner._C2D_LAUNCH_PIN
+    assert not runner._C2D_LAUNCH_PIN.exists() and not c2c.runner._LAUNCH_PIN.exists()
 
 
 def test_archive_isolation(tmp_path, datasets, archives):
