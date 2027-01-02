@@ -18,7 +18,7 @@ from hegel_contingency.v7 import (
     vad_obstacles_v7, verify_trajectory_poststop_safety,
 )
 from hegel_contingency.v7 import maneuver_planner as maneuvers
-from hegel_contingency.v7.corridor import _bounds
+from hegel_contingency.v7.corridor import _bounds, _markings
 from hegel_contingency.v7.poststop_verifier import sat_gaps
 
 with patch.object(sys, "path", sys.path.copy()):
@@ -96,6 +96,64 @@ def test_all_sensor_classes_and_bounded_motion_compensated_memory():
     assert digests[0] == digests[1]
 
 
+def test_temporal_memory_suppresses_brief_stationary_velocity_spike_and_promotes_real_departure():
+    parked = ObstacleV7("car", (8.3, 1.1), "stationary_vehicle")
+    spike = replace(parked, classification="moving_vehicle", velocity_xy=(1.4, 0.))
+
+    def observe(memory, vehicle, speed=0.):
+        (actual,), _ = memory.update((vehicle,), (), speed)
+        return actual
+
+    def replay(second):
+        memory = TemporalMemoryV7()
+        assert observe(memory, parked) == parked
+        assert observe(memory, second) == parked
+        assert observe(memory, spike) == parked
+        return memory
+
+    memory = replay(spike)
+    # Same odometry and emitted vehicle, but two moving ticks versus one.
+    assert memory.temporal_memory_digest == replay(spike).temporal_memory_digest
+    assert memory.temporal_memory_digest != replay(parked).temporal_memory_digest
+    assert observe(memory, spike) == spike
+    assert memory.update((), (), 0.) == ((), ())
+    assert observe(memory, spike) == spike
+
+    observe(memory, parked)
+    fast = replace(spike, velocity_xy=(2.5, 0.))
+    assert observe(memory, fast) == fast
+    assert observe(memory, spike) == spike
+
+    # Two 20 cm shifts exceed the original anchor despite a close frame-to-frame match.
+    observe(memory, parked)
+    shifted = replace(spike, center_xy=(8.5, 1.1))
+    assert observe(memory, shifted) == replace(parked, center_xy=shifted.center_xy)
+    departing = replace(spike, center_xy=(8.7, 1.1))
+    assert observe(memory, departing) == departing
+
+    # Ego motion alone moves the measured center by 40 cm over two ticks.
+    observe(memory, parked)
+    for x in (8.1, 7.9):
+        measured = replace(spike, track_id="new-row", center_xy=(x, 1.1))
+        assert observe(memory, measured, 4.) == replace(parked, track_id="new-row", center_xy=(x, 1.1))
+    assert observe(memory, parked) == parked
+    assert observe(memory, spike) == parked
+
+
+def test_temporal_memory_retains_near_end_map_truncation():
+    memory = TemporalMemoryV7()
+    # Equal centroids and far ends isolate the near-end coverage check.
+    full = MapPolylineV7(((-10., 0.), (27., 0.), (29., 0.)), "centerline")
+    short = replace(full, points_xy=((8., 0.), (9., 0.), (29., 0.)))
+    memory.update((), (full,), 2.)
+    for tick in range(1, 6):
+        _, (current, remembered) = memory.update((), (short,), 2.)
+        assert current is short
+        assert remembered.points_xy[0, 0] == pytest.approx(-10. - .1*tick)
+        assert remembered.confidence == pytest.approx(.8**tick)
+    assert memory.update((), (short,), 2.)[1] == (short,)
+
+
 def test_map_memory_deduplicates_full_replacement_but_keeps_truncated_tip():
     memory = TemporalMemoryV7()
     full = MapPolylineV7(((0., -1.75), (29., -1.75)), "double_solid")
@@ -144,6 +202,17 @@ def test_clean_road_native_anchor_and_no_timer_release():
     native = planner.plan(replace(obs, native_trajectory_xy=path))
     assert native.maneuver == "native"
     np.testing.assert_array_equal(native.trajectory_xy, path)
+
+
+def test_markings_retain_cyclic_folded_maptr_polylines():
+    x = np.r_[np.arange(15., 30., .5), np.arange(-30., 15., .5)]
+    lines = tuple(MapPolylineV7(_road_xy(x, y, 0.), kind) for y, kind in (
+        (0., "centerline"), (-1.75, "broken_divider")))
+    road = build_corridor(replace(_scene(), map_polylines=lines))
+    assert maneuvers._road_support(road) == pytest.approx(29.5)
+
+    crossing = MapPolylineV7(((10., -2.), (10.5, 2.)), "broken_divider")
+    assert not list(_markings((crossing,), road.s, road.x, road.y, road.heading))
 
 
 def test_camera_bounds_bridge_only_short_interior_occlusions():
@@ -302,12 +371,16 @@ def test_camera_half_lane_backfills_only_within_near_blind_spot():
     zero = np.zeros_like(s)
     for start in (6.5, 7.):
         lines = tuple(MapPolylineV7(((start, y), (29.5, y)), kind) for y, kind in (
-            (0., "centerline"), (-1.18, "broken_divider")))
+            (0., "centerline"), (-1.28, "broken_divider")))
         left, right, _, _, _, _ = _bounds(lines, s, s, zero, zero)
         supported = (s <= 29.5) & ((s >= start) | (start <= 6.5))
-        np.testing.assert_allclose(left[supported], -1.18)
-        np.testing.assert_allclose(right[supported], 1.18)
+        np.testing.assert_allclose(left[supported], -1.28)
+        np.testing.assert_allclose(right[supported], 1.28)
         assert np.isnan(left[~supported]).all() and np.isnan(right[~supported]).all()
+
+        narrow = MapPolylineV7(((start, -1.18), (29.5, -1.18)), "double_solid")
+        left, right, _, _, _, _ = _bounds((lines[0], narrow), s, s, zero, zero)
+        assert np.isnan(left).all() and np.isnan(right).all()
 
 
 @pytest.mark.parametrize("kind", ["stop_sign_line", "traffic_light_line"])
@@ -862,6 +935,8 @@ def test_live_three_arm_attempt_isolation(tmp_path, arm):
                                [65. if has_route else 20., 0.], atol=1.e-10)
     assert row["corridor_summary"] == dict(
         navigation_valid=True, road_support_m=pytest.approx(60. if has_route else 20.),
+        yl_road_0=-5.25, yl_lane_0=-1.75, yr_lane_0=1.75, yr_road_0=1.75,
+        yl_road_20=-5.25, yr_lane_20=1.75, valid_frac=1.,
         l0=0., native_corridor_blocked=True, obstruction_start_s=11.6, obstruction_end_s=16.4,
         n_map_lines=3, map_s_max=60.)
     if arm == "VAD_V7_MANEUVER":

@@ -81,6 +81,10 @@ def _pedals(control):
     return {k: float(getattr(control, k)) for k in ("throttle", "brake", "steer")}
 
 
+def _bound(value):
+    return round(float(value), 2) if math.isfinite(value) else None
+
+
 def _kinematics(actor):
     return dict(track_id=actor.track_id, cls=actor.classification,
                 x=float(actor.center_xy[0]), y=float(actor.center_xy[1]),
@@ -110,6 +114,7 @@ class HegelB2DV7VadAgent(AutonomousAgent):
         self._gps_pos = None
         self.last_observation = self.last_plan = None
         self.telemetry_steps = []
+        self._supp0_debug_count = 0
         self.telemetry_path = None
         if config.get("telemetry_path"):
             self.telemetry_path = Path(config["telemetry_path"])
@@ -196,6 +201,9 @@ class HegelB2DV7VadAgent(AutonomousAgent):
             peak = torch.cuda.max_memory_allocated(self.vad_backend.device) / (1024. ** 2)
         start_s, end_s = corridor.obstruction_start_s, corridor.obstruction_end_s
         max_map_x = max((float(np.max(line.points_xy[:, 0])) for line in obs.map_polylines), default=0.)
+        support = _road_support(corridor)
+        i20 = min(40, len(corridor.s) - 1)
+        valid = np.isfinite(corridor.y_left_road) & np.isfinite(corridor.y_right_road)
         row = dict(
             step=len(self.telemetry_steps), decision_ns=ns, decision_frame=decision,
             capture_frame=capture, measurement_age_s=(decision - capture) * .05,
@@ -209,7 +217,11 @@ class HegelB2DV7VadAgent(AutonomousAgent):
             local_command_xy=np.asarray(obs.navigation.local_command_xy).tolist(),
             navigation_waypoints_local=np.asarray(obs.navigation.navigation_waypoints_local).tolist(),
             corridor_summary=dict(
-                navigation_valid=corridor.navigation_valid, road_support_m=_road_support(corridor),
+                navigation_valid=corridor.navigation_valid, road_support_m=support,
+                yl_road_0=_bound(corridor.y_left_road[0]), yl_lane_0=_bound(corridor.y_left_lane[0]),
+                yr_lane_0=_bound(corridor.y_right_lane[0]), yr_road_0=_bound(corridor.y_right_road[0]),
+                yl_road_20=_bound(corridor.y_left_road[i20]), yr_lane_20=_bound(corridor.y_right_lane[i20]),
+                valid_frac=round(float(valid[corridor.s <= 30.].mean()), 3),
                 l0=round(corridor.l0, 3), native_corridor_blocked=corridor.native_corridor_blocked,
                 obstruction_start_s=round(start_s, 2) if math.isfinite(start_s) else None,
                 obstruction_end_s=round(end_s, 2) if math.isfinite(end_s) else None,
@@ -230,14 +242,20 @@ class HegelB2DV7VadAgent(AutonomousAgent):
                 row["trajectory_xy"] = np.asarray(plan.trajectory_xy).tolist()
         row["step_ms"] = (time.perf_counter() - start) * 1000.
         self.telemetry_steps.append(row)
-        if row["step"] % 100 == 0:
+        periodic = row["step"] % 100 == 0
+        debug_zero = support == 0. and self._supp0_debug_count < 15
+        if debug_zero:
+            self._supp0_debug_count += 1
+        if periodic or debug_zero:
             row["map_lines_debug"] = []
             for line in obs.map_polylines[:40]:
                 pts = line.points_xy
                 row["map_lines_debug"].append([
                     line.kind, round(line.confidence, 2),
                     round(float(pts[:, 0].min()), 1), round(float(pts[:, 0].max()), 1),
-                    round(float(pts[:, 1].mean()), 2)])
+                    round(float(pts[:, 1].mean()), 2),
+                    round(float(pts[0, 0]), 1), round(float(pts[-1, 0]), 1)])
+        if periodic:
             self._flush()
         return control
 

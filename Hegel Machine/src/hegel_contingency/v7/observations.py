@@ -129,13 +129,16 @@ class TemporalMemoryV7:
         c, s = math.cos(turn), math.sin(turn)
         rotation = np.array([[c, -s], [s, c]])
         delta = np.array([ds * math.cos(turn / 2.), ds * math.sin(turn / 2.)])
-        current = [(o, 0.) for o in obstacles if o.classification in STATIC_OBSTRUCTIONS
-                   or o.classification in ("traffic_sign", "traffic_light")]
+        obstacles = list(obstacles)
+        parked = []
         retained = []
-        for o, age in self._static:
+        for o, age, origin, streak in self._static:
             if age + dt > .25 + 1e-9:
                 continue
             xy = (o.center_xy - delta) @ rotation
+            if o.classification == "stationary_vehicle":
+                origin = tuple(xy if origin is None else (origin - delta) @ rotation)
+                parked.append((xy, origin, streak))
             if any((o.classification == new.classification or
                     (o.classification == "stationary_vehicle" and new.classification == "moving_vehicle"))
                    and math.dist(xy, new.center_xy) < .9 for new in obstacles):
@@ -144,34 +147,55 @@ class TemporalMemoryV7:
             old = replace(o, track_id=o.track_id if age else "past-%g-%s" % (self._time, o.track_id),
                           center_xy=tuple(xy), yaw_rad=o.yaw_rad - turn,
                           velocity_xy=tuple(o.velocity_xy @ rotation), confidence=o.confidence * .8)
-            current.append((old, age + dt))
-            retained.append(old)
-        self._static = current
+            retained.append((old, age + dt, origin, 0))
+
+        current = []
+        for i, o in enumerate(obstacles):
+            if (o.classification in STATIC_OBSTRUCTIONS
+                    or o.classification in ("traffic_sign", "traffic_light")):
+                current.append((o, 0., None, 0))
+            elif o.classification == "moving_vehicle" and parked:
+                # Match the latest center, but measure departure from the last stationary fix.
+                distance, j = min((math.dist(xy, o.center_xy), j)
+                                  for j, (xy, _, _) in enumerate(parked))
+                if distance > .6:
+                    continue
+                _, origin, streak = parked.pop(j)
+                streak += 1
+                if (streak < 3 and math.hypot(*o.velocity_xy) < 2.5
+                        and math.dist(origin, o.center_xy) <= .35):
+                    obstacles[i] = replace(o, classification="stationary_vehicle", velocity_xy=(0., 0.))
+                    current.append((obstacles[i], 0., origin, streak))
+        self._static = current + retained
 
         lines = [(line, 0.) for line in map_polylines]
         centers = []
         for line in map_polylines:
             pts = np.asarray(line.points_xy)
-            centers.append((line.kind, pts.mean(axis=0), float(pts[:, 0].max())))
+            centers.append((line.kind, pts.mean(axis=0),
+                            float(pts[:, 0].min()), float(pts[:, 0].max())))
         for line, age in self._lines:
             if age + dt > .25 + 1e-9:
                 continue
             xy = (line.points_xy - delta) @ rotation
             center = xy.mean(axis=0)
-            mem_max_x = float(xy[:, 0].max())
-            if not any(k == line.kind and math.dist(center, p) < 1.5 and cur_max_x >= mem_max_x - 1.
-                       for k, p, cur_max_x in centers):
+            mem_min_x, mem_max_x = float(xy[:, 0].min()), float(xy[:, 0].max())
+            if not any(k == line.kind and math.dist(center, p) < 1.5
+                       and cur_min_x <= mem_min_x + 1. and cur_max_x >= mem_max_x - 1.
+                       for k, p, cur_min_x, cur_max_x in centers):
                 lines.append((replace(line, points_xy=xy, confidence=line.confidence * .8), age + dt))
         self._lines = lines
-        return tuple(obstacles) + tuple(retained), tuple(line for line, age in lines)
+        return tuple(obstacles) + tuple(o for o, *_ in retained), tuple(line for line, age in lines)
 
     @property
     def temporal_memory_digest(self):
         digest = sha256(np.asarray(self._history, dtype="<f8").tobytes())
-        for o, age in self._static:
+        for o, age, origin, streak in self._static:
             digest.update(repr((o.track_id, o.classification, o.occluder_capable)).encode())
             digest.update(np.asarray((*o.center_xy, *o.velocity_xy, o.yaw_rad, o.length_m,
                                       o.width_m, o.confidence, age), dtype="<f8").tobytes())
+            if origin is not None:
+                digest.update(np.asarray((*origin, streak), dtype="<f8").tobytes())
         for line, age in self._lines:
             digest.update(line.kind.encode())
             digest.update(np.asarray((line.confidence, age, len(line.points_xy)), dtype="<f8").tobytes())

@@ -202,11 +202,11 @@ def _markings(lines, s, x, y, heading):
             continue
         if a[0] > a[-1]:
             a, b = a[::-1], b[::-1]
-        if a[-1] - a[0] < 2. or np.ptp(b) > .5 * (a[-1] - a[0]):
-            continue
         if np.any(np.diff(a) < 0.):
             order = np.argsort(a)
             a, b = a[order], b[order]
+        if a[-1] - a[0] < 2. or np.ptp(b) > .5 * (a[-1] - a[0]):
+            continue
         offset = np.interp(s, a, b)
         # Allow projection roundoff only at the measured far endpoint.
         offset[s > a[-1] + 1.e-9] = np.nan
@@ -253,7 +253,7 @@ def _bounds(lines, s, x, y, heading):
 
     # Reflect a measured half-lane only where the camera also saw its center.
     def half_width(d):
-        return np.where((d >= 1.15) & (d <= 2.75), d, np.inf).min(axis=0, initial=np.inf)
+        return np.where((d >= 1.25) & (d <= 2.75), d, np.inf).min(axis=0, initial=np.inf)
 
     missing = np.isnan(ll) & has_center
     dl, dr = half_width(left_div), half_width(right_div)
