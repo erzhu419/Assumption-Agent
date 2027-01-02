@@ -14,6 +14,8 @@ from .poststop_verifier import (
 
 _MARGIN = .25
 _OFFSETS = np.array([-2., -2.8, -3.5, -4.2, 2., 2.8, 3.5])
+_HOLD_OFFSET_M = 1.2
+_NATIVE_HAZARDS = STATIC_OBSTRUCTIONS + ("pedestrian", "cyclist")
 _SPEEDS = np.array([3., 5., 7.])
 _RETURN_SPEEDS = np.array([2., 4.5, 6.5])
 _TIME = np.arange(61) * .1
@@ -95,16 +97,23 @@ class _Path:
 
 
 def _screen(road, speed, static, departure, clear, returning, committed_offset):
-    """Screen 7 lateral paths x 3 speeds together, sharing all spatial tests."""
+    """Screen lateral paths at three speeds together, sharing all spatial tests."""
     s = road.s
     end = clear + _RETURN_LENGTH
     if end + 2.4 > _road_support(road):
         return []
     offsets = np.array([0.]) if returning else _OFFSETS
+    length = _RETURN_LENGTH if returning else departure
+    if not returning and abs(road.l0) >= _HOLD_OFFSET_M:
+        # Only the hold can settle early. A lane change still needs room to
+        # finish its lateral shift within the curvature and acceleration limits.
+        if road.l0 not in offsets:
+            offsets = np.append(offsets, float(road.l0))
+        short = max(2.5, min(departure, max(3., road.obstruction_start_s - 2.)))
+        length = np.where(offsets[:, None] == road.l0, short, departure)
     # Match the observed heading as well as lateral position when replanning partway
     # through either quintic. The Hermite correction and its first two derivatives
     # vanish at the join. On entry in a centered straight lane it is identically zero.
-    length = _RETURN_LENGTH if returning else departure
     z = np.minimum(s / length, 1.)
     slope = -math.tan(road.heading[0]) * (1. - road.l0 * road.kappa[0])
     lateral = (road.l0 + (offsets[:, None] - road.l0) * _quintic(z)
@@ -123,7 +132,8 @@ def _screen(road, speed, static, departure, clear, returning, committed_offset):
                 ((lateral + width > road.y_right_lane) & road.opposing_right)).any(axis=1)
     valid = inside[:, use].all(axis=1)
     if committed_offset and not returning:
-        valid &= (offsets * committed_offset > 0.) & (abs(offsets - committed_offset) <= 1.)
+        valid &= (offsets * committed_offset > 0.) & (
+            (abs(offsets - committed_offset) <= 1.) | (offsets == road.l0))
     if not valid.any():
         return []
     # The speed-dependent braking tail is checked in _verify_pass.
@@ -297,16 +307,19 @@ def _native(road, obs, actors, native_owner):
         report = verify_trajectory_poststop_safety(xy, obs.speed_mps, actors, horizon_s=6., dt=.1)
         return report.safe, 0., report.min_obb_gap_m
     times = np.arange(7) * .5
-    imminent_only = (native_owner and target >= .75 and not road.native_corridor_blocked
-                     and not road.legal_hold)
-    t = _TIME[:21] if imminent_only else _TIME[:31]
+    imminent_only = native_owner and not road.native_corridor_blocked and not road.legal_hold
+    if imminent_only:
+        # Native owns gap acceptance in moving traffic. Keep the first 0.8 s
+        # of visible pedestrian, cyclist and static-obstacle conflicts.
+        actors = tuple(o for o in actors if o.classification in _NATIVE_HAZARDS)
+    t = _TIME[:9] if imminent_only else _TIME[:31]
     x, y, h = (np.interp(t, times, values) for values in (steps[:, 0], steps[:, 1], yaw))
     if road.navigation_valid:
         s, l = road.project(np.column_stack((x, y)))
         w = _footprint(h - np.interp(s, road.s, road.heading))
-        left = np.where(road.opposing_left, road.y_left_lane, road.y_left_road)
-        right = np.where(road.opposing_right, road.y_right_lane, road.y_right_road)
-        if np.any((l - w < np.interp(s, road.s, left)) | (l + w > np.interp(s, road.s, right))):
+        left = np.interp(s, road.s, np.where(road.opposing_left, road.y_left_lane, road.y_left_road))
+        right = np.interp(s, road.s, np.where(road.opposing_right, road.y_right_lane, road.y_right_road))
+        if np.any((np.isfinite(left) & (l - w < left)) | (np.isfinite(right) & (l + w > right))):
             return False, target, -math.inf
     minimum = _minimum(sat_gaps(x, y, h, t, actors))
     if not imminent_only and minimum >= _MARGIN and actors:
@@ -426,8 +439,9 @@ class ManeuverPlannerV7:
 
         aborting = self.maneuver_owner == "ABORTING"
         replan = active or road.native_corridor_blocked
-        if aborting:
-            replan = speed < .5 if road.native_corridor_blocked else off_home_lane
+        retry_hold = aborting and road.native_corridor_blocked and abs(road.l0) >= _HOLD_OFFSET_M
+        if aborting and road.native_corridor_blocked:
+            replan = retry_hold or speed < .5
         if not road.legal_hold and supported and replan:
             # A cluster keeps its far edge through a perception dropout. Extend it
             # when a new object is seen abutting the original obstruction.
@@ -436,7 +450,9 @@ class ManeuverPlannerV7:
                 if road.obstruction_start_s <= clear + 2.5 or (aborting and road.native_corridor_blocked):
                     clear = max(clear, road.obstruction_end_s + 3.)
                 departure = max(5., self._departure - self._travel)
-                offset = self._offset
+                # After an interrupted shift, anchor the retry at the measured
+                # position while retaining the original clearance station.
+                offset = road.l0 if retry_hold else self._offset
             else:
                 self._travel = 0.
                 clear = road.obstruction_end_s + 3.

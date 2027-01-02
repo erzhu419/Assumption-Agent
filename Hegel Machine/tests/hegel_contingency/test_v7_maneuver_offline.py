@@ -133,6 +133,35 @@ def test_native_moving_traffic_no_spurious_wait(lead_speed):
     assert PathConsistentTrackerV7().track(plan.trajectory_xy, 6.5).brake == 0.
 
 
+@pytest.mark.parametrize("distance,speed", [(25., 6.), (25., .5), (10., 6.)])
+def test_unobstructed_junction_left_turn_preserves_native(distance, speed):
+    obs = _scene(curvature=-.02, speed=speed)
+    path = _road_xy(np.arange(1, 7) * (.5 * speed), 0., -.02)
+    car = ObstacleV7("oncoming", (distance, 0.), "moving_vehicle", math.pi, velocity_xy=(-10., 0.))
+    obs = replace(obs, navigation=replace(obs.navigation, command_near=1),
+                  native_trajectory_xy=path, obstacles=(car,), map_polylines=())
+    road = build_corridor(obs)
+    assert road.navigation_valid and not road.native_corridor_blocked and not road.legal_hold
+    assert np.isnan(road.y_left_road).all() and np.isnan(road.y_right_road).all()
+    plan = ManeuverPlannerV7().plan(obs)
+    assert plan.maneuver == "native" and plan.maneuver_owner == "NATIVE"
+    np.testing.assert_array_equal(plan.trajectory_xy, path)
+    assert plan.target_speed_mps == pytest.approx(speed, rel=.001)
+
+
+@pytest.mark.parametrize("kind", ["pedestrian", "cyclist", "traffic_cone"])
+def test_open_native_checks_visible_hazards_through_point_eight_seconds(kind):
+    # The short reference leaves no verified corridor beyond the cone.
+    path = _road_xy(np.arange(1, 7) * 2.5, 0., 0.)
+    actor = ObstacleV7("hazard", (6.65, 0.), kind, length_m=.6, width_m=.6)
+    obs = replace(_scene(length=8., speed=5.), native_trajectory_xy=path,
+                  obstacles=(actor,), map_polylines=())
+    assert not build_corridor(obs).native_corridor_blocked
+    assert ManeuverPlannerV7().plan(obs).maneuver == "wait"
+    later = replace(obs, obstacles=(replace(actor, center_xy=(7.2, 0.)),))
+    assert ManeuverPlannerV7().plan(later).maneuver == "native"
+
+
 def test_short_horizon_35m_return_not_rejected():
     obs = _scene(kind="traffic_cone", distance=6.775, lateral=-2., speed=4.5,
                  divider="broken_divider", length=34.)
@@ -218,6 +247,33 @@ def test_aborting_in_adjacent_lane_recovers_to_home_lane():
     done = planner.plan(home)
     assert done.maneuver_owner == "NATIVE" and done.verified_progress_recovery
     assert not planner.plan(home).verified_progress_recovery
+
+
+def test_already_offset_abort_holds_lane_and_passes_obstacle():
+    def parked(distance, lateral):
+        obs = _scene(distance=distance, lateral=lateral, divider="broken_divider")
+        car = replace(obs.obstacles[0], center_xy=(14. - distance, 1.6 - lateral))
+        return replace(obs, obstacles=(car,))
+
+    planner = ManeuverPlannerV7()
+    assert planner.plan(parked(0., 0.)).maneuver == "bypass-left"
+    stopped = parked(6.5, -1.9)
+    road = build_corridor(stopped)
+    assert stopped.speed_mps == 0. and stopped.obstacles[0].center_xy == (7.5, 3.5)
+    assert road.l0 == pytest.approx(-1.9) and road.native_corridor_blocked
+    assert planner.plan(replace(stopped, map_polylines=())).maneuver_owner == "ABORTING"
+
+    plan = planner.plan(replace(stopped, capture_frame=stopped.capture_frame + 1))
+    assert plan.maneuver == "bypass-left" and plan.maneuver_owner == "BYPASS_COMMITTED"
+    assert plan.verified_return_or_abort and not plan.verified_progress_recovery
+    assert plan.target_speed_mps > 0. and plan.min_obb_gap_m >= .25
+    station, lateral = road.project(plan.trajectory_xy)
+    np.testing.assert_allclose(lateral[station <= road.obstruction_end_s + 3.], road.l0, atol=1e-8)
+    assert lateral[-1] == pytest.approx(0.)
+    merge = planner.plan(parked(21., -1.9))
+    assert merge.maneuver == "return" and merge.verified_return_or_abort
+    done = planner.plan(parked(34., 0.))
+    assert done.maneuver_owner == "NATIVE" and done.verified_progress_recovery
 
 
 def test_stopped_abort_can_retry_a_blocked_pass_or_escape_to_refuge():
@@ -505,11 +561,14 @@ def test_abort_steers_home_when_straight_braking_would_block_oncoming_lane():
 
 
 def test_follow_has_a_braking_reserve_and_failed_wait_is_not_certified():
-    road = _scene()
+    road = _scene(divider="solid_boundary")
     native = np.column_stack((np.arange(3., 19., 3.), np.zeros(6)))
     lead = ObstacleV7("slow", (13., 0.), "moving_vehicle", velocity_xy=(1., 0.))
-    result = ManeuverPlannerV7().plan(replace(road, native_trajectory_xy=native, speed_mps=4.,
-                                              obstacles=(lead,)))
+    traffic = replace(road, native_trajectory_xy=native, speed_mps=4., obstacles=(lead,))
+    assert ManeuverPlannerV7().plan(traffic).maneuver == "native"
+    # A blocked corridor with no passing lane still needs a safe follow option.
+    block = replace(road.obstacles[0], center_xy=(24., 0.))
+    result = ManeuverPlannerV7().plan(replace(traffic, obstacles=(lead, block)))
     assert result.maneuver == "follow" and 0. < result.target_speed_mps < 6.
     assert result.verified_return_or_abort and result.min_obb_gap_m >= .25
     cross = ObstacleV7("cross", (6.5, -31.2), "moving_vehicle", math.pi/2, velocity_xy=(0., 12.))

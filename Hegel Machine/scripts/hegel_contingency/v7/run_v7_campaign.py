@@ -31,7 +31,8 @@ V7_ARMS = ("VAD_NATIVE", "VAD_TRACKER_ONLY", "VAD_V7_MANEUVER")
 _HUIWEI = ((1, 0), "/etc/vulkan/icd.d/nvidia_icd.json")
 _ERZHU = ((0, 1), "/usr/share/vulkan/icd.d/nvidia_icd.json")
 _HOSTS = {"huiwei": _HUIWEI, "jtl110gpu": _HUIWEI,
-          "erzhu419": _ERZHU, "jtl110gpu2": _ERZHU}
+          "erzhu419": _ERZHU, "jtl110gpu2": _ERZHU,
+          "node007": ((0, 1, 2, 3), "/etc/vulkan/icd.d/nvidia_icd.json")}
 _COLLISIONS = ("collisions_vehicle", "collisions_pedestrian", "collisions_layout")
 
 
@@ -40,15 +41,20 @@ def latin_square_order(route_index, repeat_idx):
     return V7_ARMS[offset:] + V7_ARMS[:offset]
 
 
+def _host_key(hostname):
+    return hostname.lower().split(".")[0].split("-")[0]
+
+
 def gpu_settings(hostname, gpu_mode, carla_cuda_idx, vad_cuda_idx):
-    host = hostname.lower().split(".")[0].split("-")[0]
+    host = _host_key(hostname)
     if host not in _HOSTS:
         raise ValueError("unknown Vulkan mapping for " + hostname)
-    if (gpu_mode not in ("split", "single") or carla_cuda_idx not in (0, 1)
-            or vad_cuda_idx not in (0, 1)
+    adapters, icd = _HOSTS[host]
+    indices = range(len(adapters))
+    if (gpu_mode not in ("split", "single") or carla_cuda_idx not in indices
+            or vad_cuda_idx not in indices
             or (gpu_mode == "single") != (carla_cuda_idx == vad_cuda_idx)):
         raise ValueError("GPU mode disagrees with CUDA indices")
-    adapters, icd = _HOSTS[host]
     return dict(vulkan_adapter=adapters[carla_cuda_idx], VK_ICD_FILENAMES=icd,
                 CUDA_VISIBLE_DEVICES=str(vad_cuda_idx), CUDA_DEVICE_ORDER="PCI_BUS_ID")
 
@@ -255,7 +261,7 @@ def _plans(args):
                        "--debug-checkpoint", str(directory / "debug.txt"),
                        "--port", str(args.port), "--traffic-manager-port", str(args.tm_port),
                        "--traffic-manager-seed", str(args.seed), "--gpu-rank", str(adapter),
-                       "--timeout", "60.0"]
+                       "--timeout", str(args.timeout)]
             yield dict(route_id=rid, repeat_idx=repeat, arm_id=arm, attempt_uid=uid,
                        attempt_ordinal=ordinal, shard_id=args.shard, hostname=args.hostname,
                        vulkan_adapter=adapter, gpu_mode=args.gpu_mode, seed=args.seed,
@@ -266,13 +272,14 @@ def _plans(args):
 def _install_launcher(directory, args, flags):
     # Bench2Drive starts $CARLA_ROOT/CarlaUE4.sh in its own session. Capture
     # that PGID before exec so timeouts can reap the server independently.
+    # Forward its -graphicsadapter=<gpu-rank>, -RenderOffScreen and -nosound.
     launcher = directory / "carla" / "CarlaUE4.sh"
     launcher.write_text(
         '#!/bin/sh\nset -eu\n'
         'ps -o pgid= -p "$$" > "$CARLA_ROOT/carla.pgid"\n'
-        f'export CARLA_ROOT={shlex.quote(str(args.carla_root))}\n'
+        f'export CARLA_ROOT={shlex.quote(str(args.carla_launcher.parent))}\n'
         f'export CUDA_VISIBLE_DEVICES={args.carla_cuda_idx}\n'
-        'exec "$CARLA_ROOT/CarlaUE4.sh" "$@" ' + shlex.join(flags) + "\n",
+        f'exec {shlex.quote(str(args.carla_launcher))} "$@" ' + shlex.join(flags) + "\n",
         encoding="utf-8")
     launcher.chmod(0o755)
 
@@ -382,11 +389,13 @@ def main(argv=None):
     parser.add_argument("--agent-config", type=Path)
     parser.add_argument("--routes", type=Path, required=True)
     parser.add_argument("--evaluator", type=Path, default=Path("leaderboard/leaderboard/leaderboard_evaluator.py"))
-    parser.add_argument("--carla-root", type=Path, default=os.environ.get("CARLA_ROOT"))
+    parser.add_argument("--carla-root", type=Path, default=os.environ.get("CARLA_ROOT"),
+                        help="CARLA directory or path to the server launcher")
     parser.add_argument("--gpu-mode", choices=("single", "split"), default="split")
     parser.add_argument("--carla-cuda-idx", type=int, default=0)
     parser.add_argument("--vad-cuda-idx", type=int, default=1)
     parser.add_argument("--pool-size-mb", type=int)
+    parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--startup-timeout-s", type=float, default=240.0)
     parser.add_argument("--episode-timeout-s", type=float, default=3600.0)
     parser.add_argument("--port", type=int)
@@ -401,8 +410,9 @@ def main(argv=None):
     args.output_dir = args.output_dir.resolve()
     args.port = args.port or 20000 + 10 * args.carla_cuda_idx
     args.tm_port = args.tm_port or 8000 + 10 * args.carla_cuda_idx
-    if any(t <= 0 or not math.isfinite(t) for t in (args.startup_timeout_s, args.episode_timeout_s)):
-        parser.error("watchdog timeouts must be positive and finite")
+    if any(t <= 0 or not math.isfinite(t)
+           for t in (args.timeout, args.startup_timeout_s, args.episode_timeout_s)):
+        parser.error("timeouts must be positive and finite")
     if args.pool_size_mb is not None and (args.gpu_mode != "single" or args.pool_size_mb <= 0):
         parser.error("--pool-size-mb requires a positive size and single GPU mode")
     if args.gpu_mode == "single" and args.pool_size_mb is None:
@@ -411,10 +421,18 @@ def main(argv=None):
     if args.dry_run:
         print(json.dumps(plans, indent=2))
         return 0
+    node007 = _host_key(args.hostname) == "node007"
+    if node007 and 0 in (args.carla_cuda_idx, args.vad_cuda_idx):
+        parser.error("GPU 0 is reserved on node007. Use GPUs 1–3 for CARLA and VAD.")
     if not args.carla_root:
         parser.error("set --carla-root or CARLA_ROOT")
-    args.carla_root = args.carla_root.resolve()
-    for path in (args.routes, args.agent, args.evaluator, args.carla_root / "CarlaUE4.sh"):
+    root = args.carla_root.absolute()
+    if root.is_dir():
+        launcher = root / "CarlaUE4_node007.sh"
+        args.carla_launcher = launcher if node007 and launcher.is_file() else root / "CarlaUE4.sh"
+    else:
+        args.carla_launcher = root
+    for path in (args.routes, args.agent, args.evaluator, args.carla_launcher):
         if not path.is_file():
             parser.error(f"missing acquisition input {path}")
     ledger = args.output_dir / "ledgers" / f"{args.shard}_attempts.jsonl"

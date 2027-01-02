@@ -174,6 +174,17 @@ def test_split_gpu_host_mapping(host, carla, vad, adapter, icd):
     assert settings["CUDA_VISIBLE_DEVICES"] == str(vad)
 
 
+def test_node007_split_gpu_1_and_2_settings():
+    settings = runner.gpu_settings("node007", "split", 1, 2)
+    assert settings["vulkan_adapter"] == 1
+    assert settings["CUDA_VISIBLE_DEVICES"] == "2"
+    assert settings["VK_ICD_FILENAMES"] == "/etc/vulkan/icd.d/nvidia_icd.json"
+    assert runner.gpu_settings("node007", "single", 3, 3)["vulkan_adapter"] == 3
+    for carla, vad in ((4, 2), (1, 4), (-1, 2), (1, -1)):
+        with pytest.raises(ValueError):
+            runner.gpu_settings("node007", "split", carla, vad)
+
+
 @pytest.mark.parametrize("mode,carla,vad", [("split", 0, 0), ("single", 0, 1)])
 def test_gpu_mode_matches_physical_assignment(mode, carla, vad):
     with pytest.raises(ValueError):
@@ -187,7 +198,7 @@ def progress(tmp_path, monkeypatch):
     return path
 
 
-def _campaign_args(root, *, gpu_mode="split", arm=ARMS[0]):
+def _campaign_args(root, *, gpu_mode="split", arm=ARMS[0], carla_idx=0, vad_idx=1):
     cell = dict(route_id="24906", repeat_idx=1, agent_config=dict(device="cuda:0"))
     if arm:
         cell.update(arm_id=arm, attempt_uid="probe")
@@ -202,8 +213,8 @@ def _campaign_args(root, *, gpu_mode="split", arm=ARMS[0]):
         "--schedule-json", str(schedule), "--output-dir", str(root / "output"),
         "--routes", str(routes), "--agent", str(root / "agent.py"),
         "--evaluator", str(root / "leaderboard_evaluator.py"), "--carla-root", str(carla),
-        "--shard", "block_0", "--gpu-mode", gpu_mode, "--carla-cuda-idx", "0",
-        "--vad-cuda-idx", "1" if gpu_mode == "split" else "0",
+        "--shard", "block_0", "--gpu-mode", gpu_mode, "--carla-cuda-idx", str(carla_idx),
+        "--vad-cuda-idx", str(vad_idx if gpu_mode == "split" else carla_idx),
     ]
 
 
@@ -229,7 +240,7 @@ def test_dry_run_split_gpu_launch_plan(tmp_path, capsys, progress, host, adapter
         assert env["SAVE_PATH"] == str(directory / "metrics")
         assert env["CARLA_ROOT"] == str(directory / "carla")
         assert _arg(cmd, "--gpu-rank") == adapter
-        assert _arg(cmd, "--timeout") == "60.0"
+        assert _arg(cmd, "--timeout") == "120.0"
         assert _arg(cmd, "--routes-subset") == "24906"
         assert _arg(cmd, "--checkpoint") == str(directory / "result.json")
         assert _arg(cmd, "--debug-checkpoint") == str(directory / "debug.txt")
@@ -258,27 +269,48 @@ def _ledger(tmp_path):
     return row
 
 
-def test_split_worker_and_carla_launcher_receive_separate_devices(tmp_path, monkeypatch, progress):
+@pytest.mark.parametrize("host,carla,vad,adapter,script,direct", [
+    ("huiwei-Super-Server", 0, 1, 1, "CarlaUE4.sh", False),
+    ("node007", 1, 2, 1, "CarlaUE4_node007.sh", False),
+    ("node007", 3, 2, 3, "CarlaUE4_node007.sh", True),
+])
+def test_split_worker_and_carla_launcher_receive_separate_devices(
+        tmp_path, monkeypatch, progress, host, carla, vad, adapter, script, direct):
     """Exercise the real process boundary with a CPU-only evaluator and server stub."""
-    args = _campaign_args(tmp_path)
-    monkeypatch.setattr(runner.socket, "gethostname", lambda: "huiwei-Super-Server")
-    monkeypatch.setattr(runner, "_gpu_snapshot", lambda: {0: ("GPU-C", 42), 1: ("GPU-V", 55)})
-    server = tmp_path / "carla" / "CarlaUE4.sh"
+    args = _campaign_args(tmp_path, carla_idx=carla, vad_idx=vad) + ["--timeout", "135"]
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: host)
+    monkeypatch.setattr(runner, "_gpu_snapshot", lambda: {carla: ("GPU-C", 42), vad: ("GPU-V", 55)})
+    server = tmp_path / "carla" / script
+    if direct:
+        args[args.index("--carla-root") + 1] = str(server)
     server.write_text('#!/bin/sh\necho "server $CUDA_VISIBLE_DEVICES $*"\n', encoding="utf-8")
     server.chmod(0o755)
     (tmp_path / "leaderboard_evaluator.py").write_text(
         """import os, subprocess, sys
 print("worker", os.environ["CUDA_VISIBLE_DEVICES"])
 rank = sys.argv[sys.argv.index("--gpu-rank") + 1]
-subprocess.run([os.environ["CARLA_ROOT"] + "/CarlaUE4.sh", "-graphicsadapter=" + rank],
-               start_new_session=True, check=True)
+assert sys.argv[sys.argv.index("--timeout") + 1] == "135.0"
+subprocess.run([os.environ["CARLA_ROOT"] + "/CarlaUE4.sh", "-RenderOffScreen", "-nosound",
+                "-graphicsadapter=" + rank], start_new_session=True, check=True)
 print("CUBLAS_STATUS_ALLOC_FAILED", file=sys.stderr)
 """, encoding="utf-8")
     assert runner.main(args) == 1
     directory = tmp_path / "output" / "attempts" / "probe"
     log = (directory / "runner.log").read_text(encoding="utf-8")
-    assert "worker 1" in log and "server 0 -graphicsadapter=1 -quality-level=Epic" in log
+    assert f"worker {vad}" in log
+    expected = f"server {carla} -RenderOffScreen -nosound -graphicsadapter={adapter} -quality-level=Epic"
+    assert expected in log.splitlines()
     assert _ledger(tmp_path)["failure_origin"] == "infra_oom"
+
+
+@pytest.mark.parametrize("carla,vad", [(0, 1), (1, 0)])
+def test_node007_leaves_gpu_zero_reserved(tmp_path, monkeypatch, capsys, carla, vad):
+    args = _campaign_args(tmp_path, carla_idx=carla, vad_idx=vad)
+    monkeypatch.setattr(runner.socket, "gethostname", lambda: "node007")
+    with pytest.raises(SystemExit):
+        runner.main(args)
+    assert "GPU 0 is reserved" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
 
 
 def _simulate_worker(monkeypatch, *, started, completed):

@@ -155,7 +155,7 @@ def main(argv=None):
     parser.add_argument("--carla-root", type=Path, default=HPC / "bin/carla_cpu_root_shim_nullrhi")
     parser.add_argument("--b2d-root", type=Path, default=HPC / "Bench2Drive-0.0.4")
     parser.add_argument("--py38", type=Path, default=HPC / "bin/carla_py38")
-    parser.add_argument("--timeout", type=float, default=60.)
+    parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--episode-timeout-s", type=float, default=1200.)
     parser.add_argument("--max-infra-retries", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")

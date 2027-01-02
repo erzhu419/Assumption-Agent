@@ -251,7 +251,7 @@ def test_cpu_episode_dry_run(tmp_path, capsys):
     home = "/home/zhengliang01/carla_bench2drive"
     assert cmd[:3] == [home + "/bin/carla_py38", "-u",
                        home + "/Bench2Drive-0.0.4/leaderboard/leaderboard/leaderboard_evaluator.py"]
-    assert flags["--track"] == "MAP" and flags["--timeout"] == "60.0"
+    assert flags["--track"] == "MAP" and flags["--timeout"] == "120.0"
     assert flags["--routes"] == str(route) and flags["--routes-subset"] == "42"
     assert flags["--agent"] == str(SCRIPTS / "v7/b2d_v7_state_agent.py")
     assert flags["--agent-config"] == str(attempt / "agent_config.json")
